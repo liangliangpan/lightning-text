@@ -407,6 +407,12 @@ Open a `.drawio` or `.drawio.xml` file to edit it visually. Ordinary
 `.drawio` type for Finder. To work alongside notes, right-click the
 diagram tab and choose **Open on Right**.
 
+When the canvas is ready, click the **eye** on the tab bar to preview the
+diagram in place. This opens draw.io's read-only Presentation Mode with
+your unsaved changes, including the label you are typing. Zoom, fit the
+diagram or switch pages. Press **Esc**, click **×** or click the eye again
+to return to editing. Previewing does not save the file or open another pane.
+
 The [built-in draw.io plug-in](plugins/draw_io/README.md) runs offline in a non-persistent
 WebKit view. It uses the app's language and appearance when the canvas
 loads. Cloud services, online images and external plug-ins are disabled.
@@ -1055,7 +1061,7 @@ LT_BIN="build/mac/LightningText.app/Contents/MacOS/LightningText"
 "$LT_BIN" --plugintest       # packaged app, migration, line numbers, install, tool, mind map, saving and recovery
 "$LT_BIN" --pluginv2test     # settings, grants, project & tab events, HTTP, trusted CLI, fixed actions and protocol preview
 "$LT_BIN" --pluginfiletest   # LT.fs permissions, boundaries, paging, byte ranges, folder selection and events
-"$LT_BIN" --diagramtest      # packaged app, offline diagram editing, XML, undo, split, release and recovery
+"$LT_BIN" --diagramtest      # packaged app, offline diagrams, presentation, XML, undo, split, release and recovery
 "$LT_BIN" --diagramtest --large-diagram  # also open, edit and save an 18-page file larger than 16 MiB
 "$LT_BIN" --splittest        # pane focus, independent edits, divider, tab actions and recovery
 "$LT_BIN" --typetest         # synthesized key events

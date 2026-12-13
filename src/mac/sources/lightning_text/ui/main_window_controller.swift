@@ -236,7 +236,9 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     var activeWebEditor: WebEditorView? { activeTab.webEditor }
     private var collapsedPreview: DocumentPreview? { split?.sourceCollapsed == true ? split?.live : nil }
     private var documentFocus: NSView { preview?.view ?? collapsedPreview?.view ?? activeTab.focus }
-    private var previewFocused: Bool { preview != nil || collapsedPreview != nil || split?.live?.hasFocus == true }
+    private var previewFocused: Bool {
+        preview != nil || collapsedPreview != nil || split?.live?.hasFocus == true || activeWebEditor?.presenting == true
+    }
     var isTextEditor: Bool { !previewFocused && activeHex == nil && activeRich == nil && activeWebEditor == nil }
 
     // MARK: - Init
@@ -867,6 +869,16 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     // MARK: - Chrome refresh
 
+    func updatePreviewButton(for sender: WebEditorView? = nil) {
+        guard tabs.indices.contains(activeIndex) else { return }
+        if let sender, sender !== activeWebEditor { return }
+        if let editor = activeWebEditor {
+            tabBar.setPreview(available: editor.canPresent, active: editor.presenting)
+        } else {
+            tabBar.setPreview(available: DocumentPreview.available(for: activeDocument), active: preview != nil)
+        }
+    }
+
     private func refreshChrome() {
         guard !tabs.isEmpty else { return }
         synchronizeWatches()
@@ -875,7 +887,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         tabBar.splitActive = split != nil
         split?.divider.setAccessibilityLabel(L("Resize Panes"))
         split?.divider.needsDisplay = true
-        tabBar.setPreview(available: DocumentPreview.available(for: activeDocument), active: preview != nil)
+        updatePreviewButton()
         let retained = Set(tabs.flatMap { $0.document.retainedModeIDs })
         modeTabs = modeTabs.filter { retained.contains($0.key) }
         scheduleRecovery()
@@ -991,6 +1003,11 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     }
 
     func tabBarDidTogglePreview() {
+        if let editor = activeWebEditor {
+            if overlayPanel != nil { hideOverlay() }
+            editor.togglePresentation()
+            return
+        }
         if preview != nil { endPreview(); return }
         guard DocumentPreview.available(for: activeDocument) else { return }
         let live = split?.live
@@ -2528,10 +2545,10 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         case #selector(cut(_:)), #selector(paste(_:)):
             return !previewFocused
         case #selector(undo(_:)):
-            if let activeWebEditor, !editingInputField { return activeWebEditor.ready }
+            if let activeWebEditor, !editingInputField { return activeWebEditor.ready && !activeWebEditor.presenting }
             return editingInputField ? fieldUndoManager?.canUndo == true : !previewFocused && activeDocument.canUndoContent
         case #selector(redo(_:)):
-            if let activeWebEditor, !editingInputField { return activeWebEditor.ready }
+            if let activeWebEditor, !editingInputField { return activeWebEditor.ready && !activeWebEditor.presenting }
             return editingInputField ? fieldUndoManager?.canRedo == true : !previewFocused && activeDocument.canRedoContent
         case #selector(undoSelection(_:)):
             return isTextEditor && activeDocument.canUndoSelection

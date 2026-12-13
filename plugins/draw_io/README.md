@@ -9,6 +9,13 @@ See [the plug-in protocol](../README.md) for the compatibility rules. No HTTP
 server, Java runtime, npm install or network download is needed. The viewer
 for Markdown and HTML has its own, separate WebKit configuration.
 
+Click the tab bar eye to view the current diagram in draw.io's built-in
+Presentation Mode. The adapter commits any active label to the model and
+opens the presentation in the same frame. The embed protocol has no close
+event, so the adapter watches the dialog's insertion and removal under
+`document.body`. When updating draw.io, verify that the eye, Escape and
+the dialog's close button all return to the editor in both languages.
+
 The vendored files come from the [draw.io v32.8.3 release](https://github.com/jgraph/drawio/releases/tag/v32.8.3).
 The JavaScript, stylesheet, image and language resources are unmodified.
 The [upstream README](vendor/README.md), [Apache 2.0 license](vendor/LICENSE)

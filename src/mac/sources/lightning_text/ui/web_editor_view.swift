@@ -8,6 +8,8 @@ final class WebEditorView: NSView {
     private weak var host: MainWindowController?
     private(set) var webView: NSView?
     private(set) var ready = false
+    private(set) var presenting = false
+    var canPresent: Bool { ready && buffer.plugin.isDrawIO }
     private let requests = PluginRequests()
     private var environment: PluginEnvironment?
     private var previousValues: [String: PluginValue] = [:]
@@ -142,6 +144,7 @@ final class WebEditorView: NSView {
         eviction?.invalidate()
         hiddenAt = nil
         ready = false
+        presenting = false
         pendingFlush = nil
         webView?.perform(NSSelectorFromString("stopLoading"))
         webView?.removeFromSuperview()
@@ -150,13 +153,20 @@ final class WebEditorView: NSView {
 
     private func failed() {
         stop()
+        host?.updatePreviewButton(for: self)
         message.stringValue = T("Cannot load this plug-in or document. You can reopen the file as text from its tab menu.",
               "无法加载插件或文档。可通过标签页右键菜单以文本形式重新打开。")
         retry.isHidden = false
     }
 
     func invoke(_ action: String) {
-        if ready { send(["action": "invokeAction", "actionName": action]) }
+        if ready && !presenting { send(["action": "invokeAction", "actionName": action]) }
+    }
+
+    func togglePresentation() {
+        guard canPresent, host?.activeWebEditor === self, let window else { return }
+        window.makeFirstResponder(webView)
+        send(["action": "togglePresentation"])
     }
 
     private func send(_ command: [String: Any]) {
@@ -279,6 +289,11 @@ final class WebEditorView: NSView {
             message.stringValue = ""
             view.isHidden = false
             if window?.firstResponder === self { window?.makeFirstResponder(view) }
+            if canPresent { host?.updatePreviewButton(for: self) }
+        case "presentation":
+            guard canPresent, let visible = event["visible"] as? Bool else { return }
+            presenting = visible
+            host?.updatePreviewButton(for: self)
         case "changed":
             guard ready, !buffer.plugin.manifest.isTool, let next = event["revision"] as? Int, next > revision else { return }
             revision = next
@@ -320,7 +335,7 @@ final class WebEditorView: NSView {
         case "save":
             // Only the bundled canvas has an embedded Save command. Never
             // allow a hidden page or a ZIP to initiate a write on its own.
-            guard ready, buffer.plugin.isDrawIO, pendingFlush == nil, window != nil,
+            guard ready, buffer.plugin.isDrawIO, !presenting, pendingFlush == nil, window != nil,
                   host?.activeDocument === document else { return }
             host?.saveDocument(nil)
         case "error":

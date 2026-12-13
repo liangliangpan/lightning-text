@@ -49,6 +49,22 @@ enum DiagramTest {
             print("diagram FAIL loading", evaluate("document.body.innerText+' / '+document.querySelector('iframe')?.contentWindow.document.body.innerText.slice(0,120)"))
             return false
         }
+        let dialog = "frame.contentWindow.document.querySelector('[role=dialog][aria-modal=true]')"
+        func showPresentation() {
+            bar.previewButton?.performClick(nil)
+            check(wait {
+                controller.activeWebEditor?.presenting == true &&
+                bar.previewButton?.toolTip == L("Back to Editor") &&
+                evaluate("String(!!\(dialog)?.querySelector('svg'))") == "true"
+            }, "show presentation in the existing canvas")
+        }
+        func checkDismissed() {
+            check(wait {
+                controller.activeWebEditor?.presenting == false &&
+                bar.previewButton?.toolTip == L("Show Preview") &&
+                evaluate("String(!\(dialog))") == "true"
+            }, "return to the editor and reset the eye button")
+        }
         func stage(_ name: String) {
             if CommandLine.arguments.contains("--profile-diagram") {
                 print("diagram \(name)")
@@ -98,7 +114,7 @@ enum DiagramTest {
                 stage("settled")
                 let blankDocument = controller.activeDocument
                 guard let tab = controller.tabs.last, let editor = tab.webEditor else { return false }
-                check(controller.tabs.count == 2 && !blankDocument.isDirty && bar.previewButton == nil, "new clean diagram")
+                check(controller.tabs.count == 2 && !blankDocument.isDirty && bar.previewButton != nil, "new clean diagram")
                 check(evaluate("frame.contentWindow.document.querySelector('.geDiagramContainer') ? 'yes' : 'no'") == "yes", "live canvas")
                 check(blank.plugin.id == id && blank.content.contains("审批") && blank.content.contains("&amp;"),
                       "configured page title and XML escaping")
@@ -118,6 +134,12 @@ enum DiagramTest {
                   if (typeof event.data === 'string' && /"action":"export"|"actionName":"save"/.test(event.data)) exportsSeen++
                 })
                 """)
+                let original = editor.webView
+                showPresentation()
+                check(controller.preview == nil && controller.split == nil, "presentation needs no additional pane")
+                bar.previewButton?.performClick(nil)
+                checkDismissed()
+                check(!blank.isDirty && editor.webView === original, "preview keeps the clean editor alive")
                 editor.invoke("insertRectangle")
                 check(wait { blank.pending && blank.isDirty }, "mark modified before coalesced snapshot")
                 check(wait { blank.isDirty && blank.content.contains("vertex=\"1\"") }, "insert rectangle on canvas")
@@ -166,8 +188,29 @@ enum DiagramTest {
                 check(blank.isDirty && blank.content.contains("外部修改前"),
                       "pre-reload check commits an unreported inline label")
                 editLabel("审核完成")
+                showPresentation()
+                check(evaluate("String(\(dialog)?.textContent.includes('审核完成'))") == "true", "preview uncommitted label")
+                controller.undo(nil)
+                controller.selectTab(at: 0)
+                check(bar.previewButton == nil, "presentation does not leak to a text tab")
+                controller.selectTab(at: 1)
+                check(editor.presenting && bar.previewButton?.toolTip == L("Back to Editor"), "return to live presentation")
+                if let window = controller.window,
+                   let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                       windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                       isARepeat: false, keyCode: 53) {
+                    app.sendEvent(escape)
+                }
+                checkDismissed()
+                check(blank.isDirty && blank.content.contains("审核完成") && (try? String(contentsOf: file, encoding: .utf8)) == saved,
+                      "preview is read-only and does not save the label")
+                controller.undo(nil)
+                check(wait { blank.content.contains("外部修改前") && !blank.content.contains("审核完成") }, "undo after preview")
+                controller.redo(nil)
+                check(wait { blank.content.contains("审核完成") }, "redo after preview")
+                editLabel("审核通过")
                 controller.saveDocument(nil)
-                check((try? String(contentsOf: file, encoding: .utf8))?.contains("审核完成") == true,
+                check((try? String(contentsOf: file, encoding: .utf8))?.contains("审核通过") == true,
                       "save commits a Chinese label before the input loses focus")
                 editor.invoke("selectAll")
                 editor.invoke("duplicate")
@@ -231,6 +274,10 @@ enum DiagramTest {
             check(controller.activeDocument === text && controller.split?.other?.webEditor != nil, "split text focus")
             controller.selectTab(at: 1)
             check(controller.activeWebEditor != nil && controller.split?.other?.document === text, "split diagram focus")
+            showPresentation()
+            check(controller.split?.other?.document === text && controller.split?.live == nil, "keep ordinary split intact")
+            bar.previewButton?.performClick(nil)
+            checkDismissed()
             controller.toggleSplit(nil)
             controller.closeTab()
 
@@ -243,16 +290,35 @@ enum DiagramTest {
             <mxCell id="4" edge="1" source="2" target="3" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>
             </root></mxGraphModel>
             """
-            let encoded = model.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
-            let page = try (Data(encoded.utf8) as NSData).compressed(using: .zlib).base64EncodedString()
+            func compressedPage(_ xml: String) throws -> String {
+                let encoded = xml.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+                return try (Data(encoded.utf8) as NSData).compressed(using: .zlib).base64EncodedString()
+            }
+            let page = try compressedPage(model)
+            let nextPage = try compressedPage(model.replacingOccurrences(of: "开始", with: "复核"))
             let multi = """
-            <mxfile compressed="true"><diagram id="a" name="申请">\(page)</diagram><diagram id="b" name="审批">\(page)</diagram></mxfile>
+            <mxfile compressed="true"><diagram id="a" name="申请">\(page)</diagram><diagram id="b" name="审批">\(nextPage)</diagram></mxfile>
             """
             let pages = root.appendingPathComponent("两页.DRAWIO")
             try Data(multi.utf8).write(to: pages)
             controller.open(urls: [pages])
             guard loaded(), let graph = controller.activeDocument.webDocument else { return 1 }
             check(!graph.isDirty && graph.content == multi, "loading compressed pages preserves file")
+            showPresentation()
+            check(evaluate("String(\(dialog)?.textContent.includes('开始'))") == "true", "preview first page")
+            check(evaluate("""
+            ['pages','zoomIn','zoomOut','fit'].filter(key =>
+                [...\(dialog).querySelectorAll('button')].some(b => b.title === frame.contentWindow.mxResources.get(key))
+            ).join()
+            """) == "pages,zoomIn,zoomOut,fit", "page and zoom controls")
+            _ = evaluate("""
+            frame.contentWindow.document.documentElement.dispatchEvent(new frame.contentWindow.KeyboardEvent(
+                'keydown', {key:'ArrowRight', keyCode:39, metaKey:true, bubbles:true}))
+            """)
+            check(wait { evaluate("String(\(dialog)?.textContent.includes('复核'))") == "true" }, "navigate to second page")
+            _ = evaluate("[...\(dialog).querySelectorAll('button')].find(b => b.title.endsWith(' (Escape)')).click()")
+            checkDismissed()
+            check(!graph.isDirty && graph.content == multi, "viewing multiple pages preserves compressed XML")
             controller.saveDocument(nil)
             check((try? String(contentsOf: pages, encoding: .utf8)) == multi, "saving without edits preserves compressed pages")
             controller.activeWebEditor?.invoke("insertRectangle")
@@ -302,6 +368,13 @@ enum DiagramTest {
             try Data(multi.utf8).write(to: compound)
             let visual = try Document.load(url: compound)
             check(visual.webDocument?.plugin.id == id, "compound extension")
+            controller.open(urls: [compound])
+            guard loaded() else { return 1 }
+            showPresentation()
+            bar.previewButton?.performClick(nil)
+            checkDismissed()
+            check(!controller.activeDocument.isDirty, "compound extension preview")
+            controller.closeTab()
             let legacy = Document.Draft(diagram: multi, pluginID: nil, text: nil, images: nil, bytes: nil,
                                         digest: nil, targetPath: nil, encoding: String.Encoding.utf8.rawValue,
                                         bom: false, lineEnding: "\n")
@@ -330,6 +403,10 @@ enum DiagramTest {
                 controller.open(urls: [largeFile])
                 guard loaded(), let buffer = controller.activeDocument.webDocument else { return 1 }
                 check(buffer.content.utf8.count > PluginArchive.fileLimit, "open beyond ZIP document limit")
+                showPresentation()
+                bar.previewButton?.performClick(nil)
+                checkDismissed()
+                check(buffer.content == large && !buffer.isDirty, "preview preserves large document")
                 controller.activeWebEditor?.invoke("insertEllipse")
                 check(wait { buffer.isDirty }, "large edit")
                 controller.saveDocument(nil)

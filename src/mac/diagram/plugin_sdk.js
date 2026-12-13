@@ -249,6 +249,13 @@
         emit('settingsChanged', settings, before)
         break
       }
+      case 'togglePresentation':
+        if (embedded && active && current()) {
+          await api.togglePresentation(visible => {
+            if (active) post({event: 'presentation', visible})
+          })
+        }
+        break
       case 'invokeAction': {
         const name = command.actionName
         if (embedded) {
