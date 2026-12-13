@@ -195,6 +195,55 @@ enum DocumentPreviewTest {
                       !sourceEditor.isHidden && sourceEditor.frame.maxX < (liveView?.frame.minX ?? 0) &&
                       controller.window?.firstResponder === sourceEditor, "turn full preview into a split")
                 check(rendered("document.querySelector('h1')?.textContent === '中文'"), "split renders current buffer")
+                if let window = controller.window, let divider = controller.split?.divider,
+                   let area = divider.superview, let live = controller.split?.live {
+                    func event(_ kind: NSEvent.EventType, x: CGFloat, clicks: Int = 1) -> NSEvent {
+                        let point = area.convert(NSPoint(x: x, y: divider.frame.midY), to: nil)
+                        return NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                            context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
+                    }
+                    func drag(to x: CGFloat) {
+                        let down = event(.leftMouseDown, x: divider.frame.minX + 3)
+                        check(window.contentView?.hitTest(down.locationInWindow) === divider, "divider remains reachable")
+                        divider.mouseDown(with: down)
+                        divider.mouseDragged(with: event(.leftMouseDragged, x: x + 3))
+                        divider.mouseUp(with: event(.leftMouseUp, x: x + 3))
+                    }
+                    func collapsed() -> Bool {
+                        sourceEditor.isHidden && divider.frame.minX == 0 && divider.frame.width == 7 &&
+                            live.view.frame.minX == 7 && live.view.frame.maxX == area.bounds.maxX &&
+                            controller.split?.live === live
+                    }
+                    drag(to: 61)
+                    check(!sourceEditor.isHidden && sourceEditor.frame.width == 61, "drag up to the snap threshold")
+                    drag(to: 60)
+                    check(collapsed() && live.hasFocus, "snap to preview and focus it at 60 points")
+                    controller.toggleSidebar()
+                    window.setContentSize(NSSize(width: 700, height: 500))
+                    controller.layoutChrome()
+                    check(collapsed(), "resize and sidebar preserve the collapsed source")
+                    window.makeFirstResponder(nil)
+                    controller.undo(nil)
+                    check(current.string(in: 0..<current.length) == "# 中文" && !controller.isTextEditor,
+                          "hidden source stays read-only even if preview loses focus")
+                    drag(to: 200)
+                    check(!sourceEditor.isHidden && sourceEditor.frame.width == 200 &&
+                          window.firstResponder === sourceEditor, "drag the handle right to resume editing")
+                    controller.toggleSidebar()
+                    window.setContentSize(NSSize(width: 1100, height: 620))
+                    controller.layoutChrome()
+                    drag(to: -50)
+                    check(collapsed(), "drag past the left edge")
+                    divider.mouseDown(with: event(.leftMouseDown, x: divider.frame.midX, clicks: 2))
+                    check(!sourceEditor.isHidden && abs(sourceEditor.frame.width - live.view.frame.width) <= 1 &&
+                          window.firstResponder === sourceEditor, "double click restores equal panes and editing")
+                    drag(to: 0)
+                    controller.showFind(nil)
+                    check(!sourceEditor.isHidden && controller.split?.live === live,
+                          "find reveals the source without replacing the preview")
+                    controller.hideFindPanel()
+                } else { check(false, "live preview divider") }
                 controller.window?.makeFirstResponder(liveView)
                 controller.cut(nil)
                 controller.undo(nil)
@@ -221,7 +270,11 @@ enum DocumentPreviewTest {
                 board.setData(png, forType: .png)
                 controller.paste(nil)
                 check(controller.activeRich != nil && rendered("document.images[0]?.naturalWidth === 1"), "paste image into a split")
+                controller.split?.divider.move?(0)
+                check(controller.activeRich?.isHiddenOrHasHiddenAncestor == true, "collapse the rich text source")
                 bar.splitButton.performClick(nil)
+                check(controller.activeRich?.isHiddenOrHasHiddenAncestor == false &&
+                      controller.window?.firstResponder === controller.activeRich, "merge restores the rich text source")
             }
             spin(0.2)
             check(controller.split == nil && liveView == nil && controller.activeDocument === current &&
@@ -234,8 +287,14 @@ enum DocumentPreviewTest {
             webpage.insertPastedText("<style>h2 {font-size:25px}</style><h2>Two</h2><script>document.body.remove()</script>")
             controller.activeEditorForPreview.afterEdit()
             check(rendered("!document.querySelector('p,script') && document.querySelector('h2')?.textContent === 'Two' && getComputedStyle(document.querySelector('h2')).fontSize === '25px'"), "live HTML sanitization and CSS")
+            guard let htmlIndex = controller.tabs.firstIndex(where: { $0.document === webpage }) else { return 1 }
+            controller.split?.divider.move?(0)
+            check(controller.activeEditorForPreview.isHidden, "collapse the HTML source")
             controller.newDocument()
             check(controller.split == nil && bar.previewButton == nil && !bar.splitActive, "leaving live preview removes the split")
+            controller.selectTab(at: htmlIndex)
+            check(!controller.activeEditorForPreview.isHidden && controller.window?.firstResponder === controller.activeEditorForPreview,
+                  "returning to a formerly collapsed tab shows its editor")
         } catch { print("preview FAIL \(error)"); return 1 }
         print("preview \(checks) checks, \(failures) failures")
         return failures == 0 ? 0 : 1

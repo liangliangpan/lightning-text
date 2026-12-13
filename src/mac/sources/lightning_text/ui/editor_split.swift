@@ -15,11 +15,13 @@ final class EditorWindow: NSWindow {
 /// A split has either two existing tabs or one document and a read-only
 /// rendering of it. Keep tab identities stable across reordering.
 final class EditorSplit {
+    static let collapseThreshold: CGFloat = 60
     let divider = PaneDivider()
     var other: EditorTab?
     var activeOnRight: Bool
     var source: Document?
     let live: DocumentPreview?
+    var sourceCollapsed = false
 
     init(left: EditorTab) {
         other = left
@@ -37,7 +39,8 @@ final class EditorSplit {
     func frames(in rect: NSRect, ratio: CGFloat) -> (NSRect, NSRect) {
         let width = max(0, rect.width - 7)
         let minimum = min(180, floor(width / 2))
-        let x = max(minimum, min(width - minimum, round(width * ratio)))
+        let leftMinimum = live == nil ? minimum : min(Self.collapseThreshold, minimum)
+        let x = sourceCollapsed ? 0 : max(leftMinimum, min(width - minimum, round(width * ratio)))
         divider.frame = NSRect(x: x, y: 0, width: 7, height: rect.height)
         let left = NSRect(x: 0, y: 0, width: x, height: rect.height)
         let right = NSRect(x: x + 7, y: 0, width: width - x, height: rect.height)

@@ -183,6 +183,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     private(set) var preview: DocumentPreview?
     private(set) var split: EditorSplit?
     private var splitRatio: CGFloat = 0.5
+    private var previewSplitRatio: CGFloat = 0.5
     private(set) var findPanel: FindPanelView?
     private weak var findDocument: Document?
     private var findModeID: UUID?
@@ -233,7 +234,9 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     var activeHex: HexEditorView? { activeTab.hexEditor }
     var activeRich: RichTextView? { activeTab.richEditor }
     var activeWebEditor: WebEditorView? { activeTab.webEditor }
-    private var previewFocused: Bool { preview != nil || split?.live?.hasFocus == true }
+    private var collapsedPreview: DocumentPreview? { split?.sourceCollapsed == true ? split?.live : nil }
+    private var documentFocus: NSView { preview?.view ?? collapsedPreview?.view ?? activeTab.focus }
+    private var previewFocused: Bool { preview != nil || collapsedPreview != nil || split?.live?.hasFocus == true }
     var isTextEditor: Bool { !previewFocused && activeHex == nil && activeRich == nil && activeWebEditor == nil }
 
     // MARK: - Init
@@ -285,7 +288,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         sidebar.onFiles = { [weak self] in
             guard let self else { return }
             self.layoutChrome()
-            self.window?.makeFirstResponder(self.activeTab.focus)
+            self.window?.makeFirstResponder(self.documentFocus)
         }
         sidebar.onResize = { [weak self] event in self?.resizeSidebar(event) }
         editorArea.wantsLayer = true
@@ -324,7 +327,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         if sidebarVisible && !settings.showSidebar {
             if let responder = window?.firstResponder as? NSView, responder.isDescendant(of: sidebar) ||
                 projectSearch?.ownsFieldEditor(responder) == true {
-                window?.makeFirstResponder(activeTab.focus)
+                window?.makeFirstResponder(documentFocus)
             }
             if projectSearch?.searching == true { projectSearch?.cancelSearch() }
         }
@@ -357,7 +360,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     override func showWindow(_ sender: Any?) {
         super.showWindow(sender)
         window?.makeKeyAndOrderFront(sender)
-        window?.makeFirstResponder(preview?.view ?? activeTab.focus)
+        window?.makeFirstResponder(documentFocus)
     }
 
     // MARK: - Layout
@@ -445,8 +448,10 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             tab.richEditor?.fitImages()
         }
         if let split {
-            let (active, other) = split.frames(in: body, ratio: splitRatio)
-            place(activeTab, in: active)
+            let ratio = split.live == nil ? splitRatio : previewSplitRatio
+            let (active, other) = split.frames(in: body, ratio: ratio)
+            // Keep the hidden editor's scroll position and avoid reflowing it at zero width.
+            if !split.sourceCollapsed { place(activeTab, in: active) }
             if let peer = split.other { place(peer, in: other) }
             split.live?.view.frame = other
         } else {
@@ -627,7 +632,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             subview.removeFromSuperview()
         }
         overlayPanel = nil
-        editor.isHidden = false
+        editor.isHidden = collapsedPreview != nil
         bindFindDocument()
         findPanel?.configureForBinary(activeHex != nil)
         for view in [editor, secondary, split?.divider].compactMap({ $0 }) where view.superview == nil {
@@ -680,7 +685,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         if isTextEditor { activeEditor.setScroll(y: tabs[index].scrollY) }
         refreshChrome()
         tabBar.revealActiveTab()
-        window?.makeFirstResponder(activeTab.focus)
+        window?.makeFirstResponder(documentFocus)
     }
 
     func closeTab() {
@@ -726,7 +731,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         if isTextEditor { activeEditor.setScroll(y: activeTab.scrollY) }
         refreshChrome()
         if previous !== activeTab { tabBar.revealActiveTab() }
-        window?.makeFirstResponder(activeTab.focus)
+        window?.makeFirstResponder(documentFocus)
     }
 
     @objc func reopenClosedTab(_ sender: Any?) {
@@ -1010,6 +1015,11 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     }
 
     private func endPreview() {
+        // Commands such as Find need a visible source, but can keep the live pane.
+        if let split, split.sourceCollapsed {
+            expandSource(in: split)
+            return
+        }
         guard preview != nil else { return }
         activeTab.surface.isHidden = false
         window?.makeFirstResponder(activeTab.focus)
@@ -1290,7 +1300,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             if diffSource === old { diffSource = new }
             tabs[index] = replacement
             new.layout = replacement.editor
-            replacement.surface.isHidden = active && preview != nil
+            replacement.surface.isHidden = active && (preview != nil || collapsedPreview != nil)
             editorArea.replaceSubview(tab.surface, with: replacement.surface)
             if active {
                 bindFindDocument()
@@ -1956,7 +1966,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         activeEditor.needsDisplay = true
         activeRich?.clearFindHighlights()
         layoutChrome()
-        window?.makeFirstResponder(activeTab.focus)
+        window?.makeFirstResponder(documentFocus)
     }
 
     @objc func showReplacePanel(_ sender: Any?) {
@@ -2237,7 +2247,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             activeEditor.afterEdit()
         }
         window?.makeKeyAndOrderFront(nil)
-        window?.makeFirstResponder(activeTab.focus)
+        if let split, split.sourceCollapsed { expandSource(in: split) }
+        else { window?.makeFirstResponder(activeTab.focus) }
         return nil
     }
 
@@ -2287,7 +2298,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         overlayItems = []
         overlayPanel?.removeFromSuperview()
         overlayPanel = nil
-        if restoreFocus { window?.makeFirstResponder(activeTab.focus) }
+        if restoreFocus { window?.makeFirstResponder(documentFocus) }
     }
 
     private func rebuildOverlayItems(query: String) {
@@ -2970,15 +2981,42 @@ extension MainWindowController {
 
     private func beginSplit(_ state: EditorSplit) {
         split = state
-        state.divider.move = { [weak self] ratio in
-            self?.splitRatio = ratio
-            self?.layoutPanes()
-        }
+        state.divider.move = { [weak self] ratio in self?.moveDivider(to: ratio) }
         editorArea.addSubview(state.divider)
+    }
+
+    private func moveDivider(to ratio: CGFloat) {
+        guard let split else { return }
+        guard let live = split.live else {
+            splitRatio = ratio
+            layoutPanes()
+            return
+        }
+        // Only a drag can collapse the source. Resizing the window or sidebar
+        // must not snap the divider or overwrite the last expanded ratio.
+        let width = editorArea.bounds.width - split.divider.bounds.width
+        if round(width * ratio) <= EditorSplit.collapseThreshold {
+            guard !split.sourceCollapsed, window?.makeFirstResponder(live.view) == true else { return }
+            split.sourceCollapsed = true
+            activeTab.surface.isHidden = true
+            layoutPanes()
+        } else {
+            previewSplitRatio = ratio
+            if split.sourceCollapsed { expandSource(in: split) }
+            else { layoutPanes() }
+        }
+    }
+
+    private func expandSource(in split: EditorSplit) {
+        split.sourceCollapsed = false
+        activeTab.surface.isHidden = false
+        layoutPanes()
+        window?.makeFirstResponder(activeTab.focus)
     }
 
     private func discardSplit() {
         guard let state = split else { return }
+        if state.sourceCollapsed { activeTab.surface.isHidden = false }
         split = nil
         state.divider.removeFromSuperview()
         state.live?.view.removeFromSuperview()

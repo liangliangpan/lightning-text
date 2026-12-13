@@ -102,6 +102,9 @@ enum SplitTest {
             divider.mouseDown(with: event(.leftMouseDown, origin))
             divider.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: origin.x + 110, y: origin.y)))
             check(left.surface.frame.width == width + 110, "resize with divider")
+            divider.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: 0, y: origin.y)))
+            check(left.surface.frame.width == 180 && !left.surface.isHidden && !right.surface.isHidden,
+                  "two documents keep the minimum pane width at the left edge")
             divider.mouseDown(with: event(.leftMouseDown, divider.convert(divider.bounds.center, to: nil), clicks: 2))
             check(left.surface.frame.width == width, "double click restores equal widths")
             controller.selectTab(at: 2)
