@@ -96,6 +96,7 @@ python3 src/mac/tools/pack_plugin.py /path/to/TabInfo /tmp/TabInfo.ltplugin.zip
 | `commands` | 声明最多 32 个可信程序或固定操作，与 `commands` 权限同时出现。调用名不能重复 |
 | `settings` | 最多 64 个配置项，未声明时使用空数组 |
 | `defaultEnabled` | 内置插件的默认启用状态，省略时为关闭。用户安装的 ZIP 初始启用 |
+| `defaultPinned` | 内置插件首次注册时是否在标签栏固定图标。布尔值，默认 true。已有固定偏好优先，流程图继续迁移旧偏好。用户安装的 ZIP 初始固定 |
 
 ## 3. 配置和执行环境
 
@@ -374,6 +375,19 @@ ZIP 最多包含 2048 项，压缩及展开后的总量各限 32 MiB，单文件
 - 图形文件展开后可能超过 16 MiB。该编辑器沿用原画图功能的文档大小处理，仍受可用内存和保存等待时间限制。ZIP 大小限制、普通插件文档上限和 `LT.fs` 的读取限制均保持不变。
 - 内置适配器通过 `invokeAction(name)` 将宿主编辑命令转给画布。用户点击画布内的保存按钮时，适配器调用 `LT.requestSave()` 请求正常保存流程。它不接收路径和文件内容，也不表示保存成功。普通插件、未就绪或非活动页面调用会同步抛出 `PERMISSION_DENIED`。宿主另行核验来源和当前标签，忽略隐藏页面或正在提交快照时发出的请求。
 - 仅当前已就绪的内置流程图编辑器接收宿主的 `togglePresentation` 命令。SDK 调用适配器的 `togglePresentation(report)`，由它在演示画布打开和关闭时分别调用 `report(true)`、`report(false)`。SDK 将布尔状态通过内部 `presentation` 事件的 `visible` 字段发回宿主。打开超时会复位按钮，用户可以重试。其他插件的请求会被忽略。此功能不新增清单字段、权限、公共 SDK 接口或错误码，已有 API v1 和 v2 插件无需更改。
+
+### 7.2 内置 HTTP 工具 Postman
+
+`org.lightningtext.postman` 是 LightningText 内置的 API v2 工具，清单为 `kind: "tool"`、`entry: "index.html"`、`defaultEnabled: true`、`defaultPinned: false`、`permissions: ["network"]`。不声明文档格式、命令或文件系统权限。通过标签栏的「… → Postman」或「设置 → 插件 → Postman → 打开」启动。在同一窗口再次打开会回到已有标签。
+
+1. 在环境选择器旁点设置按钮，新建一个名为 Demo 的环境，添加变量 `baseUrl`，值为 `https://postman-echo.com`，保存并使用。
+2. 选择 GET，输入 `{{baseUrl}}/get?name=LightningText`。在「测试」添加状态码等于 200 和 JSON 值 `$.args.name` 等于 `LightningText` 两项检查。这个示例会向公共服务发送请求，请勿附加密钥。
+3. 点击「发送」或按 ⌘Return。首次发送会打开原生授权面板，需勾选 HTTP/HTTPS 并保存。授权适用于所有 HTTP/HTTPS 地址，可随时在插件配置中撤销。实际发送仍走第 4 节的 `LT.http.request`，沿用第 5.3 节的取消、大小和超时限制。
+4. 保存请求时填写名称和集合。再次选择该请求时，如当前未选择环境，会使用保存时的环境。切换环境可以复用同一套参数、请求体和测试条件。
+
+请求集合和环境显式保存到 `~/.lightning-text/plugins/.postman.json`，上限 4 MiB，文件权限为 0600。此文件为明文，同一账号下的程序和备份工具仍可能读取。认证值和标为私密的变量默认仅在当前标签内使用，勾选「记住」后才随相应配置写入文件。取消勾选并保存即可移除文件中的相应值。普通变量、地址、请求体和自定义字段请勿直接填入敏感内容，建议通过 `{{token}}` 引用私密变量。导出的集合不含环境、认证密钥和脚本。分享前仍请检查地址、参数和正文。
+
+SDK 只给该内置工具的 `open` 传入内部 `workspace` 方法。它支持加载及保存固定配置文件、打开网络授权窗口和写入剪贴板，不提供任意路径读写或读取剪贴板的能力。宿主核验内置身份、页面和当前标签。授权取消返回 false，跨插件访问返回 `PERMISSION_DENIED`。配置冲突返回 `CONFLICT`，文件过大返回 `REQUEST_TOO_LARGE`，文件损坏或读写错误返回 `STORAGE_ERROR`。隐藏该工具时 `session()` 返回当前标签的内存草稿，供释放 WebKit 后重新加载，关闭即丢弃。普通工具的保存行为及 API v1、v2 公共接口保持兼容。
 
 ## 8. 插件调试日志
 

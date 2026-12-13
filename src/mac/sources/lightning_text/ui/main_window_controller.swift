@@ -473,6 +473,10 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     func newPlugin(_ id: String) {
         guard var plugin = PluginLibrary.shared.enabled(id) else { return }
+        if plugin.isPostman, let index = tabs.firstIndex(where: { $0.document.webDocument?.plugin.isPostman == true }) {
+            selectTab(at: index)
+            return
+        }
         if !plugin.configured {
             guard PluginOptionsPanel.edit(plugin), let updated = PluginLibrary.shared.enabled(id), updated.configured else { return }
             plugin = updated

@@ -34,6 +34,7 @@ struct PluginManifest: Codable {
     var actions: [String]?
     var permissions: [String]?
     var defaultEnabled: Bool?
+    var defaultPinned: Bool?
     var settings: [PluginField]?
     var commands: [PluginCommand]?
 
@@ -79,6 +80,7 @@ struct InstalledPlugin: Codable {
     var hashes: [String: Data]?
     var isBuiltIn: Bool { builtIn == true }
     var isDrawIO: Bool { isBuiltIn && id == PluginLibrary.drawIOID }
+    var isPostman: Bool { isBuiltIn && id == PluginLibrary.postmanID }
     func acceptsSnapshot(_ text: String) -> Bool { isDrawIO || text.utf8.count <= PluginArchive.fileLimit }
     var enabled: Bool {
         get { enabledOverride ?? (isBuiltIn ? manifest.defaultEnabled ?? false : true) }
@@ -105,6 +107,7 @@ final class PluginLibrary {
     private let bundledDirectory: URL?
     static let drawIOID = "org.lightningtext.drawio"
     static let mapID = "org.lightningtext.mindmap"
+    static let postmanID = "org.lightningtext.postman"
 
     static func canonicalID(_ id: String) -> String {
         switch id {
@@ -153,7 +156,7 @@ final class PluginLibrary {
                 for manifest in manifests {
                     try manifest.validate(bundled: true)
                     guard !plugins.contains(where: { $0.id == manifest.id }) else { throw PluginError.conflict }
-                    var item = InstalledPlugin(manifest: manifest, builtIn: true)
+                    var item = InstalledPlugin(manifest: manifest, builtIn: true, pinned: manifest.defaultPinned ?? true)
                     if let i = local.firstIndex(where: { $0.id == manifest.id }) {
                         let old = local.remove(at: i)
                         item.pinned = old.pinned

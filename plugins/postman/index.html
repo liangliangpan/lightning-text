@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Postman</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="client.js"></script>
+  <script defer src="collections.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body hidden>
+<svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+  <symbol id="send-icon" viewBox="0 0 24 24"><path d="m21 3-7 18-4-8-8-4ZM10 13 21 3"/></symbol>
+  <symbol id="folder-icon" viewBox="0 0 24 24"><path d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8q1 0 1 1v11H3Z M3 10h18"/></symbol>
+  <symbol id="clock-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
+  <symbol id="save-icon" viewBox="0 0 24 24"><path d="M4 4h13l4 4v12H4ZM8 4v6h8V4M8 20v-6h9v6"/></symbol>
+  <symbol id="sidebar-icon" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M9 4v16"/></symbol>
+  <symbol id="search-icon" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="sliders-icon" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></symbol>
+  <symbol id="copy-icon" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H4v13h1"/></symbol>
+  <symbol id="import-icon" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+  <symbol id="plus-icon" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+  <symbol id="close-icon" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="expand-icon" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></symbol>
+</svg>
+<aside>
+  <div class="brand"><span class="logo"><svg><use href="#send-icon"/></svg></span>Postman
+    <button id="new" class="outline push"><svg><use href="#plus-icon"/></svg><span data-zh="新建">New</span></button>
+  </div>
+  <nav class="tabs" id="sources">
+    <button data-view="saved" class="selected"><svg><use href="#folder-icon"/></svg><span data-zh="集合">Collections</span></button>
+    <button data-view="history"><svg><use href="#clock-icon"/></svg><span data-zh="历史">History</span></button>
+  </nav>
+  <label class="search"><svg><use href="#search-icon"/></svg><input id="filter" type="search" autocomplete="off" placeholder="Filter requests" data-ph="筛选请求"></label>
+  <div id="list"></div>
+  <div class="foot"><button id="import"><svg><use href="#import-icon"/></svg><span data-zh="导入">Import</span></button>
+    <button class="push" id="export" data-zh="导出集合">Export</button>
+  </div>
+</aside>
+<main>
+  <header>
+    <button id="toggleSide" title="Toggle sidebar" data-tip="显示或隐藏侧栏"><svg><use href="#sidebar-icon"/></svg></button>
+    <input id="name" maxlength="140" aria-label="Request name" placeholder="Untitled request" data-ph="未命名请求">
+    <span id="dirty" hidden></span>
+    <div class="env"><i></i><select id="env" aria-label="Environment"></select><button id="manage" title="Manage environments" data-tip="管理环境"><svg><use href="#sliders-icon"/></svg></button></div>
+    <button id="save" class="outline"><svg><use href="#save-icon"/></svg><span data-zh="保存">Save</span></button>
+    <button id="more" title="More actions" data-tip="更多操作" aria-haspopup="menu">•••</button>
+    <div id="actions" hidden class="popover">
+      <button id="newMore" data-zh="新建请求">New request</button>
+      <button id="duplicate" data-zh="复制为新请求">Duplicate</button>
+      <button id="curl" data-zh="生成 cURL">Generate cURL</button>
+      <button id="importMore" data-zh="导入 cURL 或集合">Import cURL or collection</button>
+      <button id="remove" class="danger" data-zh="删除已保存请求">Delete saved request</button>
+    </div>
+  </header>
+  <div class="request">
+    <div class="address">
+      <select id="method" class="method" aria-label="Method"></select>
+      <input id="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Enter URL, {{baseUrl}}/path or paste cURL" data-ph="输入请求地址、{{baseUrl}}/路径，或粘贴 cURL">
+    </div>
+    <button id="send" class="primary" title="⌘ ↵"><svg><use href="#send-icon"/></svg><span data-zh="发送">Send</span><kbd>⌘ ↵</kbd></button>
+  </div>
+  <nav class="tabs" id="editTabs">
+    <button data-tab="params" data-zh="参数">Params</button>
+    <button data-tab="auth" data-zh="认证">Auth</button>
+    <button data-tab="headers" data-zh="请求头">Headers</button>
+    <button data-tab="body" data-zh="请求体">Body</button>
+    <button data-tab="checks" data-zh="测试">Tests</button>
+    <button id="code" class="push" title="Generate cURL" data-tip="生成 cURL">&lt;/&gt;</button>
+  </nav>
+  <div id="workspace">
+    <section id="editor"></section>
+    <div id="divider" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize response"></div>
+    <section id="response">
+      <div class="responseTitle"><strong data-zh="响应">Response</strong><div id="metrics" role="status"></div>
+        <button id="maximize" class="push" title="Expand or restore" data-tip="放大或还原"><svg><use href="#expand-icon"/></svg></button>
+      </div>
+      <nav class="tabs" id="resultTabs" hidden>
+        <button data-result="pretty" data-zh="格式化">Pretty</button>
+        <button data-result="raw" data-zh="原文">Raw</button>
+        <button data-result="headers" data-zh="响应头">Headers</button>
+        <button data-result="checks" data-zh="测试结果">Test results</button>
+        <button id="search" class="push" title="Find in response" data-tip="搜索响应"><svg><use href="#search-icon"/></svg></button>
+        <button id="copy" title="Copy" data-tip="复制当前内容"><svg><use href="#copy-icon"/></svg></button>
+      </nav>
+      <div id="findBar" hidden>
+        <input id="find" type="search" placeholder="Search text" data-ph="搜索文本">
+        <span id="matches"></span><button id="prev">↑</button><button id="next">↓</button>
+        <button id="endFind">×</button>
+      </div>
+      <div id="output"></div>
+    </section>
+  </div>
+</main>
+<dialog id="dialog">
+  <div class="dialogHead"><strong></strong><button class="push" id="close"><svg><use href="#close-icon"/></svg></button></div>
+  <div id="fields"></div><footer></footer>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

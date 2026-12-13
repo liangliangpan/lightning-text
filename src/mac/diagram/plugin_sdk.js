@@ -2,7 +2,7 @@
 (() => {
   'use strict'
   const post = message => window.webkit.messageHandlers.diagram.postMessage(message)
-  let api, revision = 0, checkpoint, active = false, tool = false, embedded = false
+  let api, revision = 0, checkpoint, active = false, tool = false, embedded = false, postman = false
   let queue = Promise.resolve()
   const enqueue = work => { queue = queue.then(work).catch(() => post({event: 'error'})) }
   async function snapshot(reason) {
@@ -214,6 +214,10 @@
         setEnvironment(command.environment)
         tool = command.tool
         embedded = command.embeddedEditor === true
+        postman = command.postman === true
+        if (postman) {
+          command.workspace = (action, options = {}) => request({...options, op: 'postman', action})
+        }
         await api.open(command)
         const text = tool ? '' : await snapshot('open')
         active = true
@@ -273,7 +277,7 @@
           // can also emit changed(), so allow one retry for a stable revision.
           for (let attempt = 0; attempt < 2; attempt++) {
             const before = revision
-            const text = tool ? '' : await snapshot(command.reason)
+            const text = postman && command.reason === 'hide' ? api.session() : tool ? '' : await snapshot(command.reason)
             if (before !== revision) continue
             cancelCheckpoint()
             pending = false

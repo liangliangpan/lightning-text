@@ -1,0 +1,12 @@
+{
+  "id": "org.lightningtext.postman",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "name": {"en": "Postman", "zh-Hans": "Postman"},
+  "kind": "tool",
+  "entry": "index.html",
+  "icon": {"symbol": "paperplane"},
+  "defaultEnabled": true,
+  "defaultPinned": false,
+  "permissions": ["network"]
+}

@@ -257,6 +257,8 @@ enum PluginV2Test {
             let wc = #"LT.commands.run('count',{}, {stdin:'a\nb\n'}).then(v=>v.stdout.trim())"#
             check(promise(wc).contains("PERMISSION_DENIED"), "CLI requires consent")
             check(promise("LT.http.get('http://localhost:1')").contains("PERMISSION_DENIED"), "HTTP requires consent")
+            check(promise("window.webkit.messageHandlers.pluginAPI.postMessage({op:'postman',action:'load'})").contains("PERMISSION_DENIED"),
+                  "ZIP cannot read the built-in HTTP client's saved requests")
             let grants: Set<String> = ["network","command:count","command:first","command:status"]
             try lib.update(id) { $0.grants = grants; $0.values?["title"] = .text("Beta") }
             check(wait { eval("LT.settings.title") == "Beta" && eval("events.join(',')").contains("settingsChanged:Beta") },

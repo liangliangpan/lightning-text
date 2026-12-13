@@ -98,7 +98,7 @@ enum PluginTest {
             try Data().write(to: prior.appendingPathComponent(".migration-v1"))
             try Data("current".utf8).write(to: prior.appendingPathComponent("session.json"))
             try Data(#"{"sublimelite_line_padding":5}"#.utf8).write(to: prior.appendingPathComponent("Preferences.json"))
-            var registrations = library.plugins
+            var registrations = library.plugins.filter { !$0.isPostman }
             for i in registrations.indices {
                 registrations[i].manifest.id = registrations[i].id.replacingOccurrences(of: "org.lightningtext.", with: "org.sublimelite.")
                 registrations[i].pinned = false
@@ -106,7 +106,8 @@ enum PluginTest {
             try JSONEncoder().encode(registrations).write(to: registry)
             try upgrade.prepare()
             let upgraded = PluginLibrary(directory: upgrade.plugins)
-            check(!upgraded.indexError && upgraded.plugins.count == 2 && upgraded.plugins.allSatisfy { $0.isBuiltIn && !$0.pinned },
+            check(!upgraded.indexError && upgraded.plugins.count == 3 && upgraded.plugins.allSatisfy { $0.isBuiltIn && !$0.pinned }
+                  && upgraded.enabled(PluginLibrary.postmanID)?.networkAllowed == false,
                   "previous registry retains official plug-in choices")
             check(try String(contentsOf: upgrade.session, encoding: .utf8) == "current", "prefer previous home over oldest session")
             check(SettingsStore(url: upgrade.preferences).settings.linePadding == 5, "copy previous settings")

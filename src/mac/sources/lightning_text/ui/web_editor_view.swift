@@ -19,6 +19,8 @@ final class WebEditorView: NSView {
     private var eviction: Timer?
     private var hiddenAt: Date?
     private var pendingFlush: String?
+    // Transient request drafts never enter document recovery or the registry.
+    private var postmanSession: String?
     private var revision = 0
     private var rejected = false
     private var releaseAfterFlush = false
@@ -253,6 +255,27 @@ final class WebEditorView: NSView {
     func pluginView(_ view: NSView, request: [String: Any], reply: @escaping (Any?, String?) -> Void) {
         guard view === webView, window != nil, environment != nil, let plugin = registered, plugin.canOpen,
               plugin.manifest.apiVersion == 2 else { reply(nil, "PERMISSION_DENIED"); return }
+        if request["op"] as? String == "postman" {
+            guard plugin.isPostman, let host,
+                  request["action"] as? String == "load" || host.activeWebEditor === self else {
+                reply(nil, "PERMISSION_DENIED"); return
+            }
+            switch request["action"] as? String {
+            case "authorize":
+                if !plugin.networkAllowed { _ = PluginOptionsPanel.edit(plugin) }
+                reply(registered?.networkAllowed == true ? "true" : "false", nil)
+            case "copy":
+                guard let text = request["text"] as? String, text.utf8.count <= 16 * 1024 * 1024 else {
+                    reply(nil, "REQUEST_TOO_LARGE"); return
+                }
+                host.pasteboard.clearContents()
+                reply(host.pasteboard.setString(text, forType: .string) ? "true" : "false", nil)
+            case "load", "save":
+                PostmanStore.perform(request, in: PluginLibrary.shared.directory, reply: reply)
+            default: reply(nil, "INVALID_REQUEST")
+            }
+            return
+        }
         // Time spent in the native folder picker is outside the JS startup budget.
         let choosing = !ready && plugin.filesAllowed && request["op"] as? String == "fs" &&
             request["method"] as? String == "pickDirectory" && window?.attachedSheet == nil
@@ -278,7 +301,8 @@ final class WebEditorView: NSView {
             cliApprovals = current.cliApprovals
             send(["action": "load", "settings": previousValues.mapValues(\.object), "environment": context.json,
                   "tabId": document.pluginTabID, "mode": buffer.isNew ? "new" : (buffer.isDirty ? "restore" : "open"),
-                  "text": buffer.content, "embeddedEditor": plugin.isDrawIO, "tool": plugin.manifest.isTool, "locale": Localizer.chinese ? "zh-Hans" : "en",
+                  "text": postmanSession ?? buffer.content, "postman": plugin.isPostman,
+                  "embeddedEditor": plugin.isDrawIO, "tool": plugin.manifest.isTool, "locale": Localizer.chinese ? "zh-Hans" : "en",
                   "dark": SettingsStore.shared.settings.colorScheme != "Light"])
         case "ready":
             guard !ready, let text = event["text"] as? String else { return }
@@ -315,7 +339,9 @@ final class WebEditorView: NSView {
         case "flushed":
             if let id = pendingFlush, event["id"] as? String == id {
                 pendingFlush = nil
-                if !buffer.plugin.manifest.isTool {
+                if buffer.plugin.isPostman, let text = event["text"] as? String, !text.isEmpty {
+                    postmanSession = text
+                } else if !buffer.plugin.manifest.isTool {
                     guard event["revision"] as? Int == revision else { rejected = true; return }
                     if event["unchanged"] as? Bool == true && buffer.plugin.isDrawIO {
                         guard !buffer.pending else { rejected = true; return }

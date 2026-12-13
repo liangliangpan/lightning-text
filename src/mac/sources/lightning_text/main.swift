@@ -16,6 +16,10 @@ if arguments.contains("--pluginv2test") {
     exit(PluginV2Test.run())
 }
 
+if arguments.contains("--postmantest") {
+    exit(PostmanTest.run())
+}
+
 if arguments.contains("--plugintest") {
     exit(PluginTest.run())
 }

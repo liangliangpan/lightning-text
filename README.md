@@ -429,6 +429,30 @@ unsaved changes, with a fresh undo history.
 Closing a diagram releases its view. Saving and quitting commit an active
 label edit before writing the file or recovery snapshot.
 
+## HTTP and JSON testing
+
+Open **… ▸ Postman** on the tab bar or use **Settings ▸ Plug-ins ▸ Postman ▸ Open**.
+This built-in LightningText tool is enabled and unpinned by default. Pin it
+in Settings for a direct shortcut. Its first send opens the native network
+permission dialog. Allow HTTP and HTTPS to proceed.
+
+Choose a method and enter an address, or paste a cURL command into the URL
+box. Configure parameters, headers, authentication, the body and optional
+tests. Press **⌘Return** to send or **Esc** to cancel. Inspect formatted JSON,
+raw text, headers and checks. Drag the divider to resize the response.
+
+Save named requests in collections. Use the sliders next to the environment
+selector to set up variables such as `{{baseUrl}}` and `{{token}}`. Requests
+recall their saved environment if none is selected. You can switch environments
+without changing the request. Import and export support a subset of Postman
+v2 collections. Imported scripts never run.
+
+**Remember** saves an authentication value or a private variable as plaintext
+in the local, user-only file `~/.lightning-text/plugins/.postman.json`.
+Leave it off for session-only secrets. URLs, ordinary variables and request
+bodies are saved as entered. See the [client guide](plugins/postman/README.md)
+for examples, import limits and storage details.
+
 ## Local plug-ins and mind maps
 
 Mind Map is built in and enabled by default. Click its tab bar icon
@@ -1025,7 +1049,7 @@ src/
     preview/                 on-demand Markdown and HTML rendering
     plugin_services/         HTTP and fixed-command XPC services
     tools/                   app assembly, lt, packaging and benchmarks
-plugins/                     built-in draw.io and Mind Map editors, SDK guide
+plugins/                     built-in draw.io, Mind Map and Postman plug-ins, SDK guide
 screenshots/                 README images
 ```
 
@@ -1060,6 +1084,7 @@ LT_BIN="build/mac/LightningText.app/Contents/MacOS/LightningText"
 "$LT_BIN" --previewtest      # packaged app, WebKit rendering, resource isolation and editor restoration
 "$LT_BIN" --plugintest       # packaged app, migration, line numbers, install, tool, mind map, saving and recovery
 "$LT_BIN" --pluginv2test     # settings, grants, project & tab events, HTTP, trusted CLI, fixed actions and protocol preview
+"$LT_BIN" --postmantest      # local HTTP fixture, requests, profiles, secrets, import/export and response checks
 "$LT_BIN" --pluginfiletest   # LT.fs permissions, boundaries, paging, byte ranges, folder selection and events
 "$LT_BIN" --diagramtest      # packaged app, offline diagrams, presentation, XML, undo, split, release and recovery
 "$LT_BIN" --diagramtest --large-diagram  # also open, edit and save an 18-page file larger than 16 MiB
