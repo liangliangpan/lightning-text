@@ -93,6 +93,7 @@ enum MainMenu {
         editMenu.addItem(.separator())
         editMenu.addItem(item("Select All", #selector(NSStandardKeyBindingResponding.selectAll(_:)), "a"))
         editMenu.addItem(item("Format JSON", #selector(MainWindowController.formatJSON(_:)), "f", [.option, .shift]))
+        editMenu.addItem(item("Format XML", #selector(MainWindowController.formatXML(_:)), ""))
         editMenu.addItem(tool(.sql))
         editMenu.addItem(.separator())
         editMenu.addItem(item("Hex Mode", #selector(MainWindowController.toggleHex(_:)), "h", [.control]))

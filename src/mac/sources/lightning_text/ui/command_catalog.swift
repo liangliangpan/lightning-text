@@ -31,6 +31,7 @@ enum CommandCatalog {
         .init(id: "edit.undo", title: "Edit: Undo", shortcut: "⌘Z"),
         .init(id: "edit.redo", title: "Edit: Redo", shortcut: "⇧⌘Z"),
         .init(id: "edit.formatJSON", title: "Edit: Format JSON", shortcut: "⌥⇧F"),
+        .init(id: "edit.formatXML", title: "Edit: Format XML"),
         .init(id: "edit.duplicate", title: "Edit: Duplicate Line", shortcut: "⇧⌘D"),
         .init(id: "edit.deleteLine", title: "Edit: Delete Line", shortcut: "⌃⇧K"),
         .init(id: "edit.moveLineUp", title: "Edit: Swap Line Up", shortcut: "⌘⌃↑"),
@@ -104,6 +105,7 @@ enum CommandCatalog {
         case "edit.undo": controller.undo(nil)
         case "edit.redo": controller.redo(nil)
         case "edit.formatJSON": controller.formatJSON(nil)
+        case "edit.formatXML": controller.formatXML(nil)
         case "edit.duplicate": controller.duplicateLine(nil)
         case "edit.deleteLine": controller.deleteLine(nil)
         case "edit.moveLineUp": controller.moveLineUp(nil)

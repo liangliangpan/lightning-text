@@ -21,7 +21,7 @@ final class EditorTab {
     let richEditor: RichTextView?
     let webEditor: WebEditorView?
     let scrollView: NSScrollView?
-    var formattingJSON = false
+    var formatting: StructuredFormat?
     var surface: NSView { webEditor ?? scrollView ?? editor }
     var focus: NSView {
         if let webEditor { return webEditor.ready ? (webEditor.webView ?? webEditor) : webEditor }
@@ -957,9 +957,10 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             statusBar.toolTip = L("Characters include spaces and line breaks. Emoji and composed characters count as one. Images are counted separately. All selections are included.")
             return
         }
-        if activeTab.formattingJSON {
-            statusBar.compactText = "Formatting JSON…"
-            statusBar.leftText = "Formatting JSON…"
+        if let format = activeTab.formatting {
+            let message = L("Formatting \(format.rawValue)…")
+            statusBar.compactText = message
+            statusBar.leftText = message
             return
         }
         if let buffer = document.binary {
@@ -1769,12 +1770,15 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         activeEditor.afterEdit()
     }
 
-    private var canFormatJSON: Bool {
-        isTextEditor && activeDocument.length > 0 && !activeTab.formattingJSON && !activeEditor.hasMarkedText()
+    private var canFormatText: Bool {
+        isTextEditor && activeDocument.length > 0 && activeTab.formatting == nil && !activeEditor.hasMarkedText()
     }
 
-    @objc func formatJSON(_ sender: Any?) {
-        guard canFormatJSON else { return }
+    @objc func formatJSON(_ sender: Any?) { formatText(.json) }
+    @objc func formatXML(_ sender: Any?) { formatText(.xml) }
+
+    private func formatText(_ format: StructuredFormat) {
+        guard canFormatText else { return }
         let tab = activeTab
         let document = tab.document
         let generation = document.generation
@@ -1783,21 +1787,21 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         let lines = document.lineIndex
         let indent = SettingsStore.shared.settings.indentUnit
         let work = {
-            Result { try JSONFormatter.changes(buffer: buffer, lines: lines, selections: selections, indent: indent) }
+            Result { try format.changes(buffer: buffer, lines: lines, selections: selections, indent: indent) }
         }
-        let finish = { [weak self, weak tab] (result: Result<JSONFormatter.Changes, Error>) in
+        let finish = { [weak self, weak tab] (result: Result<StructuredFormat.Changes, Error>) in
             guard let self, let tab else { return }
-            tab.formattingJSON = false
+            tab.formatting = nil
             guard self.activeTab === tab else { return }
             self.updateStatusBar()
-            guard document.generation == generation, document.selections.items == selections.items,
-                  !tab.editor.hasMarkedText() else { return }
-            self.applyJSON(result)
+            guard self.activeDocument === document, self.isTextEditor, document.generation == generation,
+                  document.selections.items == selections.items, !tab.editor.hasMarkedText() else { return }
+            self.applyFormatting(result, format: format)
         }
         if buffer.count < 64 * 1024 {
             finish(work())
         } else {
-            tab.formattingJSON = true
+            tab.formatting = format
             updateStatusBar()
             DispatchQueue.global(qos: .userInitiated).async {
                 let result = work()
@@ -1806,7 +1810,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         }
     }
 
-    private func applyJSON(_ result: Result<JSONFormatter.Changes, Error>) {
+    private func applyFormatting(_ result: Result<StructuredFormat.Changes, Error>, format: StructuredFormat) {
         let document = activeDocument
         window?.makeFirstResponder(activeEditor)
         do {
@@ -1814,7 +1818,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             let selected = document.selections.items.filter { !$0.isEmpty }
             let whole = selected.isEmpty || selected.first?.length == document.length
             if whole && document.url == nil && document.syntax.name == "Plain Text" {
-                document.syntax = SyntaxRegistry.syntax(named: "JSON")
+                document.syntax = SyntaxRegistry.syntax(named: format.rawValue)
                 activeEditor.invalidateAll()
             }
             if !changes.edits.isEmpty {
@@ -1822,16 +1826,19 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
                 document.endUndoGroup()
             }
             activeEditor.afterEdit()
-        } catch let failure as JSONFormatter.Failure {
+        } catch let failure as StructuredFormat.Failure {
             let offset = failure.offset
             document.endUndoGroup()
             document.selections.setPrimary(.caret(offset))
             activeEditor.scrollToCaret()
             let line = document.lineIndex(for: offset) + 1
             let column = document.column(of: offset) + 1
-            statusBar.leftText = "Invalid JSON at line \(line), column \(column) — \(failure.reason)"
+            let message = T("Invalid \(format.rawValue) at line \(line), column \(column) — \(failure.reason)",
+                            "\(format.rawValue) 格式有误，第 \(line) 行第 \(column) 列 — \(L(failure.reason))")
+            statusBar.leftText = message
+            statusBar.compactText = message
         } catch {
-            presentError(error, message: "Could not format JSON")
+            presentError(error, message: "Could not format \(format.rawValue)")
         }
     }
 
@@ -2589,8 +2596,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         case #selector(performTool(_:)):
             guard let name = item.representedObject as? String, let tool = DataTool(rawValue: name) else { return false }
             return canRun(tool)
-        case #selector(formatJSON(_:)):
-            return canFormatJSON
+        case #selector(formatJSON(_:)), #selector(formatXML(_:)):
+            return canFormatText
         case #selector(toggleHex(_:)):
             item.state = activeHex == nil ? .off : .on
             return activeRich == nil && activeWebEditor == nil

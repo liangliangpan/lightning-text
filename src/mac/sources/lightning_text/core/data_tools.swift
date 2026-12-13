@@ -92,10 +92,10 @@ enum DataTool: String, CaseIterable {
         }
     }
 
-    func changes(buffer: GapBuffer, selections: SelectionSet, indent: String) throws -> JSONFormatter.Changes {
+    func changes(buffer: GapBuffer, selections: SelectionSet, indent: String) throws -> StructuredFormat.Changes {
         let selected = selections.items.filter { !$0.isEmpty }
         let targets = selected.isEmpty ? [Selection(0, buffer.count)] : selected
-        var result = JSONFormatter.Changes(), after: [Selection] = [], shift = 0
+        var result = StructuredFormat.Changes(), after: [Selection] = [], shift = 0
         for item in targets {
             let input = buffer.substring(item.start..<item.end)
             let output = Document.normalizeNewlines(try transform(input, indent: indent))

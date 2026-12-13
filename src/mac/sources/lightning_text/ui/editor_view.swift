@@ -1435,6 +1435,7 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
         menu.addItem(.separator())
         add("Select All", #selector(NSStandardKeyBindingResponding.selectAll(_:)))
         add("Format JSON", #selector(MainWindowController.formatJSON(_:)))
+        add("Format XML", #selector(MainWindowController.formatXML(_:)))
         menu.addItem(.separator())
         add("Duplicate Line", #selector(MainWindowController.duplicateLine(_:)))
         add("Delete Line", #selector(MainWindowController.deleteLine(_:)))

@@ -296,6 +296,8 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
         heading.font = .systemFont(ofSize: 15, weight: .semibold)
         let note = hint("Double-clicking these file types in Finder will open them in LightningText. macOS may ask you to confirm individual changes.")
         note.widthAnchor.constraint(equalToConstant: 570).isActive = true
+        let dotfile = hint("Finder may treat .gitignore as an extensionless file. If so, use Open With → LightningText.")
+        dotfile.widthAnchor.constraint(equalToConstant: 570).isActive = true
         var rows: [NSView] = [heading, note]
         for group in TextFileAssociations.groups {
             let formats = NSTextField(labelWithString: group.extensions.map { "." + $0 }.joined(separator: "  "))
@@ -309,7 +311,7 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
         associationStatus.cell?.wraps = true
         associationStatus.lineBreakMode = .byWordWrapping
         associationStatus.widthAnchor.constraint(equalToConstant: 570).isActive = true
-        rows += [action, associationStatus]
+        rows += [dotfile, action, associationStatus]
         return stack(rows, vertical: true, spacing: 18)
     }
 

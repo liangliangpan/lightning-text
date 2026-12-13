@@ -3,7 +3,7 @@ import AppKit
 private enum PreparedData {
     case tree(JSONNode)
     case csv(CSVTable)
-    case changes(JSONFormatter.Changes)
+    case changes(StructuredFormat.Changes)
 }
 
 extension MainWindowController {
@@ -106,7 +106,7 @@ extension MainWindowController {
                     self.window?.makeFirstResponder(self.activeEditorForPreview)
                     self.activeEditorForPreview.afterEdit()
                 }
-            } catch let error as JSONFormatter.Failure {
+            } catch let error as StructuredFormat.Failure {
                 self.toolStatus("JSON · \(error.reason) (\(error.offset + 1))")
                 NSSound.beep()
             } catch {

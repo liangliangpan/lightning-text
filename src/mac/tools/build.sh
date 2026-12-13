@@ -87,6 +87,13 @@ cat > "${OUT}/Contents/Info.plist" <<PLIST
             <dict><key>public.filename-extension</key><array><string>drawio</string></array></dict>
         </dict>
         <dict>
+            <key>UTTypeIdentifier</key><string>com.local.lightningtext.gitignore</string>
+            <key>UTTypeDescription</key><string>Git Ignore Rules</string>
+            <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>gitignore</string></array></dict>
+        </dict>
+        <dict>
             <key>UTTypeIdentifier</key><string>com.local.lightningtext.jsonl</string>
             <key>UTTypeDescription</key><string>JSON Lines</string>
             <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
@@ -142,6 +149,7 @@ cat > "${OUT}/Contents/Info.plist" <<PLIST
                 <string>net.daringfireball.markdown</string><string>public.json</string>
                 <string>com.local.lightningtext.jsonl</string><string>public.ndjson</string>
                 <string>public.yaml</string><string>public.xml</string>
+                <string>public.shell-script</string><string>com.local.lightningtext.gitignore</string>
                 <string>com.sun.java-source</string><string>public.python-script</string>
                 <string>public.swift-source</string><string>public.c-source</string>
                 <string>public.c-header</string><string>public.c-plus-plus-source</string>

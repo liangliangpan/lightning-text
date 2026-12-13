@@ -115,14 +115,14 @@ enum JSONTest {
         let tab = controller.tabs.last!
         func waitForFormat() {
             let deadline = Date().addingTimeInterval(20)
-            while tab.formattingJSON && Date() < deadline {
+            while tab.formatting == .json && Date() < deadline {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.01))
             }
-            check(!tab.formattingJSON, "background formatting completed")
+            check(tab.formatting == nil, "background formatting completed")
         }
         let start = ProcessInfo.processInfo.systemUptime
         controller.formatJSON(nil)
-        check(tab.formattingJSON, "large input uses a background queue")
+        check(tab.formatting == .json, "large input uses a background queue")
         waitForFormat()
         check(big.lineCount == 160002 && big.lineText(0) == "[" && big.lineText(big.lineCount - 1) == "]",
               "large array fully formatted")
@@ -133,6 +133,56 @@ enum JSONTest {
         big.insertPastedText("new")
         waitForFormat()
         check(contents(big) == "new" + large, "never overwrite edits made during formatting")
+        guard let xml = menu.item(withTitle: "Format XML") else { print("json FAIL XML menu"); return 1 }
+        xml.target = controller
+        let declaration = #"<?xml version="1.0" encoding="UTF-16"?>"#
+        let leaf = "<x attr='a>b &amp; c'>中文😀 &#65;</x>"
+        let mixed = "<p><em>one</em> and <b>two</b>!</p>"
+        let literal = "<a xml:space='preserve'> <b/><c/>  </a>"
+        let data = "<v><![CDATA[<text> ]]> <x/></v>"
+        let nodes = [leaf, mixed, literal, data, "<!-- a > b -->", "<?target test?>", "<empty/>", "<blank>  </blank>"]
+        let raw = declaration + "<r>" + nodes.joined() + "</r>\n"
+        let markup = Document(string: raw)
+        controller.addTab(document: markup)
+        menu.performActionForItem(at: menu.index(of: xml))
+        check(contents(markup) == declaration + "\n<r>\n" + nodes.map { unit + $0 }.joined(separator: "\n") + "\n</r>\n",
+              "preserve XML tokens, mixed content, CDATA, xml:space and encoding")
+        let version = markup.generation
+        CommandCatalog.perform(id: "edit.formatXML", on: controller)
+        check(markup.syntax.name == "XML" && markup.generation == version, "XML syntax and idempotence")
+        controller.undo(nil)
+        check(contents(markup) == raw && !markup.isDirty, "XML undo")
+        for invalid in ["", " \n", "not XML", "<x></z>", "<r>", "<x/><y/>", "<x>&bogus;</x>",
+                        "<!DOCTYPE x [<!ENTITY a 'text'>]><x>&a;</x>", "<x a='1' a='2'/>", "<!--", "<a/><"] {
+            check((try? XMLFormatter.format(invalid, indent: unit)) == nil, "reject invalid or unsupported XML \(invalid)")
+        }
+        let parts = Document(string: "  <a><x/></a> and <b><y/></b>")
+        controller.addTab(document: parts)
+        parts.selections.setMany([Selection(2, 13), Selection(18, 29)])
+        controller.formatXML(nil)
+        let expected = "  <a>\n  \(unit)<x/>\n  </a> and <b>\n  \(unit)<y/>\n  </b>"
+        check(contents(parts) == expected && parts.selections.items.count == 2, "XML multi-selection and base indent")
+        controller.undo(nil)
+        parts.selections.setMany([Selection(2, 13), Selection(18, 28)])
+        controller.formatXML(nil)
+        check(!parts.isDirty && parts.selections.primary.start >= 18, "bad XML selection cancels all changes")
+        controller.toggleHex(nil)
+        check(!controller.validateMenuItem(xml), "no XML formatting in hex")
+        let many = "<rows>" + String(repeating: "<row id='1'/>", count: 8000) + "</rows>"
+        let rows = Document(string: many)
+        controller.addTab(document: rows)
+        let xmlTab = controller.tabs.last!
+        controller.formatXML(nil)
+        check(xmlTab.formatting == .xml && !controller.validateMenuItem(item), "large XML shares the background formatting gate")
+        rows.insertPastedText("changed")
+        let deadline = Date().addingTimeInterval(10)
+        while xmlTab.formatting != nil && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        check(xmlTab.formatting == nil && contents(rows) == "changed" + many, "do not replace newer input with stale XML")
+        let invalidXML = Document(string: "<r>\n  <x>中文😀</y>\n</r>")
+        controller.addTab(document: invalidXML)
+        controller.formatXML(nil)
+        check(!invalidXML.isDirty && invalidXML.lineIndex(for: invalidXML.selections.primary.head) == 1,
+              "report the malformed XML line without changing the document")
         print("json: \(checks - failures)/\(checks) passed")
         return failures == 0 ? 0 : 1
     }

@@ -363,7 +363,7 @@ enum SettingsTest {
         // Exercise real controls and type resolution, never change Finder defaults.
         let app = URL(fileURLWithPath: "/Applications/Test Editor.app", isDirectory: true)
         let types = TextFileAssociations.extensions
-        let required = Set("txt json yaml java py swift c cpp js tsx jsonl log md css xml drawio".split(separator: " ").map(String.init))
+        let required = Set("txt json yaml java py swift c cpp js tsx jsonl log md css xml drawio gitignore sh".split(separator: " ").map(String.init))
         check(required.isSubset(of: Set(types)) && !types.contains("ts") && !types.contains("html"),
               "text associations cover requested formats without claiming video or HTML")
         var calls: [UTType] = []
@@ -391,6 +391,8 @@ enum SettingsTest {
             return dialog.associationResultForTesting
         }
         let partial = run()
+        check(calls.contains { $0.preferredFilenameExtension == "gitignore" } &&
+              calls.contains { $0 == .shellScript }, "specific Git ignore and shell script types")
         check(calls.contains { $0.preferredFilenameExtension == "drawio" && $0 != .xml },
               "visual diagram association is independent of generic XML")
         check(Set(calls).count == calls.count && !calls.contains(.plainText) &&

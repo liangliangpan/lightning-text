@@ -151,6 +151,8 @@ enum Localizer {
         Paste|粘贴
         Select All|全选
         Format JSON|格式化 JSON
+        Format XML|格式化 XML
+        Finder may treat .gitignore as an extensionless file. If so, use Open With → LightningText.|访达可能将 .gitignore 视为无扩展名文件。这时可用「打开方式 → LightningText」打开。
         Hex Mode|Hex 模式
         Insert Bytes|插入字节
         Duplicate Line|复制当前行
@@ -244,6 +246,16 @@ enum Localizer {
         untitled|未命名
         untitled — Edited|未命名 — 已修改
         Formatting JSON…|正在格式化 JSON…
+        Formatting XML…|正在格式化 XML…
+        Malformed XML|XML 结构无效
+        Internal DTD subsets are not supported|不支持内部 DTD 子集
+        Unexpected declaration|无法识别的声明
+        Unexpected closing tag|多余的结束标签
+        Unterminated tag|标签未结束
+        Formatted output is too large|格式化结果过大
+        Missing -->|缺少 -->
+        Missing ?>|缺少 ?>
+        Missing ]]>|缺少 ]]>
         Binary|二进制
         chars|个字符
         images|张图片

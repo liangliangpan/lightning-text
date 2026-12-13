@@ -5,10 +5,10 @@ import UniformTypeIdentifiers
 /// only one request. Resolve them on demand using this Mac's type registry.
 struct TextFileAssociations {
     static let groups: [(title: String, extensions: [String])] = [
-        ("Text and Markdown", ["txt", "log", "md", "markdown"]),
+        ("Text and Markdown", ["txt", "log", "md", "markdown", "gitignore"]),
         ("Structured data", ["json", "jsonl", "ndjson", "yaml", "yml", "xml"]),
         ("Diagram", ["drawio"]),
-        ("Source code", ["java", "py", "swift", "c", "h", "cpp", "cc", "cxx", "hpp"]),
+        ("Source code", ["java", "py", "sh", "swift", "c", "h", "cpp", "cc", "cxx", "hpp"]),
         ("Web development", ["js", "mjs", "jsx", "tsx", "css"])
     ]
     static let extensions = groups.flatMap(\.extensions)
@@ -32,11 +32,10 @@ struct TextFileAssociations {
         var types: [UTType] = []
         var suffixes: [UTType: [String]] = [:]
         for ext in Self.extensions {
-            // Some diagram apps register .drawio as data instead of XML.
-            // Only accept the specific type, never generic data or XML.
+            // A diagram or dotfile must never claim a generic data or XML type.
             guard let type = resolve(ext), type != .text, type != .sourceCode,
                   type != .plainText || ext == "txt",
-                  ext == "drawio" ? type.preferredFilenameExtension == "drawio" :
+                  (ext == "drawio" || ext == "gitignore") ? type.preferredFilenameExtension == ext :
                     type.conforms(to: .text) || (type.isDynamic && type.preferredFilenameExtension == ext) else {
                 result.failed.append(ext)
                 continue

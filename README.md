@@ -124,10 +124,10 @@ to open these file types in LightningText when you double-click them in Finder.
 
 | Group | Extensions |
 | --- | --- |
-| Text and Markdown | txt, log, md, markdown |
+| Text and Markdown | txt, log, md, markdown, gitignore |
 | Structured data | json, jsonl, ndjson, yaml, yml, xml |
 | Diagram | drawio (visual editor) |
-| Source code | java, py, swift, c, h, cpp, cc, cxx, hpp |
+| Source code | java, py, sh, swift, c, h, cpp, cc, cxx, hpp |
 | Web development | js, mjs, jsx, tsx, css |
 
 The button changes system defaults only when you press it. macOS groups
@@ -136,6 +136,10 @@ extensions by content type and may ask for confirmation for individual types.
 The result lists any associations that could not be verified. Click again to
 retry. Restore Defaults resets editor settings only. Use Finder's **Get Info ▸
 Open with ▸ Change All** to choose another app for a type.
+
+Finder may classify the exact filename `.gitignore` as extensionless.
+Use **Open With ▸ LightningText** for those files. The app requests the
+specific `gitignore` type and leaves generic data files alone.
 
 Drag a tab to reorder it. Hold it near either end of an overflowing tab
 bar to scroll. Right-click a tab to save it, copy its path, reveal it in
@@ -330,6 +334,15 @@ Formatting follows the editor's indentation settings and preserves key order,
 duplicate keys, numeric precision and string escapes. Invalid input moves
 the caret to the error and shows the line and column in the status bar.
 Use ⌘Z to undo the entire formatting operation.
+
+## Format XML
+
+Choose **Edit ▸ Format XML**, use the right-click menu or search the Command
+Palette. The formatter indents a document or each selected XML document using
+your current indentation settings. It preserves attributes, entities, comments,
+CDATA, mixed text and elements with `xml:space`. One undo restores the input.
+Malformed XML or an internal DTD subset cancels the whole operation. External
+entities are never resolved.
 
 ## Data tools
 
@@ -1079,7 +1092,7 @@ LT_BIN="build/mac/LightningText.app/Contents/MacOS/LightningText"
 "$LT_BIN" --difftest         # diff reconstruction, tab menus, snapshots and synchronized panes
 "$LT_BIN" --statustest       # Unicode counts, multi-selection, images, edits and narrow layouts
 "$LT_BIN" --hextest          # byte edits, file round trips, search and UI
-"$LT_BIN" --jsontest         # JSON menu, shortcut, selections and large input
+"$LT_BIN" --jsontest         # JSON and XML menus, selections, undo and large input
 "$LT_BIN" --imagetest        # image paste, undo, Markdown, assets and reopen
 "$LT_BIN" --previewtest      # packaged app, WebKit rendering, resource isolation and editor restoration
 "$LT_BIN" --plugintest       # packaged app, migration, line numbers, install, tool, mind map, saving and recovery
