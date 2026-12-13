@@ -1,8 +1,33 @@
 'use strict'
 
+// Use the selected IANA zone's rules at the instant being converted, including
+// historical changes and daylight saving. Reuse one formatter while typing.
+function zoneFormatter(timeZone) {
+  return new Intl.DateTimeFormat('en-US', {timeZone, timeZoneName:'longOffset'})
+}
+function offsetAt(date, formatter) {
+  const name = formatter.formatToParts(date).find(p => p.type === 'timeZoneName').value
+  if (name === 'GMT' || name === 'UTC') return {ms:0, label:'UTC+00:00'}
+  const parts = /^(?:GMT|UTC)([+-])(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(name)
+  if (!parts) throw Error('zone')
+  const seconds = parts[2] * 3600 + parts[3] * 60 + Number(parts[4] || 0)
+  return {ms:seconds * (parts[1] === '-' ? -1000 : 1000), label:name.replace('GMT', 'UTC')}
+}
+function fromWallTime(wall, formatter) {
+  // Try the offsets on either side of a possible clock change. Prefer the
+  // earlier occurrence of a repeated hour and reject skipped times.
+  const day = 86400000
+  for (const delta of [-day, day]) {
+    const {ms} = offsetAt(new Date(+wall + delta), formatter)
+    const candidate = new Date(+wall - ms)
+    if (offsetAt(candidate, formatter).ms === ms) return candidate
+  }
+  throw Error('gap')
+}
+
 // Parse dates explicitly. The browser's Date.parse accepts ambiguous formats
 // and silently rolls invalid dates into the following month.
-function parseInstant(input, unit) {
+function parseInstant(input, unit, formatter) {
   const text = input.trim()
   const number = /^([+-]?)(\d+)(?:\.(\d{1,3}))?$/.exec(text)
   if (unit === 'auto') {
@@ -21,22 +46,19 @@ function parseInstant(input, unit) {
     const clock = year + '-' + month + '-' + day + 'T' + hour + ':' + minute + ':' + second + '.' + fraction.padEnd(3, '0')
     const wall = new Date(clock + 'Z')
     if (!Number.isFinite(+wall) || wall.toISOString().slice(0, -1) !== clock) throw Error('time')
-    date = new Date(clock + (zone?.toUpperCase() || (unit === 'utc' ? 'Z' : '')))
+    date = zone ? new Date(clock + zone.toUpperCase()) : unit === 'utc' ? wall : fromWallTime(wall, formatter)
     if (zone) unit = 'iso'
-    // Reject nonexistent local times during a daylight saving transition.
-    if (unit === 'local' && localClock(date) !== clock) throw Error('time')
   }
   if (!Number.isFinite(+date)) throw Error('time')
   return {date, unit}
 }
-function localClock(date) {
-  return new Date(+date - date.getTimezoneOffset() * 60000).toISOString().slice(0, -1)
-}
-function instantValues(date) {
+function instantValues(date, formatter) {
   const iso = date.toISOString()
+  const offset = offsetAt(date, formatter)
+  const local = new Date(+date + offset.ms).toISOString().slice(0, -1).replace('T', ' ')
   return {
     seconds: String(+date / 1000), millis: String(+date),
-    local: localClock(date).replace('T', ' '), utc: iso.slice(0, -1).replace('T', ' '), iso
+    local, utc: iso.slice(0, -1).replace('T', ' '), iso, offset:offset.label
   }
 }
 

@@ -46,6 +46,9 @@ select { appearance:none; -webkit-appearance:none; font-size:13px; padding:6px 2
   background:linear-gradient(45deg,transparent 50%,var(--muted) 51%) right 14px center/5px 5px no-repeat,
     linear-gradient(-45deg,transparent 50%,var(--muted) 51%) right 9px center/5px 5px no-repeat,var(--surface) }
 select:hover { border-color:var(--accent) }
+.zone { display:flex; align-items:center; gap:8px; margin-left:auto; min-width:0 }
+.zone label { color:var(--muted); font-weight:500; white-space:nowrap }
+.zone select { width:clamp(215px,34vw,270px); min-width:0; text-overflow:ellipsis }
 .field select { color:var(--muted); border:0; border-radius:0; border-left:1px solid var(--rule); padding-left:12px }
 .primary { background:var(--button); color:white; height:48px; border-radius:10px; padding-inline:18px }
 .primary:hover:not(:disabled),.primary:focus-visible { background:#124fab; color:#fff }
@@ -80,6 +83,11 @@ textarea { width:100%; height:clamp(200px,calc(100vh - 304px),540px); padding:14
   .results>div { gap:6px }
   .primary { padding-inline:11px }
   h1 { font-size:19px }
+}
+@media(max-width:510px) {
+  .time-settings { flex-wrap:wrap; gap:6px }
+  .zone { order:1; width:100% }
+  .zone select { flex:1 }
 }
 @media(max-width:475px) {
   nav svg,.primary svg,.privacy { display:none }

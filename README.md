@@ -474,8 +474,11 @@ label edit before writing the file or recovery snapshot.
 
 Open **… ▸ Time & Encoding** on the tab bar, or **Settings ▸ Plug-ins ▸
 Time & Encoding ▸ Open**. The built-in tool is enabled and unpinned by default.
-Paste a Unix timestamp, an ISO 8601 date, or a local date such as
-`2026-01-01 14:30:00`. Auto treats integers with 11 or more digits as
+Paste a Unix timestamp, an ISO 8601 date, or a date such as
+`2026-01-01 14:30:00`. **Time zone** defaults to Shanghai (`Asia/Shanghai`)
+each time the tool opens. It sets the display zone and the interpretation of
+dates without an explicit offset. Unix timestamps, UTC dates and dates with
+an explicit offset retain their original instant. Auto treats integers with 11 or more digits as
 milliseconds. Choose the unit explicitly for dates near the epoch. **Now**
 captures the current time once. Copy individual results with the adjacent buttons.
 

@@ -7,8 +7,7 @@ const formats = {
   url: [['component', 'URL component', 'URL 组件'], ['form', 'Form (+)', '表单（空格转 +）']],
   hex: [['spaced', 'Spaced bytes', '空格分隔'], ['compact', 'Continuous', '连续字符']]
 }
-const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
-let mode, zh, copyResult, noticeTimer
+let mode, zh, copyResult, noticeTimer, formatter
 const t = (en, cn) => zh ? cn : en
 const state = {}
 const stateFor = () => state[mode] ??= {plain:'', encoded:'', source:'plain', variant:formats[mode][0][0]}
@@ -52,20 +51,55 @@ function hint(target, text, error = false) {
   $(target).classList.toggle('error', error)
   $(target).textContent = text
 }
+function setupTimeZones() {
+  const picker = $('timezone')
+  const common = new Map([
+    ['Asia/Shanghai', '上海'], ['UTC', 'UTC'], ['Asia/Hong_Kong', '香港'],
+    ['Asia/Taipei', '台北'], ['Asia/Tokyo', '东京'], ['Asia/Seoul', '首尔'],
+    ['Asia/Singapore', '新加坡'], ['Asia/Kolkata', '加尔各答'], ['Asia/Dubai', '迪拜'],
+    ['Europe/London', '伦敦'], ['Europe/Paris', '巴黎'], ['Europe/Berlin', '柏林'],
+    ['America/New_York', '纽约'], ['America/Chicago', '芝加哥'],
+    ['America/Los_Angeles', '洛杉矶'], ['Australia/Sydney', '悉尼']
+  ])
+  const system = Intl.DateTimeFormat().resolvedOptions().timeZone
+  if (system && !common.has(system)) common.set(system, '系统时区')
+  const group = document.createElement('optgroup')
+  group.label = t('Common time zones', '常用时区')
+  for (const [id, city] of common) {
+    group.append(new Option(zh && id !== 'UTC' ? city + ' · ' + id : id, id))
+  }
+  picker.replaceChildren(group)
+  const others = (Intl.supportedValuesOf?.('timeZone') || []).filter(id => !common.has(id))
+  if (others.length) {
+    const all = document.createElement('optgroup')
+    all.label = t('Other time zones', '其他时区')
+    all.append(...others.map(id => new Option(id, id)))
+    picker.append(all)
+  }
+  picker.value = 'Asia/Shanghai'
+  function selectZone() {
+    picker.title = picker.selectedOptions[0].text
+    formatter = zoneFormatter(picker.value)
+  }
+  selectZone()
+  picker.onchange = () => { selectZone(); updateTime() }
+}
 function updateTime() {
   const input = $('stamp').value.trim()
   let values
   try {
     if (!input) throw Error()
-    const result = parseInstant(input, $('unit').value)
-    values = instantValues(result.date)
+    const result = parseInstant(input, $('unit').value, formatter)
+    values = instantValues(result.date, formatter)
     const names = {s:t('Seconds', '秒'), ms:t('Milliseconds','毫秒'), utc:t('UTC date','UTC 日期'),
-      local:t('Local date','本地日期'), iso:'ISO 8601'}
-    hint('timeHint', names[result.unit] + '  ·  ' + zone + '  ·  ' +
+      local:t('Zoned date','所选时区日期'), iso:'ISO 8601'}
+    hint('timeHint', names[result.unit] + '  ·  ' + values.offset + '  ·  ' +
       t('Auto treats 11+ digit integers as milliseconds.', '自动模式下，11 位及以上的整数按毫秒处理。'))
-  } catch {
-    hint('timeHint', t('Enter Unix seconds, milliseconds or a date like 2026-01-01 14:30:00.',
-      '请输入 Unix 秒、毫秒或日期时间，例如 2026-01-01 14:30:00。'), !!input)
+  } catch (error) {
+    hint('timeHint', error.message === 'gap'
+      ? t('This time does not exist in the selected time zone.', '所选时区不存在这个时间，请检查夏令时切换。')
+      : t('Enter Unix seconds, milliseconds or a date like 2026-01-01 14:30:00.',
+        '请输入 Unix 秒、毫秒或日期时间，例如 2026-01-01 14:30:00。'), !!input)
   }
   for (const el of outputs) el.value = values?.[el.id] ?? ''
   refreshButtons()
@@ -148,6 +182,7 @@ LT.register({
     $('variant').onchange = () => convert(stateFor().source)
     $('example').onclick = () => { $('plain').value = 'Hello, 世界! 🌍'; convert('plain') }
     $('clearText').onclick = () => { $('plain').value = ''; convert('plain'); $('plain').focus() }
+    setupTimeZones()
     $('stamp').oninput = $('unit').onchange = updateTime
     $('now').onclick = now
     $('clearTime').onclick = () => { $('stamp').value = ''; updateTime(); $('stamp').focus() }

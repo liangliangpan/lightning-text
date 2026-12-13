@@ -28,8 +28,12 @@
       <button data-mode="hex"><svg><use href="#hash"/></svg><span data-zh="十六进制">Hex</span></button>
     </nav>
     <section id="time">
-      <div class="bar">
+      <div class="bar time-settings">
         <label for="stamp" data-zh="时间戳或日期时间">Timestamp or date</label>
+        <div class="zone">
+          <label for="timezone" data-zh="时区">Time zone</label>
+          <select id="timezone" autocomplete="off"></select>
+        </div>
         <button class="link" id="clearTime" data-zh="清空">Clear</button>
       </div>
       <div class="entry">
@@ -39,7 +43,7 @@
             <option value="auto" data-zh="自动识别">Auto</option>
             <option value="s" data-zh="秒">Seconds</option>
             <option value="ms" data-zh="毫秒">Milliseconds</option>
-            <option value="local" data-zh="本地日期">Local date</option>
+            <option value="local" data-zh="所选时区日期">Zoned date</option>
             <option value="utc" data-zh="UTC 日期">UTC date</option>
           </select>
         </div>
@@ -49,7 +53,7 @@
       <div class="results">
         <div><span data-zh="Unix 秒">Unix seconds</span><output id="seconds"></output></div>
         <div><span data-zh="Unix 毫秒">Unix milliseconds</span><output id="millis"></output></div>
-        <div><span data-zh="本地时间">Local time</span><output id="local"></output></div>
+        <div><span data-zh="所选时区时间">Selected zone</span><output id="local"></output></div>
         <div><span data-zh="UTC 时间">UTC time</span><output id="utc"></output></div>
         <div><span>ISO 8601</span><output id="iso"></output></div>
       </div>
