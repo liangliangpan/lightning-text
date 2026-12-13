@@ -87,7 +87,9 @@ final class PluginOptionsPanel: NSPanel, NSWindowDelegate {
                              "只在你执行命令时生效，不能访问网络、文件或终端。"), caution: true)
                 for command in manifest.textCommands ?? [] {
                     let scope = command.whole ? T("Document", "全文") : T("Selections", "选区")
-                    label(scope + "  ·  " + command.label + "  " + (command.shortcut ?? ""), color: .secondaryLabelColor)
+                    let location = command.contextMenu == true ? T("Context menu", "右键菜单") : nil
+                    label([scope, command.label, location, command.shortcut].compactMap { $0 }.joined(separator: "  ·  "),
+                          color: .secondaryLabelColor)
                 }
             } else if !manifest.isTool {
                 label(T("This plug-in receives documents opened with it.", "插件可读取用它打开的文档。"), color: .secondaryLabelColor)

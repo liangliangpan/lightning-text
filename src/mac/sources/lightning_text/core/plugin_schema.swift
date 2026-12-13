@@ -84,8 +84,9 @@ extension PluginManifest {
     func validateCapabilities() throws {
         let list = permissions ?? []
         if isText {
-            guard apiVersion == 3, list == ["text.edit"], commands == nil, let textCommands,
+            guard (3...4).contains(apiVersion), list == ["text.edit"], commands == nil, let textCommands,
                   (1...32).contains(textCommands.count), Set(textCommands.map(\.id)).count == textCommands.count,
+                  apiVersion == 4 || textCommands.allSatisfy({ $0.contextMenu == nil }),
                   textCommands.allSatisfy(\.valid) else { throw PluginError.manifest }
         } else {
             guard textCommands == nil, apiVersion == 2 || (apiVersion == 1 && list.isEmpty && fields.isEmpty && tools.isEmpty),

@@ -56,7 +56,7 @@
 | --- | --- | --- |
 | Markdown 和 HTML | 全页或实时分栏预览，支持本地和远程资源。Markdown 截图保存到 `assets/` | 内置源码编辑，Markdown 渲染可装 [MarkdownPreview](https://packagecontrol.io/packages/MarkdownPreview) |
 | 流程图和脑图 | 内置 draw.io 和脑图编辑，流程图可演示 | 需另配图表编辑工具或扩展 |
-| 定制编辑命令 | [JavaScript 文本命令](../plugins/README.md)通过工具菜单和快捷键操作当前文本 | [Python API](https://www.sublimetext.com/docs/api_reference.html)可操作窗口、视图、监听事件，支持[按上下文绑定按键](https://www.sublimetext.com/docs/key_bindings.html) |
+| 定制编辑命令 | [JavaScript 文本命令](../plugins/README.md)可从工具菜单、右键菜单或快捷键触发，读取选区位置，按授权修改选区或全文 | [Python API](https://www.sublimetext.com/docs/api_reference.html)可操作窗口、视图、监听事件，支持[按上下文绑定按键](https://www.sublimetext.com/docs/key_bindings.html) |
 | 扩展获取 | 随应用内置或安装 ZIP，按能力授权 | [Package Control](https://packagecontrol.io/) 提供包搜索、安装与更新 |
 | 平台与安装 | 当前发行包面向 Apple 芯片、macOS 13 及以上。本地签名，尚未公证 | macOS、Windows、Linux，macOS 官方包包含 Intel 和 Apple 芯片版本 |
 | 费用 | 自有代码按 [GPLv3](../LICENSE) 开源，无需购买使用许可 | 可免费评估，持续使用需[购买许可](https://www.sublimetext.com/buy) |
@@ -67,9 +67,13 @@
 
 本机新开进程时，LightningText 更快显示正文，主进程常驻内存也更低。进入编辑后，输入和切换标签的差距只有几毫秒，波动区间重叠，无法据此判断哪款打字更流畅。
 
+以下三张图使用同一次测试的数据（LightningText `54dc583` 与 Sublime Text Build 4215）。每组上方蓝条代表 LightningText，下方橙条代表 Sublime Text。横轴从零开始，条形越短，耗时或内存占用越少。
+
 ### 启动后多久能看到内容
 
 四轮中位数，括号为最快到最慢，单位为毫秒。数值越小，等待越短。
+
+![启动耗时对比。默认设置下显示 100 MiB 日志正文的中位数为 339 和 1,408 毫秒，统一关闭换行后为 383 和 1,120 毫秒。](charts/launch_time.svg)
 
 | 场景 | LightningText | Sublime Text | 中位数相差 |
 | --- | ---: | ---: | ---: |
@@ -85,6 +89,8 @@
 
 从发送按键算到测试窗口正文发生可见变化。每款应用、每项操作各测 56 次，单位为毫秒。**P95** 指约 95% 的操作能在这个时间内完成。
 
+![输入与切换标签耗时。LightningText 的中位数略低，Sublime Text 的 P95 略低。](charts/editing_latency.svg)
+
 | 操作 | LightningText 中位数 | Sublime Text 中位数 | LightningText P95 | Sublime Text P95 |
 | --- | ---: | ---: | ---: | ---: |
 | 在 10 MiB 日志开头输入一个字符 | 19.6 | 20.6 | 27.4 | 25.0 |
@@ -95,6 +101,8 @@ LightningText 的中位数较低，Sublime Text 的 P95 较低。抓取窗口、
 ### 占多少内存和 CPU
 
 下表只统计主进程，不含插件宿主等辅助进程。内存单位为 MiB，约等于日常所说的 MB。常驻值取窗口出现后第 5.5 秒，峰值取观测期间的最高值。每格为四轮中位数及范围。
+
+![主进程内存对比。100 MiB 日志的常驻内存中位数为 166.2 和 208.6 MiB，峰值中位数为 191.4 和 208.6 MiB。](charts/resident_memory.svg)
 
 | 场景 | LightningText 常驻 | Sublime Text 常驻 | LightningText 峰值 | Sublime Text 峰值 |
 | --- | ---: | ---: | ---: | ---: |

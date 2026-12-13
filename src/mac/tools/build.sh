@@ -34,9 +34,10 @@ cp "$ROOT/LICENSE" "$OUT/Contents/Resources/LICENSE"
 
 echo "==> packaging offline help"
 HELP="$OUT/Contents/Resources/help"
-mkdir -p "$HELP/screenshots" "$HELP/report"
+mkdir -p "$HELP/screenshots" "$HELP/report/charts"
 cp "$ROOT/README.md" "$ROOT/readme_cn.md" "$HELP/"
 cp "$ROOT/report/sublime_text_comparison.md" "$HELP/report/"
+cp "$ROOT"/report/charts/*.svg "$HELP/report/charts/"
 cp "$ROOT/screenshots/LightningText.png" "$HELP/screenshots/"
 # Use smaller copies for the guide's inline screenshots and two-column gallery.
 sips -Z 1200 "$ROOT/screenshots/editor.png" --out "$HELP/screenshots/" >/dev/null

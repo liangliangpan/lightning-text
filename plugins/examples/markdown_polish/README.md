@@ -1,8 +1,8 @@
 # Markdown Polish · Markdown 排版
 
-Use **Tools → Markdown Polish** in a plain text tab. The plug-in runs locally and only when invoked. It has no toolbar icon or separate window.
+Right-click a selection in a plain text tab and choose **Markdown Polish**, or use **Tools → Markdown Polish**. Version 1.1.0 uses LightningText text API v4. Commands run locally on demand. Right-click inside any selection to keep all cursors.
 
-在普通文本标签的 **工具 → Markdown 排版** 中使用。适合写 README、整理笔记和引用多段文字。没有独立图标或窗口。可用 ⌘Z 撤销一次命令的全部改动。
+在普通文本中右键选区，选择 **Markdown 排版**，也可以从 **工具 → Markdown 排版** 操作。1.1.0 版需要支持文本 API v4 的 LightningText。右键点在任一选区内可保留多选，点在选区外会移动光标。可用 ⌘Z 撤销一次命令的全部改动。
 
 | Command / 命令 | Use / 用法 |
 | --- | --- |

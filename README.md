@@ -169,8 +169,9 @@ Finder may classify the exact filename `.gitignore` as extensionless.
 Use **Open With ▸ LightningText** for those files. The app requests the
 specific `gitignore` type and leaves generic data files alone.
 
-Drag a tab to reorder it. Hold it near either end of an overflowing tab
-bar to scroll. Right-click a tab to save it, copy its path, reveal it in
+Drag a tab onto another tab to preview the new order. Release to commit
+or drag away from the bar to cancel. Hold it near either end of an overflowing
+tab bar to scroll. Right-click a tab to save it, copy its path, reveal it in
 Finder or close groups of tabs. Cancelling a close prompt keeps the whole
 group open. Files already saved stay saved.
 
@@ -588,14 +589,21 @@ open the same bundled Markdown guide in preview mode.
 
 ## Text command plug-ins
 
-**Settings ▸ Plug-ins ▸ Install ZIP…** accepts API v3 text commands.
+**Settings ▸ Plug-ins ▸ Install ZIP…** accepts API v3 and v4 text commands.
 Try [Markdown Polish](plugins/examples/markdown_polish/README.md) from the disk
 image. Review the access scopes and grant **Read and edit the current text**.
-Focus a plain text editor and open **Tools ▸ Markdown Polish**. Press ⌃⌘B to
+Right-click inside a selection and choose **Markdown Polish**, or open
+**Tools ▸ Markdown Polish**. Press ⌃⌘B to
 quote every selection, remove a quote level from the menu, or press ⌃⌘K to
 wrap text as inline code. **Insert Table of Contents** reads headings in the
 current document and inserts a linked list at the primary caret. Undo the
 entire operation with ⌘Z.
+
+In API v4, set `contextMenu: true` on a command to include it in the editor's
+right-click menu. Each selection includes its text, direction and start and
+end positions (one-based lines and UTF-16 columns). Use `view.replaceSelection`
+to update one range. A command with `scope: "document"` also receives
+`view.text` and can rewrite the buffer with `view.setText`.
 
 These commands have only menu and keyboard entry points. The host starts
 a sandboxed JavaScriptCore helper on demand and discards it after the call.
@@ -681,11 +689,31 @@ See [AGENTS.md](AGENTS.md) for the review criteria.
 The following measurements describe specific revisions and workloads. Use
 the benchmark script below to compare releases on the same machine.
 
-In the [same-machine comparison with Sublime Text 4](report/sublime_text_comparison.md),
-LightningText 1.0 showed the first text of a 100 MiB log in 339 ms on an M1 Pro
-(median of four fresh-profile launches, 322–410 ms). This includes starting
-the app. The report measures typing, tab switching, memory and idle CPU
-separately. The historical results below use other hardware and measurement points.
+### LightningText and Sublime Text on the same Mac
+
+On an M1 Pro with 16 GiB of memory and macOS 14.8.5, LightningText showed
+the first text of a 100 MiB log **1.07 seconds sooner** at default settings.
+The figures below compare LightningText 1.0 (`54dc583`) and Sublime Text 4
+Build 4215. Launch and resource figures are medians of four runs with fresh
+profiles. Editing figures show the median and P95 of 56 actions per app.
+
+| Workload | LightningText | Sublime Text |
+| --- | ---: | ---: |
+| Launch to empty window | 158 ms | 341 ms |
+| Launch to first text, 10 MiB log | 230 ms | 463 ms |
+| Launch to first text, 10 MiB single line | 197 ms | 414 ms |
+| Launch to first text, 100 MiB log | 339 ms | 1,408 ms |
+| Same 100 MiB log, wrapping off in both apps | 383 ms | 1,120 ms |
+| Type in a 10 MiB log, median / P95 | 19.6 / 27.4 ms | 20.6 / 25.0 ms |
+| Switch between two 1 MiB tabs, median / P95 | 26.2 / 39.9 ms | 29.8 / 36.9 ms |
+| Main process RSS at 5.5 s / peak, 100 MiB log | 166.2 / 191.4 MiB | 208.6 / 208.6 MiB |
+| Idle CPU, 100 MiB log | 0.15% | 0.13% |
+
+Typing and tab switching were close. LightningText had lower medians,
+Sublime Text had lower P95s, and both used little CPU while idle.
+The [charts, ranges and methodology](report/sublime_text_comparison.md) explain
+the impact of wrapping and startup time. The historical results below use
+other hardware and measurement points.
 
 ### Large files and native data tools
 
@@ -1045,8 +1073,9 @@ preferences, flush system caches or stop an existing editor session.
   text.
 - **Context menu** — right-click (or control-click) the editor for Undo /
   Redo / Cut / Copy / Paste / Select All / Duplicate Line / Delete Line /
-  Toggle Comment / Find / Command Palette. A right-click inside a selection
-  keeps it; anywhere else it places the caret first.
+  Toggle Comment / Find / Command Palette and enabled plug-in commands.
+  Right-clicking inside any selection keeps all selections. Clicking outside
+  them places the caret first.
 - **Tabs** — click to switch, click × to close, or click + to create a tab.
   When the tabs overflow, use the
   left and right arrows to scroll without switching documents. Selecting a

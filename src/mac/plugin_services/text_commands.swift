@@ -38,6 +38,24 @@ let run = context.evaluateScript(#"""
     view.insert = (at, text) => replace(at, at, text);
     view.erase = (a, b) => replace(a, b, "");
     view.replaceSelections = fn => view.selections.forEach((s, i) => replace(s.start, s.end, fn(s.text, i)));
+    if (view.scope) {
+        for (const s of view.selections) {
+            s.isEmpty = s.start === s.end;
+            s.anchorPosition = s.anchor === s.start ? s.startPosition : s.endPosition;
+            s.headPosition = s.head === s.start ? s.startPosition : s.endPosition;
+        }
+        view.replaceSelection = (index, text) => {
+            if (!Number.isSafeInteger(index) || index < 0 || index >= view.selections.length)
+                throw Error("Invalid selection");
+            const s = view.selections[index];
+            replace(s.start, s.end, text);
+        };
+        const {text, size} = view;
+        view.setText = value => {
+            if (text === null) throw Error("Document scope required");
+            if (value !== text) replace(0, size, value);
+        };
+    }
     let command;
     const LT = Object.freeze({register(commands) {
         if (command || !Object.prototype.hasOwnProperty.call(commands, id) ||

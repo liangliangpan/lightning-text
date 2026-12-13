@@ -431,8 +431,10 @@ enum DocumentPreviewTest {
                   "README opens the bundled plug-in protocol")
             controller.closeTab()
             app.sendAction(readme, to: controller, from: nil)
-            check(follow(.comparison) && rendered("document.querySelector('h1')?.textContent.includes('Sublime Text')"),
-                  "README opens the bundled comparison")
+            check(follow(.comparison) && rendered("""
+                document.querySelector('h1')?.textContent.includes('Sublime Text') &&
+                document.images.length === 3 && Array.from(document.images).every(img => img.naturalWidth > 0)
+                """), "README opens the bundled comparison with all three offline charts")
             controller.closeTab()
             app.sendAction(readme, to: controller, from: nil)
             controller.escapePressed()

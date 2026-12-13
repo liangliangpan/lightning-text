@@ -1,12 +1,12 @@
 # LightningText 插件协议
 
-**API v3** · 本文可在「帮助 → 插件协议」或「设置 → 插件 → 查看插件协议」中离线阅读。API v1、v2 文档插件和工具继续使用原有接口。
+**API v4** · 本文可在「帮助 → 插件协议」或「设置 → 插件 → 查看插件协议」中离线阅读。兼容 API v3 文本命令和 API v1、v2 文档插件及工具。
 
 用户插件通过 ZIP 分发。按交互方式选择类型，安装与授权均在「设置 → 插件」完成。
 
 | 需求 | `kind` | API | 启动方式 |
 | --- | --- | --- | --- |
-| 操作正在编辑的普通文本 | `text` | 3 | 「工具 → 插件名 → 命令」或快捷键。无独立图标、标签、窗口和命令面板入口。直接看第 10 节 |
+| 处理正在编辑的普通文本 | `text` | 4，兼容 3 | 工具菜单、快捷键、编辑区右键菜单（v4 可选）。无独立图标、标签、窗口和命令面板入口。直接看第 10 节 |
 | 数据看板、API 客户端等独立界面 | `tool` | 2 | 打开工具标签，按需加载本地 HTML、CSS 和 JavaScript |
 | 自定义文档格式，例如脑图 | `editor` | 2 | 新建或打开文档，宿主管理保存和恢复 |
 
@@ -92,7 +92,7 @@ python3 src/mac/tools/pack_plugin.py /path/to/TabInfo /tmp/TabInfo.ltplugin.zip
 
 | 字段 | 含义 |
 | --- | --- |
-| `apiVersion` | `text` 使用整数 3，`tool` 和 `editor` 使用整数 2。版本 1 的权限必须为空 |
+| `apiVersion` | `text` 使用整数 4 或 3，`tool` 和 `editor` 使用整数 2。版本 1 的权限必须为空 |
 | `id` | 小写反向域名，含至少两段，允许数字和连字符，最多 100 个字符 |
 | `version` | 三段数字版本，例如 `1.2.0`。更新需要更换版本号 |
 | `name` | 本地化名称，必须有 `en`，可加 `zh-Hans` |
@@ -577,7 +577,7 @@ async function watchData(refresh) {
 | `BUSY` | 达到资源上限，或当前无法显示选择框 |
 | `CANCELLED`、`TIMEOUT` | 用户取消、操作被中断或请求超时 |
 
-## 10. 无窗口文本命令 · API v3
+## 10. 处理型插件与文本命令 · API v4
 
 文本命令只响应用户在普通文本编辑器中触发的菜单或快捷键。示例「Markdown 排版」可添加和移除引用、包裹行内代码、根据标题插入目录。它是独立安装包，源码在 `plugins/examples/markdown_polish/`。1.0 的 DMG 附有 `markdown_polish.zip`。也可以从项目根目录打包。
 
@@ -585,9 +585,11 @@ async function watchData(refresh) {
 python3 src/mac/tools/pack_plugin.py plugins/examples/markdown_polish "$TMPDIR/markdown_polish.zip"
 ```
 
-进入「设置 → 插件 → 安装 ZIP」，核对每条命令的读取范围，勾选「读取和修改当前文本」。授权针对整个插件的当前版本，包含清单中列出的全文命令。未授权、必填配置缺失、停用或卸载时，菜单与快捷键均不可用。更新 ZIP 需要更换版本号并重新授权。旧版应用不支持 API v3。
+进入「设置 → 插件 → 安装 ZIP」，核对每条命令的读取范围，勾选「读取和修改当前文本」。授权针对整个插件的当前版本，包含清单中列出的全文命令。未授权、必填配置缺失、停用或卸载时，菜单与快捷键均不可用。更新 ZIP 需要更换版本号并重新授权。
 
-选中两段文字，在「工具 → Markdown 排版」中选择「添加引用」或按 ⌃⌘B，两个选区会一起加上引用标记。按 ⌘Z 可一次撤销。把光标放在含 `#` 标题的文档开头，选择「插入目录」可以验证全文读取。可在插件设置里调整目录深度。
+选中两段文字，右键点其中一段，选择「Markdown 排版 → 添加引用」，两个选区会一起加上引用标记。也可从工具菜单调用或按 ⌃⌘B。按 ⌘Z 可一次撤销。选中旧目录，再右键选择「插入目录」，插件根据全文标题和主选区的起始列替换旧目录。可在插件设置里调整目录深度。
+
+**兼容性**　已有 v3 插件可继续使用原有菜单、快捷键和选区 API。需要下文标注 v4 的接口时，将 `apiVersion` 升至 4 并提高插件的 `version`。旧版应用会拒绝安装 v4 包。v3 命令不能声明 `contextMenu`。网页插件继续使用原来的 SDK。
 
 ### 10.1 最小示例
 
@@ -595,7 +597,7 @@ python3 src/mac/tools/pack_plugin.py plugins/examples/markdown_polish "$TMPDIR/m
 
 ```json
 {
-  "apiVersion": 3,
+  "apiVersion": 4,
   "kind": "text",
   "id": "org.example.brackets",
   "name": { "en": "Brackets", "zh-Hans": "括号" },
@@ -604,7 +606,9 @@ python3 src/mac/tools/pack_plugin.py plugins/examples/markdown_polish "$TMPDIR/m
   "permissions": ["text.edit"],
   "textCommands": [
     { "id": "wrap", "title": "Wrap in Brackets", "titleZh": "添加方括号",
-      "scope": "selection", "shortcut": "cmd+ctrl+b" }
+      "scope": "selection", "shortcut": "cmd+ctrl+b", "contextMenu": true },
+    { "id": "number", "title": "Number Document Lines", "titleZh": "全文添加行号",
+      "scope": "document", "contextMenu": true }
   ]
 }
 ```
@@ -613,12 +617,21 @@ python3 src/mac/tools/pack_plugin.py plugins/examples/markdown_polish "$TMPDIR/m
 LT.register({
   wrap(view) {
     view.replaceSelections(text => "[" + text + "]");
+  },
+  number(view) {
+    const lines = view.text.split("\n");
+    const width = String(view.lineCount).length;
+    view.setText(lines.map((line, i) => {
+      if (!line && i === lines.length - 1) return "";
+      return String(i + 1).padStart(width) + "  " + line;
+    }).join("\n"));
   }
 });
 ```
 
 - `textCommands` 声明 1–32 个命令。`id` 以英文字母开头，其余可用英文字母、数字、点、下划线、连字符，总长至多 64，不能重复或使用 `constructor`、`prototype`、`__proto__`。`title` 必填，`titleZh` 可选，标题须为 1–80 个字符的非空白文本，不含控制符。
 - `scope` 默认为 `selection`，只能读取或修改同一选区内的连续范围，空选区只能在光标处插入。`document` 可读取和修改当前文档全文。命令可以读取本插件按第 3 节定义的 `settings`。禁止 `icon`、`document` 清单字段、`actions`、`commands` 和 `defaultPinned: true`。权限只能是 `text.edit`。
+- `contextMenu`（v4）是可选布尔值。设为 `true` 时，命令同时出现在「工具 → 插件名」和普通文本编辑区的「右键 → 插件名」下。省略或设为 `false` 时保留工具菜单和可选快捷键。右键点在任一已有选区内保留全部选区和原主选区，点在选区外将光标移到点击处。展开菜单不读取正文、不执行插件，也不改变授权范围。预览、十六进制、富文本和网页编辑器不提供此入口。
 - `shortcut` 可省略。小写 `cmd` 加上 `ctrl`、`shift`、`alt` 中至少一个，末尾为单个小写英文字母，用 `+` 连接，修饰键不可重复。应用已有菜单快捷键优先，插件间重复时按菜单顺序保留第一个，其他命令仍可从菜单使用。系统级快捷键可能优先。
 - 入口是一个不超过 256 KiB 的 UTF-8 `.js` 文件。仅在触发时启动一次性沙箱进程，使用 JavaScriptCore。通过 `LT.register({ ... })` 注册同步处理函数。每次调用都从新的环境开始，处理函数不返回值。没有 DOM、模块加载、计时器、网络、文件、剪贴板、终端、项目路径、其他标签信息或网页 SDK。不能使用异步函数。只安装可信来源的插件。
 
@@ -632,15 +645,36 @@ LT.register({
 | `view.selections` | 数组，每项含 `start`、`end`、`anchor`、`head`、`text`。反向选择时 `anchor > head` |
 | `view.primaryIndex`、`view.primary` | 主选区的数组索引和对应项 |
 | `view.text` | 全文命令得到字符串，选区命令得到 `null` |
+| `view.scope`（v4） | 本次命令的实际范围，`"selection"` 或 `"document"` |
+| `view.lineCount`、`view.lineEnding`、`view.isUntitled`（v4） | 逻辑行数（含末尾空行）、保存时的换行符字符串（`"\n"`、`"\r\n"` 或 `"\r"`）、文档是否尚无文件路径 |
+| `s.startPosition`、`s.endPosition`（v4） | 每个选区 `s` 按文档顺序排列的起止位置，均为 `{line, column}`。起点包含，终点不包含 |
+| `s.anchorPosition`、`s.headPosition`、`s.isEmpty`（v4） | 选择时的固定端、移动端及是否为空。反向选择时固定端在后，空选区的两端位置一致，`s.text` 为 `""` |
 | `view.substr(start, end)` | 读取允许范围中的字符串 |
 | `view.replace(start, end, text)` | 用字符串替换指定范围 |
 | `view.insert(at, text)`、`view.erase(start, end)` | 在指定位置插入字符串、删除范围 |
 | `view.replaceSelections((text, index) => string)` | 逐个处理全部选区，包括空光标，回调必须返回字符串 |
+| `view.replaceSelection(index, text)`（v4） | 替换一个选区。索引从 0 开始，传入 `view.primaryIndex` 即修改主选区。空选区会在光标处插入 |
+| `view.setText(text)`（v4） | 仅限全文命令，替换整个编辑缓冲区。相同文本跳过写入。建议单独调用，仍需用户保存到磁盘 |
+
+**坐标示例**　行、列从 1 开始，列按 UTF-16 码元计数，制表符计 1 列，自动换行不增加行号。在 `😀ab\n中x` 中反向选中 `ab\n中`，`start = 2`、`end = 6`，`startPosition` 为第 1 行第 3 列，`endPosition` 为第 2 行第 2 列。此时 `anchor = 6`、`head = 2`。用偏移量切片，用行列描述位置。
+
+全文命令同时收到全文和所有选区的文本。例如以下函数可以作为 `scope: "document"` 的命令注册。它用主选区所在行的缩进包裹选中的多行文本，文档的其他内容保持不变。
+
+```js
+function quoteBlock(view) {
+  const s = view.primary;
+  if (s.isEmpty || s.startPosition.column !== 1) return;
+  const indent = view.text.slice(s.start).match(/^[ \t]*/)[0];
+  const quoted = s.text.replace(/^(.+)$/gm, line =>
+    indent + "> " + (line.startsWith(indent) ? line.slice(indent.length) : line));
+  view.replaceSelection(view.primaryIndex, quoted);
+}
+```
 
 直接修改快照字段不会写回。多个编辑须起点不同、互不重叠，边界不可拆开 UTF-16 代理对。宿主复核整批编辑，统一换行，调整选区并创建一个撤销步骤。没有编辑时不创建撤销步骤。
 
 ### 10.3 限制与失败
 
 - 最多 1024 个选区、1024 处编辑。选区模式的选区总长度或全文模式的文档长度上限为 2,097,152 个 UTF-16 码元。写入总长度也受同一上限约束。单向 JSON 消息不超过 10 MiB。大文件仍可对小选区执行命令。
-- 入口脚本安装后被改动、命令未注册、脚本异常、返回非 undefined 值、结果格式错误、范围越界或编辑冲突均会拒绝整批结果。执行约 3 秒超时，宿主另有进程终止保护。状态栏提示失败、超时或超过限制，不把插件输出作为错误消息执行。
+- 选区命令调用 `setText` 会抛出 `Document scope required`，无效选区索引会抛出 `Invalid selection`。未捕获异常会取消整批写入。入口脚本安装后被改动、命令未注册、返回非 undefined 值、结果格式错误、范围越界或编辑冲突均会拒绝整批结果。执行约 3 秒超时，宿主另有进程终止保护。状态栏提示失败、超时或超过限制，不把插件输出作为错误消息执行。
 - 同一窗口一次只运行一条文本命令。输入法组字、非文本视图或编辑器失焦时不能发起。等待期间可继续编辑，结果到达时若文档、版本、选区、焦点、语言模式或插件授权已变化，宿主丢弃结果。撤销权限、禁用、更新或卸载会同步刷新菜单。

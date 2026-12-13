@@ -5,9 +5,11 @@ import AppKit
 final class TextCommandMenu {
     let pluginID: String
     let commandID: String
-    init(_ pluginID: String, _ commandID: String) {
+    let inContextMenu: Bool
+    init(_ pluginID: String, _ command: TextPluginCommand) {
         self.pluginID = pluginID
-        self.commandID = commandID
+        self.commandID = command.id
+        self.inContextMenu = command.contextMenu == true
     }
 
     private static let section = NSUserInterfaceItemIdentifier("text.plugins")
@@ -48,7 +50,7 @@ final class TextCommandMenu {
             for command in plugin.manifest.textCommands ?? [] {
                 let item = menu.addItem(withTitle: command.label,
                     action: #selector(MainWindowController.runTextCommand(_:)), keyEquivalent: "")
-                item.representedObject = TextCommandMenu(plugin.id, command.id)
+                item.representedObject = TextCommandMenu(plugin.id, command)
                 if let (key, flags) = command.binding, reserve(key, flags) {
                     item.keyEquivalent = key
                     item.keyEquivalentModifierMask = flags
@@ -56,10 +58,31 @@ final class TextCommandMenu {
             }
         }
     }
+
+    // Reuse the authorized Tools items. Opening a menu never runs plug-in code
+    // or takes a text snapshot, and closing it cannot cancel a running command.
+    static func appendContextGroups(to menu: NSMenu, target: MainWindowController) {
+        guard let tools = NSApp.mainMenu?.items.first(where: { $0.identifier == toolsID })?.submenu else { return }
+        var needsDivider = true
+        for group in tools.items where group.identifier == section {
+            guard let commands = group.submenu?.items.filter({
+                ($0.representedObject as? TextCommandMenu)?.inContextMenu == true
+            }), !commands.isEmpty else { continue }
+            if needsDivider { menu.addItem(.separator()); needsDivider = false }
+            let submenu = NSMenu(title: group.title)
+            menu.addItem(withTitle: group.title, action: nil, keyEquivalent: "").submenu = submenu
+            for source in commands {
+                let item = submenu.addItem(withTitle: source.title, action: source.action, keyEquivalent: "")
+                item.target = target
+                item.representedObject = source
+            }
+        }
+    }
 }
 
 extension MainWindowController {
-    @objc func runTextCommand(_ item: NSMenuItem) {
+    @objc func runTextCommand(_ sender: NSMenuItem) {
+        let item = sender.representedObject as? NSMenuItem ?? sender
         let library = PluginLibrary.shared
         guard canRunTextCommand, item.menu?.supermenu?.supermenu === NSApp.mainMenu,
               let binding = item.representedObject as? TextCommandMenu,
@@ -71,7 +94,7 @@ extension MainWindowController {
                                  language: doc.syntax.name, selections: doc.selections)
         textCommandBusy = true
         toolStatus(plugin.title + " · " + command.label + "…")
-        run.start(doc.buffer) { [weak self, weak item] result in
+        run.start(doc) { [weak self, weak item] result in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.textCommandBusy = false

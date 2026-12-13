@@ -36,6 +36,22 @@ enum TextPluginTest {
             return try PluginLibrary.Package(url: zip)
         }
         func menu() -> NSMenu? { tools.item(withTitle: "Markdown Polish")?.submenu }
+        func context(_ line: Int = 0, _ column: Int = 0) throws -> NSMenu {
+            let editor = controller.activeEditorForPreview
+            let point = editor.convert(editor.pointFor(line: line, column: column), to: nil)
+            guard let event = NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1),
+                let menu = editor.menu(for: event) else { throw PluginError.missing }
+            return menu
+        }
+        func fromContext(_ index: Int, line: Int = 0, column: Int = 0) throws {
+            guard let submenu = try context(line, column).item(withTitle: "Markdown Polish")?.submenu,
+                  let item = submenu.item(at: index) else { throw PluginError.missing }
+            check(item.keyEquivalent.isEmpty && controller.validateMenuItem(item), "context command enabled")
+            submenu.performActionForItem(at: index)
+            check(controller.textCommandBusy, "context command dispatched \(index)")
+        }
         func start(_ index: Int, key: Bool = false) throws {
             guard let menu = menu(), let item = menu.item(at: index) else { throw PluginError.missing }
             item.target = controller
@@ -93,6 +109,9 @@ enum TextPluginTest {
             check(text() == "😀中 / abc" && doc.selections.primaryIndex == 1, "undo all and restore primary")
             controller.redo(nil)
             check(text() == "> 😀中 / > abc", "redo")
+            controller.undo(nil)
+            try fromContext(0, column: 2); wait()
+            check(text() == "> 😀中 / > abc" && doc.selections.primaryIndex == 1, "right-click secondary selection")
             set("a\u{60}b")
             doc.selections.setPrimary(Selection(0, 3))
             try start(2); wait()
@@ -105,6 +124,12 @@ enum TextPluginTest {
             set(headings)
             try start(3); wait()
             check(text() == "- [A](#a)\n" + headings, "settings applied")
+            set("Title old\n# New")
+            doc.selections.setPrimary(Selection(9, 6))
+            try fromContext(3, column: 7); wait()
+            check(text() == "Title \n- [New](#new)\n\n# New", "replace old contents from context menu")
+            controller.undo(nil)
+            check(text() == "Title old\n# New" && doc.selections.primary == Selection(9, 6), "undo restores direction")
             let large = String(repeating: "a", count: TextPluginCommand.unitLimit + 1)
             set(large)
             doc.selections.setPrimary(Selection(0, 1))
@@ -128,13 +153,18 @@ enum TextPluginTest {
             doc.selections.setPrimary(.caret(2))
             wait()
             check(text() == "xnew", "changed selection")
-            try start(0)
+            let oldMenu = try context(0, 2).item(withTitle: "Markdown Polish")?.submenu
+            try fromContext(0, column: 2)
             try lib.update(id) { $0.grants = [] }
             wait()
             check(menu() == nil && text() == "xnew", "revocation while running")
+            let revoked = try context()
+            check(revoked.item(withTitle: "Markdown Polish") == nil, "revoked context menu removed")
             try lib.update(id) { $0.grants = ["text.edit"]; $0.enabled = false }
             check(menu() == nil, "disabled")
             try lib.update(id) { $0.enabled = true }
+            oldMenu?.performActionForItem(at: 0)
+            check(!controller.textCommandBusy, "detached menu cannot dispatch after reauthorization")
             try Data("LT.register({quote(v){v.insert(0,'bad')}})".utf8).write(to: lib.folder(installed).appendingPathComponent("commands.js"))
             try start(0); wait()
             check(text() == "xnew", "changed script rejected")
@@ -147,12 +177,75 @@ enum TextPluginTest {
             let manifestURL = copy.appendingPathComponent("manifest.json")
             let json = try String(contentsOf: manifestURL)
             for invalid in [json.replacingOccurrences(of: "text.edit", with: "network"),
+                            json.replacingOccurrences(of: #""contextMenu": true"#, with: #""contextMenu": 1"#),
+                            json.replacingOccurrences(of: #""apiVersion": 4"#, with: #""apiVersion": 3"#),
                             json.replacingOccurrences(of: "cmd+ctrl+b", with: "cmd+b"),
                             json.replacingOccurrences(of: "document", with: "all"),
                             json.replacingOccurrences(of: "unquote", with: "quote")] {
                 try invalid.write(to: manifestURL, atomically: true, encoding: .utf8)
                 check((try? pack(copy)) == nil, "invalid manifest")
             }
+            let entry = copy.appendingPathComponent("commands.js")
+            func writeScript(_ body: String) throws {
+                try body.write(to: entry, atomically: true, encoding: .utf8)
+            }
+            let legacy = json.replacingOccurrences(of: #""apiVersion": 4"#, with: #""apiVersion": 3"#)
+                .replacingOccurrences(of: #", "contextMenu": true"#, with: "")
+            try legacy.write(to: manifestURL, atomically: true, encoding: .utf8)
+            try writeScript("LT.register({quote(v){if(v.text===null && !v.scope) v.insert(v.primary.start,'v3')}})")
+            try lib.install(pack(copy), grants: ["text.edit"])
+            set("old")
+            let legacyMenu = try context()
+            check(legacyMenu.item(withTitle: "Markdown Polish") == nil, "v3 stays in Tools")
+            try start(0); wait()
+            check(text() == "v3old", "legacy command")
+            try lib.uninstall(id)
+
+            let partial = json.replacingOccurrences(of: #""cmd+ctrl+b", "contextMenu": true"#,
+                                                    with: #""cmd+ctrl+b", "contextMenu": false"#)
+            try partial.write(to: manifestURL, atomically: true, encoding: .utf8)
+            try writeScript(#"""
+            LT.register({
+                quote(v) {
+                    if (v.scope === "selection" && v.text === null && v.primary.text === "ab" &&
+                        v.primary.startPosition.column === 3 && v.lineCount === 3)
+                        v.replaceSelection(v.primaryIndex, "ok");
+                },
+                unquote(v) { v.insert(v.primary.start, "bad"); v.setText("bad"); },
+                code(v) { v.insert(v.primary.start, "bad"); v.replaceSelection(99, "bad"); },
+                contents(v) {
+                    const s = v.primary, caret = v.selections[1];
+                    if (v.scope !== "document" || v.text !== "😀ab\n中x\n" || v.size !== 8 ||
+                        !v.isUntitled || !v.syntax || v.lineCount !== 3 || v.lineEnding !== "\r\n" ||
+                        s.text !== "ab\n中" || s.isEmpty || s.start !== 2 || s.end !== 6 ||
+                        s.startPosition.line !== 1 || s.startPosition.column !== 3 ||
+                        s.endPosition.line !== 2 || s.endPosition.column !== 2 ||
+                        s.anchorPosition !== s.endPosition || s.headPosition !== s.startPosition ||
+                        !caret.isEmpty || caret.startPosition.line !== 3 || caret.endPosition.column !== 1)
+                        throw Error("Wrong snapshot");
+                    v.setText("first\r\nsecond");
+                }
+            });
+            """#)
+            try lib.install(pack(copy), grants: ["text.edit"])
+            set("😀ab\n中x\n")
+            doc.lineEnding = "\r\n"
+            let partialMenu = try context().item(withTitle: "Markdown Polish")?.submenu
+            check(partialMenu?.items.count == 3 && partialMenu?.items.first?.title == "Remove One Quote Level",
+                  "per-command context opt-in")
+            doc.selections.setMany([Selection(6, 2), .caret(8)], primary: 0)
+            try fromContext(2, line: 1, column: 0); wait()
+            check(text() == "first\nsecond", "v4 document snapshot and writeback")
+            controller.undo(nil)
+            check(text() == "😀ab\n中x\n" && doc.selections.count == 2, "undo whole-document write")
+            doc.selections.setPrimary(Selection(2, 4))
+            for index in [1, 2] {
+                try start(index); wait()
+                check(text() == "😀ab\n中x\n", "reject unauthorized or invalid write atomically")
+            }
+            try start(0); wait()
+            check(text() == "😀ok\n中x\n", "selection positions without full text")
+            try lib.uninstall(id)
             try json.replacingOccurrences(of: "cmd+ctrl+b", with: "cmd+ctrl+i")
                 .write(to: manifestURL, atomically: true, encoding: .utf8)
             let script = """

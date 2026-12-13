@@ -1412,8 +1412,7 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
         // moving the caret.
         guard point.x < minimapLeft else { return buildContextMenu() }
         let offset = offsetAt(point: point)
-        let primary = document.selections.primary
-        if primary.isEmpty || offset < primary.start || offset > primary.end {
+        if !document.selections.items.contains(where: { $0.start <= offset && offset <= $0.end }) {
             document.selections.setPrimary(Selection.caret(offset))
             host?.documentDidChangeSelection(document)
             needsDisplay = true
@@ -1440,6 +1439,9 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
         add("Duplicate Line", #selector(MainWindowController.duplicateLine(_:)))
         add("Delete Line", #selector(MainWindowController.deleteLine(_:)))
         add("Toggle Comment", #selector(MainWindowController.toggleComment(_:)))
+        if let controller = host as? MainWindowController, controller.activeEditorForPreview === self {
+            TextCommandMenu.appendContextGroups(to: menu, target: controller)
+        }
         menu.addItem(.separator())
         add("Find…", #selector(MainWindowController.showFind(_:)))
         add("Command Palette…", #selector(MainWindowController.showCommandPalette(_:)))

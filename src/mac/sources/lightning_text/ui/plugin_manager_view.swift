@@ -110,7 +110,9 @@ final class PluginManagerView: NSStackView {
                 actions = [enabled, pinned, config, open, remove]
             }
             if plugin.manifest.isText {
-                let location = label(plugin.configured ? T("Tools menu", "工具菜单") :
+                let hasContext = plugin.manifest.textCommands?.contains { $0.contextMenu == true } == true
+                let menus = hasContext ? T("Tools + right-click", "工具和右键菜单") : T("Tools menu", "工具菜单")
+                let location = label(plugin.configured ? menus :
                                      T("Needs access", "需配置授权"), secondary: true)
                 location.toolTip = plugin.manifest.textCommands?.map(\.label).joined(separator: "\n")
                 addArrangedSubview(row([info, location, NSView()] + actions.filter { $0 !== pinned && $0 !== open }))

@@ -52,7 +52,7 @@ final class TabBarView: NSView, NSViewToolTipOwner {
     private var hoverIndex: Int?
     private var dragStart: (index: Int, point: NSPoint)?
     private var dragPoint: NSPoint?
-    private var insertionSlot: Int?
+    private var dragDestination: Int?
     private var scrollTimer: Timer?
 
     override init(frame frameRect: NSRect) {
@@ -429,8 +429,15 @@ final class TabBarView: NSView, NSViewToolTipOwner {
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSBezierPath(rect: viewport).addClip()
         let font = Theme.shared.uiFont
-        for (index, tab) in tabs.enumerated() {
-            let rect = tabFrame(at: index)
+        // Paint the proposed order only. Hit testing continues to use the
+        // original frames, so unequal widths cannot make the target oscillate.
+        var nextX = viewport.minX - scrollOffset
+        for position in tabs.indices {
+            let index = displayedIndex(at: position)
+            let tab = tabs[index]
+            var rect = tabFrame(at: index)
+            rect.origin.x = nextX
+            nextX += rect.width
             if rect.minX >= viewport.maxX { break }
             guard rect.maxX > viewport.minX else { continue }
             let isActive = tab.isActive
@@ -438,7 +445,7 @@ final class TabBarView: NSView, NSViewToolTipOwner {
             let background: NSColor
             if isActive {
                 background = theme.chromeColor("tabActiveBackground")
-            } else if hoverIndex == index {
+            } else if dragDestination == nil && hoverIndex == index {
                 background = theme.chromeColor("tabHoverBackground")
             } else {
                 background = theme.chromeColor("tabInactiveBackground")
@@ -489,7 +496,7 @@ final class TabBarView: NSView, NSViewToolTipOwner {
 
             // Sublime only shows the close affordance on the active tab or
             // while hovering.
-            if isActive || hoverIndex == index, let closeRect = closeRect(in: rect) {
+            if dragDestination == nil, isActive || hoverIndex == index, let closeRect = closeRect(in: rect) {
                 let closeColor = isActive
                     ? theme.chromeColor("tabActiveForeground").withAlphaComponent(hoverIndex == index ? 1.0 : 0.6)
                     : theme.chromeColor("tabInactiveForeground").withAlphaComponent(0.9)
@@ -499,6 +506,10 @@ final class TabBarView: NSView, NSViewToolTipOwner {
             let edge = isActive ? "tabActiveBackground" : "tabBarBorder"
             theme.chromeColor(edge).setFill()
             NSRect(x: rect.minX, y: bounds.height - 1, width: rect.width, height: 1).fill()
+            if position == dragDestination {
+                theme.chromeColor("accent").setFill()
+                NSRect(x: rect.minX, y: rect.maxY - 3, width: rect.width, height: 3).fill()
+            }
             if rect.minX < viewport.minX || rect.maxX > viewport.maxX {
                 let left = rect.minX < viewport.minX
                 let x = left ? viewport.minX : viewport.maxX
@@ -506,12 +517,6 @@ final class TabBarView: NSView, NSViewToolTipOwner {
                 let fade = NSGradient(starting: color, ending: color.withAlphaComponent(0))
                 fade?.draw(from: NSPoint(x: x, y: 0), to: NSPoint(x: x + (left ? 14 : -14), y: 0), options: [])
             }
-        }
-        if let slot = insertionSlot {
-            let edge = slot == tabs.count ? contentWidth : tabRects[slot].minX
-            let x = min(viewport.maxX - 3, max(viewport.minX, viewport.minX + edge - scrollOffset - 1.5))
-            theme.chromeColor("accent").setFill()
-            NSRect(x: x, y: viewport.minY + 2, width: 3, height: tabHeight - 4).fill()
         }
     }
 
@@ -602,15 +607,15 @@ final class TabBarView: NSView, NSViewToolTipOwner {
         let point = convert(event.locationInWindow, from: nil)
         guard dragPoint != nil || abs(point.x - start.point.x) >= 4 else { return }
         dragPoint = point
-        updateInsertion()
+        updateDragDestination()
         if scrollTimer == nil, maximumOffset > 0 {
             let timer = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in
-                guard let self, let point = self.dragPoint, self.insertionSlot != nil else { return }
+                guard let self, let point = self.dragPoint, self.dragDestination != nil else { return }
                 let delta: CGFloat = point.x < self.viewport.minX + 16 ? -32 : (point.x > self.viewport.maxX - 16 ? 32 : 0)
                 let offset = min(self.maximumOffset, max(0, self.scrollOffset + delta))
                 if offset != self.scrollOffset {
                     self.setScrollOffset(offset)
-                    self.updateInsertion()
+                    self.updateDragDestination()
                 }
             }
             scrollTimer = timer
@@ -618,25 +623,38 @@ final class TabBarView: NSView, NSViewToolTipOwner {
         }
     }
 
-    private func updateInsertion() {
+    func displayedIndex(at position: Int) -> Int {
+        guard let from = dragStart?.index, let to = dragDestination else { return position }
+        if position == to { return from }
+        if position >= from && position < to { return position + 1 }
+        if position <= from && position > to { return position - 1 }
+        return position
+    }
+
+    private func updateDragDestination() {
         defer { needsDisplay = true }
         let dragArea = NSRect(x: leadingInset, y: viewport.minY - 16,
                               width: max(0, windowDragView.frame.minX - leadingInset), height: viewport.height + 32)
         guard let point = dragPoint, dragArea.contains(point) else {
-            insertionSlot = nil
+            dragDestination = nil
             return
         }
         let x = min(viewport.maxX, max(viewport.minX, point.x)) - viewport.minX + scrollOffset
-        insertionSlot = tabRects.firstIndex { x < $0.midX } ?? tabs.count
+        // Either half of the adjacent tab is a valid drop target.
+        dragDestination = tabRects.firstIndex { x < $0.maxX } ?? tabs.count - 1
     }
 
     override func mouseUp(with event: NSEvent) {
-        defer { endDrag() }
-        guard let start = dragStart, dragPoint != nil else { return }
-        dragPoint = convert(event.locationInWindow, from: nil)
-        updateInsertion()
-        guard let slot = insertionSlot else { return }
-        let destination = slot > start.index ? slot - 1 : slot
+        guard let start = dragStart else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        // Fast gestures can arrive without an intermediate drag event.
+        if dragPoint != nil || abs(point.x - start.point.x) >= 4 {
+            dragPoint = point
+            updateDragDestination()
+        }
+        let destination = dragDestination
+        endDrag()
+        guard let destination else { return }
         if destination != start.index { delegate?.tabBar(moveFrom: start.index, to: destination) }
         revealActiveTab()
     }
@@ -646,7 +664,7 @@ final class TabBarView: NSView, NSViewToolTipOwner {
         scrollTimer = nil
         dragStart = nil
         dragPoint = nil
-        insertionSlot = nil
+        dragDestination = nil
         needsDisplay = true
     }
 

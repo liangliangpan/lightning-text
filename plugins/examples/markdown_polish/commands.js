@@ -57,8 +57,7 @@ LT.register({
         const list = contents(view.text, view.settings.depth);
         const s = view.primary;
         if (!list) return;
-        const leading = s.start && view.text[s.start - 1] !== "\n" ? "\n" : "";
-        if (s.start === s.end) view.insert(s.start, leading + list);
-        else view.replace(s.start, s.end, leading + list);
+        const replacement = (s.startPosition.column === 1 ? "" : "\n") + list;
+        if (s.text !== replacement) view.replaceSelection(view.primaryIndex, replacement);
     }
 });
