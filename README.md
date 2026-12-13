@@ -674,14 +674,11 @@ See [AGENTS.md](AGENTS.md) for the review criteria.
 The following measurements describe specific revisions and workloads. Use
 the benchmark script below to compare releases on the same machine.
 
-For version 1.0, see the [same-machine comparison](report/sublime_text_comparison.md)
-with Sublime Text 4 and the previous LightningText build. It separates window
-appearance, resident memory and idle CPU from file-open and typing latency.
-On an M1 Pro, the 1.0 empty window appeared in 199 ms (median of three
-fresh-profile launches, 187–200 ms). In a 10 MiB log, insertion plus layout
-averaged 1.03 ms per edit in the median run, the same as the previous build.
-Neither figure measures key-to-screen latency. The historical results below
-use other hardware and measurement points.
+In the [same-machine comparison with Sublime Text 4](report/sublime_text_comparison.md),
+LightningText 1.0 showed the first text of a 100 MiB log in 339 ms on an M1 Pro
+(median of four fresh-profile launches, 322–410 ms). This includes starting
+the app. The report measures typing, tab switching, memory and idle CPU
+separately. The historical results below use other hardware and measurement points.
 
 ### Large files and native data tools
 
