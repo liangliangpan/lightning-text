@@ -324,7 +324,7 @@ final class DiffWindow: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func applySettings() {
-        window?.appearance = NSAppearance(named: SettingsStore.shared.settings.colorScheme == "Light" ? .aqua : .darkAqua)
+        window?.appearance = SettingsStore.shared.settings.windowAppearance
         window?.backgroundColor = Theme.shared.color("background")
         window?.contentView?.layer?.backgroundColor = Theme.shared.color("background").cgColor
         status.textColor = Theme.shared.color("foreground")

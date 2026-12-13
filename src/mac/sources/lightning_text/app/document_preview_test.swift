@@ -295,6 +295,56 @@ enum DocumentPreviewTest {
             controller.selectTab(at: htmlIndex)
             check(!controller.activeEditorForPreview.isHidden && controller.window?.firstResponder === controller.activeEditorForPreview,
                   "returning to a formerly collapsed tab shows its editor")
+
+            let readme = #selector(MainWindowController.openReadme(_:))
+            check(app.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).contains { $0.action == readme } == true,
+                  "README action in Help")
+            // Only generate the support file in the regression runner's isolated home.
+            if let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] {
+                let url = EditorSettings.supportDirectory.appendingPathComponent("README.md")
+                let temp = manager.temporaryDirectory.resolvingSymlinksInPath().pathComponents
+                let profile = AppPaths.current.home.resolvingSymlinksInPath()
+                guard profile.path == URL(fileURLWithPath: home).resolvingSymlinksInPath().path,
+                      profile.pathComponents.starts(with: temp), !manager.fileExists(atPath: url.path) else {
+                    print("preview FAIL README test requires a fresh temporary home")
+                    return 1
+                }
+                defer { try? manager.removeItem(at: url) }
+                let project = controller.projectRoot
+                app.sendAction(readme, to: controller, from: nil)
+                let count = controller.tabs.count
+                check(controller.activeDocument.url == url && controller.preview != nil &&
+                      rendered("document.querySelector('h1')?.textContent === 'LightningText' && !!document.querySelector('table')"),
+                      "Help opens the rendered README")
+                let originalPreview = controller.preview
+                app.sendAction(readme, to: controller, from: nil)
+                check(controller.tabs.count == count &&
+                      originalPreview != nil && controller.preview === originalPreview,
+                      "repeated Help action keeps the README in preview")
+                controller.closeTab()
+                let custom = "# Local guide\n"
+                try custom.write(to: url, atomically: true, encoding: .utf8)
+                app.sendAction(readme, to: controller, from: nil)
+                check(rendered("document.querySelector('h1')?.textContent === 'Local guide'"),
+                      "Help respects the existing README on disk")
+                controller.escapePressed()
+                controller.toggleHex(nil)
+                check(controller.activeHex != nil, "README in hex mode")
+                app.sendAction(readme, to: controller, from: nil)
+                check(controller.activeHex == nil && controller.tabs.count == count &&
+                      rendered("document.querySelector('h1')?.textContent === 'Local guide'"),
+                      "Help returns a hex tab to preview")
+                controller.escapePressed()
+                let guide = controller.activeDocument
+                guide.insertPastedText("# Draft\n\n")
+                controller.activeEditorForPreview.afterEdit()
+                controller.selectTab(at: htmlIndex)
+                app.sendAction(readme, to: controller, from: nil)
+                check(controller.activeDocument === guide && guide.isDirty && controller.tabs.count == count &&
+                      rendered("document.querySelector('h1')?.textContent === 'Draft'") && controller.projectRoot == project &&
+                      (try? String(contentsOf: url, encoding: .utf8)) == custom,
+                      "Help previews the existing buffer without saving or replacing it")
+            }
         } catch { print("preview FAIL \(error)"); return 1 }
         print("preview \(checks) checks, \(failures) failures")
         return failures == 0 ? 0 : 1

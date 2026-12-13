@@ -16,6 +16,11 @@ final class PluginOptionsPanel: NSPanel, NSWindowDelegate {
     var grants: Set<String> { Set(boxes.compactMap { $0.value.state == .on && $0.value.isEnabled ? $0.key : nil }) }
     private let width: CGFloat = 514
 
+    @objc private func applySettings() {
+        appearance = SettingsStore.shared.settings.windowAppearance
+        contentView?.layer?.backgroundColor = Theme.shared.chromeColor("sheetBackground").cgColor
+    }
+
     init(plugin: InstalledPlugin, installing: Bool = false) {
         self.plugin = plugin
         self.installing = installing
@@ -23,9 +28,10 @@ final class PluginOptionsPanel: NSPanel, NSWindowDelegate {
                    styleMask: [.titled, .closable], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
         delegate = self
-        appearance = NSAppearance(named: .aqua)
         contentView?.wantsLayer = true
-        contentView?.layer?.backgroundColor = NSColor(hexString: "#F5F5F7")?.cgColor
+        applySettings()
+        NotificationCenter.default.addObserver(self, selector: #selector(applySettings),
+                                               name: .lightningTextSettingsChanged, object: SettingsStore.shared)
         title = installing ? T("Review plug-in permissions", "审核插件权限") : T("Plug-in settings", "插件设置")
         stack.orientation = .vertical
         stack.alignment = .leading

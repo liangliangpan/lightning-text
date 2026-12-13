@@ -336,7 +336,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         sidebarVisible = settings.showSidebar
         sidebar.applySettings()
         window?.backgroundColor = Theme.shared.color("background")
-        window?.appearance = NSAppearance(named: settings.colorScheme == "Light" ? .aqua : .darkAqua)
+        window?.appearance = settings.windowAppearance
         editorArea.layer?.backgroundColor = Theme.shared.color("background").cgColor
         if interfaceLanguage != settings.language {
             interfaceLanguage = settings.language
@@ -2717,22 +2717,33 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     @objc func openPluginProtocol(_ sender: Any?) {
         guard let url = Bundle.main.url(forResource: "Plugin-Protocol", withExtension: "md") else { return }
-        // Don't re-root the user's project at Contents/Resources.
-        if let index = tabs.firstIndex(where: { $0.document.url == url }) {
-            activate(index: index)
-        } else {
-            do { addTab(document: try Document.load(url: url, renderMarkdown: false)) }
-            catch { presentError(error, message: L("Plug-in Protocol")); return }
-        }
-        if preview == nil { tabBarDidTogglePreview() }
+        openHelpPreview(url, title: L("Plug-in Protocol"))
     }
 
     @objc func openReadme(_ sender: Any?) {
         let url = EditorSettings.supportDirectory.appendingPathComponent("README.md")
-        if !FileManager.default.fileExists(atPath: url.path) {
-            try? MainWindowController.readmeText.write(to: url, atomically: true, encoding: .utf8)
+        openHelpPreview(url, title: L("LightningText README"), defaultText: Self.readmeText)
+    }
+
+    private func openHelpPreview(_ url: URL, title: String, defaultText: String? = nil) {
+        // Reuse unsaved edits and keep the user's project rooted outside the help files.
+        if let index = tabs.firstIndex(where: { $0.document.url == url }) {
+            if index != activeIndex { activate(index: index) }
+        } else {
+            do {
+                if let defaultText, !FileManager.default.fileExists(atPath: url.path) {
+                    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try Data(defaultText.utf8).write(to: url, options: .withoutOverwriting)
+                }
+                addTab(document: try Document.load(url: url, renderMarkdown: false))
+            } catch {
+                presentError(error, message: title)
+                return
+            }
         }
-        open(urls: [url])
+        guard activeDocument.url == url else { return }
+        if activeHex != nil { toggleHex(nil) }
+        if preview == nil { tabBarDidTogglePreview() }
     }
 
     var hasUnsavedChanges: Bool {

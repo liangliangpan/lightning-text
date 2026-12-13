@@ -140,6 +140,20 @@ enum SettingsTest {
             guard let dialog = controller.settingsWindow else { check(false, "settings dialog"); return 1 }
             settle()
             check(dialog.window?.isVisible == true, "menu opens actual settings dialog")
+            let panel = PluginLibrary.shared.enabled(PluginLibrary.mapID).map { PluginOptionsPanel(plugin: $0) }
+            func checkAppearance(_ name: NSAppearance.Name) {
+                let choices: [NSAppearance.Name] = [.aqua, .darkAqua]
+                let background = Theme.shared.chromeColor("sheetBackground").cgColor
+                check(controller.window?.effectiveAppearance.bestMatch(from: choices) == name &&
+                      dialog.window?.effectiveAppearance.bestMatch(from: choices) == name &&
+                      dialog.window?.contentView?.layer?.backgroundColor == background &&
+                      dialog.controlsForTesting["pages"]?.effectiveAppearance.bestMatch(from: choices) == name,
+                      "settings and editor use \(name.rawValue)")
+                check(panel?.effectiveAppearance.bestMatch(from: choices) == name &&
+                      panel?.contentView?.layer?.backgroundColor == background,
+                      "plug-in settings use \(name.rawValue)")
+            }
+            checkAppearance(.darkAqua)
             check(dialog.controlsForTesting["font_size"]?.doubleValue == 14 &&
                   dialog.controlsForTesting["lightningtext_line_padding"]?.doubleValue == 2,
                   "fresh settings show 14 pt text and 2 pt padding per side")
@@ -212,6 +226,16 @@ enum SettingsTest {
             theme.selectItem(at: 1); dialog.changeForTesting(theme)
             check(Theme.shared.color("background").preferenceHex == "#FFFFFFFF" && SettingsStore.shared.settings.colors.isEmpty,
                   "light theme switches palette and clears overrides")
+            checkAppearance(.aqua)
+            theme.selectItem(at: 0); dialog.changeForTesting(theme)
+            checkAppearance(.darkAqua)
+            check(dialog.controlsForTesting["color_scheme"] === theme, "theme refresh keeps existing controls")
+            selectPage(dialog, 1)
+            SettingsStore.shared.mutate { $0.colorScheme = "Light" }
+            checkAppearance(.aqua)
+            check((dialog.controlsForTesting["pages"] as? NSSegmentedControl)?.selectedSegment == 1,
+                  "a settings notification preserves the selected page")
+            selectPage(dialog, 0)
             check(!richDoc.isDirty, "theme change preserves document clean state")
 
             let language = dialog.controlsForTesting["language"] as! NSPopUpButton
@@ -219,6 +243,7 @@ enum SettingsTest {
             settle()
             verifyAbout("zh-Hans")
             check(dialog.window?.title == "设置", "dialog switches to Chinese immediately")
+            checkAppearance(.aqua)
             check(L("Keep web editors (s)") == "网页编辑器保留时间（秒）", "localized diagram retention")
             check((dialog.controlsForTesting["fileAssociations"] as? NSButton)?.title == "设为默认文本编辑器",
                   "file association action follows the interface language")
@@ -298,20 +323,22 @@ enum SettingsTest {
             if let path = ProcessInfo.processInfo.environment["LT_SETTINGS_PREVIEW"] {
                 controller.window!.setContentSize(NSSize(width: 1000, height: 620)); controller.layoutChrome()
                 for language in ["en", "zh-Hans"] {
-                    SettingsStore.shared.mutate { $0 = .defaults; $0.language = language }
-                    settle()
-                    for page in 0...2 {
-                        selectPage(dialog, page)
+                    for scheme in ["Monokai", "Light"] {
+                        SettingsStore.shared.mutate { $0 = .defaults; $0.language = language; $0.colorScheme = scheme }
                         settle()
-                    if let view = dialog.window?.contentView {
-                        view.layoutSubtreeIfNeeded()
-                        if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
-                            dialog.window!.appearance!.performAsCurrentDrawingAppearance {
+                        let prefix = path + (scheme == "Light" ? "-light" : "")
+                        for page in 0...3 {
+                            selectPage(dialog, page)
+                            settle()
+                            guard let window = dialog.window, let view = window.contentView else { continue }
+                            view.layoutSubtreeIfNeeded()
+                            guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+                            window.effectiveAppearance.performAsCurrentDrawingAppearance {
                                 view.cacheDisplay(in: view.bounds, to: rep)
                             }
-                            try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path + "-" + language + "-\(page).png"))
+                            let url = URL(fileURLWithPath: "\(prefix)-\(language)-\(page).png")
+                            try rep.representation(using: .png, properties: [:])?.write(to: url)
                         }
-                    }
                     }
                 }
             }

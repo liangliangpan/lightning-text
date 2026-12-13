@@ -1,5 +1,11 @@
 import AppKit
 
+extension EditorSettings {
+    var windowAppearance: NSAppearance? {
+        NSAppearance(named: colorScheme == "Light" ? .aqua : .darkAqua)
+    }
+}
+
 extension Notification.Name {
     static let lightningTextSettingsError = Notification.Name("LightningTextSettingsError")
     static let lightningTextSettingsChanged = Notification.Name("LightningTextSettingsChanged")
@@ -191,6 +197,7 @@ final class Theme {
         "foreground": NSColor(hexString: "#F8F8F2")!,
     ]
     private static let fallbackChrome: [String: NSColor] = [
+        "sheetBackground": NSColor(hexString: "#3C3D37")!,
         "tabBarBackground": NSColor(hexString: "#3C3D37")!,
         "tabActiveBackground": NSColor(hexString: "#282923")!,
         "statusBarBackground": NSColor(hexString: "#383933")!,

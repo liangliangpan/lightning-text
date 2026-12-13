@@ -126,10 +126,8 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
         language = store.settings.language
         let s = store.settings
         window?.title = L("Settings")
-        window?.appearance = NSAppearance(named: .aqua)
         let content = NSView()
         content.wantsLayer = true
-        content.layer?.backgroundColor = NSColor(hexString: "#F5F5F7")!.cgColor
         window?.contentView = content
         tabs = NSTabView()
         tabs.tabViewType = .noTabsNoBorder
@@ -382,7 +380,8 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
     private func refresh() {
         if language != store.settings.language, !rebuilding { rebuild(); return }
         refreshPage()
-        window?.appearance = NSAppearance(named: .aqua)
+        window?.appearance = store.settings.windowAppearance
+        window?.contentView?.layer?.backgroundColor = Theme.shared.chromeColor("sheetBackground").cgColor
         message.stringValue = store.errorMessage.map(L) ?? L("Saved")
         message.textColor = store.errorMessage == nil ? .secondaryLabelColor : .systemRed
         for (key, control) in controls {
