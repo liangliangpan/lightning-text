@@ -34,9 +34,10 @@ and signs the app locally. From the repository root, choose a command below.
 ./src/build.sh debug --run README.md  # Open a file in the debug app
 ```
 
-Both configurations write to `src/mac/build/LightningText.app`. To install
-the release, run `./src/build.sh` and copy the resulting app to Applications.
-The build is ad-hoc signed for local use.
+Build outputs are grouped by platform at the repository root. On macOS,
+SwiftPM and toolchain caches live in `.build/mac/`. Both configurations write
+the ad-hoc signed app to `build/mac/LightningText.app`. To install the
+release, run `./src/build.sh` and copy the resulting app to Applications.
 
 ### Command line
 
@@ -1030,7 +1031,7 @@ home, preferences and recovery directory. Some checks create temporary windows.
 To run an individual harness, use the matching command below.
 
 ```sh
-LT_BIN="src/mac/build/LightningText.app/Contents/MacOS/LightningText"
+LT_BIN="build/mac/LightningText.app/Contents/MacOS/LightningText"
 "$LT_BIN" --selftest         # engine assertions
 "$LT_BIN" --basiceditingtest # Chinese/Unicode insertion, selection, deletion, clipboard and IME contracts
 "$LT_BIN" --tooltest         # data tools, tables, log rotation, archives and workspace switching

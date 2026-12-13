@@ -7,7 +7,7 @@ tool="$1"
 shift
 usr=/Library/Developer/CommandLineTools/usr
 if [[ "$(xcrun --find swiftc)" == "$usr/bin/swiftc" ]]; then
-    cache="$(cd "$(dirname "$0")/.." && pwd)/.build/toolchain"
+    cache="$(cd "$(dirname "$0")/../../.." && pwd)/.build/mac/toolchain"
     api="$usr/lib/swift/pm/ManifestAPI"
     module="PackageDescription.swiftmodule"
     interface="$api/$module/$(uname -m)-apple-macos"

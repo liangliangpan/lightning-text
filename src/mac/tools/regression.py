@@ -8,11 +8,12 @@ import tempfile
 
 
 def main():
-    repo = Path(__file__).resolve().parent.parent
-    binary = repo / 'build/LightningText.app/Contents/MacOS/LightningText'
+    mac = Path(__file__).resolve().parent.parent
+    repo = mac.parents[1]
+    binary = repo / 'build/mac/LightningText.app/Contents/MacOS/LightningText'
     if not binary.exists():
         raise SystemExit('Run ./src/build.sh first.')
-    source = (repo / 'sources/lightning_text/main.swift').read_text()
+    source = (mac / 'sources/lightning_text/main.swift').read_text()
     cases = [[flag] for flag in re.findall(r'arguments\.contains\("(--\w+test)"\)', source)]
     if not cases:
         raise SystemExit('No checks found in main.swift.')
@@ -25,7 +26,7 @@ def main():
             for key in ('LT_STRESS_WRITER', 'LT_TOOLS_PREVIEW'):
                 env.pop(key, None)
             try:
-                run = subprocess.run([str(binary)] + flags, env=env, cwd=repo, timeout=240,
+                run = subprocess.run([str(binary)] + flags, env=env, cwd=mac, timeout=240,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                      text=True, errors='replace')
             except subprocess.TimeoutExpired:

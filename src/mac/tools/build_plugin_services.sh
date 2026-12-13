@@ -1,6 +1,7 @@
 #!/bin/bash
 # Two separately sandboxed, on-demand services. Only HTTP gets network access.
 set -euo pipefail
+build_dir="$(dirname "$1")"
 for kind in Commands HTTP; do
     name="Plugin$kind"
     out="$1/Contents/XPCServices/$name.xpc"
@@ -22,7 +23,7 @@ for kind in Commands HTTP; do
 $ats
 </dict></plist>
 PLIST
-    cat > "build/$name.entitlements" <<PLIST
+    cat > "$build_dir/$name.entitlements" <<PLIST
 <plist version="1.0"><dict>
 <key>com.apple.security.app-sandbox</key><true/>
 $net
@@ -37,5 +38,5 @@ PLIST
     fi
     tools/swift_tool.sh swiftc -swift-version 5 -Osize -whole-module-optimization -target "$(uname -m)-apple-macosx13.0" \
         "${sources[@]}" -o "$out/Contents/MacOS/$name"
-    codesign -f -s - --entitlements "build/$name.entitlements" "$out"
+    codesign -f -s - --entitlements "$build_dir/$name.entitlements" "$out"
 done

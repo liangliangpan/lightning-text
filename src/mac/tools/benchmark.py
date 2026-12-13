@@ -35,8 +35,9 @@ def main():
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--quick', action='store_true', help='One run per case; otherwise three, and ten startup runs')
     args = parser.parse_args()
-    repo = Path(__file__).resolve().parent.parent
-    binary = repo / 'build/LightningText.app/Contents/MacOS/LightningText'
+    mac = Path(__file__).resolve().parent.parent
+    repo = mac.parents[1]
+    binary = repo / 'build/mac/LightningText.app/Contents/MacOS/LightningText'
     if not binary.exists():
         parser.error('Build the release app with ./src/build.sh first.')
     proc = C.CDLL('/usr/lib/libproc.dylib')
@@ -71,16 +72,16 @@ def main():
         root = Path(directory)
         source = root / 'source'
         source.mkdir()
-        shutil.copy2(repo / 'Package.swift', source / 'Package.swift')
-        shutil.copytree(repo / 'sources', source / 'sources')
-        shutil.copy2(repo / 'tools/benchmark_probe.swift', source / 'sources/lightning_text/app/benchmark_probe.swift')
+        shutil.copy2(mac / 'Package.swift', source / 'Package.swift')
+        shutil.copytree(mac / 'sources', source / 'sources')
+        shutil.copy2(mac / 'tools/benchmark_probe.swift', source / 'sources/lightning_text/app/benchmark_probe.swift')
         delegate = source / 'sources/lightning_text/app/app_delegate.swift'
         text = delegate.read_text()
         marker = text.index('    func applicationDidBecomeActive(')
         insertion = text[:marker].rfind('    }')
         text = text[:insertion] + '        BenchmarkProbe.finished(controller)\n' + text[insertion:]
         delegate.write_text(text)
-        build = [str(repo / 'tools/swift_tool.sh'), 'build', '--package-path', str(source), '-c', 'release']
+        build = [str(mac / 'tools/swift_tool.sh'), 'build', '--package-path', str(source), '-c', 'release']
         if '-debug-info-format' in subprocess.check_output(['swift', 'build', '--help'], text=True):
             build += ['-debug-info-format', 'none']
         subprocess.run(build, check=True, stdout=subprocess.DEVNULL)

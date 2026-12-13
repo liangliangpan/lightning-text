@@ -1,19 +1,21 @@
 #!/bin/bash
 # Build LightningText and assemble a signed .app bundle.
-# Called by src/build.sh. Keep SwiftPM and app outputs under src/mac/.
+# Called by src/build.sh. Keep build outputs outside the source tree.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+ROOT="$(cd ../.. && pwd)"
+BUILD_DIR="$ROOT/build/mac"
 CONFIG="${1:-release}"
 APP_NAME="LightningText"
 BUNDLE_ID="com.local.lightningtext"
-OUT="build/${APP_NAME}.app"
+OUT="$BUILD_DIR/${APP_NAME}.app"
 
 echo "==> swift build -c ${CONFIG}"
-tools/swift_tool.sh build -c "${CONFIG}"
-
-BIN="$(tools/swift_tool.sh build -c "${CONFIG}" --show-bin-path)"
+SWIFT_BUILD=(tools/swift_tool.sh build --scratch-path "$ROOT/.build/mac" -c "$CONFIG")
+"${SWIFT_BUILD[@]}"
+BIN="$("${SWIFT_BUILD[@]}" --show-bin-path)"
 
 echo "==> assembling ${OUT}"
 rm -rf "${OUT}"
@@ -22,12 +24,12 @@ mkdir -p "${OUT}/Contents/MacOS" "${OUT}/Contents/Resources"
 cp "${BIN}/LightningText" "${OUT}/Contents/MacOS/LightningText"
 cp -R "${BIN}/LightningText_LightningText.bundle" "${OUT}/Contents/Resources/"
 
-if [ ! -f build/AppIcon.icns ] || [ tools/make_icon.swift -nt build/AppIcon.icns ]; then
+if [ ! -f "$BUILD_DIR/AppIcon.icns" ] || [ tools/make_icon.swift -nt "$BUILD_DIR/AppIcon.icns" ]; then
     echo "==> rendering icon"
-    tools/swift_tool.sh swift tools/make_icon.swift build/AppIcon.iconset
-    iconutil -c icns -o build/AppIcon.icns build/AppIcon.iconset
+    tools/swift_tool.sh swift tools/make_icon.swift "$BUILD_DIR/AppIcon.iconset"
+    iconutil -c icns -o "$BUILD_DIR/AppIcon.icns" "$BUILD_DIR/AppIcon.iconset"
 fi
-cp build/AppIcon.icns "${OUT}/Contents/Resources/AppIcon.icns"
+cp "$BUILD_DIR/AppIcon.icns" "${OUT}/Contents/Resources/AppIcon.icns"
 
 echo "==> building on-demand document preview"
 PREVIEW="$OUT/Contents/PlugIns/DocumentPreview.bundle"
@@ -43,7 +45,7 @@ echo "==> building on-demand plug-in runtime"
 DIAGRAM="$OUT/Contents/PlugIns/DiagramEditor.bundle"
 mkdir -p "$DIAGRAM/Contents/MacOS" "$DIAGRAM/Contents/Resources"
 cp diagram/info.plist "$DIAGRAM/Contents/Info.plist"
-python3 tools/bundle_plugins.py ../../plugins "$OUT/Contents/Resources"
+python3 tools/bundle_plugins.py "$ROOT/plugins" "$OUT/Contents/Resources"
 bash tools/build_plugin_services.sh "$OUT"
 cp diagram/plugin_sdk.js "$DIAGRAM/Contents/Resources/"
 xcrun clang -fobjc-arc -Wall -Os -bundle -mmacosx-version-min=13.0 \
@@ -163,4 +165,4 @@ PLIST
 echo "==> codesign (ad-hoc)"
 codesign -f -s - "${OUT}" 2>/dev/null
 
-echo "built $PWD/${OUT}"
+echo "built ${OUT}"

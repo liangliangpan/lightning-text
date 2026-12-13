@@ -22,7 +22,7 @@ To reproduce the resources from the repository root, run
 curl -fL https://github.com/jgraph/drawio/releases/download/v32.8.3/draw.war -o /tmp/draw.war
 python3 src/mac/tools/pack_diagram.py /tmp/draw.war
 ./src/build.sh
-"src/mac/build/LightningText.app/Contents/MacOS/LightningText" --diagramtest --large-diagram
+"build/mac/LightningText.app/Contents/MacOS/LightningText" --diagramtest --large-diagram
 ```
 
 The packer verifies the published SHA-256 before extracting a fixed list

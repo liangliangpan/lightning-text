@@ -6,7 +6,7 @@ if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
     exit 0
 fi
 script="$(realpath "$0")"
-for app in "${script%/*}/../build/LightningText.app" "$HOME/Applications/LightningText.app" /Applications/LightningText.app; do
+for app in "${script%/*}/../../../build/mac/LightningText.app" "$HOME/Applications/LightningText.app" /Applications/LightningText.app; do
     if [[ -x "$app/Contents/MacOS/LightningText" ]]; then
         # A path containing ".." can make Launch Services pick an installed copy.
         exec /usr/bin/open -a "$(realpath "$app")" -- "$@"
