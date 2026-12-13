@@ -57,6 +57,18 @@ enum WrapTest {
         let plainScrollbars = editor.scrollbarState
         check("vertical scrollbar visible", plainScrollbars.vertical)
         check("horizontal scrollbar visible", plainScrollbars.horizontal)
+        let gutter = NSRect(x: 0, y: 0, width: editor.gutterWidth, height: editor.lineHeightForPreview)
+        editor.caretAlwaysVisible = true
+        let beforeScroll = Preview.renderedRegion(gutter, in: editor)
+        editor.setScroll(y: 0, x: editor.textOriginX / 2)
+        check("horizontal scrolling keeps the caret out of the gutter",
+              beforeScroll != nil && Preview.renderedRegion(gutter, in: editor) == beforeScroll)
+        editor.setScroll(y: 0, x: 0)
+        editor.caretAlwaysVisible = false
+        let narrow = EditorView(document: Document(string: "12345678901234"))
+        narrow.setFrameSize(NSSize(width: 220, height: 200))
+        check("a hidden minimap reserves no horizontal space",
+              narrow.minimapCloseButton.isHidden && !narrow.scrollbarState.horizontal)
         check("vertical knob inside track",
               plainScrollbars.verticalKnob.minY >= 0 &&
                   plainScrollbars.verticalKnob.maxY <= editor.bounds.height + 0.5,

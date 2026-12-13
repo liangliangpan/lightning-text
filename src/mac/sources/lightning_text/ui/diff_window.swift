@@ -104,6 +104,7 @@ final class DiffPane {
     private var contentWidth: CGFloat = 0
     init(source: Bool) {
         ruler = DiffRuler(scrollView: scroll, orientation: .verticalRuler)
+        ruler.clipsToBounds = true
         ruler.text = text
         ruler.ruleThickness = 58
         scroll.verticalRulerView = ruler

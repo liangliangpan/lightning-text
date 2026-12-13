@@ -61,11 +61,27 @@ enum Preview {
         snapshot(window: window, to: outputPath, suffix: "-palette")
     }
 
-    static func snapshot(window: NSWindow, to path: String, suffix: String) {
-        guard let view = window.contentView else { return }
+    private static func render(_ view: NSView) -> NSBitmapImageRep? {
         let bounds = view.bounds
-        guard let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else { return }
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
         view.cacheDisplay(in: bounds, to: rep)
+        return rep
+    }
+
+    // Render the entire parent before sampling. Drawing just the sample would
+    // skip siblings whose drawing might extend into it.
+    static func renderedRegion(_ rect: NSRect, in view: NSView) -> Data? {
+        guard let image = render(view)?.cgImage else { return nil }
+        let scale = CGFloat(image.width) / view.bounds.width
+        let y = view.isFlipped ? rect.minY - view.bounds.minY : view.bounds.maxY - rect.maxY
+        let pixels = CGRect(x: (rect.minX - view.bounds.minX) * scale, y: y * scale,
+                            width: rect.width * scale, height: rect.height * scale)
+        guard let region = image.cropping(to: pixels) else { return nil }
+        return NSBitmapImageRep(cgImage: region).representation(using: .png, properties: [:])
+    }
+
+    static func snapshot(window: NSWindow, to path: String, suffix: String) {
+        guard let view = window.contentView, let rep = render(view) else { return }
         guard let data = rep.representation(using: .png, properties: [:]) else { return }
         let url = URL(fileURLWithPath: path + suffix + ".png")
         try? data.write(to: url)

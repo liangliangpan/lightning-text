@@ -76,6 +76,15 @@ enum NavigationTest {
             }
             controller.showCommandPalette(nil)
             guard let palette = panel(in: root) else { return 1 }
+            let size = root.bounds.size
+            let sidebarHidden = controller.sidebarForPreview.isHidden
+            if sidebarHidden { controller.toggleSidebar() }
+            window.setContentSize(window.minSize)
+            root.layoutSubtreeIfNeeded()
+            check(palette.superview?.bounds.contains(palette.frame) == true,
+                  "palette fits beside the sidebar at minimum window size")
+            window.setContentSize(size)
+            if sidebarHidden { controller.toggleSidebar() }
             for _ in 0..<12 {
                 _ = palette.control(palette.field, textView: NSTextView(), doCommandBy: #selector(NSResponder.moveDown(_:)))
             }

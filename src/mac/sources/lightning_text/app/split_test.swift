@@ -54,6 +54,10 @@ enum SplitTest {
             controller.open(urls: files)
             let left = controller.tabs[0], right = controller.tabs[1], third = controller.tabs[2]
             controller.selectTab(at: 0)
+            guard let area = left.surface.superview else { return 1 }
+            let line = left.editor.lineHeightForPreview
+            let sample = left.editor.convert(NSRect(x: 0, y: line, width: 120, height: line), to: area)
+            let beforeSplit = Preview.renderedRegion(sample, in: area)
             let location = bar.convert(bar.tabFrameForTesting(at: 1).center, to: nil)
             guard let menu = bar.menu(for: event(.rightMouseDown, location)),
                   let item = menu.item(withTitle: "Open on Right"), item.isEnabled else { return 1 }
@@ -61,6 +65,8 @@ enum SplitTest {
             guard let divider = controller.split?.divider else { return 1 }
             check(left.surface.frame.maxX == divider.frame.minX && right.surface.frame.minX == divider.frame.maxX &&
                   abs(left.surface.frame.width - right.surface.frame.width) < 2, "side-by-side frames")
+            check(beforeSplit != nil && Preview.renderedRegion(sample, in: area) == beforeSplit,
+                  "opening the right pane preserves text and line numbers on the left")
             check(controller.activeDocument === right.document && window.firstResponder === right.focus &&
                   bar.tabs[0].rightPane == false && bar.tabs[1].rightPane == true, "right tab starts focused")
             edit("R")

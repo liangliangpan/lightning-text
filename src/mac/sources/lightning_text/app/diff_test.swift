@@ -146,6 +146,12 @@ enum DiffTest {
         diff.rightPane.scroll.reflectScrolledClipView(diff.rightPane.scroll.contentView)
         check(abs(diff.leftPane.scroll.contentView.bounds.minY - 1500) < 1 &&
               diff.leftPane.scroll.contentView.bounds.minX == 0, "vertical sync preserves independent horizontal scroll")
+        let pane = diff.leftPane
+        let header = Preview.renderedRegion(pane.title.frame, in: pane.container)
+        pane.scroll.isHidden = true
+        check(header != nil && Preview.renderedRegion(pane.title.frame, in: pane.container) == header,
+              "scrolled line numbers and ruler border stay out of the diff header")
+        pane.scroll.isHidden = false
         do {
             let binary = Document(string: "abc")
             try binary.enterHex()

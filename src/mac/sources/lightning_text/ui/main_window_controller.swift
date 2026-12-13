@@ -421,10 +421,11 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
         layoutPanes()
         if let overlayPanel {
-            let width = min(620, max(320, editorArea.bounds.width - 120))
+            let available = editorArea.bounds.width
+            let width = min(620, max(320, available - 120), max(0, available - 28))
             overlayPanel.fit(height: editorArea.bounds.height - 28)
             let height = overlayPanel.frame.height
-            overlayPanel.frame = NSRect(x: (editorArea.bounds.width - width) / 2, y: 14, width: width, height: height)
+            overlayPanel.frame = NSRect(x: (available - width) / 2, y: 14, width: width, height: height)
         }
         sidebar.reload(tabs: tabs, activeIndex: activeIndex, tree: projectTree)
         updateStatusBar()

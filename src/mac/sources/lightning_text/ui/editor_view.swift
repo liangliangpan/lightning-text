@@ -204,6 +204,8 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
         self.document = document
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         document.layout = self
+        // A full redraw can include the other pane and the split divider.
+        clipsToBounds = true
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
         addSubview(minimapCloseButton)
@@ -257,7 +259,7 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
     }
 
     private func layoutMinimapButton() {
-        minimapCloseButton.isHidden = !settings.showMinimap || bounds.width <= 260 || bounds.height < minimapTop
+        minimapCloseButton.isHidden = minimapWidth == 0 || bounds.height < minimapTop
         minimapCloseButton.frame = NSRect(x: max(0, bounds.width - scrollbarThickness - 26),
                                           y: 3, width: 22, height: 22)
     }
@@ -323,7 +325,7 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
 
     var textOriginX: CGFloat { settings.lineNumbers ? gutterWidth + 4 : 6 }
 
-    private var minimapWidth: CGFloat { settings.showMinimap ? 78 : 0 }
+    private var minimapWidth: CGFloat { settings.showMinimap && bounds.width > 260 ? 78 : 0 }
     private var minimapLeft: CGFloat { bounds.width - minimapWidth }
     private var minimapLineHeight: CGFloat { 2.6 }
     private var minimapCharWidth: CGFloat { 0.9 }
@@ -857,11 +859,6 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
         }
         ctx.restoreGState()
 
-        // Gutter numbers
-        if settings.lineNumbers, dirtyRect.minX < gutterWidth {
-            drawGutter(ctx: ctx, firstRow: firstRow, lastRow: lastRow)
-        }
-
         for rowIndex in firstRow...lastRow {
             let row = visualRow(rowIndex)
             if row.endColumn == document.lineContentRange(row.line).count,
@@ -892,6 +889,10 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
             drawMarkedText(markedText, ctx: ctx)
         }
 
+        // The gutter stays fixed when carets and fold labels scroll off the left edge.
+        if settings.lineNumbers, dirtyRect.minX < gutterWidth {
+            drawGutter(ctx: ctx, firstRow: firstRow, lastRow: lastRow)
+        }
         if dirtyRect.maxX >= minimapLeft { drawMinimap() }
         if dirtyRect.maxX >= bounds.width - scrollbarThickness || dirtyRect.maxY >= bounds.height - scrollbarThickness {
             drawScrollbars()
@@ -1001,7 +1002,7 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
     }
 
     private func drawMinimap() {
-        guard settings.showMinimap, minimapWidth > 0, bounds.width > 260 else { return }
+        guard minimapWidth > 0 else { return }
         let theme = Theme.shared
         let width = minimapWidth
         let left = minimapLeft
@@ -1463,7 +1464,7 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
         if beginScrollbarDrag(at: point) {
             return
         }
-        if settings.showMinimap, point.x >= minimapLeft, bounds.width > 200 {
+        if minimapWidth > 0, point.x >= minimapLeft {
             scrollMinimap(to: point)
             return
         }
