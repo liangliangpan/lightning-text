@@ -399,8 +399,10 @@ enum FindTest {
         let theme = Theme.shared
         let fill = theme.color(current ? "findCurrentBackground" : "findMatchBackground")
         let ink = theme.color(current ? "findCurrentForeground" : "findHighlightForeground")
+        // colorAt returns the bitmap's channel values tagged as calibrated RGB.
+        // Compare them directly with the expected color in the bitmap's profile.
         func near(_ sample: NSColor, _ target: NSColor) -> Bool {
-            guard let rgb = target.usingColorSpace(.sRGB) else { return false }
+            guard let rgb = target.usingColorSpace(bitmap.colorSpace) else { return false }
             return abs(sample.redComponent - rgb.redComponent) < 0.15 &&
                    abs(sample.greenComponent - rgb.greenComponent) < 0.15 &&
                    abs(sample.blueComponent - rgb.blueComponent) < 0.15
@@ -408,7 +410,7 @@ enum FindTest {
         var text = 0, background = 0
         for x in 0..<bitmap.pixelsWide {
             for y in 0..<bitmap.pixelsHigh {
-                guard let sample = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                guard let sample = bitmap.colorAt(x: x, y: y) else { continue }
                 if near(sample, ink) { text += 1 }
                 if near(sample, fill) { background += 1 }
             }
