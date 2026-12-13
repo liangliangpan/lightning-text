@@ -351,6 +351,7 @@ enum DiagramTest {
             controller.activeWebEditor?.invoke("insertEllipse")
             check(wait { controller.activeDocument.isDirty && controller.activeDocument.webDocument?.pending == false }, "dirty after reopen")
             let unsaved = controller.activeDocument.webDocument?.content
+            showPresentation()
             SettingsStore.shared.mutate { $0.diagramKeepAliveSeconds = 0 }
             controller.selectTab(at: 0)
             check(wait { controller.tabs.last?.webEditor?.webView == nil }, "immediate release after flushing")
@@ -366,6 +367,10 @@ enum DiagramTest {
             check(wait { restored.activeWebEditor?.ready == true } && restored.activeDocument.isDirty &&
                   restored.activeDocument.webDocument?.content == controller.tabs.last?.document.webDocument?.content,
                   "restore edited file from XML")
+            check(wait { restored.activeWebEditor?.presenting == true }, "restore diagram presentation from the session")
+            restored.tabBarDidTogglePreview()
+            check(wait { restored.activeWebEditor?.presenting == false && restored.tabs.last?.previewMode == nil },
+                  "exiting presentation clears its saved mode")
             try Data("external".utf8).write(to: pages)
             do {
                 try restored.activeDocument.save()
@@ -374,6 +379,9 @@ enum DiagramTest {
             restored.window?.orderOut(nil)
             controller.selectTab(at: 1)
             guard loaded() else { return 1 }
+            check(wait { controller.activeWebEditor?.presenting == true }, "restore presentation after hidden canvas eviction")
+            controller.tabBarDidTogglePreview()
+            checkDismissed()
             check(controller.activeDocument.webDocument?.content == unsaved && controller.activeDocument.isDirty,
                   "reloading after release retains the unsaved diagram")
             closeAnswering(.alertSecondButtonReturn)

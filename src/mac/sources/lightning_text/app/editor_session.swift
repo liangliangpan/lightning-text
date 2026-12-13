@@ -13,6 +13,8 @@ struct EditorSession: Codable {
         let selections: [Selection]
         let primary: Int
         let scrollY: CGFloat
+        // Sessions written before per-tab previews omit this field.
+        var previewMode: EditorTab.PreviewMode?
 
         static func capture(_ tab: EditorTab, draft: Document.Draft? = nil) -> Entry {
             let doc = tab.document
@@ -28,12 +30,14 @@ struct EditorSession: Codable {
             return Entry(path: doc.url?.path, hex: doc.binary != nil, syntax: doc.syntax.name,
                          explicitEncoding: doc.explicitEncoding?.rawValue, draft: draft, selections: selections,
                          primary: doc.selections.primaryIndex,
-                         scrollY: tab.pendingScrollY ?? tab.scrollView?.contentView.bounds.minY ?? tab.loadedEditor?.scrollY ?? tab.scrollY)
+                         scrollY: tab.pendingScrollY ?? tab.scrollView?.contentView.bounds.minY ?? tab.loadedEditor?.scrollY ?? tab.scrollY,
+                         previewMode: tab.previewMode)
         }
 
         func makeTab(host: MainWindowController, loaded: Document? = nil) throws -> EditorTab? {
             guard let document = try restore(loaded: loaded) else { return nil }
             let tab = EditorTab(document: document, host: host)
+            tab.restorePreviewMode(previewMode)
             tab.scrollY = max(0, scrollY)
             if tab.scrollView != nil { tab.pendingScrollY = tab.scrollY }
             if let rich = tab.richEditor, let range = selections.first {

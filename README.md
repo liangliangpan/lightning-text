@@ -406,8 +406,8 @@ use **Copy Table** to keep your version without overwriting the source.
 - **File ▸ Workspaces ▸ Save Workspace As** names a session. **Switch Workspace**
   saves the outgoing session, including unnamed work as *Previous Workspace*
   when needed. A workspace restores its folder, tabs, drafts, active tab,
-  selections and scroll positions. Clean files reopen from disk. Undo history
-  and split layout are session-local.
+  selections, scroll positions and per-tab preview modes. Clean files reopen
+  from disk. Undo history and two-document layouts are session-local.
 - Workspaces and archives can contain unsaved document contents. They are
   stored locally under `~/.lightning-text/workspaces/` and
   `~/.lightning-text/history/` without application-level encryption.
@@ -432,8 +432,8 @@ tabs. Drag the divider to adjust the widths. Double-click it to reset them.
   replaces the focused pane. Each document keeps its own scroll position,
   selection and undo history. Closing either visible tab expands the survivor.
 
-The recovery session stores both documents and the active tab. Windows
-reopen in single-pane editing mode without starting the preview plug-in.
+After a restart, two documents reopen as separate tabs. A live preview
+restores its own divider position and whether the source was collapsed.
 
 ## Offline diagrams
 
@@ -452,7 +452,8 @@ When the canvas is ready, click the **eye** on the tab bar to preview the
 diagram in place. This opens draw.io's read-only Presentation Mode with
 your unsaved changes, including the label you are typing. Zoom, fit the
 diagram or switch pages. Press **Esc**, click **×** or click the eye again
-to return to editing. Previewing does not save the file or open another pane.
+to return to editing. Each diagram remembers its presentation mode across
+tab switches and restarts. Previewing does not save the file or open another pane.
 
 The [built-in draw.io plug-in](plugins/draw_io/README.md) runs offline in a non-persistent
 WebKit view. It uses the app's language and appearance when the canvas
@@ -474,6 +475,9 @@ label edit before writing the file or recovery snapshot.
 
 Open **… ▸ Time & Encoding** on the tab bar, or **Settings ▸ Plug-ins ▸
 Time & Encoding ▸ Open**. The built-in tool is enabled and unpinned by default.
+It starts on Time and remembers the last section you selected across tab
+switches, closing the tool and restarting the app. Only the section name
+is saved.
 Paste a Unix timestamp, an ISO 8601 date, or a date such as
 `2026-01-01 14:30:00`. **Time zone** defaults to Shanghai (`Asia/Shanghai`)
 each time the tool opens. It sets the display zone and the interpretation of
@@ -606,8 +610,11 @@ examples. Existing v1/v2 web plug-ins keep their original APIs.
 Click the **eye** at the right end of the tab bar to preview the current
 Markdown or HTML buffer, including edits and pasted images that have not been
 saved. Click again or press **Esc** to return to the editor. **⌘S** saves the
-source. Find returns to source editing. Selecting another tab releases the
-preview. No preview files are written to the document folder.
+source. Find returns to source editing. Each Markdown or HTML tab remembers
+its editor, full preview or live preview mode across tab switches and app
+restarts. Switching away releases the preview view. Returning to the tab
+renders its current contents again. Plain text tabs have no preview mode.
+No preview files are written to the document folder.
 
 Links to headings scroll within the page. Web links open in your default
 browser. Local files open in LightningText, with linked Markdown and HTML

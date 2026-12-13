@@ -30,6 +30,7 @@ enum HelpPage: String, CaseIterable {
 final class DocumentPreview {
     let view: NSView
     let url: URL?
+    private(set) weak var document: Document?
     private var escapeMonitor: Any?
     private var pendingUpdate: DispatchWorkItem?
     var hasFocus: Bool {
@@ -74,6 +75,7 @@ final class DocumentPreview {
     }
 
     init(document: Document, target: MainWindowController, onEscape: @escaping () -> Void) throws {
+        self.document = document
         url = document.url
         var options = try Self.options(for: document)
         options["previewTarget"] = target
@@ -101,6 +103,7 @@ final class DocumentPreview {
 
     // Coalesce before making any copy of the buffer or its attachments.
     func scheduleUpdate(for document: Document) {
+        self.document = document
         pendingUpdate?.cancel()
         let update = DispatchWorkItem { [weak self, weak document] in
             guard let self, let document else { return }

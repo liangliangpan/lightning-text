@@ -1,5 +1,15 @@
 import AppKit
 
+// Only a built-in tool identifier is persisted, never the text being converted.
+enum ConverterMode: String {
+    case time, base64, url, hex
+    static let preference = "converter.selectedMode"
+    static var selected: Self {
+        get { UserDefaults.standard.string(forKey: preference).flatMap(Self.init(rawValue:)) ?? .time }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: preference) }
+    }
+}
+
 /// A restored background tab owns just this container and its snapshot. Resolve
 /// the plug-in only once AppKit actually puts the tab in a window.
 final class WebEditorView: NSView {
@@ -304,11 +314,17 @@ final class WebEditorView: NSView {
             previousValues = current.effectiveValues
             authorized = current.canOpen ? current.grants ?? [] : []
             cliApprovals = current.cliApprovals
-            send(["action": "load", "settings": previousValues.mapValues(\.object), "environment": context.json,
+            var options: [String: Any] = ["action": "load", "settings": previousValues.mapValues(\.object), "environment": context.json,
                   "tabId": document.pluginTabID, "mode": buffer.isNew ? "new" : (buffer.isDirty ? "restore" : "open"),
                   "text": postmanSession ?? buffer.content, "postman": plugin.isPostman, "converter": plugin.isConverter,
                   "embeddedEditor": plugin.isDrawIO, "tool": plugin.manifest.isTool, "locale": Localizer.chinese ? "zh-Hans" : "en",
-                  "dark": SettingsStore.shared.settings.colorScheme != "Light"])
+                  "dark": SettingsStore.shared.settings.colorScheme != "Light"]
+            if plugin.isConverter { options["selectedMode"] = ConverterMode.selected.rawValue }
+            send(options)
+        case "converterMode":
+            guard ready, buffer.plugin.isConverter, let value = event["mode"] as? String,
+                  let mode = ConverterMode(rawValue: value) else { return }
+            ConverterMode.selected = mode
         case "ready":
             guard !ready, let text = event["text"] as? String else { return }
             if !buffer.plugin.acceptsSnapshot(text) { failed(); return }
@@ -318,11 +334,17 @@ final class WebEditorView: NSView {
             message.stringValue = ""
             view.isHidden = false
             if window?.firstResponder === self { window?.makeFirstResponder(view) }
-            if canPresent { host?.updatePreviewButton(for: self) }
+            if canPresent {
+                host?.updatePreviewButton(for: self)
+                // A newly loaded canvas starts in edit mode, even after eviction.
+                if host?.tabs.first(where: { $0.webEditor === self })?.previewMode == .full {
+                    send(["action": "togglePresentation"])
+                }
+            }
         case "presentation":
             guard canPresent, let visible = event["visible"] as? Bool else { return }
             presenting = visible
-            host?.updatePreviewButton(for: self)
+            host?.presentationChanged(self)
         case "changed":
             guard ready, !buffer.plugin.manifest.isTool, let next = event["revision"] as? Int, next > revision else { return }
             revision = next

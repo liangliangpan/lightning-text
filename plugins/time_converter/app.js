@@ -108,7 +108,7 @@ function now() {
   $('unit').value = 'auto'
   $('stamp').value = String(Date.now())
   updateTime()
-  $('stamp').select()
+  if (mode === 'time') $('stamp').select()
 }
 function convert(source) {
   const state = stateFor(), plain = source === 'plain'
@@ -172,7 +172,10 @@ LT.register({
       $('variant').setAttribute('aria-label', '编码选项')
       document.querySelector('nav').setAttribute('aria-label', '转换工具')
     }
-    for (const tab of tabs) tab.onclick = () => selectMode(tab.dataset.mode)
+    for (const tab of tabs) tab.onclick = () => {
+      selectMode(tab.dataset.mode)
+      options.rememberMode?.(mode)
+    }
     for (const el of outputs) addCopyButton(el, el.parentElement)
     for (const el of [$('plain'), $('encoded')]) {
       addCopyButton(el, el.previousElementSibling)
@@ -187,7 +190,7 @@ LT.register({
     $('now').onclick = now
     $('clearTime').onclick = () => { $('stamp').value = ''; updateTime(); $('stamp').focus() }
     document.body.hidden = false
-    selectMode('time')
+    selectMode(options.selectedMode ?? 'time')
     now()
   },
   copy: () => document.execCommand('copy'),

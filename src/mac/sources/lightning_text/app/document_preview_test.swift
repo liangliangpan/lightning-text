@@ -32,7 +32,8 @@ enum DocumentPreviewTest {
         }
         // Use the public WebKit selector dynamically so the test itself does
         // not introduce a WebKit dependency into the editor.
-        func rendered(_ condition: String) -> Bool {
+        func rendered(_ condition: String, in target: MainWindowController? = nil) -> Bool {
+            let controller = target ?? controller
             let until = Date().addingTimeInterval(5)
             while Date() < until {
                 spin(0.05)
@@ -340,8 +341,10 @@ enum DocumentPreviewTest {
             controller.newDocument()
             check(controller.split == nil && bar.previewButton == nil && !bar.splitActive, "leaving live preview removes the split")
             controller.selectTab(at: htmlIndex)
-            check(!controller.activeEditorForPreview.isHidden && controller.window?.firstResponder === controller.activeEditorForPreview,
-                  "returning to a formerly collapsed tab shows its editor")
+            check(controller.activeEditorForPreview.isHidden && controller.split?.sourceCollapsed == true &&
+                  controller.split?.live?.hasFocus == true && rendered("document.querySelector('h2')?.textContent === 'Two'"),
+                  "returning to a collapsed live preview restores its content and focus")
+            controller.toggleSplit(nil)
 
             let readme = #selector(MainWindowController.openReadme(_:))
             check(app.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).contains { $0.action == readme } == true,
@@ -452,6 +455,104 @@ enum DocumentPreviewTest {
             if let legacy {
                 check((try? String(contentsOf: legacy, encoding: .utf8)) == custom, "legacy README is untouched")
             }
+
+            // Use real files and a separate window, including a draft with no file URL.
+            let session = root.appendingPathComponent("preview-session.json")
+            let note = folder.appendingPathComponent("view.md")
+            let site = folder.appendingPathComponent("view.html")
+            let plain = folder.appendingPathComponent("view.txt")
+            try "# Note".write(to: note, atomically: true, encoding: .utf8)
+            try "<h1>Site</h1>".write(to: site, atomically: true, encoding: .utf8)
+            try "plain".write(to: plain, atomically: true, encoding: .utf8)
+            let win = MainWindowController(pasteboard: board)
+            win.showWindow(nil)
+            defer { win.window?.orderOut(nil) }
+            win.open(urls: [note, site, plain])
+            guard win.tabs.count == 3 else { return 1 }
+            win.selectTab(at: 0)
+            weak var hiddenView: NSView?
+            autoreleasepool {
+                win.tabBarDidTogglePreview()
+                hiddenView = win.preview?.view
+                check(rendered("document.querySelector('h1')?.textContent === 'Note'", in: win), "first tab previews Markdown")
+                win.showGotoAnything(nil)
+                win.overlayDidCancel()
+                check(win.preview?.view === hiddenView && win.preview?.hasFocus == true, "quick open keeps preview")
+                win.selectTab(at: 1)
+            }
+            check(win.preview == nil && win.isTextEditor, "HTML starts in edit mode")
+            spin(0.2)
+            check(hiddenView == nil, "release inactive preview after tab switch")
+            win.tabBarDidTogglePreview()
+            win.selectTab(at: 2)
+            check(win.preview == nil && win.split == nil && win.tabBarForPreview.previewButton == nil, "plain text has no preview state")
+            win.selectTab(at: 0)
+            check(win.preview?.hasFocus == true && win.activeEditorForPreview.isHidden &&
+                  rendered("document.querySelector('h1')?.textContent === 'Note'", in: win), "return to Markdown in preview")
+            win.escapePressed()
+            win.selectTab(at: 1)
+            check(rendered("document.querySelector('h1')?.textContent === 'Site'", in: win), "HTML choice independent of Markdown")
+            win.selectTab(at: 0)
+            check(win.preview == nil && win.isTextEditor, "Escape sticks on return")
+            win.toggleSplit(nil)
+            win.split?.divider.move?(0.32)
+            win.split?.divider.move?(0)
+            win.newDocument()
+            win.activeDocument.syntax = SyntaxRegistry.syntax(named: "Markdown")
+            win.activeDocument.insertPastedText("# Draft")
+            win.activeEditorForPreview.afterEdit()
+            win.tabBarDidTogglePreview()
+            try win.saveSession(to: session)
+            let state = try EditorSession.read(from: session)
+            check(state.entries.map(\.previewMode) == [.live(ratio: 0.32, collapsed: true), .full, nil, .full],
+                  "per-tab preview choices saved with the document entries")
+            let restored = MainWindowController(pasteboard: board)
+            restored.showWindow(nil)
+            defer { restored.window?.orderOut(nil) }
+            try restored.restoreSession(from: session)
+            check(restored.preview?.hasFocus == true && restored.activeDocument.isDirty &&
+                  rendered("document.querySelector('h1')?.textContent === 'Draft'", in: restored), "restore active unsaved Markdown preview")
+            restored.selectTab(at: 0)
+            check(restored.split?.sourceCollapsed == true && restored.split?.live?.hasFocus == true &&
+                  rendered("document.querySelector('h1')?.textContent === 'Note'", in: restored), "restore collapsed live preview")
+            restored.showFind(nil)
+            restored.hideFindPanel()
+            check(restored.tabs[0].previewMode == .live(ratio: 0.32, collapsed: false), "reveal source at its previous ratio")
+            restored.selectTab(at: 1)
+            check(restored.preview?.hasFocus == true && restored.tabBarForPreview.previewButton?.toolTip == L("Back to Editor") &&
+                  rendered("document.querySelector('h1')?.textContent === 'Site'", in: restored), "restore inactive HTML preview")
+            restored.tabBarDidTogglePreview()
+            restored.selectTab(at: 2)
+            try restored.saveSession(to: session)
+            let saved = try EditorSession.read(from: session)
+            check(saved.entries[1].previewMode == nil && saved.entries[2].previewMode == nil, "exiting preview clears the saved mode")
+            try win.installSession(saved, switching: true)
+            check(win.preview == nil && win.split == nil && win.tabBarForPreview.previewButton == nil, "restart on plain text stays native")
+            win.selectTab(at: 0)
+            check(win.split?.live != nil && win.split?.sourceCollapsed == false && win.isTextEditor, "restore expanded live preview")
+            win.toggleSplit(nil)
+            win.selectTab(at: 1)
+            win.selectTab(at: 0)
+            check(win.split == nil && win.preview == nil, "merging a live split clears only that tab's choice")
+            let large = folder.appendingPathComponent("background.html")
+            try ("<h1>Large</h1><!--" + String(repeating: "x", count: 1_048_576) + "-->").write(
+                to: large, atomically: true, encoding: .utf8)
+            func finishOpening(_ host: MainWindowController) {
+                let deadline = Date().addingTimeInterval(5)
+                while host.isOpeningFiles && Date() < deadline { spin(0.025) }
+            }
+            win.tabBarDidTogglePreview()
+            win.open(urls: [large])
+            finishOpening(win)
+            guard win.activeDocument.url == large else { print("preview FAIL large file open"); return 1 }
+            win.tabBarDidTogglePreview()
+            try win.saveSession(to: session)
+            try restored.installSession(EditorSession.read(from: session), switching: true)
+            check(restored.isOpeningFiles && restored.preview == nil, "no preview for the temporary fallback tab")
+            finishOpening(restored)
+            check(restored.activeDocument.url == large && restored.preview?.hasFocus == true &&
+                  rendered("document.querySelector('h1')?.textContent === 'Large'", in: restored),
+                  "restore an asynchronously opened preview and focus its web view")
         } catch { print("preview FAIL \(error)"); return 1 }
         print("preview \(checks) checks, \(failures) failures")
         return failures == 0 ? 0 : 1

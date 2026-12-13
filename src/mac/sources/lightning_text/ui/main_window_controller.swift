@@ -2,6 +2,22 @@ import AppKit
 import UniformTypeIdentifiers
 
 final class EditorTab {
+    // Persist the user's choice, never the WebKit view or a rendered copy.
+    enum PreviewMode: Codable, Equatable {
+        case full
+        case live(ratio: CGFloat, collapsed: Bool)
+    }
+    var previewMode: PreviewMode?
+
+    func restorePreviewMode(_ mode: PreviewMode?) {
+        guard let mode else { return }
+        if let plugin = document.webDocument?.plugin {
+            if plugin.isDrawIO && mode == .full { previewMode = mode }
+        } else if DocumentPreview.available(for: document) {
+            previewMode = mode
+        }
+    }
+
     let document: Document
     let modeID: UUID
     private weak var owner: MainWindowController?
@@ -185,7 +201,10 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     private(set) var preview: DocumentPreview?
     private(set) var split: EditorSplit?
     private var splitRatio: CGFloat = 0.5
-    private var previewSplitRatio: CGFloat = 0.5
+    private var previewSplitRatio: CGFloat {
+        if case let .live(ratio, _) = activeTab.previewMode { return ratio }
+        return 0.5
+    }
     private(set) var findPanel: FindPanelView?
     private weak var findDocument: Document?
     private var findModeID: UUID?
@@ -516,7 +535,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         if let rich = activeRich { rich.scrollRangeToVisible(rich.selectedRange()) }
         refreshChrome()
         tabBar.revealActiveTab()
-        window?.makeFirstResponder(tab.focus)
+        window?.makeFirstResponder(documentFocus)
     }
 
     private func shouldLoadInBackground(_ url: URL, asHex: Bool, encoding: String.Encoding?) -> Bool {
@@ -622,12 +641,13 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         }
     }
 
-    private func installActiveEditor() {
+    private func installActiveEditor(restorePreview: Bool = true) {
         defer { checkVisibleFiles() }
-        preview = nil
+        if preview?.document !== activeDocument || activeTab.previewMode != .full { preview = nil }
         if let split {
             if let peer = split.other {
-                if peer === activeTab || !tabs.contains(where: { $0 === peer }) { discardSplit() }
+                if peer === activeTab || !tabs.contains(where: { $0 === peer }) ||
+                    (activeTab.previewMode != nil && activeWebEditor == nil) { discardSplit() }
             } else if split.source !== activeDocument || !DocumentPreview.available(for: activeDocument) {
                 discardSplit()
             } else {
@@ -640,11 +660,11 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         let editor = activeTab.surface
         let secondary = split?.other?.surface ?? split?.live?.view
         for subview in editorArea.subviews where subview !== findPanel && subview !== editor &&
-                subview !== secondary && subview !== split?.divider {
+                subview !== secondary && subview !== split?.divider && subview !== preview?.view {
             subview.removeFromSuperview()
         }
         overlayPanel = nil
-        editor.isHidden = collapsedPreview != nil
+        editor.isHidden = preview != nil || collapsedPreview != nil
         bindFindDocument()
         findPanel?.configureForBinary(activeHex != nil)
         for view in [editor, secondary, split?.divider].compactMap({ $0 }) where view.superview == nil {
@@ -665,6 +685,9 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         }
         refreshFindMatches()
         editor.needsDisplay = true
+        if restorePreview, preview == nil, split == nil, activeWebEditor == nil, let mode = activeTab.previewMode {
+            showPreview(mode)
+        }
     }
 
     func selectTab(at index: Int) {
@@ -889,6 +912,13 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         }
     }
 
+    func presentationChanged(_ editor: WebEditorView) {
+        guard let tab = tabs.first(where: { $0.webEditor === editor }) else { return }
+        tab.previewMode = editor.presenting ? .full : nil
+        scheduleRecovery()
+        updatePreviewButton(for: editor)
+    }
+
     private func refreshChrome() {
         guard !tabs.isEmpty else { return }
         synchronizeWatches()
@@ -1024,19 +1054,35 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         let live = split?.live
         if split != nil { mergePanes() }
         if overlayPanel != nil { hideOverlay() }
-        if findPanel?.isHidden == false { hideFindPanel() }
+        showPreview(.full, reusing: live)
+    }
+
+    private func showPreview(_ mode: EditorTab.PreviewMode, reusing live: DocumentPreview? = nil) {
+        guard DocumentPreview.available(for: activeDocument) else { activeTab.previewMode = nil; return }
+        if mode == .full && findPanel?.isHidden == false { hideFindPanel() }
         // Finish any marked input before snapshotting. Resigning the editor
         // can itself commit text and send a document change notification.
         guard window?.makeFirstResponder(nil) == true else { return }
         do {
             let session = try live ?? createPreview()
-            preview = session
-            activeTab.surface.isHidden = true
-            session.view.frame = editorArea.bounds
+            activeTab.previewMode = mode
+            switch mode {
+            case .full:
+                preview = session
+            case let .live(_, collapsed):
+                preview = nil
+                let panes = EditorSplit(source: activeDocument, live: session)
+                panes.sourceCollapsed = collapsed
+                beginSplit(panes)
+            }
+            activeTab.surface.isHidden = preview != nil || collapsedPreview != nil
             editorArea.addSubview(session.view)
-            window?.makeFirstResponder(session.view)
-            tabBar.setPreview(available: true, active: true)
+            layoutPanes()
+            window?.makeFirstResponder(documentFocus)
+            updatePreviewButton()
+            scheduleRecovery()
         } catch {
+            activeTab.previewMode = nil
             window?.makeFirstResponder(activeTab.focus)
             presentError(error, message: "Could not display the preview.")
         }
@@ -1049,9 +1095,11 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             return
         }
         guard preview != nil else { return }
+        activeTab.previewMode = nil
         activeTab.surface.isHidden = false
         window?.makeFirstResponder(activeTab.focus)
         preview = nil
+        scheduleRecovery()
         tabBar.setPreview(available: DocumentPreview.available(for: activeDocument), active: false)
     }
 
@@ -1311,6 +1359,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
                                         snapshot: snapshot)
             new.pluginTabID = old.pluginTabID
             let replacement = EditorTab(document: new, host: self)
+            replacement.restorePreviewMode(tab.previewMode)
             replacement.restoreSelection(from: tab)
             replacement.scrollY = scroll.y
             if active && !DocumentPreview.available(for: new) {
@@ -1535,8 +1584,11 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     private func installCurrentMode(_ document: Document) {
         guard activeTab.modeID != document.modeID else { return }
+        let mode = activeTab.previewMode
+        activeTab.previewMode = nil
         modeTabs[activeTab.modeID] = activeTab
         tabs[activeIndex] = modeTabs[document.modeID] ?? EditorTab(document: document, host: self)
+        activeTab.restorePreviewMode(mode)
     }
 
     private var fieldUndoManager: UndoManager? {
@@ -2276,6 +2328,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             } else { return "The contents changed. Run Find again to update the results." }
         }
         guard NSMaxRange(range) <= current.utf16.count else { return "Run Find again to update the results." }
+        endPreview()
         if let rich = activeRich {
             rich.setSelectedRange(range)
             rich.scrollRangeToVisible(range)
@@ -2312,7 +2365,6 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     }
 
     private func presentOverlay(mode: OverlayMode) {
-        endPreview()
         hideOverlay()
         overlayMode = mode
         if projectRoot == nil, let url = activeDocument.url {
@@ -2544,6 +2596,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     }
 
     func gotoLine(_ line: Int) {
+        endPreview()
         let document = activeDocument
         let target = max(0, min(document.lineCount - 1, line - 1))
         document.selections.setPrimary(Selection.caret(document.lineStart(target)))
@@ -2901,11 +2954,12 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         projectRoot = session.projectRoot.map { URL(fileURLWithPath: $0) }
             ?? tabs.compactMap { $0.document.url }.first?.deletingLastPathComponent()
         if projectRoot != nil { refreshProjectFiles() }
-        installActiveEditor()
+        // Don't render the temporary fallback tab while the selected large file loads.
+        installActiveEditor(restorePreview: !waiting.contains { $0.2 })
         if isTextEditor { activeEditor.setScroll(y: activeTab.scrollY) }
         if let rich = activeRich { rich.scrollRangeToVisible(rich.selectedRange()) }
         refreshChrome()
-        window?.makeFirstResponder(activeTab.focus)
+        window?.makeFirstResponder(documentFocus)
     }
 
     // MARK: - Window delegate
@@ -2944,18 +2998,8 @@ extension MainWindowController {
         if split != nil { mergePanes(); return }
         if overlayPanel != nil { hideOverlay() }
         if DocumentPreview.available(for: activeDocument) {
-            guard window?.makeFirstResponder(nil) == true else { return }
-            do {
-                let session = try preview ?? createPreview()
-                endPreview()
-                beginSplit(EditorSplit(source: activeDocument, live: session))
-                editorArea.addSubview(session.view)
-                layoutChrome()
-                refreshChrome()
-            } catch {
-                presentError(error, message: "Could not display the preview.")
-            }
-            window?.makeFirstResponder(activeTab.focus)
+            showPreview(.live(ratio: 0.5, collapsed: false), reusing: preview)
+            refreshChrome()
         } else if tabs.count == 1 {
             openOnRight(nil)
         } else {
@@ -3004,6 +3048,9 @@ extension MainWindowController {
         endPreview()
         window?.makeFirstResponder(nil)
         activeTab.scrollY = activeEditor.scrollY
+        // Open on Right explicitly requests two editable documents.
+        if left.webEditor == nil { left.previewMode = nil }
+        if tab?.webEditor == nil { tab?.previewMode = nil }
         discardSplit()
         beginSplit(EditorSplit(left: left))
         if let index { activate(index: index) }
@@ -3028,17 +3075,21 @@ extension MainWindowController {
         let width = editorArea.bounds.width - split.divider.bounds.width
         if round(width * ratio) <= EditorSplit.collapseThreshold {
             guard !split.sourceCollapsed, window?.makeFirstResponder(live.view) == true else { return }
+            activeTab.previewMode = .live(ratio: previewSplitRatio, collapsed: true)
             split.sourceCollapsed = true
             activeTab.surface.isHidden = true
             layoutPanes()
         } else {
-            previewSplitRatio = ratio
+            activeTab.previewMode = .live(ratio: ratio, collapsed: false)
             if split.sourceCollapsed { expandSource(in: split) }
             else { layoutPanes() }
         }
+        scheduleRecovery()
     }
 
     private func expandSource(in split: EditorSplit) {
+        activeTab.previewMode = .live(ratio: previewSplitRatio, collapsed: false)
+        scheduleRecovery()
         split.sourceCollapsed = false
         activeTab.surface.isHidden = false
         layoutPanes()
@@ -3058,6 +3109,7 @@ extension MainWindowController {
     }
 
     private func mergePanes() {
+        if split?.live != nil { activeTab.previewMode = nil }
         discardSplit()
         checkVisibleFiles()
         layoutChrome()

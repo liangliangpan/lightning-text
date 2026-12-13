@@ -15,6 +15,10 @@ enum ConverterTest {
         let controller = MainWindowController(pasteboard: board)
         controller.showWindow(nil)
         let id = PluginLibrary.converterID
+        let defaults = UserDefaults.standard
+        let previousMode = defaults.object(forKey: ConverterMode.preference)
+        defer { defaults.set(previousMode, forKey: ConverterMode.preference) }
+        defaults.removeObject(forKey: ConverterMode.preference)
         var checks = 0, failures = 0
         func check(_ ok: Bool, _ label: String) {
             checks += 1
@@ -64,7 +68,7 @@ enum ConverterTest {
           window.pickZone = name => { $('timezone').value=name; $('timezone').dispatchEvent(new Event('change')) }
           'ok'
           """)
-        test("return !!$('millis').value && !document.body.hidden && !!$('iso').value", "initial current time")
+        test("return !$('time').hidden && !!$('millis').value && !document.body.hidden && !!$('iso').value", "initial current time")
         test("fill('stamp','0');return $('iso').value==='1970-01-01T00:00:00.000Z'", "epoch")
         test("return $('timezone').value==='Asia/Shanghai' && $('local').value==='1970-01-01 08:00:00.000' && $('timeHint').textContent.includes('UTC+08:00')", "Shanghai default")
         test("pickZone('UTC');return $('millis').value==='0' && $('local').value===$('utc').value", "switch zone without moving epoch")
@@ -117,6 +121,7 @@ enum ConverterTest {
         capture("narrow-time")
         js("tool('base64')")
         js("fill('plain','transient-value-42')")
+        check(wait { ConverterMode.selected == .base64 }, "remember the selected tool only")
         let save = NSMenuItem(title: "", action: #selector(MainWindowController.saveDocument(_:)), keyEquivalent: "")
         check(!controller.validateMenuItem(save) && !controller.activeDocument.isDirty, "tool has no save or dirty state")
         do {
@@ -128,17 +133,39 @@ enum ConverterTest {
                   "no input in document or recovery")
             check(!fm.fileExists(atPath: lib.directory.path), "no settings or history created")
         } catch { print("converter FAIL", error); return 1 }
+        let converter = controller.activeWebEditor
+        controller.selectTab(at: 0)
+        converter?.releaseIfHidden()
+        check(wait { converter?.webView == nil }, "evict hidden converter page")
+        controller.selectTab(at: 1)
+        guard wait({ controller.activeWebEditor?.ready == true }) else { return 1 }
+        test("return document.querySelector('[aria-pressed=true]').dataset.mode==='base64' && !$('codec').hidden && !$('plain').value && !$('encoded').value",
+             "restore Base64 after switching through a text tab without restoring inputs")
         controller.closeTab()
         SettingsStore.shared.mutate { $0.language = "zh-Hans"; $0.colorScheme = "Light" }
         controller.window?.setContentSize(NSSize(width: 900, height: 655))
         controller.newPlugin(id)
         guard wait({ controller.activeWebEditor?.ready == true }) else { return 1 }
+        test("return document.querySelector('[aria-pressed=true]').dataset.mode==='base64' && $('kind').textContent==='Base64'",
+             "reopen on Base64 after closing the tool")
         test("return document.documentElement.lang==='zh-Hans' && !document.documentElement.classList.contains('dark') && !$('plain').value && !$('encoded').value", "localized clean reopen")
         test("return $('timezone').value==='Asia/Shanghai' && $('timezone').selectedOptions[0].text.includes('上海') && $('timezone').labels[0].textContent==='时区'", "localized Shanghai restored on reopen")
-        js("$('stamp').blur()")
+        js("document.querySelector('[data-mode=time]').click();$('stamp').blur()")
+        check(wait { ConverterMode.selected == .time }, "remember returning to time")
         capture("light")
         js("document.querySelector('[data-mode=url]').click();$('example').click()")
         capture("url")
+        controller.closeTab()
+        controller.newPlugin(id)
+        guard wait({ controller.activeWebEditor?.ready == true }) else { return 1 }
+        test("return document.querySelector('[aria-pressed=true]').dataset.mode==='url' && !$('plain').value", "reopen on URL")
+        js("document.querySelector('[data-mode=hex]').click()")
+        check(wait { ConverterMode.selected == .hex }, "remember hex")
+        controller.closeTab()
+        defaults.set("unknown", forKey: ConverterMode.preference)
+        controller.newPlugin(id)
+        guard wait({ controller.activeWebEditor?.ready == true }) else { return 1 }
+        test("return !$('time').hidden && $('timezone').value==='Asia/Shanghai'", "unsupported saved mode falls back to time")
         controller.closeTab()
         print("converter \(checks) checks, \(failures) failures")
         return failures == 0 ? 0 : 1
