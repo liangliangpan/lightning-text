@@ -21,8 +21,8 @@ The bundled editors work offline. The interface supports English and Simplified 
 **Where it fits.** If you spend the day looking through logs, checking HTTP
 responses or editing Markdown on a Mac, start with the tools below. You can
 follow a rotating log, compare JSON by value and turn notes into a diagram
-without leaving the editor. File formats and tools work locally. Network
-requests such as sending an HTTP test require a separate grant.
+without leaving the editor. Plug-ins need a separate grant to send HTTP
+requests. Markdown and HTML previews can load resources from the web.
 
 | I want to… | Start here |
 | --- | --- |
@@ -609,11 +609,18 @@ saved. Click again or press **Esc** to return to the editor. **⌘S** saves the
 source. Find returns to source editing. Selecting another tab releases the
 preview. No preview files are written to the document folder.
 
-The plug-in uses an ephemeral WKWebView. Document scripts, remote resources,
-navigation away from the document and form submission are disabled. Local
-images, CSS and web fonts resolve under the document directory. Symlinks and
-individual files over 32 MiB are skipped. HTML is a static preview. Markdown
-uses [Marked, DOMPurify and GitHub Markdown CSS](src/mac/preview/vendor/README.md).
+Links to headings scroll within the page. Web links open in your default
+browser. Local files open in LightningText, with linked Markdown and HTML
+documents shown in preview. **Help → README** opens the bundled guide.
+Click **简体中文** at the top to read it in Chinese, even offline.
+
+Both full and live previews load images, stylesheets and fonts from relative
+paths (including parent folders), absolute paths, symlinks and HTTP or HTTPS
+URLs. **Opening a preview can contact remote servers automatically.** Each
+local resource is limited to 32 MiB. The preview uses an ephemeral WKWebView
+with document scripts and form submission disabled.
+
+Markdown uses [Marked, DOMPurify and GitHub Markdown CSS](src/mac/preview/vendor/README.md).
 The build uses the checked-in releases and includes their licenses. No
 network connection or Node installation is needed. Use `./src/build.sh` to
 build the complete app, since `swift build` alone builds only the editor.
@@ -1169,7 +1176,7 @@ LT_BIN="build/mac/LightningText.app/Contents/MacOS/LightningText"
 "$LT_BIN" --hextest          # byte edits, file round trips, search and UI
 "$LT_BIN" --jsontest         # JSON and XML menus, selections, undo and large input
 "$LT_BIN" --imagetest        # image paste, undo, Markdown, assets and reopen
-"$LT_BIN" --previewtest      # packaged app, WebKit rendering, resource isolation and editor restoration
+"$LT_BIN" --previewtest      # packaged help, links, local and HTTP resources, editor restoration
 "$LT_BIN" --plugintest       # packaged app, migration, line numbers, install, tool, mind map, saving and recovery
 "$LT_BIN" --pluginv2test     # settings, grants, project & tab events, HTTP, trusted CLI, fixed actions and protocol preview
 "$LT_BIN" --postmantest      # local HTTP fixture, requests, profiles, secrets, import/export and response checks

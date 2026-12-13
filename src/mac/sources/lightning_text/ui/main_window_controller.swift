@@ -148,6 +148,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     private var restoring: [URL: PendingEntry] = [:]
     private var pendingOpens: [URL: UUID] = [:]
     private var searchAfterOpen: [URL: ProjectSearchHit] = [:]
+    private var previewAfterOpen: [URL: String] = [:]
     private var focusRequest: UUID?
     var isOpeningFiles: Bool { !pendingOpens.isEmpty }
     private var processingFileChange = false
@@ -544,6 +545,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
                 let saved = self.restoring.removeValue(forKey: url)
                 let activate = self.focusRequest == ticket
                 let hit = self.searchAfterOpen.removeValue(forKey: url)
+                let fragment = self.previewAfterOpen.removeValue(forKey: url)
                 defer { self.updateStatusBar() }
                 do {
                     let document = try result.get()
@@ -561,6 +563,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
                         self.insertTab(tab, at: position)
                         if !activate { self.focusRequest = request }
                         if let hit, let error = self.openSearchHit(hit) { self.statusBar.leftText = error }
+                        else if activate, hit == nil, let fragment { self.showLinkedPreview(fragment) }
                     } else {
                         self.tabs.insert(tab, at: position)
                         if position <= self.activeIndex { self.activeIndex += 1 }
@@ -579,6 +582,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         restoring.removeAll()
         pendingOpens.removeAll()
         searchAfterOpen.removeAll()
+        previewAfterOpen.removeAll()
         focusRequest = nil
         updateStatusBar()
     }
@@ -1208,9 +1212,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         if !flushed, document.webDocument != nil, let tab = tabs.first(where: { $0.document === document }),
            !flushWebEditors([tab]) { return false }
         let destination: URL
-        let bundledHelp = document.url?.lastPathComponent == "Plugin-Protocol.md" &&
-            document.url == Bundle.main.url(forResource: "Plugin-Protocol", withExtension: "md")
-        if document.url == nil || document.needsRichSaveAs || forceDialog || bundledHelp {
+        if document.url == nil || document.needsRichSaveAs || forceDialog || HelpPage.matching(document.url) != nil {
             let panel = NSSavePanel()
             let defaultName = document.syntax.name == "JSON" ? "untitled.json" : "untitled.txt"
             panel.nameFieldStringValue = document.url?.lastPathComponent ?? (document.binary == nil ? defaultName : "untitled.bin")
@@ -2730,29 +2732,65 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         open(urls: [EditorSettings.preferencesURL])
     }
 
-    @objc func openPluginProtocol(_ sender: Any?) {
-        guard let url = Bundle.main.url(forResource: "Plugin-Protocol", withExtension: "md") else { return }
-        openHelpPreview(url, title: L("Plug-in Protocol"))
+    @objc func openPluginProtocol(_ sender: Any?) { openHelpPreview(.protocolGuide) }
+
+    @objc func openReadme(_ sender: Any?) { openHelpPreview(.readme) }
+
+    var openExternalLink: (URL) -> Void = { NSWorkspace.shared.open($0) }
+
+    @objc func previewView(_ view: NSView, openURL url: URL) {
+        guard view === preview?.view || view === split?.live?.view else { return }
+        switch url.scheme?.lowercased() {
+        case "https", "http", "mailto":
+            openExternalLink(url)
+        case "lightning-preview":
+            guard url.host == "local", url.path.hasPrefix("/") else { return }
+            let target = URL(fileURLWithPath: url.path, isDirectory: url.hasDirectoryPath)
+            let fragment = URLComponents(url: url, resolvingAgainstBaseURL: false)?.fragment ?? ""
+            if let path = HelpPage.relativePath(for: target, from: activeDocument.url) {
+                if let page = HelpPage(rawValue: path) {
+                    openHelpPreview(page)
+                    preview?.scrollToFragment(fragment)
+                } else {
+                    // Source files and vendor directories are not bundled with the guide.
+                    let kind = url.hasDirectoryPath ? "tree" : "blob"
+                    let repo = URL(string: "https://github.com/liangliangpan/lightning-text/\(kind)/main/")!
+                    openExternalLink(repo.appendingPathComponent(path))
+                }
+                return
+            }
+            guard let values = try? target.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey]),
+                  values.isRegularFile == true || values.isDirectory == true else {
+                statusBar.leftText = T("Could not open \(target.lastPathComponent)", "无法打开 \(target.lastPathComponent)")
+                return
+            }
+            if values.isDirectory == true {
+                open(urls: [URL(fileURLWithPath: target.path, isDirectory: true)])
+                return
+            }
+            open(urls: [target])
+            if pendingOpens[target] != nil { previewAfterOpen[target] = fragment }
+            else if activeDocument.url == target { showLinkedPreview(fragment) }
+        default: break
+        }
     }
 
-    @objc func openReadme(_ sender: Any?) {
-        let url = EditorSettings.supportDirectory.appendingPathComponent("README.md")
-        openHelpPreview(url, title: L("LightningText README"), defaultText: Self.readmeText)
+    private func showLinkedPreview(_ fragment: String) {
+        guard DocumentPreview.available(for: activeDocument) else { return }
+        if preview == nil && split?.live == nil { tabBarDidTogglePreview() }
+        (preview ?? split?.live)?.scrollToFragment(fragment)
     }
 
-    private func openHelpPreview(_ url: URL, title: String, defaultText: String? = nil) {
+    private func openHelpPreview(_ page: HelpPage) {
+        guard let url = page.url else { return }
         // Reuse unsaved edits and keep the user's project rooted outside the help files.
         if let index = tabs.firstIndex(where: { $0.document.url == url }) {
             if index != activeIndex { activate(index: index) }
         } else {
             do {
-                if let defaultText, !FileManager.default.fileExists(atPath: url.path) {
-                    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try Data(defaultText.utf8).write(to: url, options: .withoutOverwriting)
-                }
                 addTab(document: try Document.load(url: url, renderMarkdown: false))
             } catch {
-                presentError(error, message: title)
+                presentError(error, message: page == .protocolGuide ? L("Plug-in Protocol") : L("LightningText README"))
                 return
             }
         }
@@ -2870,60 +2908,6 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         window?.makeFirstResponder(activeTab.focus)
     }
 
-    static let readmeText = """
-    # LightningText
-
-    Fast by nature.  闪电文本 · 天生极速。
-
-    LightningText is a native macOS editor for text, code and large files.
-    Preview Markdown, compare tabs and edit diagrams without leaving your workspace.
-
-    ## Keyboard shortcuts
-
-    | Action | Shortcut |
-    | --- | --- |
-    | Goto Anything | ⌘P |
-    | Command Palette | ⇧⌘P |
-    | Select a tab or the last tab | ⌘1–⌘8 or ⌘9 |
-    | Previous / next tab | ⇧⌘[ / ⇧⌘] |
-    | Reopen Closed Tab | ⇧⌘T |
-    | Save All | ⌥⌘S |
-    | Expand Selection to Line | ⌘L |
-    | Split into Lines | ⇧⌘L |
-    | Undo Selection | ⌘U |
-    | Fold / Unfold | ⌥⌘[ / ⌥⌘] |
-    | Column Selection | Option + drag |
-    | Find in Files | ⇧⌘F |
-    | Format JSON (selection or entire document) | ⌥⇧F |
-    | Paste image into Markdown | ⌘V |
-    | Goto Line / Byte Offset | ⌃G |
-    | Open in Hex | ⌥⌘O |
-    | Toggle Hex Mode | ⌃H |
-    | Hex / ASCII column | Tab |
-    | Toggle Insert Bytes | ⌃⌘I |
-    | Goto Symbol | ⌘R |
-    | Find | ⌘F |
-    | Find Next / Previous | ⌘G / ⇧⌘G |
-    | Replace | ⌥⌘F |
-    | Duplicate Line | ⇧⌘D |
-    | Delete Line | ⌃⇧K |
-    | Move Line Up / Down | ⌘⌃↑ / ⌘⌃↓ |
-    | Toggle Comment | ⌘/ |
-    | Indent / Outdent | ⌘] / ⌘[ |
-    | Add Next Occurrence | ⌘D |
-    | Select All Occurrences | ⌃⌘G |
-    | Toggle Side Bar | ⌘K, ⌘B |
-    | Word Wrap | ⌥⌘W |
-    | Font Size | ⌘+ / ⌘- / ⌘0 |
-
-    Paste a screenshot at the caret or over a selection. Save with ⌘S to
-    write a Markdown file and its images in the adjacent `assets/` folder.
-
-    Settings live in `~/.lightning-text/Preferences.json`.
-    Sublime Text's own user preferences are read as a base, so font and tab
-    settings carry over.
-    """
-
     // MARK: - Window delegate
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -2949,7 +2933,7 @@ extension MainWindowController {
     }
 
     private func createPreview() throws -> DocumentPreview {
-        try DocumentPreview(document: activeDocument) { [weak self] in
+        try DocumentPreview(document: activeDocument, target: self) { [weak self] in
             guard let self else { return }
             if split?.live != nil { mergePanes() }
             else { endPreview() }

@@ -6,41 +6,55 @@ const clean = globalThis.DOMPurify.sanitize(html, {
     WHOLE_DOCUMENT: true,
     RETURN_DOM: true,
     USE_PROFILES: {html: true},
-    ADD_TAGS: markdown ? [] : ["link"],
+    ADD_TAGS: ["link"],
+    ALLOWED_URI_REGEXP: /^(?:(?:https?|file|mailto):|[^:/?#]*(?:[/?#]|$))/i,
     FORBID_TAGS: ["base", "meta", "script", "iframe", "object", "embed", "form",
-                  "audio", "video", "source", "track", "template", "noscript",
-                  ...(markdown ? ["style", "link"] : [])],
+                  "audio", "video", "source", "track", "template", "noscript"],
     FORBID_ATTR: ["autofocus", "contenteditable", "download", "ping", "srcset",
-                  "target", "action", "formaction", "background"]
+                  "target", "action", "formaction", "background", "referrerpolicy"]
 });
 
-// The scheme handler only serves files below the document directory.
-// Reject remote links here as well as in CSP and the navigation delegate.
-function local(value) {
+// Keep relative references intact. Map explicit file URLs to the same
+// scheme as the document and give protocol-relative web links an HTTPS base.
+function resolve(node, attr, link = false) {
+    const value = node.getAttribute(attr)?.trim();
     if (!value) return false;
     try {
-        const url = new URL(value, document.baseURI);
+        const url = new URL(value.startsWith("//") ? "https:" + value : value, document.baseURI);
+        if (url.protocol === "file:" && !url.host) {
+            node.setAttribute(attr, "lightning-preview://local" + url.pathname + url.search + url.hash);
+            return true;
+        }
+        if (url.protocol === "http:" || url.protocol === "https:") {
+            node.setAttribute(attr, url.href);
+            return true;
+        }
+        if (link && url.protocol === "mailto:") return true;
         return url.protocol === "lightning-preview:" && url.host === "local";
     } catch { return false; }
 }
 
 for (const link of clean.querySelectorAll("link")) {
-    if (link.rel.toLowerCase() !== "stylesheet" || !local(link.getAttribute("href"))) link.remove();
+    if (link.rel.toLowerCase() !== "stylesheet" || !resolve(link, "href")) link.remove();
 }
 for (const node of clean.querySelectorAll("[src]")) {
     const src = node.getAttribute("src");
-    if (node.localName !== "img" || !(local(src) || /^data:image\//i.test(src))) node.removeAttribute("src");
+    if (node.localName !== "img" || !(/^data:image\//i.test(src) || resolve(node, "src"))) node.removeAttribute("src");
 }
 for (const link of clean.querySelectorAll("a[href], area[href]")) {
-    if (!link.getAttribute("href").startsWith("#")) link.removeAttribute("href");
+    if (!resolve(link, "href", true)) link.removeAttribute("href");
 }
 for (const control of clean.querySelectorAll("input,button,textarea,select")) control.disabled = true;
 
 const body = clean.querySelector("body");
 const offset = window.scrollY, leftOffset = window.scrollX;
+for (const node of document.head.querySelectorAll("style,link")) {
+    if (node !== globalThis.markdownStyle) node.remove();
+}
 if (markdown) {
-    if (!document.head.querySelector("style")) {
+    if (!globalThis.markdownStyle) {
         const style = document.createElement("style");
+        globalThis.markdownStyle = style;
         style.textContent = stylesheet + '\n' +
             'body.markdown-body { margin: 0 auto; max-width: 980px; padding: clamp(16px, 5vw, 48px); box-sizing: border-box; }';
         document.head.append(style);
@@ -60,10 +74,9 @@ if (markdown) {
         ids.add(id);
     }
 } else {
-    for (const node of document.head.querySelectorAll("style,link")) node.remove();
     for (const name of document.documentElement.getAttributeNames()) document.documentElement.removeAttribute(name);
     for (const attr of clean.attributes) document.documentElement.setAttribute(attr.name, attr.value);
-    for (const node of clean.querySelectorAll("head style, head link")) document.head.append(node);
 }
+for (const node of clean.querySelectorAll("head style, head link")) document.head.append(node);
 document.body.replaceWith(body);
 if (offset || leftOffset) window.scrollTo(leftOffset, offset);

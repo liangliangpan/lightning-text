@@ -7,7 +7,7 @@
 // Keep the handler independent of the web view. WKWebViewConfiguration
 // retains its handlers for the lifetime of the configuration.
 @interface LTPreviewFiles : NSObject <WKURLSchemeHandler>
-@property(nonatomic, copy) NSURL *directory;
+@property(nonatomic, copy) NSURL *documentURL;
 @property(atomic, copy) NSDictionary<NSString *, NSData *> *images;
 @property(nonatomic, strong) NSMutableSet<id<WKURLSchemeTask>> *pending;
 @end
@@ -17,15 +17,8 @@
 - (NSData *)readResource:(NSString *)path {
     NSData *draft = self.images[path];
     if (draft) return draft;
-    if (!self.directory || !path.length || path.isAbsolutePath ||
-        [path.pathComponents containsObject:@".."]) return nil;
-
-    // Resolve the user-selected directory only. Avoid following even an
-    // intermediate symlink from an untrusted document into another folder.
-    int root = open(self.directory.fileSystemRepresentation, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
-    if (root < 0) return nil;
-    int fd = openat(root, path.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC);
-    close(root);
+    if (!path.isAbsolutePath) return nil;
+    int fd = open(path.fileSystemRepresentation, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return nil;
     NSFileHandle *handle = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
     struct stat st;
@@ -47,19 +40,22 @@
 
 - (void)webView:(WKWebView *)view startURLSchemeTask:(id<WKURLSchemeTask>)task {
     NSURL *url = task.request.URL;
-    if ([url.absoluteString isEqualToString:@"lightning-preview://local/"]) {
+    if ([url isEqual:self.documentURL]) {
         NSString *shell = @"<!doctype html><html><head><meta charset=utf-8>"
+            "<meta name=referrer content=no-referrer>"
             "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
-            "style-src 'unsafe-inline' lightning-preview:; img-src lightning-preview: data:; "
-            "font-src lightning-preview: data:; base-uri 'none'; form-action 'none'\">"
+            "style-src 'unsafe-inline' lightning-preview: https: http:; "
+            "img-src lightning-preview: data: https: http:; font-src lightning-preview: data: https: http:; "
+            "base-uri 'none'; form-action 'none'\">"
             "<meta name=color-scheme content=\"light dark\"></head><body></body></html>";
         [self respond:task data:[shell dataUsingEncoding:NSUTF8StringEncoding] type:@"text/html"];
         return;
     }
-    NSString *path = [url.path hasPrefix:@"/"] ? [url.path substringFromIndex:1] : nil;
+    NSString *path = url.path;
     NSDictionary *types = @{@"css": @"text/css", @"jpg": @"image/jpeg", @"jpeg": @"image/jpeg",
         @"png": @"image/png", @"webp": @"image/webp", @"gif": @"image/gif", @"svg": @"image/svg+xml",
-        @"heic": @"image/heic", @"avif": @"image/avif", @"woff": @"font/woff", @"woff2": @"font/woff2"};
+        @"heic": @"image/heic", @"avif": @"image/avif", @"bmp": @"image/bmp", @"ico": @"image/x-icon",
+        @"woff": @"font/woff", @"woff2": @"font/woff2", @"ttf": @"font/ttf", @"otf": @"font/otf"};
     NSString *type = path.length ? types[path.pathExtension.lowercaseString] : nil;
     if (!type || ![url.host isEqualToString:@"local"]) {
         [self respond:task data:nil type:nil];
@@ -81,6 +77,10 @@
 }
 @end
 
+@protocol LTPreviewHost <NSObject>
+- (void)previewView:(NSView *)view openURL:(NSURL *)url;
+@end
+
 @interface LTDocumentPreview : WKWebView <WKNavigationDelegate>
 @property(nonatomic, copy) NSString *source;
 @property(nonatomic, copy) NSString *errorMessage;
@@ -89,6 +89,8 @@
 @property(nonatomic) BOOL installed;
 @property(nonatomic) BOOL rendering;
 @property(nonatomic, strong) LTPreviewFiles *files;
+@property(nonatomic, weak) id<LTPreviewHost> previewTarget;
+@property(nonatomic, copy) NSString *pendingFragment;
 @property(nonatomic, weak) NSTextField *errorLabel;
 @end
 
@@ -97,7 +99,13 @@
 // The host loads this principal class through NSBundle only on an explicit click.
 + (instancetype)previewWithOptions:(NSDictionary *)options {
     LTPreviewFiles *files = [LTPreviewFiles new];
-    files.directory = options[@"directory"];
+    // Use the document's full path so WebKit resolves ../, absolute paths
+    // and references nested in stylesheets against their actual locations.
+    NSURLComponents *base = [NSURLComponents new];
+    base.scheme = @"lightning-preview";
+    base.host = @"local";
+    base.path = [options[@"documentURL"] path] ?: @"/";
+    files.documentURL = base.URL;
     files.images = options[@"images"];
     files.pending = [NSMutableSet set];
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
@@ -110,18 +118,40 @@
     view.files = files;
     view.source = options[@"source"];
     view.markdown = [options[@"markdown"] boolValue];
+    view.previewTarget = options[@"previewTarget"];
     view.errorMessage = options[@"error"];
-    [view loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"lightning-preview://local/"]]];
+    [view loadRequest:[NSURLRequest requestWithURL:files.documentURL]];
     return view;
 }
 
 - (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
 decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
-    NSString *url = action.request.URL.absoluteString;
+    NSURL *url = action.request.URL;
+    NSURL *document = self.files.documentURL;
     BOOL allowed = action.targetFrame.mainFrame &&
-        ((!self.ready && [url isEqualToString:@"lightning-preview://local/"]) ||
-         [url hasPrefix:@"lightning-preview://local/#"]);
+        ((!self.ready && [url isEqual:document]) ||
+         [url.absoluteString hasPrefix:[document.absoluteString stringByAppendingString:@"#"]]);
     decide(allowed ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+    // Never replace the preview with an external page. Route explicit
+    // clicks after WebKit finishes the callback, as opening a tab tears down this view.
+    if (allowed || !url || !action.targetFrame.mainFrame ||
+        action.navigationType != WKNavigationTypeLinkActivated) return;
+    __weak LTDocumentPreview *weakView = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        LTDocumentPreview *preview = weakView;
+        if (preview.window) [preview.previewTarget previewView:preview openURL:url];
+    });
+}
+
+- (void)scrollToFragment:(NSString *)fragment {
+    if (!self.installed || self.rendering) {
+        self.pendingFragment = fragment;
+        return;
+    }
+    self.pendingFragment = nil;
+    [self callAsyncJavaScript:@"(document.getElementById(id) || document.getElementsByName(id)[0])?.scrollIntoView()"
+                    arguments:@{@"id":fragment} inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld
+            completionHandler:nil];
 }
 
 - (NSString *)resource:(NSString *)name {
@@ -186,6 +216,7 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
         if (error) [preview showError];
         else [preview.errorLabel removeFromSuperview];
         [preview renderLatest];
+        if (!error && preview.pendingFragment) [preview scrollToFragment:preview.pendingFragment];
     }];
 }
 

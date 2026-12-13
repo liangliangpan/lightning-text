@@ -51,6 +51,15 @@ enum DocumentPreviewTest {
             }
             return false
         }
+        func followLink(_ selector: String, until condition: () -> Bool) -> Bool {
+            let link = "document.querySelector('\(selector)')"
+            guard rendered("!!\(link)") else { return false }
+            _ = (controller.preview ?? controller.split?.live)?.view.perform(
+                NSSelectorFromString("evaluateJavaScript:completionHandler:"), with: "\(link).click()", with: nil)
+            let deadline = Date().addingTimeInterval(5)
+            while !condition() && Date() < deadline { spin(0.025) }
+            return condition()
+        }
         do {
             let folder = root.appendingPathComponent("docs")
             try manager.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -118,12 +127,43 @@ enum DocumentPreviewTest {
             try png.write(to: external)
             try manager.createSymbolicLink(at: folder.appendingPathComponent("link.png"), withDestinationURL: external)
             try "p { color: rgb(11, 22, 33) }".write(to: folder.appendingPathComponent("local.css"), atomically: true, encoding: .utf8)
+            try manager.copyItem(atPath: "/System/Library/Fonts/Monaco.ttf", toPath: root.appendingPathComponent("test.ttf").path)
+            try "@font-face {font-family: Fixture; src: url(test.ttf)} p {font-family: Fixture}".write(
+                to: root.appendingPathComponent("parent.css"), atomically: true, encoding: .utf8)
+            try "p {letter-spacing: 3px}".write(to: root.appendingPathComponent("remote.css"), atomically: true, encoding: .utf8)
+            // Exercise real network loading without contacting any external service.
+            let server = Process(), pipe = Pipe()
+            server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            server.currentDirectoryURL = root
+            server.arguments = ["-u", "-c", """
+            from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+            class Handler(SimpleHTTPRequestHandler):
+                def do_GET(self):
+                    if self.headers.get('Referer') or self.path not in ('/outside.png', '/remote.css'):
+                        return self.send_error(403)
+                    super().do_GET()
+            server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+            print(server.server_port)
+            server.serve_forever()
+            """]
+            server.standardOutput = pipe
+            server.standardError = FileHandle.nullDevice
+            try server.run()
+            defer { if server.isRunning { server.terminate(); server.waitUntilExit() } }
+            let port = String(decoding: pipe.fileHandleForReading.availableData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard Int(port) != nil else { print("preview FAIL HTTP fixture"); return 1 }
+            let base = "http://127.0.0.1:" + port
+            var opened: URL?
+            controller.openExternalLink = { opened = $0 }
             let page = """
             <html><head><link rel="stylesheet" href="local.css"><style>p {font-size: 19px}</style>
+            <link rel="stylesheet" href="../parent.css"><link rel="stylesheet" href="\(base)/remote.css">
             <meta http-equiv="refresh" content="0; url=https://example.invalid">
             </head><body><p onclick="alert(1)">测试</p><script>document.body.remove()</script>
-            <iframe src="about:blank"></iframe><img src="link.png"><img src="https://example.invalid/image.png">
-            <img src="../outside.png"><img src="file:///etc/hosts"></body></html>
+            <iframe src="about:blank"></iframe><img src="link.png"><img src="\(base)/outside.png">
+            <img src="../outside.png"><img src="\(external.absoluteString)"><img src="\(external.path)">
+            <form><button>Submit</button></form><a href="javascript:alert(1)">no</a>
+            <a href="custom:launch">no</a><a href="https://example.invalid/page?q=1#part" target="_blank">web</a></body></html>
             """
             try page.write(to: html, atomically: true, encoding: .utf8)
             controller.open(urls: [html])
@@ -132,7 +172,14 @@ enum DocumentPreviewTest {
             controller.activeEditorForPreview.afterEdit()
             click()
             check(rendered("document.querySelector('p')?.textContent === '测试' && getComputedStyle(document.querySelector('p')).color === 'rgb(11, 22, 33)' && getComputedStyle(document.querySelector('p')).fontSize === '19px'"), "HTML with local and embedded CSS")
-            check(rendered("!document.querySelector('script,iframe,[onclick],meta[http-equiv=refresh i],img[src^=https],img[src^=file]') && document.images.length === 4 && Array.from(document.images).every(i => i.complete && !i.naturalWidth)"), "block scripts, network, traversal and symlinks")
+            check(rendered("document.images.length === 5 && Array.from(document.images).every(i => i.naturalWidth === 1)"),
+                  "HTML loads parent, absolute, file URL, symlink and HTTP images")
+            check(rendered("getComputedStyle(document.querySelector('p')).letterSpacing === '3px' && Array.from(document.fonts).some(f => f.status === 'loaded')"),
+                  "remote CSS and a font relative to a parent stylesheet")
+            check(rendered("!document.querySelector('script,iframe,[onclick],meta[http-equiv=refresh i],form') && document.querySelectorAll('a[href]').length === 1") && opened == nil,
+                  "no script, refresh, form, unsafe scheme or automatic launch")
+            check(followLink("a[href]") { opened?.absoluteString == "https://example.invalid/page?q=1#part" } &&
+                  controller.activeDocument.url == html && controller.preview != nil, "HTML hands external links to the browser")
             controller.saveDocument(nil)
             check(controller.preview != nil && !controller.activeDocument.isDirty &&
                   (try? String(contentsOf: html, encoding: .utf8)) == "<!-- unsaved -->" + page, "save the source from preview")
@@ -299,7 +346,42 @@ enum DocumentPreviewTest {
             let readme = #selector(MainWindowController.openReadme(_:))
             check(app.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).contains { $0.action == readme } == true,
                   "README action in Help")
-            // Only generate the support file in the regression runner's isolated home.
+            // A project's own README links resolve beside the user's file.
+            let userGuide = folder.appendingPathComponent("README.md")
+            let localTarget = folder.appendingPathComponent("readme_cn.md")
+            let content = String(repeating: "line\n\n", count: 90) + "# 章节\n\nLocal guide\n\n" + String(repeating: "after\n\n", count: 40)
+            try content.write(to: localTarget, atomically: true, encoding: .utf8)
+            let local = """
+            <link rel="stylesheet" href="\(base)/remote.css">
+
+            [中文](readme_cn.md#章节) [Web](https://example.invalid/) [Title](#title)
+
+            ![parent](../outside.png) ![remote](\(base)/outside.png)
+
+            # Title
+            """
+            controller.addTab(document: Document(string: local, url: userGuide))
+            click()
+            check(rendered("""
+                document.querySelectorAll('a[href]').length === 3 && document.images.length === 2 &&
+                Array.from(document.images).every(i => i.naturalWidth === 1) &&
+                getComputedStyle(document.querySelector('p')).letterSpacing === '3px'
+                """), "Markdown loads remote CSS and both parent and remote images")
+            check(followLink("a[href=\"#title\"]") { rendered("location.hash === '#title'") }, "same-page anchor")
+            check(followLink("a[href^=\"https:\"]") { opened?.absoluteString == "https://example.invalid/" },
+                  "Markdown hands links to the browser")
+            guard followLink("a[href^=\"readme_cn.md\"]", until: { controller.activeDocument.url == localTarget }) else {
+                print("preview FAIL follow local Markdown")
+                return 1
+            }
+            check(rendered("document.querySelector('h1')?.textContent === '章节' && window.scrollY > 0"),
+                  "linked file opens in preview at its Unicode fragment")
+            controller.closeTab()
+            controller.closeTab()
+
+            // Simulate a previous installation, without touching a real user's files.
+            var legacy: URL?
+            let custom = "# Local guide\n"
             if let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] {
                 let url = EditorSettings.supportDirectory.appendingPathComponent("README.md")
                 let temp = manager.temporaryDirectory.resolvingSymlinksInPath().pathComponents
@@ -309,41 +391,66 @@ enum DocumentPreviewTest {
                     print("preview FAIL README test requires a fresh temporary home")
                     return 1
                 }
-                defer { try? manager.removeItem(at: url) }
-                let project = controller.projectRoot
-                app.sendAction(readme, to: controller, from: nil)
-                let count = controller.tabs.count
-                check(controller.activeDocument.url == url && controller.preview != nil &&
-                      rendered("document.querySelector('h1')?.textContent === 'LightningText' && !!document.querySelector('table')"),
-                      "Help opens the rendered README")
-                let originalPreview = controller.preview
-                app.sendAction(readme, to: controller, from: nil)
-                check(controller.tabs.count == count &&
-                      originalPreview != nil && controller.preview === originalPreview,
-                      "repeated Help action keeps the README in preview")
-                controller.closeTab()
-                let custom = "# Local guide\n"
-                try custom.write(to: url, atomically: true, encoding: .utf8)
-                app.sendAction(readme, to: controller, from: nil)
-                check(rendered("document.querySelector('h1')?.textContent === 'Local guide'"),
-                      "Help respects the existing README on disk")
-                controller.escapePressed()
-                controller.toggleHex(nil)
-                check(controller.activeHex != nil, "README in hex mode")
-                app.sendAction(readme, to: controller, from: nil)
-                check(controller.activeHex == nil && controller.tabs.count == count &&
-                      rendered("document.querySelector('h1')?.textContent === 'Local guide'"),
-                      "Help returns a hex tab to preview")
-                controller.escapePressed()
-                let guide = controller.activeDocument
-                guide.insertPastedText("# Draft\n\n")
-                controller.activeEditorForPreview.afterEdit()
-                controller.selectTab(at: htmlIndex)
-                app.sendAction(readme, to: controller, from: nil)
-                check(controller.activeDocument === guide && guide.isDirty && controller.tabs.count == count &&
-                      rendered("document.querySelector('h1')?.textContent === 'Draft'") && controller.projectRoot == project &&
-                      (try? String(contentsOf: url, encoding: .utf8)) == custom,
-                      "Help previews the existing buffer without saving or replacing it")
+                try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(custom.utf8).write(to: url, options: .withoutOverwriting)
+                legacy = url
+            }
+            defer { if let legacy { try? manager.removeItem(at: legacy) } }
+            guard let url = HelpPage.readme.url, let chinese = HelpPage.chinese.url else { return 1 }
+            let originalGuide = try String(contentsOf: url, encoding: .utf8)
+            let project = controller.projectRoot
+            app.sendAction(readme, to: controller, from: nil)
+            let count = controller.tabs.count
+            check(controller.activeDocument.url == url && controller.preview != nil &&
+                  rendered("""
+                    document.querySelector('h1')?.textContent === 'LightningText' &&
+                    document.querySelector('a')?.getAttribute('href') === 'readme_cn.md' &&
+                    document.querySelector('a')?.textContent === '简体中文' &&
+                    !!document.querySelector('table') && document.images.length > 1 &&
+                    Array.from(document.images).every(img => img.naturalWidth > 0) &&
+                    !!document.querySelector('a[href^="https:"]')
+                    """), "Help previews the packaged README with images and the language link")
+            let originalPreview = controller.preview
+            app.sendAction(readme, to: controller, from: nil)
+            check(controller.tabs.count == count && controller.preview === originalPreview, "reuse English preview")
+
+            func follow(_ page: HelpPage) -> Bool {
+                followLink("a[href=\"\(page.rawValue)\"]") { controller.activeDocument.url == page.url && controller.preview != nil }
+            }
+            guard follow(.chinese) else { print("preview FAIL follow Chinese README"); return 1 }
+            check(controller.activeDocument.url == chinese && controller.tabs.count == count + 1 &&
+                  rendered("document.querySelector('h1')?.textContent === 'LightningText 闪电文本' && document.querySelector('a')?.textContent === 'English' && document.images[1]?.naturalWidth > 0"),
+                  "Chinese preview renders offline")
+            check(follow(.readme) && controller.tabs.count == count + 1 &&
+                  rendered("document.querySelector('h1')?.textContent === 'LightningText'"), "return link reuses English tab")
+            check(follow(.chinese) && controller.tabs.count == count + 1, "reuse Chinese tab")
+            check(follow(.protocolGuide) && rendered("document.querySelector('h1')?.textContent === 'LightningText 插件协议'"),
+                  "README opens the bundled plug-in protocol")
+            controller.closeTab()
+            app.sendAction(readme, to: controller, from: nil)
+            check(follow(.comparison) && rendered("document.querySelector('h1')?.textContent.includes('Sublime Text')"),
+                  "README opens the bundled comparison")
+            controller.closeTab()
+            app.sendAction(readme, to: controller, from: nil)
+            controller.escapePressed()
+            controller.toggleHex(nil)
+            check(controller.activeHex != nil, "README in hex mode")
+            app.sendAction(readme, to: controller, from: nil)
+            check(controller.activeHex == nil && controller.tabs.count == count + 1 &&
+                  rendered("document.querySelector('h1')?.textContent === 'LightningText'"), "Help returns a hex tab to preview")
+            controller.escapePressed()
+            let guide = controller.activeDocument
+            guide.selections.setPrimary(.caret(0))
+            guide.insertPastedText("# Draft\n\n")
+            controller.activeEditorForPreview.afterEdit()
+            controller.selectTab(at: htmlIndex)
+            app.sendAction(readme, to: controller, from: nil)
+            check(controller.activeDocument === guide && guide.isDirty && controller.tabs.count == count + 1 &&
+                  rendered("document.querySelector('h1')?.textContent === 'Draft'") && controller.projectRoot == project &&
+                  (try? String(contentsOf: url, encoding: .utf8)) == originalGuide,
+                  "Help preserves open edits and the current project without changing the bundle")
+            if let legacy {
+                check((try? String(contentsOf: legacy, encoding: .utf8)) == custom, "legacy README is untouched")
             }
         } catch { print("preview FAIL \(error)"); return 1 }
         print("preview \(checks) checks, \(failures) failures")

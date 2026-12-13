@@ -32,6 +32,17 @@ fi
 cp "$BUILD_DIR/AppIcon.icns" "${OUT}/Contents/Resources/AppIcon.icns"
 cp "$ROOT/LICENSE" "$OUT/Contents/Resources/LICENSE"
 
+echo "==> packaging offline help"
+HELP="$OUT/Contents/Resources/help"
+mkdir -p "$HELP/screenshots" "$HELP/report"
+cp "$ROOT/README.md" "$ROOT/readme_cn.md" "$HELP/"
+cp "$ROOT/report/sublime_text_comparison.md" "$HELP/report/"
+cp "$ROOT/screenshots/LightningText.png" "$HELP/screenshots/"
+# Use smaller copies for the guide's inline screenshots and two-column gallery.
+sips -Z 1200 "$ROOT/screenshots/editor.png" --out "$HELP/screenshots/" >/dev/null
+sips -Z 560 "$ROOT"/screenshots/{command-palette,csv-table,find-panel,json-tree,selection,sidebar,word-wrap}.png \
+    --out "$HELP/screenshots/" >/dev/null
+
 echo "==> building on-demand document preview"
 PREVIEW="$OUT/Contents/PlugIns/DocumentPreview.bundle"
 mkdir -p "$PREVIEW/Contents/MacOS" "$PREVIEW/Contents/Resources"
@@ -69,6 +80,10 @@ cat > "${OUT}/Contents/Info.plist" <<PLIST
     <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoadsInWebContent</key><true/>
+    </dict>
     <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>UTImportedTypeDeclarations</key>

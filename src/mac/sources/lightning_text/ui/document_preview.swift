@@ -1,5 +1,30 @@
 import AppKit
 
+/// Paths in the repository and their packaged counterparts.
+enum HelpPage: String, CaseIterable {
+    case readme = "README.md"
+    case chinese = "readme_cn.md"
+    case protocolGuide = "plugins/README.md"
+    case comparison = "report/sublime_text_comparison.md"
+
+    var url: URL? {
+        let path = self == .protocolGuide ? "Plugin-Protocol.md" : "help/" + rawValue
+        return Bundle.main.resourceURL?.appendingPathComponent(path)
+    }
+
+    static func matching(_ url: URL?) -> HelpPage? {
+        guard let url, url.pathExtension == "md" else { return nil }
+        return allCases.first { $0.url == url }
+    }
+
+    static func relativePath(for target: URL, from source: URL?) -> String? {
+        guard matching(source) != nil, let root = readme.url?.deletingLastPathComponent() else { return nil }
+        let prefix = root.path + "/"
+        guard target.path.hasPrefix(prefix) else { return nil }
+        return String(target.path.dropFirst(prefix.count))
+    }
+}
+
 /// The editor never links WebKit. Only opening a preview resolves the
 /// plug-in class, snapshots the buffer and creates a web view.
 final class DocumentPreview {
@@ -31,7 +56,8 @@ final class DocumentPreview {
             let prefix = UUID().uuidString
             for draft in try rich.imageDrafts().reversed() {
                 let name = "\(prefix)-\(draft.offset)." + (draft.filename as NSString).pathExtension
-                images["assets/" + name] = draft.data
+                let directory = url?.deletingLastPathComponent() ?? URL(fileURLWithPath: "/")
+                images[directory.appendingPathComponent("assets/" + name).path] = draft.data
                 let link = (draft.prefix ?? "![image](assets/") + name + ")"
                 string.replaceCharacters(in: NSRange(location: draft.offset, length: 1), with: link)
             }
@@ -43,13 +69,14 @@ final class DocumentPreview {
             "source": source, "images": images, "error": L("Could not display the preview."),
             "markdown": document.richText != nil || (url.map(MarkdownAssets.isMarkdown) ?? (document.syntax.name == "Markdown"))
         ]
-        options["directory"] = url?.deletingLastPathComponent()
+        options["documentURL"] = url
         return options
     }
 
-    init(document: Document, onEscape: @escaping () -> Void) throws {
+    init(document: Document, target: MainWindowController, onEscape: @escaping () -> Void) throws {
         url = document.url
-        let options = try Self.options(for: document)
+        var options = try Self.options(for: document)
+        options["previewTarget"] = target
         let selector = NSSelectorFromString("previewWithOptions:")
         guard let path = Bundle.main.builtInPlugInsURL?.appendingPathComponent("DocumentPreview.bundle"),
               let factory = Bundle(url: path)?.principalClass as? NSObject.Type,
@@ -65,6 +92,11 @@ final class DocumentPreview {
             onEscape()
             return nil
         }
+    }
+
+    func scrollToFragment(_ fragment: String) {
+        guard !fragment.isEmpty else { return }
+        _ = view.perform(NSSelectorFromString("scrollToFragment:"), with: fragment)
     }
 
     // Coalesce before making any copy of the buffer or its attachments.
