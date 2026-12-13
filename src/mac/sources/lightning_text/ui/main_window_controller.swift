@@ -264,6 +264,10 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
         NSApp.mainMenu?.items.compactMap(\.submenu).first { Localizer.english($0.title) == "File" }?
             .items.first { ($0.identifier?.rawValue ?? $0.title) == "Open Recent" }?.submenu?.delegate = self
+        // On macOS 14+ a full redraw can extend beyond a view's bounds.
+        // Keep editor and sidebar backgrounds from painting over the tab bar.
+        editorArea.clipsToBounds = true
+        sidebar.clipsToBounds = true
         tabBar.delegate = self
         rootView.addSubview(tabBar)
         rootView.addSubview(editorArea)

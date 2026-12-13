@@ -323,7 +323,37 @@ enum ChromeTest {
             }
         }
 
+        // Render all siblings together. Hit testing a tab still works when a
+        // later view paints its background over the entire strip.
+        func tabBarIsPainted() -> Bool {
+            guard let root = window.contentView, let active = bar.tabs.firstIndex(where: \.isActive),
+                  let image = root.bitmapImageRepForCachingDisplay(in: root.bounds) else { return false }
+            root.cacheDisplay(in: root.bounds, to: image)
+            let scale = CGFloat(image.pixelsWide) / root.bounds.width
+            func hasInk(_ rect: NSRect) -> Bool {
+                let area = bar.convert(rect, to: root).intersection(root.bounds)
+                guard !area.isEmpty else { return false }
+                var low: CGFloat = 1, high: CGFloat = 0
+                for y in Int(area.minY * scale)..<Int(area.maxY * scale) {
+                    for x in Int(area.minX * scale)..<Int(area.maxX * scale) {
+                        guard let value = image.colorAt(x: x, y: y)?.brightnessComponent else { continue }
+                        low = min(low, value)
+                        high = max(high, value)
+                        if high - low > 0.25 { return true }
+                    }
+                }
+                return false
+            }
+            var title = bar.tabFrameForTesting(at: active).insetBy(dx: 10, dy: 7)
+            title.size.width -= 14 // Exclude the close button.
+            return hasInk(title) && hasInk(bar.newTabButton.frame.insetBy(dx: 5, dy: 5))
+        }
+
         resize(640)
+        check("single tab and plus survive a full redraw", tabBarIsPainted())
+        controller.toggleSidebar()
+        check("single tab and plus survive a sidebar toggle", tabBarIsPainted())
+        controller.toggleSidebar()
         let buttons = bar.subviews.compactMap { $0 as? NSButton }.filter {
             !bar.creationButtons.contains($0) && $0 !== bar.splitButton
         }
@@ -431,6 +461,7 @@ enum ChromeTest {
         check("keyboard navigation reveals final tab", controller.activeDocument === active && visible(last - 1))
         resize(480)
         check("narrowing window keeps selection visible", visible(last - 1) && !right.isEnabled)
+        check("overflow tabs and plus survive a narrow redraw", tabBarIsPainted())
         let beforeNew = controller.tabs.count
         plus.performClick(nil)
         check("plus creates and reveals a tab in a minimum-width overflowing bar",
