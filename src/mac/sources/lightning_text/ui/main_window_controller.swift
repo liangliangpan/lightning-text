@@ -1,0 +1,3211 @@
+import AppKit
+import UniformTypeIdentifiers
+
+final class EditorTab {
+    let document: Document
+    let modeID: UUID
+    private weak var owner: MainWindowController?
+    private(set) var loadedEditor: EditorView?
+    var editor: EditorView {
+        if let loadedEditor { return loadedEditor }
+        let view = EditorView(document: document)
+        view.host = owner
+        view.scrollY = scrollY
+        loadedEditor = view
+        return view
+    }
+    var scrollY: CGFloat = 0
+    // Native scroll views need a laid-out viewport before restoring the offset.
+    var pendingScrollY: CGFloat?
+    let hexEditor: HexEditorView?
+    let richEditor: RichTextView?
+    let webEditor: WebEditorView?
+    let scrollView: NSScrollView?
+    var formattingJSON = false
+    var surface: NSView { webEditor ?? scrollView ?? editor }
+    var focus: NSView {
+        if let webEditor { return webEditor.ready ? (webEditor.webView ?? webEditor) : webEditor }
+        return richEditor ?? hexEditor ?? editor
+    }
+
+    init(document: Document, host: MainWindowController) {
+        self.document = document
+        self.modeID = document.modeID
+        self.document.layout = nil
+        self.owner = host
+        webEditor = document.webDocument.map { WebEditorView(buffer: $0, document: document, host: host) }
+        if let buffer = document.richText {
+            let view = RichTextView(buffer: buffer, document: document, host: host, pasteboard: host.pasteboard)
+            let scroll = NSScrollView()
+            scroll.hasVerticalScroller = true
+            scroll.autohidesScrollers = true
+            scroll.backgroundColor = Theme.shared.color("background")
+            scroll.documentView = view
+            richEditor = view
+            scrollView = scroll
+            hexEditor = nil
+        } else if let buffer = document.binary {
+            richEditor = nil
+            let grid = HexEditorView(buffer: buffer)
+            grid.onChange = { [weak host, weak document] in
+                if let document { host?.documentDidChangeText(document) }
+            }
+            let scroll = NSScrollView()
+            scroll.hasVerticalScroller = true
+            scroll.hasHorizontalScroller = true
+            scroll.autohidesScrollers = true
+            scroll.backgroundColor = Theme.shared.color("background")
+            scroll.documentView = grid
+            hexEditor = grid
+            scrollView = scroll
+        } else {
+            richEditor = nil
+            hexEditor = nil
+            scrollView = nil
+        }
+    }
+}
+
+private extension EditorTab {
+    func restoreSelection(from old: EditorTab) {
+        if let binary = document.binary {
+            binary.select(old.document.binary?.selection ?? old.document.selections.primary)
+        } else if let richEditor {
+            let range = old.richEditor?.selectedRange() ?? NSRange(location: old.document.selections.primary.head, length: 0)
+            let length = richEditor.string.utf16.count
+            let start = min(range.location, length)
+            richEditor.setSelectedRange(NSRange(location: start, length: min(range.length, length - start)))
+        } else if webEditor == nil {
+            if let binary = old.document.binary {
+                document.selections.setPrimary(.caret(min(document.length, binary.offset)))
+            } else if let rich = old.richEditor {
+                document.selections.setPrimary(.caret(min(document.length, rich.selectedRange().location)))
+            } else {
+                func position(_ offset: Int) -> Int {
+                    let line = old.document.lineIndex(for: offset)
+                    guard line < document.lineCount else { return document.length }
+                    let index = document.offset(line: line, column: old.document.column(of: offset))
+                    if index > 0, index < document.length, (0xdc00...0xdfff).contains(document.buffer.unit(at: index)) {
+                        return index - 1
+                    }
+                    return index
+                }
+                let oldSet = old.document.selections
+                document.selections.setMany(oldSet.items.map { Selection(position($0.anchor), position($0.head)) },
+                                            primary: oldSet.primaryIndex)
+            }
+        }
+    }
+
+    func restoreScroll(_ point: NSPoint) {
+        if let scrollView {
+            scrollView.layoutSubtreeIfNeeded()
+            let clip = scrollView.contentView
+            clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: point, size: clip.bounds.size)).origin)
+            scrollView.reflectScrolledClipView(clip)
+        } else if webEditor == nil {
+            editor.setScroll(y: point.y, x: point.x)
+        }
+    }
+}
+
+/// Content the editor area lives in; flipped so the find panel can sit at the
+/// bottom like Sublime's.
+final class FlippedContainer: NSView {
+    override var isFlipped: Bool { true }
+}
+
+final class RootView: NSView {
+    weak var controller: MainWindowController?
+
+    override var isFlipped: Bool { true }
+
+    /// Splice the window controller into the responder chain so menu actions
+    /// and `validateMenuItem` reach it.
+    override var nextResponder: NSResponder? {
+        get { controller ?? super.nextResponder }
+        set { super.nextResponder = newValue }
+    }
+    override func layout() {
+        super.layout()
+        controller?.layoutChrome()
+    }
+}
+
+final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate, NSWindowDelegate, NSMenuItemValidation {
+    private(set) var tabs: [EditorTab] = [] {
+        didSet { watchesNeedSync = true }
+    }
+    private var watchesNeedSync = true
+    private var fileMonitor: FileMonitor?
+    private let loadQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+    private typealias PendingEntry = (index: Int, entry: EditorSession.Entry)
+    private var restoring: [URL: PendingEntry] = [:]
+    private var pendingOpens: [URL: UUID] = [:]
+    private var searchAfterOpen: [URL: ProjectSearchHit] = [:]
+    private var focusRequest: UUID?
+    var isOpeningFiles: Bool { !pendingOpens.isEmpty }
+    private var processingFileChange = false
+    private var deferredFileCheck: DispatchWorkItem?
+    private var activeIndex = 0
+    private var modeTabs: [UUID: EditorTab] = [:]
+    private weak var placeholderTab: EditorTab?
+    private weak var lastHiddenWebEditor: WebEditorView?
+    private(set) var history = FileHistory()
+    private(set) weak var diffSource: Document?
+    private(set) var diffWindows: [UUID: DiffWindow] = [:]
+
+    private var recovery: RecoveryStore?
+    var libraryRoot = AppPaths.current.root
+    var workspaceName: String?
+    var dataWindows: [UUID: DataWindow] = [:]
+    var toolBusy = false
+    private var following: [UUID: URL] = [:]
+    func followLog(_ id: UUID, url: URL?) {
+        guard following[id] != url else { return }
+        following[id] = url
+        watchesNeedSync = true
+        synchronizeWatches()
+        if url == nil { checkExternalChanges() }
+    }
+    func toolStatus(_ message: String) { statusBar.leftText = message; statusBar.compactText = message }
+    func showDraftSearch() { presentOverlay(mode: .drafts) }
+    func showToolError(_ error: Error, title: String) { presentError(error, message: title) }
+    private let rootView = RootView()
+    private let tabBar = TabBarView()
+    private let statusBar = StatusBarView()
+    private let editorArea = FlippedContainer()
+    private(set) var preview: DocumentPreview?
+    private(set) var split: EditorSplit?
+    private var splitRatio: CGFloat = 0.5
+    private(set) var findPanel: FindPanelView?
+    private weak var findDocument: Document?
+    private var findModeID: UUID?
+    private var findScopes: [NSRange]?
+    private var findScopeText = ""
+    private var findScopeGeneration = 0
+    private var findScopeInvalid = false
+    private var lastFindRange: NSRange?
+    private var lastFindText = ""
+    private var skipEmptyReplacement: NSRange?
+    private var incrementalFind = false
+    let largeFind = FindWorker()
+    private var useLargeFind: Bool { activeRich == nil && activeHex == nil && activeDocument.length >= 262144 }
+    private func selectedString(_ range: NSRange) -> String {
+        if let rich = activeRich { return (rich.string as NSString).substring(with: range) }
+        return activeDocument.string(in: range.location..<NSMaxRange(range))
+    }
+    private var overlayPanel: OverlayPanelView?
+    private var overlayMode: OverlayMode = .files
+    private(set) var overlayItems: [OverlayItem] = []
+
+    private var sidebarVisible = false
+    private(set) var settingsWindow: SettingsWindow?
+    private var interfaceLanguage = SettingsStore.shared.settings.language
+    private let sidebar = SidebarView()
+    private(set) var projectRoot: URL? {
+        didSet {
+            if oldValue != projectRoot { notifyPluginEnvironment() }
+        }
+    }
+    private(set) var projectSearch: ProjectSearchView?
+    private var projectTree: ProjectTree?
+    var projectFiles: [ProjectFile] { projectTree?.files ?? [] }
+    private(set) var scanningProject = false
+    private var scanTask: Task<Void, Never>?
+    private var searchTask: Task<Void, Never>?
+    private var overlayQuery = ""
+
+    private enum OverlayMode {
+        case files
+        case commands
+        case drafts
+    }
+
+    private var activeTab: EditorTab { tabs[activeIndex] }
+    var activeDocument: Document { activeTab.document }
+    private var activeEditor: EditorView { activeTab.editor }
+    var activeHex: HexEditorView? { activeTab.hexEditor }
+    var activeRich: RichTextView? { activeTab.richEditor }
+    var activeWebEditor: WebEditorView? { activeTab.webEditor }
+    private var previewFocused: Bool { preview != nil || split?.live?.hasFocus == true }
+    var isTextEditor: Bool { !previewFocused && activeHex == nil && activeRich == nil && activeWebEditor == nil }
+
+    // MARK: - Init
+
+    let pasteboard: NSPasteboard
+
+    init(pasteboard: NSPasteboard = .general) {
+        self.pasteboard = pasteboard
+        let window = EditorWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1240, height: 780),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.backgroundColor = Theme.shared.color("background")
+        window.minSize = NSSize(width: 480, height: 320)
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        window.tabbingMode = .disallowed
+        super.init(window: window)
+
+        window.delegate = self
+        window.didFocusEditor = { [weak self] view in self?.didFocusEditor(view) }
+        window.contentView = rootView
+        rootView.controller = self
+        rootView.wantsLayer = true
+
+        NSApp.mainMenu?.items.compactMap(\.submenu).first { Localizer.english($0.title) == "File" }?
+            .items.first { ($0.identifier?.rawValue ?? $0.title) == "Open Recent" }?.submenu?.delegate = self
+        tabBar.delegate = self
+        rootView.addSubview(tabBar)
+        rootView.addSubview(editorArea)
+        rootView.addSubview(statusBar)
+        rootView.addSubview(sidebar)
+        sidebar.isHidden = true
+        sidebar.onSelectTab = { [weak self] index in self?.selectTab(at: index) }
+        sidebar.onOpenFile = { [weak self] url in self?.open(urls: [url]) }
+        sidebar.onSearch = { [weak self] folder in
+            guard let self else { return }
+            if let folder { self.showProjectSearch(root: folder, resetScope: true) }
+            else if let search = self.projectSearch { self.presentSearch(search) }
+            else { self.showFindInFiles(nil) }
+        }
+        sidebar.onFiles = { [weak self] in
+            guard let self else { return }
+            self.layoutChrome()
+            self.window?.makeFirstResponder(self.activeTab.focus)
+        }
+        sidebar.onResize = { [weak self] event in self?.resizeSidebar(event) }
+        editorArea.wantsLayer = true
+        // The padding above the first line shows this, so it must match the
+        // editor background rather than the (transparent) window backing.
+        editorArea.layer?.backgroundColor = Theme.shared.color("background").cgColor
+
+        window.center()
+        addTab(document: Document(string: ""))
+        placeholderTab = activeTab
+        sidebarVisible = SettingsStore.shared.settings.showSidebar
+        applyWindowOpacity()
+        NotificationCenter.default.addObserver(self, selector: #selector(settingsDidChange),
+                                               name: .lightningTextSettingsChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(layoutChrome),
+                                               name: .lightningTextSidebarWidthChanged, object: SettingsStore.shared)
+        NotificationCenter.default.addObserver(self, selector: #selector(settingsError), name: .lightningTextSettingsError, object: SettingsStore.shared)
+        settingsDidChange()
+        settingsError()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    deinit {
+        scanTask?.cancel()
+        searchTask?.cancel()
+        deferredFileCheck?.cancel()
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func settingsDidChange() {
+        let settings = SettingsStore.shared.settings
+        lastHiddenWebEditor?.updateKeepAlive()
+        applyWindowOpacity()
+        if sidebarVisible && !settings.showSidebar {
+            if let responder = window?.firstResponder as? NSView, responder.isDescendant(of: sidebar) ||
+                projectSearch?.ownsFieldEditor(responder) == true {
+                window?.makeFirstResponder(activeTab.focus)
+            }
+            if projectSearch?.searching == true { projectSearch?.cancelSearch() }
+        }
+        sidebarVisible = settings.showSidebar
+        sidebar.applySettings()
+        window?.backgroundColor = Theme.shared.color("background")
+        window?.appearance = NSAppearance(named: settings.colorScheme == "Light" ? .aqua : .darkAqua)
+        editorArea.layer?.backgroundColor = Theme.shared.color("background").cgColor
+        if interfaceLanguage != settings.language {
+            interfaceLanguage = settings.language
+            NSApp.mainMenu = MainMenu.build(appName: "LightningText")
+            NSApp.mainMenu?.items.compactMap(\.submenu).first { Localizer.english($0.title) == "File" }?
+                .items.first { $0.identifier?.rawValue == "Open Recent" }?.submenu?.delegate = self
+            if let overlayPanel { rebuildOverlayItems(query: overlayPanel.field.stringValue) }
+        }
+        if let window { Localizer.apply(to: window) }
+        overlayPanel?.applyTheme()
+        if activeRich != nil && findPanel?.isHidden == false { refreshFindMatches() }
+        layoutChrome()
+        refreshChrome()
+    }
+
+    @objc private func settingsError() {
+        if let error = SettingsStore.shared.errorMessage {
+            statusBar.leftText = L("Could not save settings.") + " " + L(error)
+            statusBar.toolTip = statusBar.leftText
+        }
+    }
+
+    override func showWindow(_ sender: Any?) {
+        super.showWindow(sender)
+        window?.makeKeyAndOrderFront(sender)
+        window?.makeFirstResponder(preview?.view ?? activeTab.focus)
+    }
+
+    // MARK: - Layout
+
+    private let tabBarHeight: CGFloat = 38
+    private var statusBarHeight: CGFloat { max(24, Theme.shared.uiLineHeight + 6) }
+    /// Breathing room between the tab bar and the first line of text.
+    private let editorTopInset: CGFloat = 8
+    private var draggingSidebarWidth: CGFloat?
+    private var maxSidebarWidth: CGFloat {
+        let width = window?.contentView?.bounds.width ?? 480
+        return max(EditorSettings.minSidebarWidth, min(width - 260, floor(width * 0.65)))
+    }
+
+    private func resizeSidebar(_ event: SidebarView.Resize) {
+        switch event {
+        case .drag(let width):
+            let adjusted = min(maxSidebarWidth, max(EditorSettings.minSidebarWidth, width.rounded()))
+            guard adjusted != sidebar.frame.width else { return }
+            draggingSidebarWidth = adjusted
+            layoutChrome()
+            return
+        case .end:
+            guard draggingSidebarWidth != nil else { return }
+        case .reset:
+            draggingSidebarWidth = nil
+        }
+
+        let width = draggingSidebarWidth
+        draggingSidebarWidth = nil
+        let store = SettingsStore.shared
+        if width != store.settings.sidebarWidth, !store.update({ $0.sidebarWidth = width }) {
+            layoutChrome()
+        }
+    }
+
+    @objc func layoutChrome() {
+        guard let window, let content = window.contentView else { return }
+        guard !tabs.isEmpty else {
+            tabBar.frame = NSRect(x: 0, y: 0, width: content.bounds.width, height: tabBarHeight)
+            statusBar.frame = NSRect(x: 0, y: content.bounds.height - statusBarHeight, width: content.bounds.width, height: statusBarHeight)
+            return
+        }
+        let bounds = content.bounds
+        tabBar.frame = NSRect(x: 0, y: 0, width: bounds.width, height: tabBarHeight)
+        statusBar.frame = NSRect(x: 0, y: bounds.height - statusBarHeight, width: bounds.width, height: statusBarHeight)
+
+        let bodyTop = tabBarHeight
+        let bodyHeight = max(0, bounds.height - tabBarHeight - statusBarHeight)
+        var editorLeft: CGFloat = 0
+        if sidebarVisible {
+            let preferred = draggingSidebarWidth ?? SettingsStore.shared.settings.sidebarWidth
+            let sidebarWidth = min(preferred ?? (sidebar.showingSearch ? 326 : 236), maxSidebarWidth)
+            sidebar.frame = NSRect(x: 0, y: bodyTop, width: sidebarWidth, height: bodyHeight)
+            sidebar.isHidden = false
+            editorLeft = sidebarWidth
+        } else {
+            sidebar.isHidden = true
+        }
+        editorArea.frame = NSRect(x: editorLeft, y: bodyTop, width: bounds.width - editorLeft, height: bodyHeight)
+
+        layoutPanes()
+        if let overlayPanel {
+            let width = min(620, max(320, editorArea.bounds.width - 120))
+            overlayPanel.fit(height: editorArea.bounds.height - 28)
+            let height = overlayPanel.frame.height
+            overlayPanel.frame = NSRect(x: (editorArea.bounds.width - width) / 2, y: 14, width: width, height: height)
+        }
+        sidebar.reload(tabs: tabs, activeIndex: activeIndex, tree: projectTree)
+        updateStatusBar()
+    }
+
+    private func layoutPanes() {
+        let panelVisible = findPanel?.isHidden == false
+        let panelHeight = panelVisible ? (findPanel?.preferredHeight(for: editorArea.bounds.size) ?? 0) : 0
+        let editorHeight = max(0, editorArea.bounds.height - panelHeight)
+        let body = NSRect(x: 0, y: 0, width: editorArea.bounds.width, height: editorHeight)
+        preview?.view.frame = body
+        func place(_ tab: EditorTab, in frame: NSRect) {
+            if let web = tab.webEditor { web.frame = frame; return }
+            tab.surface.frame = NSRect(x: frame.minX, y: editorTopInset, width: frame.width,
+                                       height: max(0, frame.height - editorTopInset))
+            tab.hexEditor?.updateSize()
+            tab.richEditor?.fitImages()
+        }
+        if let split {
+            let (active, other) = split.frames(in: body, ratio: splitRatio)
+            place(activeTab, in: active)
+            if let peer = split.other { place(peer, in: other) }
+            split.live?.view.frame = other
+        } else {
+            place(activeTab, in: body)
+        }
+        if let findPanel, panelVisible {
+            findPanel.frame = NSRect(x: 0, y: editorHeight, width: editorArea.bounds.width, height: panelHeight)
+        }
+    }
+
+    // MARK: - Tabs
+
+    func newDocument() {
+        let document = Document(string: "")
+        addTab(document: document)
+    }
+
+    func newPlugin(_ id: String) {
+        guard var plugin = PluginLibrary.shared.enabled(id) else { return }
+        if !plugin.configured {
+            guard PluginOptionsPanel.edit(plugin), let updated = PluginLibrary.shared.enabled(id), updated.configured else { return }
+            plugin = updated
+        }
+        addTab(document: Document(webDocument: WebDocumentBuffer(content: "", plugin: plugin, isNew: true)))
+    }
+
+    @objc func newDiagram(_ sender: Any?) {
+        newPlugin(PluginLibrary.drawIOID)
+    }
+
+    // Keep at most one warm background canvas, including during bulk open.
+    func webEditorDidHide(_ editor: WebEditorView) {
+        if lastHiddenWebEditor !== editor { lastHiddenWebEditor?.releaseIfHidden() }
+        lastHiddenWebEditor = editor
+    }
+
+    func addTab(document: Document) {
+        insertTab(EditorTab(document: document, host: self), at: tabs.count, replacePlaceholder: false)
+    }
+
+    func insertTab(_ tab: EditorTab, at index: Int, replacePlaceholder: Bool = true) {
+        if !tabs.isEmpty { activeTab.scrollY = activeEditor.scrollY }
+        if replacePlaceholder, tabs.count == 1, activeTab === placeholderTab,
+           !activeDocument.isDirty, activeDocument.url == nil, activeDocument.length == 0, isTextEditor {
+            tabs.removeAll()
+        }
+        placeholderTab = nil
+        focusRequest = nil
+        activeIndex = min(max(index, 0), tabs.count)
+        tabs.insert(tab, at: activeIndex)
+        installActiveEditor()
+        if isTextEditor { activeEditor.setScroll(y: tab.scrollY) }
+        if let rich = activeRich { rich.scrollRangeToVisible(rich.selectedRange()) }
+        refreshChrome()
+        tabBar.revealActiveTab()
+        window?.makeFirstResponder(tab.focus)
+    }
+
+    private func shouldLoadInBackground(_ url: URL, asHex: Bool, encoding: String.Encoding?) -> Bool {
+        guard ((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) >= 1_048_576 else { return false }
+        return asHex || encoding != nil || PluginLibrary.shared.match(url) == nil
+    }
+
+    private func requestOpen(_ url: URL, asHex: Bool, encoding: String.Encoding?, focus: Bool = true) {
+        if let ticket = pendingOpens[url] { focusRequest = ticket; return }
+        let ticket = UUID()
+        pendingOpens[url] = ticket
+        if focus { focusRequest = ticket }
+        updateStatusBar()
+        let task = BlockOperation()
+        task.addExecutionBlock { [weak self, weak task] in
+            guard let task, !task.isCancelled else { return }
+            let result = Result { () -> Document in
+                let doc = try Document.load(url: url, asHex: asHex, encoding: encoding,
+                                            renderMarkdown: false, allowPlugin: false)
+                if !task.isCancelled && doc.binary == nil { _ = doc.characterCount }
+                return doc
+            }
+            DispatchQueue.main.async {
+                guard let self, self.pendingOpens[url] == ticket else { return }
+                self.pendingOpens[url] = nil
+                let saved = self.restoring.removeValue(forKey: url)
+                let activate = self.focusRequest == ticket
+                let hit = self.searchAfterOpen.removeValue(forKey: url)
+                defer { self.updateStatusBar() }
+                do {
+                    let document = try result.get()
+                    guard !self.tabs.contains(where: { $0.document.url == url }) else { return }
+                    document.finishMarkdown()
+                    if self.projectRoot == nil {
+                        self.projectRoot = url.deletingLastPathComponent()
+                        self.refreshProjectFiles()
+                    }
+                    if saved == nil { self.history.opened(document) }
+                    let tab = try saved?.entry.makeTab(host: self, loaded: document) ?? EditorTab(document: document, host: self)
+                    let position = min(saved?.index ?? self.tabs.count, self.tabs.count)
+                    if activate || (self.tabs.count == 1 && self.activeTab === self.placeholderTab && !self.activeDocument.isDirty) {
+                        let request = self.focusRequest
+                        self.insertTab(tab, at: position)
+                        if !activate { self.focusRequest = request }
+                        if let hit, let error = self.openSearchHit(hit) { self.statusBar.leftText = error }
+                    } else {
+                        self.tabs.insert(tab, at: position)
+                        if position <= self.activeIndex { self.activeIndex += 1 }
+                        self.refreshChrome()
+                    }
+                } catch {
+                    self.presentError(error, message: T("Could not open \(url.lastPathComponent)", "无法打开 \(url.lastPathComponent)"))
+                }
+            }
+        }
+        loadQueue.addOperation(task)
+    }
+
+    func cancelPendingOpens() {
+        loadQueue.cancelAllOperations()
+        restoring.removeAll()
+        pendingOpens.removeAll()
+        searchAfterOpen.removeAll()
+        focusRequest = nil
+        updateStatusBar()
+    }
+
+    func open(urls: [URL], asHex: Bool = false, encoding: String.Encoding? = nil) {
+        if !asHex, let directory = urls.first(where: { $0.hasDirectoryPath }) {
+            projectRoot = directory
+            sidebar.showFiles()
+            projectSearch?.root = directory
+            refreshProjectFiles()
+            if !sidebarVisible { SettingsStore.shared.mutate { $0.showSidebar = true } }
+            layoutChrome()
+            scheduleRecovery()
+        }
+        for url in urls where !url.hasDirectoryPath {
+            if let existing = tabs.firstIndex(where: { $0.document.url == url }) {
+                activate(index: existing)
+                if asHex && activeHex == nil { toggleHex(nil) }
+                history.opened(activeDocument)
+                continue
+            }
+            if shouldLoadInBackground(url, asHex: asHex, encoding: encoding) {
+                requestOpen(url, asHex: asHex, encoding: encoding)
+                continue
+            }
+            do {
+                let document = try Document.load(url: url, asHex: asHex, encoding: encoding)
+                history.opened(document)
+                if projectRoot == nil {
+                    projectRoot = url.deletingLastPathComponent()
+                    refreshProjectFiles()
+                }
+                insertTab(EditorTab(document: document, host: self), at: tabs.count)
+            } catch {
+                presentError(error, message: T("Could not open \(url.lastPathComponent)", "无法打开 \(url.lastPathComponent)"))
+            }
+        }
+    }
+
+    private func installActiveEditor() {
+        defer { checkVisibleFiles() }
+        preview = nil
+        if let split {
+            if let peer = split.other {
+                if peer === activeTab || !tabs.contains(where: { $0 === peer }) { discardSplit() }
+            } else if split.source !== activeDocument || !DocumentPreview.available(for: activeDocument) {
+                discardSplit()
+            } else {
+                split.live?.scheduleUpdate(for: activeDocument)
+            }
+        }
+        activeDocument.layout = activeEditor
+        searchTask?.cancel()
+        overlayItems = []
+        let editor = activeTab.surface
+        let secondary = split?.other?.surface ?? split?.live?.view
+        for subview in editorArea.subviews where subview !== findPanel && subview !== editor &&
+                subview !== secondary && subview !== split?.divider {
+            subview.removeFromSuperview()
+        }
+        overlayPanel = nil
+        editor.isHidden = false
+        bindFindDocument()
+        findPanel?.configureForBinary(activeHex != nil)
+        for view in [editor, secondary, split?.divider].compactMap({ $0 }) where view.superview == nil {
+            editorArea.addSubview(view)
+        }
+        if let peer = split?.other { peer.document.layout = peer.editor }
+        if let findPanel, !findPanel.isHidden {
+            editorArea.addSubview(findPanel)
+        }
+        layoutChrome()
+        if let scroll = activeTab.scrollView, let y = activeTab.pendingScrollY {
+            activeTab.pendingScrollY = nil
+            scroll.layoutSubtreeIfNeeded()
+            let clip = scroll.contentView
+            let target = clip.constrainBoundsRect(NSRect(x: 0, y: y, width: clip.bounds.width, height: clip.bounds.height))
+            clip.scroll(to: target.origin)
+            scroll.reflectScrolledClipView(clip)
+        }
+        refreshFindMatches()
+        editor.needsDisplay = true
+    }
+
+    func selectTab(at index: Int) {
+        activate(index: index)
+    }
+
+    var activeEditorForPreview: EditorView { activeEditor }
+    var tabBarFrameForPreview: NSRect { tabBar.frame }
+
+    var tabBarForPreview: TabBarView { tabBar }
+    var statusBarForTesting: StatusBarView { statusBar }
+    var sidebarForPreview: SidebarView { sidebar }
+    var overlayFrameForPreview: NSRect { overlayPanel?.frame ?? .zero }
+    var editorAreaFrameForPreview: NSRect { editorArea.frame }
+
+    func refreshChromeForTesting() {
+        refreshChrome()
+    }
+
+    private func activate(index: Int) {
+        focusRequest = nil
+        guard index >= 0, index < tabs.count else { return }
+        if let peer = split?.other, tabs[index] === peer {
+            window?.makeFirstResponder(peer.focus)
+            return
+        }
+        tabs[activeIndex].scrollY = activeEditor.scrollY
+        activeIndex = index
+        installActiveEditor()
+        if isTextEditor { activeEditor.setScroll(y: tabs[index].scrollY) }
+        refreshChrome()
+        tabBar.revealActiveTab()
+        window?.makeFirstResponder(activeTab.focus)
+    }
+
+    func closeTab() {
+        closeTab(index: activeIndex)
+    }
+
+    func closeTab(index: Int) {
+        guard tabs.indices.contains(index) else { return }
+        closeTabs([index])
+    }
+
+    private func closeTabs(_ indices: [Int]) {
+        guard !indices.isEmpty else { return }
+        guard flushWebEditors(indices.map { tabs[$0] }) else { return }
+        let previous = activeTab
+        let previousIndex = activeIndex
+        // Confirm the whole batch before removing anything. Cancellation keeps
+        // even a previously declined draft available.
+        for index in indices where tabs[index].document.needsRecovery {
+            if index != activeIndex { activate(index: index) }
+            guard confirmClose(document: tabs[index].document) else { return }
+        }
+        activeTab.scrollY = activeEditor.scrollY
+        var survivor: EditorTab?
+        if let split, indices.contains(activeIndex) || indices.contains(where: { tabs[$0] === split.other }) {
+            survivor = indices.contains(activeIndex) ? split.other : activeTab
+            discardSplit()
+        }
+        // Removing right to left lets repeated Reopen restore the order.
+        for index in indices.reversed() {
+            tabs[index].webEditor?.discardPage()
+            history.recordClose(tabs.remove(at: index), at: index)
+        }
+        defer { checkpointNow() }
+        if tabs.isEmpty {
+            newDocument()
+            placeholderTab = activeTab
+            return
+        }
+        let fallback = previousIndex - indices.filter { $0 < previousIndex }.count
+        activeIndex = tabs.firstIndex { $0 === (survivor ?? previous) } ?? min(fallback, tabs.count - 1)
+        installActiveEditor()
+        if isTextEditor { activeEditor.setScroll(y: activeTab.scrollY) }
+        refreshChrome()
+        if previous !== activeTab { tabBar.revealActiveTab() }
+        window?.makeFirstResponder(activeTab.focus)
+    }
+
+    @objc func reopenClosedTab(_ sender: Any?) {
+        defer { checkpointNow() }
+        while let closed = history.popClosed() {
+            guard let path = closed.entry.path, closed.entry.draft == nil else { continue }
+            if let index = tabs.firstIndex(where: { $0.document.url?.path == path }) {
+                activate(index: index)
+                return
+            }
+            guard let tab = try? closed.entry.makeTab(host: self) else { continue }
+            history.opened(tab.document)
+            insertTab(tab, at: closed.index)
+            return
+        }
+        statusBar.leftText = "No closed files available to reopen"
+    }
+
+    func tabBar(moveFrom source: Int, to destination: Int) {
+        guard tabs.indices.contains(source), tabs.indices.contains(destination), source != destination else { return }
+        let selected = activeTab
+        let moving = tabs.remove(at: source)
+        tabs.insert(moving, at: destination)
+        activeIndex = tabs.firstIndex { $0 === selected } ?? destination
+        refreshChrome()
+        tabBar.revealActiveTab()
+        checkpointNow()
+    }
+
+    func performTabAction(_ action: TabAction, on target: EditorTab? = nil) {
+        let tab = target ?? activeTab
+        guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
+        switch action {
+        case .openRight:
+            openOnRight(tab)
+        case .diffSource:
+            diffSource = tab.document
+            statusBar.leftText = T("Diff Source — " + tab.document.displayName + ". Choose Diff Target on another tab.", "对比源：" + tab.document.displayName + "。请在另一个标签上选择对比目标。")
+        case .diffTarget:
+            openDiff(target: tab.document)
+        case .jsonTarget:
+            openDiff(target: tab.document, json: true)
+        case .reopenText:
+            guard tab.document.webDocument != nil, !tab.document.isDirty else { return }
+            activate(index: index)
+            guard flushWebEditors([tab]), !tab.document.isDirty else { return }
+            reloadActiveFile(encoding: .utf8)
+        case .save, .saveAs:
+            if action == .saveAs || tab.document.url == nil || tab.document.needsRichSaveAs {
+                activate(index: index)
+            }
+            save(document: tab.document, forceDialog: action == .saveAs)
+        case .copyPath:
+            guard let path = tab.document.url?.path else { return }
+            pasteboard.clearContents()
+            pasteboard.setString(path, forType: .string)
+        case .reveal:
+            if let url = tab.document.url { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        case .close: closeTab(index: index)
+        case .others: closeTabs(tabs.indices.filter { $0 != index })
+        case .left: closeTabs(Array(0..<index))
+        case .right: closeTabs(Array((index + 1)..<tabs.count))
+        case .clean:
+            if flushWebEditors(tabs) { closeTabs(tabs.indices.filter { !tabs[$0].document.needsRecovery }) }
+        case .all: closeTabs(Array(tabs.indices))
+        case .reopen: reopenClosedTab(nil)
+        }
+    }
+
+    func canDiff(with document: Document) -> Bool {
+        guard let source = diffSource, source !== document else { return false }
+        return tabs.contains { $0.document === source } && tabs.contains { $0.document === document }
+    }
+
+    private func openDiff(target: Document, json: Bool = false) {
+        guard canDiff(with: target), let source = diffSource else { return }
+        let id = UUID()
+        let comparison = DiffWindow()
+        comparison.structuredJSON = json
+        diffWindows[id] = comparison
+        comparison.capture = { [weak self, weak source, weak target] in
+            guard let self, let source, let target,
+                  let sourceIndex = self.tabs.firstIndex(where: { $0.document === source }),
+                  let targetIndex = self.tabs.firstIndex(where: { $0.document === target }) else { return nil }
+            let hex = source.binary != nil || target.binary != nil
+            return (try DiffSnapshot.capture(source, tabNumber: sourceIndex + 1, asHex: hex),
+                    try DiffSnapshot.capture(target, tabNumber: targetIndex + 1, asHex: hex))
+        }
+        comparison.onClose = { [weak self] in self?.diffWindows.removeValue(forKey: id) }
+        comparison.showWindow(nil)
+        comparison.window?.makeKeyAndOrderFront(nil)
+        comparison.reload()
+    }
+
+    @objc func clearFileHistory(_ sender: Any?) {
+        history = FileHistory()
+        checkpointNow()
+    }
+
+    private func confirmClose(document: Document) -> Bool {
+        guard document.needsRecovery else { return true }
+        let alert = NSAlert()
+        alert.messageText = T("Do you want to save the changes you made to \(document.displayName)?", "要保存对“\(document.displayName)”的修改吗？")
+        alert.informativeText = L("Your changes will be lost if you don't save them.")
+        alert.addButton(withTitle: L("Save"))
+        alert.addButton(withTitle: L("Cancel"))
+        alert.addButton(withTitle: L("Don't Save"))
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            return save(document: document, forceDialog: document.url == nil)
+        case .alertThirdButtonReturn:
+            return true
+        default:
+            return false
+        }
+    }
+
+    func pluginEnvironment() -> PluginEnvironment {
+        let items = tabs.map { ["id": $0.document.pluginTabID, "title": $0.document.tabTitle] }
+        let project = projectRoot.map { ["name": $0.lastPathComponent, "path": $0.path] }
+        return PluginEnvironment(tabs: items, activeTab: items[activeIndex], project: project)
+    }
+
+    private func notifyPluginEnvironment() {
+        // Don't collect any metadata when no plug-in is resident.
+        var environment: PluginEnvironment?
+        for tab in tabs {
+            guard let editor = tab.webEditor, editor.wantsEnvironment else { continue }
+            if environment == nil { environment = pluginEnvironment() }
+            if let environment { editor.updateEnvironment(environment) }
+        }
+    }
+
+    // MARK: - Chrome refresh
+
+    private func refreshChrome() {
+        guard !tabs.isEmpty else { return }
+        synchronizeWatches()
+        if let preview, preview.url != activeDocument.url { endPreview() }
+        if let live = split?.live, live.url != activeDocument.url { mergePanes(); return }
+        tabBar.splitActive = split != nil
+        split?.divider.setAccessibilityLabel(L("Resize Panes"))
+        split?.divider.needsDisplay = true
+        tabBar.setPreview(available: DocumentPreview.available(for: activeDocument), active: preview != nil)
+        let retained = Set(tabs.flatMap { $0.document.retainedModeIDs })
+        modeTabs = modeTabs.filter { retained.contains($0.key) }
+        scheduleRecovery()
+        tabBar.tabs = tabs.enumerated().map { index, tab in
+            TabBarView.Tab(title: tab.document.tabTitle,
+                           isDirty: tab.document.isDirty,
+                           isActive: index == activeIndex,
+                           // Empty for untitled buffers: the tab shows no
+                           // tooltip until the document has a path.
+                           tooltip: externalChangeTooltip(tab.document),
+                           rightPane: paneMarker(for: tab),
+                           changedOnDisk: tab.document.pendingDiskChange != nil)
+        }
+        if let url = activeDocument.url {
+            window?.title = "\(url.lastPathComponent) — \(url.deletingLastPathComponent().lastPathComponent)"
+            window?.representedURL = url
+        } else {
+            window?.title = activeDocument.isDirty ? L("untitled — Edited") : L("untitled")
+            window?.representedURL = nil
+        }
+        updateStatusBar()
+        sidebar.reload(tabs: tabs, activeIndex: activeIndex, tree: projectTree)
+        notifyPluginEnvironment()
+    }
+
+    func updateStatusBar() {
+        guard !tabs.isEmpty else { return }
+        if let url = pendingOpens.keys.first {
+            statusBar.leftText = T("Opening \(url.lastPathComponent)…   Esc to cancel", "正在打开 \(url.lastPathComponent)…   Esc 取消")
+            statusBar.compactText = statusBar.leftText
+            return
+        }
+        let document = activeDocument
+        if let web = document.webDocument {
+            let title = web.plugin.title
+            statusBar.compactText = title
+            statusBar.leftText = title == document.displayName ? title : title + "  ·  " + document.displayName
+            statusBar.items = web.plugin.manifest.isTool ? [] :
+                ["UTF-8", web.plugin.manifest.document?.defaultExtension ?? ""]
+            statusBar.toolTip = statusBar.leftText
+            return
+        }
+        if let rich = activeRich, let buffer = document.richText {
+            let total = buffer.count()
+            // SelectionSet merges overlaps so overlapping native ranges count once.
+            var selections = SelectionSet()
+            selections.setMany(rich.selectedRanges.map { Selection($0.rangeValue.location, NSMaxRange($0.rangeValue)) })
+            var selected = TextStatistics.RichCount()
+            for range in selections.items where !range.isEmpty {
+                let count = buffer.count(in: NSRange(location: range.start, length: range.length))
+                selected.characters += count.characters
+                selected.images += count.images
+            }
+            var summary = "\(total.characters) chars"
+            if total.images > 0 { summary += " · \(total.images) images" }
+            if selections.items.contains(where: { !$0.isEmpty }) {
+                summary += " · \(selected.characters) selected"
+                if selected.images > 0 { summary += " · \(selected.images) images selected" }
+            }
+            statusBar.compactText = summary
+            statusBar.leftText = summary + " · Position \(rich.selectedRange().location + 1)"
+            statusBar.items = [document.encodingName, "Markdown"]
+            statusBar.toolTip = L("Characters include spaces and line breaks. Emoji and composed characters count as one. Images are counted separately. All selections are included.")
+            return
+        }
+        if activeTab.formattingJSON {
+            statusBar.compactText = "Formatting JSON…"
+            statusBar.leftText = "Formatting JSON…"
+            return
+        }
+        if let buffer = document.binary {
+            let address = String(format: "0x%08llX", Int64(buffer.offset))
+            let selected = buffer.range.isEmpty ? "" : "    \(buffer.range.count) bytes selected"
+            statusBar.compactText = "\(buffer.data.count) bytes\(selected)"
+            statusBar.toolTip = L("Total bytes and selected bytes in the binary buffer.")
+            statusBar.leftText = "\(address)  (\(buffer.offset))    \(buffer.data.count) bytes\(selected)"
+            if buffer.offset < buffer.data.count, statusBar.bounds.width > 720 {
+                let byte = buffer.data[buffer.offset]
+                let bits = String(byte, radix: 2)
+                statusBar.leftText += String(format: "    %02X  ·  %d  ·  ", byte, byte)
+                    + String(repeating: "0", count: 8 - bits.count) + bits
+            }
+            statusBar.items = [buffer.inserting ? "INS" : "OVR", buffer.ascii ? "ASCII" : "HEX", "Binary"]
+            return
+        }
+        let selection = document.selections.primary
+        let line = document.lineIndex(for: selection.head) + 1
+        let column = document.column(of: selection.head) + 1
+        var summary = "\(document.characterCount) chars"
+        if document.selections.items.contains(where: { !$0.isEmpty }) {
+            summary += " · \(document.selectedCharacterCount) selected"
+        }
+        if document.selections.count > 1 { summary += " · \(document.selections.count) selections" }
+        statusBar.compactText = summary
+        statusBar.leftText = summary + " · \(document.lineCount) lines · Ln \(line), Col \(column)"
+        statusBar.toolTip = L("Characters include spaces and line breaks. Emoji and composed characters count as one. All selections are included.\n") + statusBar.leftText
+        statusBar.items = [document.syntax.name, document.lineEndingName, document.encodingName]
+    }
+
+    // MARK: - TabBarDelegate
+
+    func tabBar(didSelect index: Int) {
+        activate(index: index)
+    }
+
+    func tabBarDidRequestNewTab() {
+        addTab(document: Document(string: ""))
+    }
+
+    func tabBarDidRequestPluginManager() {
+        openPreferences(nil)
+        settingsWindow?.selectPluginPage()
+    }
+
+    func tabBarDidTogglePreview() {
+        if preview != nil { endPreview(); return }
+        guard DocumentPreview.available(for: activeDocument) else { return }
+        let live = split?.live
+        if split != nil { mergePanes() }
+        if overlayPanel != nil { hideOverlay() }
+        if findPanel?.isHidden == false { hideFindPanel() }
+        // Finish any marked input before snapshotting. Resigning the editor
+        // can itself commit text and send a document change notification.
+        guard window?.makeFirstResponder(nil) == true else { return }
+        do {
+            let session = try live ?? createPreview()
+            preview = session
+            activeTab.surface.isHidden = true
+            session.view.frame = editorArea.bounds
+            editorArea.addSubview(session.view)
+            window?.makeFirstResponder(session.view)
+            tabBar.setPreview(available: true, active: true)
+        } catch {
+            window?.makeFirstResponder(activeTab.focus)
+            presentError(error, message: "Could not display the preview.")
+        }
+    }
+
+    private func endPreview() {
+        guard preview != nil else { return }
+        activeTab.surface.isHidden = false
+        window?.makeFirstResponder(activeTab.focus)
+        preview = nil
+        tabBar.setPreview(available: DocumentPreview.available(for: activeDocument), active: false)
+    }
+
+    func tabBar(didClose index: Int) {
+        closeTab(index: index)
+    }
+
+    // MARK: - EditorHost
+
+    func documentDidChangeText(_ document: Document) {
+        if preview != nil && document === activeDocument { endPreview() }
+        if split?.source === document { split?.live?.scheduleUpdate(for: document) }
+        if document === activeDocument && document.isDirty && document.url == nil { focusRequest = nil }
+        if document === activeDocument || document.webDocument?.pending != true { scheduleRecovery() }
+        if let index = tabs.firstIndex(where: { $0.document === document }) {
+            let title = document.tabTitle
+            if tabBar.tabs[index].isDirty != document.isDirty || tabBar.tabs[index].title != title {
+                var tab = tabBar.tabs[index]
+                tab.title = title
+                tab.isDirty = document.isDirty
+                tabBar.tabs[index] = tab
+                notifyPluginEnvironment()
+                if sidebarVisible {
+                    sidebar.reload(tabs: tabs, activeIndex: activeIndex, tree: projectTree)
+                }
+            }
+            if index == activeIndex {
+                if let url = document.url {
+                    window?.title = "\(url.lastPathComponent) — \(url.deletingLastPathComponent().lastPathComponent)"
+                } else {
+                    window?.title = document.isDirty ? L("untitled — Edited") : L("untitled")
+                }
+            }
+        }
+        if document === activeDocument {
+            updateStatusBar()
+            if !(findPanel?.isHidden ?? true) { refreshFindMatches() }
+        }
+        tabBar.needsDisplay = true
+    }
+
+    func documentDidChangeSelection(_ document: Document) {
+        if document === activeDocument { updateStatusBar() }
+    }
+
+    func escapePressed() {
+        if isOpeningFiles { cancelPendingOpens(); return }
+        if preview != nil { endPreview(); return }
+        if let findPanel, !findPanel.isHidden {
+            hideFindPanel()
+            return
+        }
+        if overlayPanel != nil {
+            hideOverlay()
+        }
+    }
+
+    func toggleSidebar() {
+        SettingsStore.shared.mutate { $0.showSidebar.toggle() }
+        sidebarVisible = SettingsStore.shared.settings.showSidebar
+        if sidebarVisible, projectRoot == nil, let url = activeDocument.url {
+            projectRoot = url.deletingLastPathComponent()
+            refreshProjectFiles()
+        }
+        layoutChrome()
+    }
+
+    // MARK: - File actions
+
+    @objc func newFile(_ sender: Any?) {
+        newDocument()
+    }
+
+    @objc func openDocument(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.message = L("Open files or a folder")
+        guard panel.runModal() == .OK else { return }
+        open(urls: panel.urls)
+    }
+
+    @objc func openHex(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.prompt = L("Open in Hex")
+        if panel.runModal() == .OK { open(urls: panel.urls, asHex: true) }
+    }
+
+    @objc func toggleHex(_ sender: Any?) {
+        guard activeRich == nil, activeWebEditor == nil else { return }
+        do {
+            let document = activeDocument
+            let next: Document
+            if document.binary == nil {
+                try document.enterHex()
+                next = document
+            } else {
+                next = try document.textDocument()
+            }
+            installCurrentMode(next)
+            history.updateMode(next)
+            installActiveEditor()
+            refreshChrome()
+            window?.makeFirstResponder(activeTab.focus)
+        } catch {
+            presentError(error, message: "Could not change editing mode")
+        }
+    }
+
+    @objc func toggleHexInsert(_ sender: Any?) {
+        guard let hex = activeHex else { return }
+        hex.buffer.inserting.toggle()
+        hex.changed()
+    }
+
+    @objc func saveDocument(_ sender: Any?) {
+        _ = save(document: activeDocument, forceDialog: false)
+    }
+
+    @objc func saveAllDocuments(_ sender: Any?) {
+        guard flushWebEditors(tabs) else { return }
+        let selected = activeTab
+        defer {
+            refreshChrome()
+            checkpointNow()
+        }
+        for (index, tab) in tabs.enumerated() where tab.document.isDirty {
+            if tab.document.url == nil || tab.document.needsRichSaveAs { activate(index: index) }
+            guard save(document: tab.document, forceDialog: false, checkpoint: false, flushed: true) else {
+                if index != activeIndex { activate(index: index) }
+                return
+            }
+        }
+        if activeTab !== selected, let index = tabs.firstIndex(where: { $0 === selected }) {
+            activate(index: index)
+        }
+    }
+
+    @objc func saveDocumentAs(_ sender: Any?) {
+        _ = save(document: activeDocument, forceDialog: true)
+    }
+
+    private func flushWebEditors(_ targets: [EditorTab]) -> Bool {
+        do {
+            for tab in targets { try tab.webEditor?.flush() }
+            return true
+        } catch {
+            presentError(error, message: L("Could not save the file"))
+            return false
+        }
+    }
+
+    @discardableResult
+    private func save(document: Document, forceDialog: Bool, checkpoint: Bool = true, flushed: Bool = false) -> Bool {
+        guard document.webDocument?.plugin.manifest.isTool != true else { return false }
+        if !flushed, document.webDocument != nil, let tab = tabs.first(where: { $0.document === document }),
+           !flushWebEditors([tab]) { return false }
+        let destination: URL
+        let bundledHelp = document.url?.lastPathComponent == "Plugin-Protocol.md" &&
+            document.url == Bundle.main.url(forResource: "Plugin-Protocol", withExtension: "md")
+        if document.url == nil || document.needsRichSaveAs || forceDialog || bundledHelp {
+            let panel = NSSavePanel()
+            let defaultName = document.syntax.name == "JSON" ? "untitled.json" : "untitled.txt"
+            panel.nameFieldStringValue = document.url?.lastPathComponent ?? (document.binary == nil ? defaultName : "untitled.bin")
+            if let format = document.webDocument?.plugin.manifest.document {
+                let ext = format.defaultExtension
+                if !ext.contains("."), let type = UTType(filenameExtension: ext) { panel.allowedContentTypes = [type] }
+                let current = document.url?.lastPathComponent
+                if let current, current.lowercased().hasSuffix("." + ext + ".xml") {
+                    panel.nameFieldStringValue = String(current.dropLast(4))
+                } else {
+                    panel.nameFieldStringValue = current ?? L("untitled") + "." + ext
+                }
+                panel.directoryURL = document.url?.deletingLastPathComponent()
+            } else if document.richText != nil {
+                if let type = UTType(filenameExtension: "md") { panel.allowedContentTypes = [type] }
+                panel.directoryURL = document.url?.deletingLastPathComponent()
+                let name = document.url?.deletingPathExtension().lastPathComponent ?? L("untitled")
+                panel.nameFieldStringValue = name + ".md"
+            } else if document.binary == nil, let type = document.syntax.fileExtensions.first,
+               let utType = UTType(filenameExtension: type) {
+                panel.allowedContentTypes = [utType]
+            }
+            guard panel.runModal() == .OK, let url = panel.url else { return false }
+            if tabs.contains(where: { $0.document !== document && $0.document.url?.standardizedFileURL == url.standardizedFileURL }) {
+                let alert = NSAlert()
+                alert.messageText = T("\(url.lastPathComponent) is already open.", "“\(url.lastPathComponent)”已经打开。")
+                alert.informativeText = L("Choose another name or close the other tab first.")
+                alert.runModal()
+                return false
+            }
+            destination = url
+        } else if let url = document.url {
+            destination = url
+        } else {
+            return false
+        }
+        do {
+            do {
+                try document.save(to: destination)
+            } catch let change as DiskVersion.Change {
+                let alert = NSAlert()
+                alert.messageText = T("\(document.displayName) has changed on disk.", "“\(document.displayName)”在磁盘上已发生变化。")
+                alert.informativeText = change == .missing
+                    ? L("The file was removed. Recreate it here or save a copy elsewhere.")
+                    : L("Saving over this file could erase someone else's changes. You can save a separate copy.")
+                alert.addButton(withTitle: L("Cancel"))
+                alert.addButton(withTitle: L("Save As…"))
+                if change != .unreadable {
+                    alert.addButton(withTitle: L(change == .missing ? "Recreate" : "Overwrite")).hasDestructiveAction = true
+                }
+                switch alert.runModal() {
+                case .alertSecondButtonReturn: return save(document: document, forceDialog: true, checkpoint: checkpoint)
+                case .alertThirdButtonReturn: try document.save(to: destination, overwriteExternalChanges: true)
+                default: return false
+                }
+            }
+        } catch {
+            presentError(error, message: "Could not save the file")
+            return false
+        }
+        watchesNeedSync = true
+        synchronizeWatches()
+        tabs.first { $0.document === document }?.webEditor?.didSave()
+        if destination.standardizedFileURL == EditorSettings.preferencesURL.standardizedFileURL {
+            SettingsStore.shared.reload()
+            settingsError()
+        }
+        history.opened(document)
+        if checkpoint {
+            refreshChrome()
+            checkpointNow()
+        }
+        return true
+    }
+
+    @objc func reopenWithEncoding(_ sender: NSMenuItem) {
+        guard activeWebEditor == nil, !activeDocument.isDirty, let encoding = sender.representedObject as? UInt else { return }
+        reloadActiveFile(encoding: String.Encoding(rawValue: encoding))
+    }
+
+    private func reloadActiveFile(encoding: String.Encoding? = nil) {
+        reloadFile(activeTab, encoding: encoding)
+    }
+
+    /// Replace only this pane. Reinstalling the active editor tears down a
+    /// preview and may move keyboard focus away from a different document.
+    private func reloadFile(_ tab: EditorTab, encoding: String.Encoding? = nil, snapshot: DiskSnapshot? = nil) {
+        let old = tab.document
+        guard let index = tabs.firstIndex(where: { $0 === tab }), let url = old.url else { return }
+        let active = index == activeIndex
+        let focused = (window?.firstResponder as? NSView).map { $0 === tab.surface || $0.isDescendant(of: tab.surface) } ?? false
+        let scroll = tab.scrollView?.contentView.bounds.origin ?? NSPoint(x: tab.editor.scrollX, y: tab.editor.scrollY)
+        do {
+            let new = try Document.load(url: url, asHex: encoding == nil && old.binary != nil,
+                                        encoding: encoding ?? (old.binary == nil ? old.explicitEncoding : nil),
+                                        snapshot: snapshot)
+            new.pluginTabID = old.pluginTabID
+            let replacement = EditorTab(document: new, host: self)
+            replacement.restoreSelection(from: tab)
+            replacement.scrollY = scroll.y
+            if active && !DocumentPreview.available(for: new) {
+                if preview != nil { endPreview() }
+                if split?.live != nil { discardSplit() }
+            }
+            if split?.other === tab { split?.other = replacement }
+            if split?.source === old {
+                split?.source = new
+                split?.live?.scheduleUpdate(for: new)
+            }
+            if active { preview?.scheduleUpdate(for: new) }
+            if diffSource === old { diffSource = new }
+            tabs[index] = replacement
+            new.layout = replacement.editor
+            replacement.surface.isHidden = active && preview != nil
+            editorArea.replaceSubview(tab.surface, with: replacement.surface)
+            if active {
+                bindFindDocument()
+                findPanel?.configureForBinary(activeHex != nil)
+            }
+            layoutPanes()
+            if active { refreshFindMatches() }
+            if focused { window?.makeFirstResponder(replacement.focus) }
+            replacement.restoreScroll(scroll)
+            if encoding != nil { history.opened(new) }
+            refreshChrome()
+            if old.needsRecovery || encoding != nil { checkpointNow() }
+        } catch {
+            old.keepLocalCopy = true
+            refreshChrome()
+            presentError(error, message: T("Could not reopen \(url.lastPathComponent)", "无法重新打开 \(url.lastPathComponent)"))
+        }
+    }
+
+    // MARK: - Changes made by other applications
+
+    func startWatchingFiles() {
+        guard fileMonitor == nil else { return }
+        fileMonitor = FileMonitor { [weak self] url, snapshot in
+            self?.receivedChange(url, snapshot)
+        }
+        watchesNeedSync = true
+        synchronizeWatches()
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(checkExternalChanges),
+                                                          name: NSWorkspace.didWakeNotification, object: nil)
+    }
+
+    private func synchronizeWatches() {
+        guard watchesNeedSync, let fileMonitor else { return }
+        watchesNeedSync = false
+        fileMonitor.synchronize(tabs.compactMap { tab in
+            guard let url = tab.document.url, !following.values.contains(url), let version = tab.document.diskVersion else { return nil }
+            return (url, version.lastChecked)
+        })
+        fileMonitor.setVisible(visibleFiles)
+    }
+
+    private func externalChangeTooltip(_ document: Document) -> String {
+        guard let url = document.url else { return "" }
+        guard let change = document.pendingDiskChange else { return url.path }
+        let text = change == .modified ? T("Changed on disk", "磁盘文件已修改") :
+            T("File deleted or unavailable", "文件已删除或无法读取")
+        return url.path + "\n" + text
+    }
+
+    private func markDiskChange(_ change: DiskVersion.Change?, on tab: EditorTab) {
+        let document = tab.document
+        guard change != document.pendingDiskChange else { return }
+        let wasRecoverable = document.needsRecovery
+        document.pendingDiskChange = change
+        if let i = tabs.firstIndex(where: { $0 === tab }), tabBar.tabs.indices.contains(i) {
+            var item = tabBar.tabs[i]
+            item.changedOnDisk = change != nil
+            item.tooltip = externalChangeTooltip(document)
+            tabBar.tabs[i] = item
+        }
+        if wasRecoverable != document.needsRecovery { scheduleRecovery() }
+    }
+
+    private var visibleFiles: [(URL, Bool)] {
+        guard !tabs.isEmpty else { return [] }
+        return [activeTab, split?.other].compactMap { tab in
+            guard let doc = tab?.document, let url = doc.url else { return nil }
+            return (url, doc.pendingDiskChange != nil)
+        }
+    }
+
+    private func checkVisibleFiles() {
+        guard let fileMonitor else { return }
+        if watchesNeedSync { synchronizeWatches() }
+        else { fileMonitor.setVisible(visibleFiles) }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        checkVisibleFiles()
+    }
+
+    @objc func checkExternalChanges() {
+        if let fileMonitor {
+            fileMonitor.reconcile()
+            checkVisibleFiles()
+        } else if !tabs.isEmpty, let change = activeDocument.externalChange() {
+            // Controllers without a live monitor can still request a synchronous check.
+            handleDiskChange(change, tab: activeTab, snapshot: nil)
+        }
+    }
+
+    private func receivedChange(_ url: URL, _ snapshot: DiskSnapshot) {
+        guard !tabs.isEmpty else { return }
+        for tab in tabs where tab.document.url == url {
+            guard let version = tab.document.diskVersion else { continue }
+            let document = tab.document
+            guard snapshot.stamp == DiskStamp(url) else {
+                fileMonitor?.reconcile(url, force: true)
+                return
+            }
+            guard let change = version.difference(from: snapshot) else {
+                document.handledDiskStamp = nil
+                markDiskChange(nil, on: tab)
+                continue
+            }
+            if document.handledDiskStamp == snapshot.stamp { continue }
+            handleDiskChange(change, tab: tab, snapshot: snapshot)
+        }
+    }
+
+    private func reloadBlocked(_ tab: EditorTab) -> Bool {
+        processingFileChange || NSApp.modalWindow != nil || window?.attachedSheet != nil || overlayPanel != nil ||
+            tab.editor.hasMarkedText() || tab.richEditor?.hasMarkedText() == true
+    }
+
+    private func handleDiskChange(_ change: DiskVersion.Change, tab: EditorTab, snapshot: DiskSnapshot?) {
+        let document = tab.document
+        let active = tab === activeTab
+        let canPrompt = active && (fileMonitor == nil || (NSApp.isActive && window?.isKeyWindow == true))
+        guard active || tab === split?.other else {
+            markDiskChange(change, on: tab)
+            return
+        }
+        guard !reloadBlocked(tab) else {
+            markDiskChange(change, on: tab)
+            deferVisibleCheck()
+            return
+        }
+        processingFileChange = true
+        defer { processingFileChange = false }
+        if change == .modified && !document.isDirty {
+            // A hidden tab may have been selected while its digest was being read.
+            if let snapshot, snapshot.bytes == nil {
+                markDiskChange(change, on: tab)
+                checkVisibleFiles()
+                return
+            }
+            // A WebView can have an input transaction not yet sent to the host.
+            do { try tab.webEditor?.flush(reason: "checkpoint") }
+            catch {
+                markDiskChange(change, on: tab)
+                return
+            }
+            guard tabs.contains(where: { $0 === tab }), tab === activeTab || tab === split?.other else { return }
+            if let snapshot, let url = document.url, tab.webEditor != nil, snapshot.stamp != DiskStamp(url) {
+                fileMonitor?.reconcile(url, force: true)
+                return
+            }
+            if !document.isDirty {
+                reloadFile(tab, snapshot: snapshot)
+                return
+            }
+        }
+        guard canPrompt else {
+            markDiskChange(change, on: tab)
+            return
+        }
+        // Retain this copy in recovery even after Undo back to the old baseline.
+        document.keepLocalCopy = true
+        document.handledDiskStamp = snapshot?.stamp
+        markDiskChange(nil, on: tab)
+        refreshChrome()
+        let alert = NSAlert()
+        alert.messageText = T("\(document.displayName) changed outside LightningText.", "“\(document.displayName)”被其他程序修改。")
+        alert.informativeText = change == .modified
+            ? L("Reloading from disk will discard your edits. Keeping your edits leaves the disk file untouched.")
+            : L("The original file is missing or unreadable. Keep editing and save a separate copy.")
+        alert.addButton(withTitle: L("Keep Editing"))
+        alert.addButton(withTitle: L("Save As…"))
+        if change == .modified {
+            alert.addButton(withTitle: L("Reload from Disk")).hasDestructiveAction = true
+        }
+        switch alert.runModal() {
+        case .alertSecondButtonReturn: _ = save(document: document, forceDialog: true)
+        case .alertThirdButtonReturn: reloadFile(tab)
+        default: break
+        }
+    }
+
+    // Retry only while a pending update is blocked by composition or a modal UI.
+    private func deferVisibleCheck() {
+        guard fileMonitor != nil, deferredFileCheck == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.deferredFileCheck = nil
+            guard !self.tabs.isEmpty else { return }
+            for tab in [self.activeTab, self.split?.other].compactMap({ $0 }) where tab.document.pendingDiskChange != nil {
+                if self.reloadBlocked(tab) { self.deferVisibleCheck() }
+                else if let url = tab.document.url { self.fileMonitor?.reconcile(url, force: true) }
+            }
+        }
+        deferredFileCheck = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+    }
+
+    private func presentError(_ error: Error, message: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L(message)
+        alert.informativeText = error.localizedDescription
+        alert.runModal()
+    }
+
+    // MARK: - Edit actions
+
+    private func installCurrentMode(_ document: Document) {
+        guard activeTab.modeID != document.modeID else { return }
+        modeTabs[activeTab.modeID] = activeTab
+        tabs[activeIndex] = modeTabs[document.modeID] ?? EditorTab(document: document, host: self)
+    }
+
+    private var fieldUndoManager: UndoManager? {
+        guard let textView = window?.firstResponder as? NSTextView, textView !== activeRich else { return nil }
+        return textView.undoManager
+    }
+
+    private var editingInputField: Bool {
+        guard let view = window?.firstResponder as? NSTextView else { return false }
+        return view !== activeRich
+    }
+
+    private func finishHistoryAction() {
+        let changedMode = activeTab.modeID != activeDocument.modeID
+        installCurrentMode(activeDocument)
+        if changedMode {
+            installActiveEditor()
+            history.updateMode(activeDocument)
+            window?.makeFirstResponder(activeTab.focus)
+        }
+        if let rich = activeRich {
+            rich.applySettings()
+            rich.fitImages(force: true)
+            rich.scrollRangeToVisible(rich.selectedRange())
+        } else if let hex = activeHex { hex.changed() }
+        else { activeEditor.afterEdit() }
+        refreshChrome()
+    }
+
+    @objc func undo(_ sender: Any?) {
+        guard !previewFocused else { return }
+        if editingInputField { fieldUndoManager?.undo(); return }
+        if let activeWebEditor { activeWebEditor.invoke("undo"); return }
+        activeRich?.breakUndoCoalescing()
+        activeDocument.undoContent()
+        finishHistoryAction()
+    }
+
+    @objc func redo(_ sender: Any?) {
+        guard !previewFocused else { return }
+        if editingInputField { fieldUndoManager?.redo(); return }
+        if let activeWebEditor { activeWebEditor.invoke("redo"); return }
+        activeRich?.breakUndoCoalescing()
+        activeDocument.redoContent()
+        finishHistoryAction()
+    }
+
+    private var clipboardRanges: [Range<Int>] {
+        let document = activeDocument
+        var ranges: [Range<Int>] = []
+        for selection in document.selections.items {
+            let line = document.lineIndex(for: selection.head)
+            let range = selection.isEmpty
+                ? document.lineStart(line)..<document.lineEndWithNewline(line)
+                : selection.start..<selection.end
+            if let last = ranges.last, last.overlaps(range) {
+                ranges[ranges.count - 1] = min(last.lowerBound, range.lowerBound)..<max(last.upperBound, range.upperBound)
+            } else {
+                ranges.append(range)
+            }
+        }
+        return ranges
+    }
+
+    @objc func copy(_ sender: Any?) {
+        guard !previewFocused else { return }
+        if let activeWebEditor { activeWebEditor.invoke("copy"); return }
+        if let rich = activeRich {
+            rich.copy(sender)
+            return
+        }
+        if let hex = activeHex {
+            hex.copyBytes(to: pasteboard)
+            return
+        }
+        let text = clipboardRanges.map { activeDocument.string(in: $0) }.joined(separator: "\n")
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    @objc func cut(_ sender: Any?) {
+        guard !previewFocused else { return }
+        if let activeWebEditor { activeWebEditor.invoke("cut"); return }
+        if let rich = activeRich {
+            rich.cut(sender)
+            return
+        }
+        if let hex = activeHex {
+            if hex.copyBytes(to: pasteboard) {
+                hex.buffer.delete(backward: false)
+                hex.changed()
+            }
+            return
+        }
+        copy(sender)
+        activeDocument.replaceRanges(clipboardRanges.map { .init(range: $0, units: []) })
+        activeEditor.afterEdit()
+    }
+
+    @objc func paste(_ sender: Any?) {
+        guard !previewFocused else { return }
+        if let activeWebEditor { activeWebEditor.invoke("paste"); return }
+        if let hex = activeHex {
+            hex.pasteBytes(from: pasteboard)
+            return
+        }
+        if let rich = activeRich {
+            rich.paste(sender)
+            return
+        }
+        if let image = RichTextBuffer.image(from: pasteboard) {
+            let document = activeDocument
+            let ranges = document.selections.items.map { NSValue(range: NSRange(location: $0.start, length: $0.length)) }
+            document.enterRichText()
+            installCurrentMode(document)
+            installActiveEditor()
+            window?.makeFirstResponder(activeTab.focus)
+            activeRich?.selectedRanges = ranges
+            activeRich?.insertContent(image, replacing: ranges)
+            refreshChrome()
+            return
+        }
+        guard let text = RichTextBuffer.plainText(from: pasteboard), !text.isEmpty else { return }
+        activeDocument.insertPastedText(text)
+        activeEditor.afterEdit()
+    }
+
+    @objc override func selectAll(_ sender: Any?) {
+        guard !previewFocused else { return }
+        if let activeWebEditor { activeWebEditor.invoke("selectAll"); return }
+        if let rich = activeRich {
+            rich.selectAll(sender)
+            return
+        }
+        if let hex = activeHex {
+            hex.selectAll(sender)
+            return
+        }
+        activeDocument.selectAll()
+        activeEditor.afterEdit(scroll: false)
+    }
+
+    @objc func duplicateLine(_ sender: Any?) {
+        activeDocument.duplicateLines()
+        activeEditor.afterEdit()
+    }
+
+    @objc func deleteLine(_ sender: Any?) {
+        activeDocument.deleteLines()
+        activeEditor.afterEdit()
+    }
+
+    @objc func moveLineUp(_ sender: Any?) {
+        activeDocument.moveLines(by: -1)
+        activeEditor.afterEdit()
+    }
+
+    @objc func moveLineDown(_ sender: Any?) {
+        activeDocument.moveLines(by: 1)
+        activeEditor.afterEdit()
+    }
+
+    @objc func toggleComment(_ sender: Any?) {
+        activeDocument.toggleLineComment()
+        activeEditor.afterEdit()
+    }
+
+    @objc func indentMore(_ sender: Any?) {
+        activeDocument.indentSelection()
+        activeEditor.afterEdit()
+    }
+
+    @objc func indentLess(_ sender: Any?) {
+        activeDocument.indentSelection(outdent: true)
+        activeEditor.afterEdit()
+    }
+
+    @objc func insertLineAfter(_ sender: Any?) {
+        activeDocument.insertLineAfter()
+        activeEditor.afterEdit()
+    }
+
+    @objc func foldCode(_ sender: Any?) { if isTextEditor { activeEditor.fold() } }
+    @objc func unfoldCode(_ sender: Any?) { if isTextEditor { activeEditor.unfold() } }
+    @objc func foldAllCode(_ sender: Any?) { if isTextEditor { activeEditor.fold(all: true) } }
+    @objc func unfoldAllCode(_ sender: Any?) { if isTextEditor { activeEditor.unfold(all: true) } }
+    @objc func toggleLineNumbers(_ sender: Any?) {
+        SettingsStore.shared.mutate { $0.lineNumbers.toggle() }
+    }
+    @objc func toggleIndentGuides(_ sender: Any?) {
+        SettingsStore.shared.mutate { $0.showIndentGuides.toggle() }
+        activeEditor.needsDisplay = true
+    }
+    @objc func toggleOccurrences(_ sender: Any?) {
+        SettingsStore.shared.mutate { $0.highlightOccurrences.toggle() }
+        activeEditor.needsDisplay = true
+    }
+
+    @objc func undoSelection(_ sender: Any?) {
+        guard isTextEditor, !activeEditor.finishCaseChord(uppercase: true) else { return }
+        activeDocument.undoSelection()
+        activeEditor.afterEdit()
+    }
+
+    @objc func redoSelection(_ sender: Any?) {
+        guard isTextEditor else { return }
+        activeDocument.redoSelection()
+        activeEditor.afterEdit()
+    }
+
+    @objc func expandToLine(_ sender: Any?) {
+        guard isTextEditor, !activeEditor.finishCaseChord(uppercase: false) else { return }
+        activeDocument.selectLine(extendIfSelected: true)
+        activeEditor.afterEdit()
+    }
+
+    @objc func splitIntoLines(_ sender: Any?) {
+        guard isTextEditor else { return }
+        activeDocument.splitIntoLines()
+        activeEditor.afterEdit()
+    }
+
+    @objc func addNextOccurrence(_ sender: Any?) {
+        activeDocument.addNextOccurrence()
+        activeEditor.afterEdit()
+    }
+
+    @objc func selectAllOccurrences(_ sender: Any?) {
+        activeDocument.findAllOccurrences()
+        activeEditor.afterEdit()
+    }
+
+    @objc func uniqueLines(_ sender: Any?) {
+        activeDocument.sortUniqueLines()
+        activeEditor.afterEdit()
+    }
+
+    private var canFormatJSON: Bool {
+        isTextEditor && activeDocument.length > 0 && !activeTab.formattingJSON && !activeEditor.hasMarkedText()
+    }
+
+    @objc func formatJSON(_ sender: Any?) {
+        guard canFormatJSON else { return }
+        let tab = activeTab
+        let document = tab.document
+        let generation = document.generation
+        let selections = document.selections
+        let buffer = document.buffer
+        let lines = document.lineIndex
+        let indent = SettingsStore.shared.settings.indentUnit
+        let work = {
+            Result { try JSONFormatter.changes(buffer: buffer, lines: lines, selections: selections, indent: indent) }
+        }
+        let finish = { [weak self, weak tab] (result: Result<JSONFormatter.Changes, Error>) in
+            guard let self, let tab else { return }
+            tab.formattingJSON = false
+            guard self.activeTab === tab else { return }
+            self.updateStatusBar()
+            guard document.generation == generation, document.selections.items == selections.items,
+                  !tab.editor.hasMarkedText() else { return }
+            self.applyJSON(result)
+        }
+        if buffer.count < 64 * 1024 {
+            finish(work())
+        } else {
+            tab.formattingJSON = true
+            updateStatusBar()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = work()
+                DispatchQueue.main.async { finish(result) }
+            }
+        }
+    }
+
+    private func applyJSON(_ result: Result<JSONFormatter.Changes, Error>) {
+        let document = activeDocument
+        window?.makeFirstResponder(activeEditor)
+        do {
+            let changes = try result.get()
+            let selected = document.selections.items.filter { !$0.isEmpty }
+            let whole = selected.isEmpty || selected.first?.length == document.length
+            if whole && document.url == nil && document.syntax.name == "Plain Text" {
+                document.syntax = SyntaxRegistry.syntax(named: "JSON")
+                activeEditor.invalidateAll()
+            }
+            if !changes.edits.isEmpty {
+                document.perform(changes.edits, selectionAfter: changes.selections)
+                document.endUndoGroup()
+            }
+            activeEditor.afterEdit()
+        } catch let failure as JSONFormatter.Failure {
+            let offset = failure.offset
+            document.endUndoGroup()
+            document.selections.setPrimary(.caret(offset))
+            activeEditor.scrollToCaret()
+            let line = document.lineIndex(for: offset) + 1
+            let column = document.column(of: offset) + 1
+            statusBar.leftText = "Invalid JSON at line \(line), column \(column) — \(failure.reason)"
+        } catch {
+            presentError(error, message: "Could not format JSON")
+        }
+    }
+
+    // MARK: - Find
+
+    private var findText: String { activeRich?.string ?? activeDocument.string(in: 0..<activeDocument.length) }
+    private var findSelection: NSRange {
+        activeRich?.selectedRange() ?? NSRange(location: activeDocument.selections.primary.start, length: activeDocument.selections.primary.length)
+    }
+
+    private func bindFindDocument() {
+        if activeWebEditor != nil { findPanel?.isHidden = true }
+        guard findDocument !== activeDocument || findModeID != activeDocument.modeID else { return }
+        if let old = findDocument?.layout as? EditorView {
+            old.findMatches = FindIndex()
+            old.findQuery = ""
+            old.needsDisplay = true
+        }
+        largeFind.cancel()
+        lastFindText = ""
+        findDocument = activeDocument
+        findModeID = activeDocument.modeID
+        findScopes = nil; findScopeText = ""; lastFindRange = nil; skipEmptyReplacement = nil
+        findScopeGeneration = activeDocument.generation; findScopeInvalid = false
+        findPanel?.setSelectionScope(false)
+    }
+
+    private func updateFindScope() {
+        bindFindDocument()
+        if activeRich == nil {
+            let generation = activeDocument.generation
+            if generation != findScopeGeneration {
+                if var scopes = findScopes {
+                    if generation == findScopeGeneration + 1 {
+                        for edit in activeDocument.lastAppliedEdits { scopes = TextSearch.shifted(scopes, by: [edit]) }
+                        findScopes = scopes
+                    } else { findScopes = []; findScopeInvalid = true }
+                }
+                lastFindRange = nil
+                skipEmptyReplacement = nil
+                findScopeGeneration = generation
+            }
+            return
+        }
+        let text = findText
+        if let scopes = findScopes, findScopeText != text {
+            do {
+                let old = Array(findScopeText.utf16), new = Array(text.utf16)
+                var start = 0, end = 0
+                while start < min(old.count, new.count) && old[start] == new[start] { start += 1 }
+                while end < min(old.count, new.count) - start && old[old.count-1-end] == new[new.count-1-end] { end += 1 }
+                let edit = Document.EditRequest(range: start..<(old.count-end), units: Array(new[start..<(new.count-end)]))
+                // An untracked compound rich-text edit must not expand a scope
+                // across its unselected gaps. Require recapture in that case.
+                if scopes.contains(where: {
+                    edit.range.lowerBound < NSMaxRange($0) && edit.range.upperBound > $0.location &&
+                    !(edit.range.lowerBound >= $0.location && edit.range.upperBound <= NSMaxRange($0))
+                }) {
+                    findScopes = []; findScopeInvalid = true
+                } else { findScopes = TextSearch.shifted(scopes, by: [edit]) }
+            }
+        }
+        findScopeText = text
+        findScopeGeneration = activeDocument.generation
+        if lastFindText != text { lastFindRange = nil; skipEmptyReplacement = nil; lastFindText = text }
+    }
+
+    @objc func showFind(_ sender: Any?) {
+        if let activeWebEditor { activeWebEditor.invoke("findReplace"); return }
+        incrementalFind = false
+        showFindPanel()
+    }
+    @objc func showIncrementalFind(_ sender: Any?) {
+        showFindPanel(); incrementalFind = true
+        findPanelDidChangeQuery(findPanel?.query ?? "", caseSensitive: false, regex: false, wholeWord: false)
+    }
+    @objc func findNextAction(_ sender: Any?) { findStep(forward: true) }
+    @objc func findPreviousAction(_ sender: Any?) { findStep(forward: false) }
+    @objc func findAllAction(_ sender: Any?) { findPanelSelectAll() }
+    @objc func replaceNextAction(_ sender: Any?) {
+        if findPanel == nil { showReplacePanel(nil); return }
+        findPanelReplace(with: findPanel?.replacement ?? "", all: false)
+    }
+    @objc func replaceAllAction(_ sender: Any?) {
+        if findPanel == nil { showReplacePanel(nil); return }
+        findPanelReplace(with: findPanel?.replacement ?? "", all: true)
+    }
+    @objc func quickFind(_ sender: Any?) { quickFind(forward: true) }
+    @objc func quickFindPrevious(_ sender: Any?) { quickFind(forward: false) }
+    private func quickFind(forward: Bool) {
+        endPreview()
+        guard activeHex == nil else { return }
+        if findSelection.length == 0, activeRich == nil, let word = activeDocument.wordRange(at: findSelection.location) {
+            activeDocument.selections = SelectionSet([Selection(word.lowerBound, word.upperBound)])
+        }
+        useSelection(replace: false)
+        if var options = findPanel?.options { options.regex = false; findPanel?.options = options }
+        findStep(forward: forward)
+    }
+
+    @objc func useSelectionForFind(_ sender: Any?) { useSelection(replace: false) }
+    @objc func useSelectionForReplace(_ sender: Any?) { useSelection(replace: true) }
+    private func useSelection(replace: Bool) {
+        endPreview()
+        guard activeHex == nil else { return }
+        var range = findSelection
+        if range.length == 0, activeRich == nil, let word = activeDocument.wordRange(at: range.location) {
+            range = NSRange(location: word.lowerBound, length: word.count)
+        }
+        guard range.length > 0 else { return }
+        let text = selectedString(range)
+        if findPanel == nil { showFindPanel(seedSelection: false); hideFindPanel() }
+        if replace { findPanel?.replaceField.stringValue = text }
+        else { findPanel?.searchField.stringValue = text; lastFindRange = nil }
+        findPanel?.remember(replacement: replace)
+        refreshFindMatches()
+    }
+
+    private func showFindPanel(seedSelection: Bool = true) {
+        guard activeWebEditor == nil else { return }
+        endPreview()
+        bindFindDocument()
+        if findPanel == nil {
+            let panel = FindPanelView()
+            panel.delegate = self
+            panel.isHidden = true
+            findPanel = panel
+            editorArea.addSubview(panel)
+        }
+        guard let findPanel else { return }
+        findPanel.configureForBinary(activeHex != nil)
+        findPanel.showReplaceRow(false)
+        findPanel.isHidden = false
+        let selection = findSelection
+        if seedSelection, activeHex == nil, selection.length > 0, !findPanel.inSelection {
+            findPanel.searchField.stringValue = selectedString(selection)
+            lastFindRange = nil
+        }
+        layoutChrome()
+        findPanel.focusSearch()
+        refreshFindMatches()
+    }
+
+    @objc func hideFindPanel(_ sender: Any? = nil) {
+        guard let findPanel else { return }
+        findPanel.remember()
+        findPanel.isHidden = true
+        // Esc must also cancel a queued Next/Select All on a slow scan.
+        if largeFind.result == nil { largeFind.cancel() }
+        incrementalFind = false
+        activeEditor.findQuery = ""
+        activeEditor.findMatches = FindIndex()
+        activeEditor.needsDisplay = true
+        activeRich?.clearFindHighlights()
+        layoutChrome()
+        window?.makeFirstResponder(activeTab.focus)
+    }
+
+    @objc func showReplacePanel(_ sender: Any?) {
+        if let activeWebEditor { activeWebEditor.invoke("findReplace"); return }
+        incrementalFind = false
+        showFindPanel(seedSelection: findPanel?.isHidden != false)
+        findPanel?.showReplaceRow(true)
+        layoutChrome()
+    }
+
+    private func currentSearch() -> TextSearch? {
+        guard activeWebEditor == nil else { return nil }
+        guard let findPanel, !findPanel.query.isEmpty else { return nil }
+        do { return try TextSearch(findPanel.query, options: findPanel.options) }
+        catch { findPanel.setMatchCount(error.localizedDescription, error: true); return nil }
+    }
+
+    private func largeMatches(_ search: TextSearch, panel: FindPanelView, incremental: Bool = false) -> FindIndex? {
+        let document = activeDocument
+        let key = FindWorker.Key(mode: document.modeID, generation: document.generation,
+                                 query: panel.query, options: panel.options, scopes: findScopes)
+        if key != largeFind.key { panel.setMatchCount(T("Searching…", "查找中…")) }
+        largeFind.start(key, buffer: document.buffer, search: search,
+                        incremental: incremental ? findSelection.location : nil) { [weak self, weak document, weak panel] index, complete in
+            guard let self, let document, let panel, self.activeDocument === document,
+                  document.generation == key.generation, document.modeID == key.mode,
+                  panel.query == key.query, self.findScopes == key.scopes else { return }
+            if !panel.isHidden {
+                self.activeEditor.findMatches = index
+                self.activeEditor.needsDisplay = true
+            }
+            let selection = self.findSelection
+            let i = index.lowerBound(selection.location)
+            let prefix = i < index.count && index.range(i) == selection ? "\(i+1) / " : ""
+            panel.setMatchCount(complete ? (index.isEmpty ? "No results" : "\(prefix)\(index.count) matches") : T("Searching…", "查找中…"))
+            if self.findScopeInvalid { panel.setMatchCount("Selection changed; turn Selection off and on to recapture.", error: true); return }
+            if complete, let step = self.largeFind.pendingStep {
+                self.largeFind.pendingStep = nil
+                self.findStep(forward: step)
+            } else if complete, self.largeFind.selectAll {
+                self.largeFind.selectAll = false
+                self.findPanelSelectAll()
+            } else if let start = self.largeFind.incrementalStart, self.incrementalFind && !panel.isHidden {
+                let match = index.lowerBound(start)
+                if complete || match < index.count { self.largeFind.incrementalStart = nil }
+                if match < index.count || (complete && panel.options.wrap && !index.isEmpty) {
+                    self.selectFindRange(index.range(match < index.count ? match : 0))
+                }
+            }
+        }
+        return largeFind.result
+    }
+
+    private func refreshFindMatches(incremental: Bool = false) {
+        guard activeWebEditor == nil else { return }
+        guard let panel = findPanel, !panel.isHidden else { return }
+        updateFindScope()
+        guard activeHex == nil else {
+            let invalid = !panel.query.isEmpty && panel.byteQuery == nil
+            panel.setMatchCount(invalid ? "Invalid bytes" : "", error: invalid)
+            return
+        }
+        if panel.query.isEmpty || !useLargeFind { largeFind.cancel() }
+        activeEditor.findQuery = panel.isHidden ? "" : panel.query
+        activeEditor.findMatches = FindIndex()
+        activeRich?.clearFindHighlights()
+        defer { activeEditor.needsDisplay = true }
+        guard !panel.query.isEmpty else { panel.setMatchCount(""); return }
+        guard let search = currentSearch() else { largeFind.cancel(); return }
+        if useLargeFind {
+            _ = largeMatches(search, panel: panel, incremental: incremental)
+            return
+        }
+        let matches = search.matches(in: findText, scopes: findScopes).map(\.range)
+        if !panel.isHidden {
+            for range in matches { activeEditor.findMatches.append(range) }
+            activeRich?.showFindHighlights(matches)
+        }
+        let selected = matches.firstIndex(of: findSelection)
+        if findScopeInvalid {
+            panel.setMatchCount("Selection changed; turn Selection off and on to recapture.", error: true)
+            return
+        }
+        panel.setMatchCount(matches.isEmpty ? "No results" : "\(selected.map { "\($0 + 1) of " } ?? "")\(matches.count) \(matches.count == 1 ? "match" : "matches")")
+    }
+
+    private func selectFindRange(_ range: NSRange) {
+        if let rich = activeRich {
+            rich.setSelectedRange(range); rich.scrollRangeToVisible(range)
+        } else {
+            activeDocument.selections = SelectionSet([Selection(range.location, NSMaxRange(range))])
+            activeEditor.afterEdit()
+        }
+        lastFindRange = range; skipEmptyReplacement = nil; lastFindText = activeRich?.string ?? ""
+        refreshFindMatches()
+    }
+
+    private func findStep(forward: Bool) {
+        endPreview()
+        if findPanel == nil {
+            showFindPanel(seedSelection: false)
+            if findPanel?.query.isEmpty == false { hideFindPanel() }
+        }
+        guard let panel = findPanel, !panel.query.isEmpty else { showFindPanel(); return }
+        panel.remember()
+        if let hex = activeHex {
+            guard let bytes = panel.byteQuery, !bytes.isEmpty else { panel.setMatchCount("Invalid bytes", error: true); return }
+            let found = hex.buffer.find(bytes, backwards: !forward)
+            if found { hex.changed() }
+            panel.setMatchCount(found ? String(format: "0x%08llX", Int64(hex.buffer.offset)) : "No results")
+            return
+        }
+        updateFindScope()
+        guard let search = currentSearch() else { return }
+        if useLargeFind {
+            guard let index = largeMatches(search, panel: panel) else { largeFind.pendingStep = forward; return }
+            let selection = findSelection
+            if let hit = index.next(selection, forward: forward, skipEmpty: selection.length == 0 && lastFindRange == selection, wrap: panel.options.wrap) {
+                selectFindRange(hit)
+            } else { panel.setMatchCount(index.isEmpty ? "No results" : (forward ? "End of search range" : "Start of search range")) }
+            return
+        }
+        let matches = search.matches(in: findText, scopes: findScopes).map(\.range)
+        let selection = findSelection
+        let repeatedZero = selection.length == 0 && lastFindRange == selection
+        let candidate: NSRange?
+        if forward {
+            candidate = matches.first { $0.location >= NSMaxRange(selection) && !(repeatedZero && $0 == selection) }
+                ?? (panel.options.wrap ? matches.first : nil)
+        } else {
+            candidate = matches.last { NSMaxRange($0) <= selection.location && !(repeatedZero && $0 == selection) }
+                ?? (panel.options.wrap ? matches.last : nil)
+        }
+        guard let candidate else {
+            panel.setMatchCount(matches.isEmpty ? "No results" : (forward ? "End of search range" : "Start of search range"))
+            return
+        }
+        selectFindRange(candidate)
+    }
+
+    // MARK: - Goto Anything / Command palette
+
+    @objc func nextSearchResult(_ sender: Any?) { projectSearch?.moveResult(forward: true) }
+    @objc func previousSearchResult(_ sender: Any?) { projectSearch?.moveResult(forward: false) }
+
+    @objc func showFindInFiles(_ sender: Any?) {
+        showProjectSearch(root: projectRoot ?? activeDocument.url?.deletingLastPathComponent(), seed: true)
+    }
+
+    private func chooseSearchFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.prompt = L("Search Folder")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        showProjectSearch(root: url, resetScope: true)
+    }
+
+    func showProjectSearch(root: URL?, seed: Bool = false, resetScope: Bool = false) {
+        let search = projectSearch ?? ProjectSearchView(root: root)
+        projectSearch = search
+        if search.root != root || resetScope { search.setFolder(root) }
+        if seed, activeHex == nil, activeWebEditor == nil, !editingInputField {
+            let range = findSelection
+            if range.length > 0 {
+                let text = activeRich.map { ($0.string as NSString).substring(with: range) }
+                    ?? activeDocument.string(in: range.location..<NSMaxRange(range))
+                search.seed(text)
+            }
+        }
+        search.snapshots = { [weak self, weak search] scope in
+            guard let self, let search else { return [] }
+            return self.tabs.compactMap { tab in
+                let doc = tab.document
+                guard doc.binary == nil, doc.webDocument == nil else { return nil }
+                let id = doc.modeID.uuidString
+                let prefix = search.root.map { $0.standardizedFileURL.path + "/" } ?? ""
+                let title = doc.url.map { $0.path.hasPrefix(prefix) ? String($0.path.dropFirst(prefix.count)) : $0.path } ?? doc.tabTitle + " (unsaved)"
+                guard scope.contains(doc.url, title: title, isOpen: true, isCurrent: doc === self.activeDocument) else { return nil }
+                let text = doc.richText?.storage.string ?? doc.string(in: 0..<doc.length)
+                return SearchSource(id: id, url: doc.url, title: title, text: text, isCurrent: doc === self.activeDocument)
+            }
+        }
+        search.onChooseFolder = { [weak self] in self?.chooseSearchFolder() }
+        search.onOpen = { [weak self] hit in self?.openSearchHit(hit) }
+        search.onClose = { [weak self] in self?.sidebar.showFiles() }
+        search.onReplace = { [weak self] sources, search, replacement, hit in
+            guard let self else { throw SearchFailure(message: "Editor window is closed.") }
+            return try self.replaceProjectSources(sources, search: search, replacement: replacement, single: hit)
+        }
+        presentSearch(search)
+    }
+
+    private func presentSearch(_ search: ProjectSearchView) {
+        if overlayPanel != nil { hideOverlay(restoreFocus: false) }
+        if !sidebarVisible { SettingsStore.shared.mutate { $0.showSidebar = true } }
+        sidebar.show(search)
+        layoutChrome()
+        sidebar.layoutSubtreeIfNeeded()
+        search.query.focus()
+        search.query.scrollToVisible(search.query.bounds)
+    }
+
+    /// Preflight every file before changing any buffer. Closed files become
+    /// undoable modified tabs; disk writes use the existing Save All conflict checks.
+    func replaceProjectSources(_ sources: [SearchSource], search: TextSearch, replacement: String, single: ProjectSearchHit? = nil) throws -> (Int, Int) {
+        struct Plan {
+            let document: Document
+            let existing: EditorTab?
+            let edits: [Document.EditRequest]
+        }
+        var plans: [Plan] = []
+        for source in sources {
+            let existing = tabs.first { tab in
+                tab.document.modeID.uuidString == source.id ||
+                    source.url != nil && tab.document.url?.standardizedFileURL == source.url?.standardizedFileURL
+            }
+            let document: Document
+            if let existing { document = existing.document }
+            else if let url = source.url {
+                // Match disk Markdown source without changing its image links.
+                document = try Document.load(url: url, renderMarkdown: false)
+            } else { throw SearchFailure(message: "An unsaved search tab was closed. Run Find again.") }
+            guard document.binary == nil else { throw SearchFailure(message: "\(source.title) is in Hex Mode. Run Find again.") }
+            guard document.webDocument == nil else { throw SearchFailure(message: "\(source.title) is managed by a visual editor.") }
+            let current = document.richText?.storage.string ?? document.string(in: 0..<document.length)
+            guard current.utf8.elementsEqual(source.text.utf8) else {
+                throw SearchFailure(message: "\(source.title) changed after the search. Run Find again.")
+            }
+            if document.externalChange(beforeSaving: true) != nil {
+                throw SearchFailure(message: "\(source.title) changed on disk. Reload it and run Find again.")
+            }
+            // Match in the complete document so lookarounds and capture groups survive a single replacement.
+            let matches = search.matches(in: current).filter { single == nil || $0.range == single?.range }
+            if let single, single.source.id != source.id || matches.count != 1 {
+                throw SearchFailure(message: L("Run Find with the current query and scope before replacing."))
+            }
+            let edits = try search.edits(in: current, matches: matches, replacement: replacement)
+            if !edits.isEmpty { plans.append(Plan(document: document, existing: existing, edits: edits)) }
+        }
+        for plan in plans {
+            if let rich = plan.existing?.richEditor { rich.replaceSearchResults(plan.edits) }
+            else {
+                plan.document.perform(plan.edits, selectionAfter: SelectionSet([.caret(plan.edits[0].range.lowerBound)]))
+                if plan.existing == nil { addTab(document: plan.document) }
+                else { plan.existing?.editor.afterEdit(scroll: false) }
+            }
+        }
+        refreshChrome()
+        return (plans.reduce(0) { $0 + $1.edits.count }, plans.count)
+    }
+
+    func openSearchHit(_ hit: ProjectSearchHit) -> String? {
+        if let index = tabs.firstIndex(where: { $0.document.modeID.uuidString == hit.source.id }) {
+            activate(index: index)
+        } else if let url = hit.source.url {
+            guard FileManager.default.isReadableFile(atPath: url.path) else { return "File is no longer available. Run Find again." }
+            open(urls: [url])
+            if pendingOpens[url] != nil { searchAfterOpen[url] = hit; return nil }
+            guard activeDocument.url == url else { return "Could not open the result." }
+        } else { return "This unsaved tab was closed. Run Find again." }
+        guard activeHex == nil else { return "This file is open in Hex Mode. Switch to text and run Find again." }
+        guard activeWebEditor == nil else { return T("This file now uses a visual editor.", "此文件当前使用可视化编辑器。") }
+        let current = activeRich?.string ?? activeDocument.string(in: 0..<activeDocument.length)
+        var range = hit.range
+        if !current.utf8.elementsEqual(hit.source.text.utf8) {
+            if let buffer = activeDocument.richText, !activeDocument.isDirty,
+               activeDocument.string(in: 0..<activeDocument.length) == hit.source.text {
+                range = buffer.displayedRange(for: range)
+            } else { return "The contents changed. Run Find again to update the results." }
+        }
+        guard NSMaxRange(range) <= current.utf16.count else { return "Run Find again to update the results." }
+        if let rich = activeRich {
+            rich.setSelectedRange(range)
+            rich.scrollRangeToVisible(range)
+        } else {
+            activeDocument.selections.setPrimary(Selection(range.location, NSMaxRange(range)))
+            activeEditor.afterEdit()
+        }
+        window?.makeKeyAndOrderFront(nil)
+        window?.makeFirstResponder(activeTab.focus)
+        return nil
+    }
+
+    @objc func showGotoAnything(_ sender: Any?) {
+        presentOverlay(mode: .files)
+    }
+
+    @objc func showCommandPalette(_ sender: Any?) {
+        presentOverlay(mode: .commands)
+    }
+
+    @objc func showGotoLine(_ sender: Any?) {
+        presentOverlay(mode: .files)
+        let prefix = activeHex == nil ? ":" : ":0x"
+        overlayPanel?.field.stringValue = prefix
+        overlayPanel?.field.currentEditor()?.selectedRange = NSRange(location: prefix.utf16.count, length: 0)
+        rebuildOverlayItems(query: prefix)
+    }
+
+    @objc func showSymbolPanel(_ sender: Any?) {
+        presentOverlay(mode: .files)
+        overlayPanel?.field.stringValue = "@"
+        rebuildOverlayItems(query: "@")
+    }
+
+    private func presentOverlay(mode: OverlayMode) {
+        endPreview()
+        hideOverlay()
+        overlayMode = mode
+        if projectRoot == nil, let url = activeDocument.url {
+            projectRoot = url.deletingLastPathComponent()
+            refreshProjectFiles()
+        }
+        let panel = OverlayPanelView(frame: NSRect(x: 0, y: 44, width: 600, height: 40))
+        panel.delegate = self
+        panel.placeholder = mode == .drafts ? T("Search temporary tabs by title or text…","搜索临时标签标题或正文…") : L(mode == .files ? "Goto Anything…  (⌘P)" : "Command Palette…  (⇧⌘P)")
+        overlayPanel = panel
+        editorArea.addSubview(panel)
+        layoutChrome()
+        rebuildOverlayItems(query: "")
+        panel.field.stringValue = ""
+        window?.makeFirstResponder(panel.field)
+    }
+
+    private func hideOverlay(restoreFocus: Bool = true) {
+        searchTask?.cancel()
+        overlayItems = []
+        overlayPanel?.removeFromSuperview()
+        overlayPanel = nil
+        if restoreFocus { window?.makeFirstResponder(activeTab.focus) }
+    }
+
+    private func rebuildOverlayItems(query: String) {
+        guard let overlayPanel else { return }
+        searchTask?.cancel()
+        overlayQuery = query
+        var items: [OverlayItem] = []
+        switch overlayMode {
+        case .files:
+            if query.hasPrefix(":") {
+                let lineText = query.dropFirst()
+                if let hex = activeHex {
+                    let value = lineText.lowercased()
+                    let offset = value.hasPrefix("0x") ? Int(value.dropFirst(2), radix: 16) : Int(value)
+                    if let offset, (0...hex.buffer.data.count).contains(offset) {
+                        let address = String(format: "0x%08llX", Int64(offset))
+                        items.append(OverlayItem(title: T("Go to byte \(address)", "跳转到字节 \(address)"), detail: "\(offset) decimal",
+                                                 payload: ["offset": offset]))
+                    } else {
+                        items.append(OverlayItem(title: L("Enter a byte offset in hex (0x…) or decimal"),
+                                                 detail: "0 – \(hex.buffer.data.count)", payload: nil))
+                    }
+                } else if isTextEditor, let line = Int(lineText), line > 0 {
+                    items.append(OverlayItem(title: T("Go to line \(line)", "跳转到第 \(line) 行"), detail: "", payload: ["line": line]))
+                }
+            } else if query.hasPrefix("@") && isTextEditor {
+                let needle = String(query.dropFirst())
+                for symbol in symbols() where needle.isEmpty || symbol.title.lowercased().contains(needle.lowercased()) {
+                    items.append(symbol)
+                }
+            } else {
+                let open = tabs.enumerated().map { index, tab in
+                    let doc = tab.document
+                    let detail: String
+                    if let url = doc.url {
+                        detail = url.deletingLastPathComponent().path
+                    } else {
+                        let sample = doc.richText.map { String($0.storage.string.prefix(80)) }
+                            ?? doc.string(in: 0..<min(doc.length, 80))
+                        let line = sample.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+                        detail = "unsaved buffer #\(index + 1)" + (line.isEmpty ? "" : "  ·  " + line)
+                    }
+                    return OverlayItem(title: doc.displayName, detail: detail, payload: doc)
+                }
+                let opened = Set(tabs.compactMap { $0.document.url })
+                let files = projectFiles
+                if files.count > 1000 {
+                    // Do not let a slow result replace a later query or open
+                    // the previous query's selection while it is pending.
+                    overlayItems = []
+                    overlayPanel.setItems([])
+                    searchTask = Task.detached(priority: .userInitiated) { [weak self, weak overlayPanel] in
+                        let matches = Self.fileMatches(query, open: open, opened: opened, files: files)
+                        await MainActor.run { [weak self, weak overlayPanel] in
+                            guard let self, let overlayPanel, self.overlayPanel === overlayPanel,
+                                  !Task.isCancelled, self.overlayQuery == query else { return }
+                            self.showOverlayResults(matches, query: query, in: overlayPanel)
+                        }
+                    }
+                    return
+                }
+                items = Self.fileMatches(query, open: open, opened: opened, files: files)
+            }
+        case .drafts:
+            let drafts = tabs.enumerated().compactMap { i, tab -> (Int, Document, String)? in
+                guard tab.document.url == nil else { return nil }
+                return (i, tab.document, tab.document.tabTitle)
+            }
+            items = drafts.compactMap { i, doc, title in
+                guard query.isEmpty || title.localizedCaseInsensitiveContains(query) else { return nil }
+                return OverlayItem(title: title, detail: T("Temporary tab","临时标签") + " #\(i+1)", payload: doc)
+            }
+            if !query.isEmpty {
+                let candidates = drafts.compactMap { i, doc, title -> (UUID, String?, GapBuffer?)? in
+                    guard doc.binary == nil, doc.webDocument == nil, !title.localizedCaseInsensitiveContains(query) else { return nil }
+                    let text = doc.deferredDraft ?? doc.richText?.storage.string
+                    return (doc.modeID, text, text == nil ? doc.buffer : nil)
+                }
+                let titles = items
+                searchTask = Task.detached(priority: .userInitiated) { [weak self, weak overlayPanel] in
+                    var hits: [(UUID,String)] = []
+                    for (id, text, gap) in candidates {
+                        if Task.isCancelled { return }
+                        guard let value = text ?? gap.map({ $0.substring(0..<$0.count) }),
+                              let hit = value.range(of: query, options: .caseInsensitive) else { continue }
+                        hits.append((id, String(value[hit.lowerBound...].prefix(100)).replacingOccurrences(of: "\n", with: " ")))
+                    }
+                    let matches = hits
+                    await MainActor.run { [weak self, weak overlayPanel] in
+                        guard let self, !Task.isCancelled, let overlayPanel, self.overlayPanel === overlayPanel, self.overlayQuery == query else { return }
+                        let docs = Dictionary(uniqueKeysWithValues: self.tabs.map { ($0.document.modeID, $0.document) })
+                        let extra = matches.compactMap { id, preview -> OverlayItem? in
+                            guard let doc = docs[id] else { return nil }
+                            return OverlayItem(title: doc.tabTitle, detail: preview, payload: doc)
+                        }
+                        self.showOverlayResults(titles + extra, query: query, in: overlayPanel)
+                    }
+                }
+            }
+        case .commands:
+            let commands = CommandCatalog.all.filter { command in
+                if command.id.hasPrefix("tools."), let tool = DataTool.allCases.first(where: { $0.id == command.id }) { return canRun(tool) }
+                if command.id == "file.diagram" { return PluginLibrary.shared.enabled(PluginLibrary.drawIOID) != nil }
+                if isTextEditor { return command.id != "hex.insert" }
+                if (activeRich != nil || activeWebEditor != nil) && (command.id.hasPrefix("hex.") || command.id == "goto.line") { return false }
+                if activeWebEditor != nil && command.id.hasPrefix("find.") &&
+                    !["find.files", "find.show", "find.replace"].contains(command.id) { return false }
+                if command.id.hasPrefix("edit.") { return ["edit.undo", "edit.redo"].contains(command.id) }
+                return !command.id.hasPrefix("selection.") &&
+                    !["goto.symbol", "view.wrap", "view.minimap", "view.fold", "view.unfold", "view.foldAll", "view.unfoldAll", "view.indentGuides", "view.occurrences"].contains(command.id)
+            }.map { command in
+                if activeHex != nil && command.id == "goto.line" {
+                    return EditorCommand(id: command.id, title: "Goto: Go to Byte Offset…", shortcut: command.shortcut)
+                }
+                return command
+            }
+            if query.isEmpty {
+                items = commands.map { OverlayItem(title: $0.title, detail: "", keyHint: $0.shortcut, payload: $0.id) }
+            } else {
+                items = commands.compactMap { command -> (OverlayItem, Double)? in
+                    let alias = DataTool.allCases.first(where: { $0.id == command.id })?.rawValue ?? ""
+                    guard let score = FuzzyMatch.score(query, command.title) ?? FuzzyMatch.score(query, alias) else { return nil }
+                    return (OverlayItem(title: command.title, detail: "", keyHint: command.shortcut, payload: command.id), score)
+                }
+                .sorted { $0.1 > $1.1 }
+                .map(\.0)
+            }
+        }
+        showOverlayResults(items, query: query, in: overlayPanel)
+    }
+
+    private func showOverlayResults(_ items: [OverlayItem], query: String, in panel: OverlayPanelView) {
+        if items.isEmpty, case .files = overlayMode, !query.hasPrefix(":") {
+            overlayItems = [OverlayItem(title: L(scanningProject ? "Scanning files…" : "No matching files"), detail: "")]
+        } else {
+            overlayItems = items
+        }
+        panel.setItems(overlayItems)
+        layoutChrome()
+    }
+
+    private func symbols() -> [OverlayItem] {
+        let definition = activeDocument.syntax
+        let interesting: String
+        switch definition.name {
+        case "Swift": interesting = #"^\s*(?:func|class|struct|enum|protocol|extension|typealias|let|var)\s+"#
+        case "Python": interesting = #"^\s*(?:def|class)\s+"#
+        case "JavaScript", "TypeScript": interesting = #"^\s*(?:function|class|const|let|var|interface|type)\s+"#
+        case "Go": interesting = #"^\s*(?:func|type|const|var)\s+"#
+        case "Rust": interesting = #"^\s*(?:fn|struct|enum|impl|trait|mod)\s+"#
+        default: interesting = #"^\s*(?:func|def|function|class|struct|enum|interface|impl|fn|void|int|public|private|protected|static)\b"#
+        }
+        guard let regex = try? NSRegularExpression(pattern: interesting) else { return [] }
+        var items: [OverlayItem] = []
+        let document = activeDocument
+        for line in 0..<document.lineCount {
+            let text = document.lineText(line)
+            guard !text.isEmpty else { continue }
+            let range = NSRange(location: 0, length: (text as NSString).length)
+            guard regex.firstMatch(in: text, options: [], range: range) != nil else { continue }
+            items.append(OverlayItem(title: text.trimmingCharacters(in: .whitespaces),
+                                     detail: "line \(line + 1)",
+                                     payload: ["line": line + 1]))
+        }
+        return items
+    }
+
+    nonisolated private static func fileMatches(_ query: String, open: [OverlayItem],
+                                                   opened: Set<URL>, files: [ProjectFile]) -> [OverlayItem] {
+        var matches: [(OverlayItem, Double)] = []
+        func add(_ item: OverlayItem) {
+            if query.isEmpty {
+                matches.append((item, 0))
+            } else if let score = FuzzyMatch.score(query, item.title + " " + item.detail) {
+                matches.append((item, score))
+            }
+        }
+        for item in open { add(item) }
+        for file in files {
+            if Task.isCancelled { return [] }
+            if !opened.contains(file.url) {
+                add(OverlayItem(title: file.name, detail: file.relativePath, payload: file.url))
+            }
+        }
+        if !query.isEmpty { matches.sort { $0.1 > $1.1 } }
+        return matches.map(\.0)
+    }
+
+    private func refreshProjectFiles() {
+        guard let root = projectRoot else { return }
+        scanTask?.cancel()
+        projectTree = nil
+        scanningProject = true
+        scanTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let tree = ProjectTree(root: root) { Task.isCancelled }
+            await MainActor.run { [weak self] in
+                guard let self, !Task.isCancelled, self.projectRoot == root else { return }
+                self.projectTree = tree
+                self.scanningProject = false
+                self.sidebar.reload(tabs: self.tabs, activeIndex: self.activeIndex, tree: tree)
+                if self.overlayPanel != nil, self.overlayMode == .files {
+                    self.rebuildOverlayItems(query: self.overlayQuery)
+                }
+            }
+        }
+    }
+
+    func gotoLine(_ line: Int) {
+        let document = activeDocument
+        let target = max(0, min(document.lineCount - 1, line - 1))
+        document.selections.setPrimary(Selection.caret(document.lineStart(target)))
+        activeEditor.afterEdit()
+        activeEditor.needsDisplay = true
+    }
+
+    // MARK: - Menu validation
+
+    /// Keep the check marks in the View menu in sync with the live settings.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        let settings = SettingsStore.shared.settings
+        switch item.action {
+        case #selector(newDiagram(_:)):
+            return PluginLibrary.shared.enabled(PluginLibrary.drawIOID) != nil
+        case #selector(toggleSplit(_:)):
+            item.title = L(split == nil ? "Split Editor" : "Merge Panes")
+            return true
+        case #selector(cut(_:)), #selector(paste(_:)):
+            return !previewFocused
+        case #selector(undo(_:)):
+            if let activeWebEditor, !editingInputField { return activeWebEditor.ready }
+            return editingInputField ? fieldUndoManager?.canUndo == true : !previewFocused && activeDocument.canUndoContent
+        case #selector(redo(_:)):
+            if let activeWebEditor, !editingInputField { return activeWebEditor.ready }
+            return editingInputField ? fieldUndoManager?.canRedo == true : !previewFocused && activeDocument.canRedoContent
+        case #selector(undoSelection(_:)):
+            return isTextEditor && activeDocument.canUndoSelection
+        case #selector(redoSelection(_:)):
+            return isTextEditor && activeDocument.canRedoSelection
+        case #selector(toggleLineNumbers(_:)):
+            item.state = SettingsStore.shared.settings.lineNumbers ? .on : .off
+            return true
+        case #selector(saveDocument(_:)), #selector(saveDocumentAs(_:)):
+            return activeDocument.webDocument?.plugin.manifest.isTool != true
+        case #selector(toggleIndentGuides(_:)):
+            item.state = activeEditor.showIndentGuides ? .on : .off
+            return isTextEditor
+        case #selector(toggleOccurrences(_:)):
+            item.state = activeEditor.highlightOccurrences ? .on : .off
+            return isTextEditor
+        case #selector(foldCode(_:)), #selector(unfoldCode(_:)), #selector(foldAllCode(_:)), #selector(unfoldAllCode(_:)):
+            return isTextEditor
+        case #selector(saveAllDocuments(_:)):
+            return hasUnsavedChanges
+        case #selector(reopenClosedTab(_:)):
+            return !history.closed.isEmpty
+        case #selector(selectTabByNumber(_:)):
+            let index = item.tag == 9 ? tabs.count - 1 : item.tag - 1
+            item.state = index == activeIndex && (item.tag != 9 || index >= 8) ? .on : .off
+            return tabs.indices.contains(index)
+        case #selector(reopenWithEncoding(_:)):
+            return activeWebEditor == nil && activeDocument.url != nil && !activeDocument.isDirty
+        case #selector(showIncrementalFind(_:)),
+             #selector(findNextAction(_:)), #selector(findPreviousAction(_:)), #selector(findAllAction(_:)),
+             #selector(replaceNextAction(_:)), #selector(replaceAllAction(_:)), #selector(useSelectionForFind(_:)),
+             #selector(useSelectionForReplace(_:)), #selector(quickFind(_:)), #selector(quickFindPrevious(_:)):
+            return activeWebEditor == nil
+        case #selector(performTool(_:)):
+            guard let name = item.representedObject as? String, let tool = DataTool(rawValue: name) else { return false }
+            return canRun(tool)
+        case #selector(formatJSON(_:)):
+            return canFormatJSON
+        case #selector(toggleHex(_:)):
+            item.state = activeHex == nil ? .off : .on
+            return activeRich == nil && activeWebEditor == nil
+        case #selector(toggleHexInsert(_:)):
+            item.state = activeHex?.buffer.inserting == true ? .on : .off
+            return activeHex != nil
+        case #selector(showGotoLine(_:)):
+            item.title = L(activeHex == nil ? "Goto Line…" : "Go to Byte Offset…")
+            return activeRich == nil && activeWebEditor == nil
+        case #selector(duplicateLine(_:)), #selector(deleteLine(_:)), #selector(moveLineUp(_:)),
+             #selector(moveLineDown(_:)), #selector(toggleComment(_:)), #selector(indentMore(_:)),
+             #selector(indentLess(_:)), #selector(insertLineAfter(_:)), #selector(addNextOccurrence(_:)),
+             #selector(expandToLine(_:)), #selector(splitIntoLines(_:)),
+             #selector(selectAllOccurrences(_:)), #selector(uniqueLines(_:)), #selector(showSymbolPanel(_:)):
+            return isTextEditor
+        case #selector(toggleWordWrap(_:)):
+            guard isTextEditor else { return false }
+            item.state = settings.wordWrap ? .on : .off
+        case #selector(toggleMinimap(_:)):
+            guard isTextEditor else { return false }
+            item.state = settings.showMinimap ? .on : .off
+        case #selector(toggleSidebarAction(_:)):
+            item.state = sidebarVisible ? .on : .off
+        default:
+            break
+        }
+        return true
+    }
+
+    // MARK: - View actions
+
+    @objc func toggleSidebarAction(_ sender: Any?) {
+        toggleSidebar()
+    }
+
+    @objc func toggleMinimap(_ sender: Any?) {
+        SettingsStore.shared.mutate { $0.showMinimap.toggle() }
+    }
+
+    @objc func toggleWordWrap(_ sender: Any?) {
+        SettingsStore.shared.mutate { $0.wordWrap.toggle() }
+        activeEditor.invalidateAll()
+        layoutChrome()
+    }
+
+    // MARK: - Window transparency
+
+    private func applyWindowOpacity() {
+        let percent = min(90, max(0, SettingsStore.shared.settings.opacity))
+        window?.alphaValue = 1 - CGFloat(percent) / 100
+    }
+
+    @objc func increaseFontSize(_ sender: Any?) {
+        SettingsStore.shared.mutate { $0.fontSize = min(72, $0.fontSize + 1) }
+        activeEditor.invalidateAll()
+        layoutChrome()
+    }
+
+    @objc func decreaseFontSize(_ sender: Any?) {
+        SettingsStore.shared.mutate { $0.fontSize = max(6, $0.fontSize - 1) }
+        activeEditor.invalidateAll()
+        layoutChrome()
+    }
+
+    @objc func resetFontSize(_ sender: Any?) {
+        SettingsStore.shared.mutate { $0.fontSize = EditorSettings.defaults.fontSize }
+        activeEditor.invalidateAll()
+        layoutChrome()
+    }
+
+    @objc func nextTab(_ sender: Any?) {
+        guard tabs.count > 1 else { return }
+        activate(index: (activeIndex + 1) % tabs.count)
+    }
+
+    @objc func previousTab(_ sender: Any?) {
+        guard tabs.count > 1 else { return }
+        activate(index: (activeIndex - 1 + tabs.count) % tabs.count)
+    }
+
+    @objc func selectTabByNumber(_ sender: Any?) {
+        guard let item = sender as? NSMenuItem else { return }
+        let index = item.tag == 9 ? tabs.count - 1 : item.tag - 1
+        if index >= 0 && index < tabs.count { activate(index: index) }
+    }
+
+    @objc func toggleFullScreen(_ sender: Any?) {
+        window?.toggleFullScreen(sender)
+    }
+
+    // MARK: - App-level actions
+
+    @objc func performClose(_ sender: Any?) {
+        window?.performClose(sender)
+    }
+
+    @objc func performMiniaturize(_ sender: Any?) {
+        window?.performMiniaturize(sender)
+    }
+
+    @objc func performZoom(_ sender: Any?) {
+        window?.performZoom(sender)
+    }
+
+    @objc func closeTabAction(_ sender: Any?) {
+        closeTab()
+    }
+
+    @objc func openPreferences(_ sender: Any?) {
+        if settingsWindow == nil {
+            let dialog = SettingsWindow()
+            dialog.onLaunchPlugin = { [weak self] id in self?.newPlugin(id) }
+            dialog.onPluginProtocol = { [weak self] in self?.openPluginProtocol(nil) }
+            dialog.onOpenJSON = { [weak self] in self?.openPreferencesJSON(nil) }
+            settingsWindow = dialog
+        }
+        settingsWindow?.showWindow(sender)
+    }
+
+    @objc func openPreferencesJSON(_ sender: Any?) {
+        EditorSettings.writeDefaultFileIfNeeded()
+        open(urls: [EditorSettings.preferencesURL])
+    }
+
+    @objc func openPluginProtocol(_ sender: Any?) {
+        guard let url = Bundle.main.url(forResource: "Plugin-Protocol", withExtension: "md") else { return }
+        // Don't re-root the user's project at Contents/Resources.
+        if let index = tabs.firstIndex(where: { $0.document.url == url }) {
+            activate(index: index)
+        } else {
+            do { addTab(document: try Document.load(url: url, renderMarkdown: false)) }
+            catch { presentError(error, message: L("Plug-in Protocol")); return }
+        }
+        if preview == nil { tabBarDidTogglePreview() }
+    }
+
+    @objc func openReadme(_ sender: Any?) {
+        let url = EditorSettings.supportDirectory.appendingPathComponent("README.md")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            try? MainWindowController.readmeText.write(to: url, atomically: true, encoding: .utf8)
+        }
+        open(urls: [url])
+    }
+
+    var hasUnsavedChanges: Bool {
+        tabs.contains { $0.document.isDirty }
+    }
+
+    // MARK: - Session
+
+    static var sessionURL: URL {
+        AppPaths.current.session
+    }
+
+    func enableRecovery(at url: URL = MainWindowController.sessionURL) {
+        recovery = RecoveryStore(url: url)
+        scheduleRecovery()
+    }
+
+    func snapshot() throws -> EditorSession {
+        var session = try EditorSession(tabs: tabs, activeIndex: activeIndex, root: projectRoot)
+        session.history = history
+        session.workspace = workspaceName
+        // A checkpoint during startup must retain clean files still loading.
+        for (url, saved) in restoring.sorted(by: { $0.value.index < $1.value.index }) {
+            let i = min(saved.index, session.entries.count)
+            session.entries.insert(saved.entry, at: i)
+            if focusRequest == pendingOpens[url] { session.active = i }
+            else if session.active >= i { session.active += 1 }
+        }
+        if !session.entries.isEmpty { session.active = min(session.active, session.entries.count - 1) }
+        return session
+    }
+
+    private func scheduleRecovery() {
+        recovery?.schedule(snapshot: { [weak self] in try self?.snapshot() }, onError: { [weak self] error in
+            self?.statusBar.leftText = "Draft recovery failed — \(error.localizedDescription)"
+        })
+    }
+
+    func checkpointNow() {
+        guard let recovery else { return }
+        do { try recovery.flush(snapshot()) }
+        catch { statusBar.leftText = "Draft recovery failed — \(error.localizedDescription)" }
+    }
+
+    func saveSession(to destination: URL? = nil) throws {
+        for tab in tabs { try tab.webEditor?.flush() }
+        let session = try snapshot()
+        if let recovery, destination == nil {
+            try recovery.flush(session)
+        } else {
+            try RecoveryStore(url: destination ?? Self.sessionURL).flush(session)
+        }
+    }
+
+    func restoreSession(from source: URL) throws {
+        try installSession(EditorSession.read(from: source), switching: false)
+    }
+
+    func installSession(_ session: EditorSession, switching: Bool) throws {
+        var restored: [EditorTab] = []
+        var waiting: [(URL, PendingEntry, Bool)] = []
+        var selected = 0
+        for (index, entry) in session.entries.enumerated() {
+            if entry.draft == nil, let path = entry.path {
+                let url = URL(fileURLWithPath: path)
+                if shouldLoadInBackground(url, asHex: entry.hex, encoding: entry.explicitEncoding.map(String.Encoding.init(rawValue:))) {
+                    waiting.append((url, (restored.count + waiting.count, entry), index == session.active))
+                    continue
+                }
+            }
+            guard let tab = try entry.makeTab(host: self) else { continue }
+            if index == session.active { selected = restored.count }
+            restored.append(tab)
+        }
+        if switching {
+            if !session.entries.isEmpty && restored.isEmpty && waiting.isEmpty { throw CocoaError(.fileReadNoSuchFile) }
+            cancelPendingOpens()
+            hideOverlay(restoreFocus: false)
+            hideFindPanel()
+            discardSplit()
+            for tab in tabs { tab.webEditor?.discardPage() }
+            for inspector in Array(dataWindows.values) where !(inspector is SessionWindow) { inspector.window?.close() }
+            scanTask?.cancel()
+            projectTree = nil
+            projectSearch?.root = session.projectRoot.map { URL(fileURLWithPath: $0) }
+            diffSource = nil
+        }
+        history = session.history ?? FileHistory()
+        workspaceName = session.workspace
+        if restored.isEmpty && (switching || !waiting.isEmpty) {
+            let placeholder = EditorTab(document: Document(string: ""), host: self)
+            placeholderTab = placeholder
+            restored.append(placeholder)
+        }
+        guard !restored.isEmpty else { return }
+        tabs = restored
+        activeIndex = selected
+        for (url, saved, focus) in waiting {
+            restoring[url] = saved
+            requestOpen(url, asHex: saved.entry.hex, encoding: saved.entry.explicitEncoding.map(String.Encoding.init(rawValue:)), focus: focus)
+        }
+        projectRoot = session.projectRoot.map { URL(fileURLWithPath: $0) }
+            ?? tabs.compactMap { $0.document.url }.first?.deletingLastPathComponent()
+        if projectRoot != nil { refreshProjectFiles() }
+        installActiveEditor()
+        if isTextEditor { activeEditor.setScroll(y: activeTab.scrollY) }
+        if let rich = activeRich { rich.scrollRangeToVisible(rich.selectedRange()) }
+        refreshChrome()
+        window?.makeFirstResponder(activeTab.focus)
+    }
+
+    static let readmeText = """
+    # LightningText
+
+    Fast by nature.  闪电文本 · 天生极速。
+
+    LightningText is a native macOS editor for text, code and large files.
+    Preview Markdown, compare tabs and edit diagrams without leaving your workspace.
+
+    ## Keyboard shortcuts
+
+    | Action | Shortcut |
+    | --- | --- |
+    | Goto Anything | ⌘P |
+    | Command Palette | ⇧⌘P |
+    | Select a tab or the last tab | ⌘1–⌘8 or ⌘9 |
+    | Previous / next tab | ⇧⌘[ / ⇧⌘] |
+    | Reopen Closed Tab | ⇧⌘T |
+    | Save All | ⌥⌘S |
+    | Expand Selection to Line | ⌘L |
+    | Split into Lines | ⇧⌘L |
+    | Undo Selection | ⌘U |
+    | Fold / Unfold | ⌥⌘[ / ⌥⌘] |
+    | Column Selection | Option + drag |
+    | Find in Files | ⇧⌘F |
+    | Format JSON (selection or entire document) | ⌥⇧F |
+    | Paste image into Markdown | ⌘V |
+    | Goto Line / Byte Offset | ⌃G |
+    | Open in Hex | ⌥⌘O |
+    | Toggle Hex Mode | ⌃H |
+    | Hex / ASCII column | Tab |
+    | Toggle Insert Bytes | ⌃⌘I |
+    | Goto Symbol | ⌘R |
+    | Find | ⌘F |
+    | Find Next / Previous | ⌘G / ⇧⌘G |
+    | Replace | ⌥⌘F |
+    | Duplicate Line | ⇧⌘D |
+    | Delete Line | ⌃⇧K |
+    | Move Line Up / Down | ⌘⌃↑ / ⌘⌃↓ |
+    | Toggle Comment | ⌘/ |
+    | Indent / Outdent | ⌘] / ⌘[ |
+    | Add Next Occurrence | ⌘D |
+    | Select All Occurrences | ⌃⌘G |
+    | Toggle Side Bar | ⌘K, ⌘B |
+    | Word Wrap | ⌥⌘W |
+    | Font Size | ⌘+ / ⌘- / ⌘0 |
+
+    Paste a screenshot at the caret or over a selection. Save with ⌘S to
+    write a Markdown file and its images in the adjacent `assets/` folder.
+
+    Settings live in `~/.lightning-text/Preferences.json`.
+    Sublime Text's own user preferences are read as a base, so font and tab
+    settings carry over.
+    """
+
+    // MARK: - Window delegate
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        // The only window must stay open if the user cancels termination.
+        // Let the same quit request as ⌘Q own the prompt and teardown.
+        NSApp.terminate(sender)
+        return false
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        layoutChrome()
+        activeEditor.needsDisplay = true
+    }
+}
+
+// MARK: - Side-by-side editing
+
+extension MainWindowController {
+    private func paneMarker(for tab: EditorTab) -> Bool? {
+        guard let split, let other = split.other else { return nil }
+        if tab === activeTab { return split.activeOnRight }
+        return tab === other ? !split.activeOnRight : nil
+    }
+
+    private func createPreview() throws -> DocumentPreview {
+        try DocumentPreview(document: activeDocument) { [weak self] in
+            guard let self else { return }
+            if split?.live != nil { mergePanes() }
+            else { endPreview() }
+        }
+    }
+
+    @objc func toggleSplit(_ sender: Any?) {
+        if split != nil { mergePanes(); return }
+        if overlayPanel != nil { hideOverlay() }
+        if DocumentPreview.available(for: activeDocument) {
+            guard window?.makeFirstResponder(nil) == true else { return }
+            do {
+                let session = try preview ?? createPreview()
+                endPreview()
+                beginSplit(EditorSplit(source: activeDocument, live: session))
+                editorArea.addSubview(session.view)
+                layoutChrome()
+                refreshChrome()
+            } catch {
+                presentError(error, message: "Could not display the preview.")
+            }
+            window?.makeFirstResponder(activeTab.focus)
+        } else if tabs.count == 1 {
+            openOnRight(nil)
+        } else {
+            let button = tabBar.splitButton
+            splitMenu().popUp(positioning: nil, at: NSPoint(x: button.bounds.minX, y: button.bounds.minY), in: button)
+        }
+    }
+
+    func splitMenu() -> NSMenu {
+        let menu = NSMenu(title: L("Open on Right"))
+        menu.autoenablesItems = false
+        let names = Dictionary(grouping: tabs, by: { $0.document.tabTitle })
+        for (index, tab) in tabs.enumerated() where canOpenOnRight(tab) {
+            var title = tab.document.tabTitle
+            if (names[title]?.count ?? 0) > 1 {
+                let folder = tab.document.url?.deletingLastPathComponent().lastPathComponent ?? ""
+                title += "  —  \(folder) #\(index + 1)"
+            }
+            let item = menu.addItem(withTitle: title, action: #selector(chooseRightTab(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = tab
+            item.toolTip = tab.document.url?.path
+        }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: L("New Tab on Right"), action: #selector(chooseRightTab(_:)), keyEquivalent: "").target = self
+        return menu
+    }
+
+    @objc private func chooseRightTab(_ sender: NSMenuItem) {
+        openOnRight(sender.representedObject as? EditorTab)
+    }
+
+    private var leftTab: EditorTab {
+        if let split, split.activeOnRight, let left = split.other { return left }
+        return activeTab
+    }
+
+    func canOpenOnRight(_ tab: EditorTab) -> Bool { tab !== leftTab }
+
+    private func openOnRight(_ tab: EditorTab?) {
+        let left = leftTab
+        if let tab, !canOpenOnRight(tab) { return }
+        let index = tabs.firstIndex { $0 === tab }
+        guard tab == nil || index != nil else { return }
+        if overlayPanel != nil { hideOverlay() }
+        endPreview()
+        window?.makeFirstResponder(nil)
+        activeTab.scrollY = activeEditor.scrollY
+        discardSplit()
+        beginSplit(EditorSplit(left: left))
+        if let index { activate(index: index) }
+        else { newDocument() }
+    }
+
+    private func beginSplit(_ state: EditorSplit) {
+        split = state
+        state.divider.move = { [weak self] ratio in
+            self?.splitRatio = ratio
+            self?.layoutPanes()
+        }
+        editorArea.addSubview(state.divider)
+    }
+
+    private func discardSplit() {
+        guard let state = split else { return }
+        split = nil
+        state.divider.removeFromSuperview()
+        state.live?.view.removeFromSuperview()
+        if let peer = state.other {
+            peer.scrollY = peer.editor.scrollY
+            peer.surface.removeFromSuperview()
+        }
+    }
+
+    private func mergePanes() {
+        discardSplit()
+        checkVisibleFiles()
+        layoutChrome()
+        refreshChrome()
+        window?.makeFirstResponder(activeTab.focus)
+    }
+
+    private func didFocusEditor(_ view: NSView) {
+        guard let split, let peer = split.other, view === peer.focus || view.isDescendant(of: peer.surface),
+              let index = tabs.firstIndex(where: { $0 === peer }), index != activeIndex else { return }
+        if overlayPanel != nil { hideOverlay(restoreFocus: false) }
+        activeTab.scrollY = activeEditor.scrollY
+        activeEditor.findMatches = FindIndex()
+        activeEditor.findQuery = ""
+        activeEditor.needsDisplay = true
+        activeRich?.clearFindHighlights()
+        split.other = activeTab
+        split.activeOnRight.toggle()
+        activeIndex = index
+        checkVisibleFiles()
+        bindFindDocument()
+        findPanel?.configureForBinary(activeHex != nil)
+        if findPanel?.isHidden == false { layoutPanes() }
+        refreshFindMatches()
+        refreshChrome()
+        tabBar.revealActiveTab()
+    }
+}
+
+// MARK: - Find panel delegate
+
+extension MainWindowController: FindPanelDelegate {
+    func findPanelDidChangeQuery(_ query: String, caseSensitive: Bool, regex: Bool, wholeWord: Bool) {
+        lastFindRange = nil; skipEmptyReplacement = nil
+        layoutChrome()
+        refreshFindMatches(incremental: incrementalFind)
+        if !useLargeFind, incrementalFind, let search = currentSearch(),
+           let match = search.matches(in: findText, scopes: findScopes).first(where: { $0.range.location >= findSelection.location }) {
+            selectFindRange(match.range)
+        }
+    }
+
+    func findPanelSetSelectionScope(_ enabled: Bool) {
+        bindFindDocument()
+        findScopeInvalid = false
+        findScopeGeneration = activeDocument.generation
+        if enabled {
+            let ranges = activeRich?.selectedRanges.map(\.rangeValue) ??
+                activeDocument.selections.items.map { NSRange(location: $0.start, length: $0.length) }
+            findScopes = ranges.filter { $0.length > 0 }
+            findScopeText = activeRich?.string ?? ""
+        } else { findScopes = nil }
+        findPanel?.setSelectionScope(enabled)
+        lastFindRange = nil
+        refreshFindMatches()
+    }
+
+    func findPanelNext() {
+        if incrementalFind { hideFindPanel() }
+        else { findStep(forward: true) }
+    }
+    func findPanelPrevious() { findStep(forward: false) }
+
+    func findPanelSelectAll() {
+        endPreview()
+        guard activeHex == nil else { return }
+        if findPanel == nil { showFindPanel(seedSelection: false) }
+        updateFindScope()
+        guard let search = currentSearch() else { return }
+        let ranges: [NSRange]
+        if useLargeFind, let panel = findPanel {
+            guard let index = largeMatches(search, panel: panel) else { largeFind.selectAll = true; return }
+            guard index.count <= 100_000 else {
+                panel.setMatchCount(T("Over 100,000 cursors. Narrow the query.", "超过十万个光标，请缩小范围。"), error: true)
+                return
+            }
+            ranges = (0..<index.count).map(index.range)
+        } else { ranges = search.matches(in: findText, scopes: findScopes).map(\.range) }
+        guard !ranges.isEmpty else { refreshFindMatches(); return }
+        findPanel?.remember()
+        if let rich = activeRich {
+            rich.selectedRanges = ranges.map { NSValue(range: $0) }
+            rich.scrollRangeToVisible(ranges[0])
+        } else {
+            // Adjacent matches must remain separate editing selections.
+            activeDocument.selections = SelectionSet(ranges.map { Selection($0.location, NSMaxRange($0)) })
+            activeEditor.afterEdit()
+        }
+        hideFindPanel()
+    }
+
+    func findPanelReplace(with replacement: String, all: Bool) {
+        guard !previewFocused else { return }
+        guard let panel = findPanel, !panel.query.isEmpty else { return }
+        panel.replaceField.stringValue = replacement
+        panel.remember(replacement: true)
+        if let hex = activeHex {
+            guard let bytes = panel.byteQuery, !bytes.isEmpty,
+                  let value = BinaryBuffer.parse(replacement, ascii: panel.findASCII),
+                  replacement.isEmpty || !value.isEmpty else { panel.setMatchCount("Invalid bytes", error: true); return }
+            let count = hex.buffer.replaceMatches(bytes, with: value, all: all)
+            hex.changed(); panel.setMatchCount("\(count) replaced"); return
+        }
+        updateFindScope()
+        guard let search = currentSearch() else { return }
+        let text = findText
+        var results = search.matches(in: text, scopes: findScopes)
+        if !all, !panel.options.wrap, let skip = skipEmptyReplacement { results.removeAll { $0.range == skip } }
+        guard !results.isEmpty else { panel.setMatchCount("No results"); return }
+        if !all {
+            let selection = findSelection
+            guard let match = results.first(where: { $0.range == selection }) ??
+                results.first(where: { $0.range.location >= selection.location }) ??
+                (panel.options.wrap ? results.first : nil) else { panel.setMatchCount("End of search range"); return }
+            results = [match]
+        }
+        do {
+            let edits = try search.edits(in: text, matches: results, replacement: replacement)
+            if activeRich != nil {
+                if let scopes = findScopes { findScopes = TextSearch.shifted(scopes, by: edits) }
+                let newText = NSMutableString(string: text)
+                for edit in edits.reversed() {
+                    newText.replaceCharacters(in: NSRange(location: edit.range.lowerBound, length: edit.range.count),
+                                              with: String(decoding: edit.units, as: UTF16.self))
+                }
+                findScopeText = newText as String
+            }
+            let end = edits[0].range.lowerBound + edits[0].units.count
+            if let rich = activeRich {
+                rich.replaceSearchResults(edits)
+                rich.setSelectedRange(NSRange(location: end, length: 0))
+            } else {
+                activeDocument.perform(edits, selectionAfter: SelectionSet([.caret(end)]))
+                activeDocument.selections = SelectionSet([.caret(end)])
+                activeEditor.afterEdit()
+            }
+            lastFindText = activeRich?.string ?? ""
+            // A zero-length replacement must advance past the same empty match.
+            lastFindRange = NSRange(location: end, length: 0)
+            skipEmptyReplacement = results[0].range.length == 0 ? lastFindRange : nil
+            if !all { findStep(forward: true) }
+            else { refreshFindMatches(); panel.setMatchCount("\(results.count) replaced") }
+        } catch { panel.setMatchCount(error.localizedDescription, error: true) }
+    }
+
+    func findPanelClose() {
+        hideFindPanel()
+    }
+}
+
+// MARK: - Overlay delegate
+
+extension MainWindowController: OverlayPanelDelegate {
+    func overlayDidChangeQuery(_ query: String) {
+        rebuildOverlayItems(query: query)
+    }
+
+    func overlayDidChoose(_ item: OverlayItem, index: Int) {
+        if case .commands = overlayMode {
+            if let id = item.payload as? String {
+                hideOverlay()
+                CommandCatalog.perform(id: id, on: self)
+            }
+            return
+        }
+        if let payload = item.payload as? [String: Int], let offset = payload["offset"], let hex = activeHex {
+            hideOverlay()
+            hex.buffer.move(to: offset)
+            hex.changed()
+            return
+        }
+        if let payload = item.payload as? [String: Int], let line = payload["line"] {
+            hideOverlay()
+            gotoLine(line)
+            return
+        }
+        if let url = item.payload as? URL {
+            hideOverlay()
+            open(urls: [url])
+            return
+        }
+        if let document = item.payload as? Document,
+           let index = tabs.firstIndex(where: { $0.document === document }) {
+            hideOverlay()
+            activate(index: index)
+        }
+    }
+
+    func overlayDidCancel() {
+        hideOverlay()
+    }
+}
+
+// MARK: - Fuzzy matching
+
+enum FuzzyMatch {
+    static func score(_ needle: String, _ haystack: String) -> Double? {
+        guard !needle.isEmpty else { return 0 }
+        let needleChars = Array(needle.lowercased())
+        let haystackChars = Array(haystack.lowercased())
+        guard haystackChars.count >= needleChars.count else { return nil }
+        var score: Double = 0
+        var haystackIndex = 0
+        var lastMatch = -2
+        for character in needleChars {
+            var found = false
+            while haystackIndex < haystackChars.count {
+                if haystackChars[haystackIndex] == character {
+                    score += 1
+                    if haystackIndex == lastMatch + 1 { score += 3 }
+                    if haystackIndex == 0 || haystackChars[haystackIndex - 1] == "/" || haystackChars[haystackIndex - 1] == " " || haystackChars[haystackIndex - 1] == "_" {
+                        score += 2
+                    }
+                    lastMatch = haystackIndex
+                    haystackIndex += 1
+                    found = true
+                    break
+                }
+                haystackIndex += 1
+            }
+            if !found { return nil }
+        }
+        return score - Double(haystackChars.count) * 0.01
+    }
+}

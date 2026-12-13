@@ -1,0 +1,205 @@
+import AppKit
+
+private enum PreparedData {
+    case tree(JSONNode)
+    case csv(CSVTable)
+    case changes(JSONFormatter.Changes)
+}
+
+extension MainWindowController {
+    var workspaces: SessionLibrary { SessionLibrary(folder: libraryRoot.appendingPathComponent("workspaces")) }
+    var archives: SessionLibrary { SessionLibrary(folder: libraryRoot.appendingPathComponent("history")) }
+
+    func canRun(_ tool: DataTool) -> Bool {
+        if tool == .archive { return activeDocument.url == nil && activeDocument.needsRecovery }
+        if !tool.needsText { return true }
+        return isTextEditor && !toolBusy && (activeDocument.length > 0 || tool == .csv) &&
+            !activeEditorForPreview.hasMarkedText()
+    }
+    @objc func performTool(_ sender: NSMenuItem) {
+        if let value = sender.representedObject as? String, let tool = DataTool(rawValue: value) { runTool(tool) }
+    }
+    func runTool(_ tool: DataTool) {
+        guard canRun(tool) else { NSSound.beep(); return }
+        let title = L(tool.rawValue)
+        switch tool {
+        case .drafts: showDraftSearch()
+        case .archive:
+            do { toolStatus(T("Archived · ","已存入历史 · ") + (try archiveTemporary())) }
+            catch { showToolError(error, title: title) }
+        case .history, .switchSpace: showLibrary(tool)
+        case .saveSpace:
+            let initial = workspaces.uniqueName(projectRoot?.lastPathComponent ?? T("Workspace","工作区"))
+            guard let name = SessionWindow.nameDialog(title: title, value: initial) else { return }
+            do {
+                try saveWorkspace(as: name)
+                toolStatus(T("Workspace saved · ","已保存工作区 · ") + name)
+            } catch { showToolError(error, title: title) }
+        case .log:
+            let doc = activeDocument
+            let id = UUID(), url = doc.url
+            let view = LogWindow(doc: doc, clipboard: pasteboard, owner: window)
+            view.followChanged = { [weak self] on in self?.followLog(id, url: on ? url : nil) }
+            view.jump = { [weak self, weak doc] line in
+                guard let self, let doc,
+                      let index = self.tabs.firstIndex(where: { $0.document === doc || (url != nil && $0.document.url == url) }) else { return }
+                self.selectTab(at: index)
+                self.window?.makeKeyAndOrderFront(nil)
+                if self.isTextEditor { self.gotoLine(line) }
+            }
+            showDataWindow(view, id: id)
+        default: prepare(tool)
+        }
+    }
+
+    private func prepare(_ tool: DataTool) {
+        let doc = activeDocument
+        let selections = doc.selections, generation = doc.generation, mode = doc.modeID
+        let indent = SettingsStore.shared.settings.indentUnit
+        let buffer = doc.buffer
+        let tsv = doc.url?.pathExtension.lowercased() == "tsv"
+        let title = L(tool.rawValue).replacingOccurrences(of: "…", with: "") + " — " + doc.tabTitle
+        let work = {
+            Result<PreparedData, Error> {
+                switch tool {
+                case .tree:
+                    let s = selections.primary
+                    let range = s.isEmpty ? 0..<buffer.count : s.start..<s.end
+                    return .tree(try JSONNode.parse(buffer.substring(range)))
+                case .csv: return .csv(try CSVTable(buffer.substring(0..<buffer.count), delimiter: tsv ? "\t" : ","))
+                default: return .changes(try tool.changes(buffer: buffer, selections: selections, indent: indent))
+                }
+            }
+        }
+        let done = { [weak self, weak doc] (result: Result<PreparedData,Error>) in
+            guard let self else { return }
+            self.toolBusy = false
+            self.updateStatusBar()
+            guard let doc, self.activeDocument === doc, doc.generation == generation, doc.modeID == mode,
+                  doc.selections.items == selections.items, self.isTextEditor, !self.activeEditorForPreview.hasMarkedText() else { return }
+            do {
+                switch try result.get() {
+                case .tree(let root):
+                    self.showDataWindow(TreeWindow(title: title, root: root, clipboard: self.pasteboard, owner: self.window))
+                case .csv(let model):
+                    let panel = CSVWindow(title: title, model: model, clipboard: self.pasteboard, owner: self.window)
+                    panel.apply = { [weak self, weak doc] text in
+                        guard let self, let doc, doc.generation == generation, doc.modeID == mode,
+                              let i = self.tabs.firstIndex(where: { $0.document === doc }),
+                              !self.tabs[i].editor.hasMarkedText() else { return false }
+                        self.selectTab(at: i)
+                        guard self.isTextEditor, self.activeDocument === doc else { return false }
+                        if !doc.string(in: 0..<doc.length).utf8.elementsEqual(text.utf8) {
+                            doc.perform([.init(range: 0..<doc.length, units: Array(text.utf16))])
+                            self.activeEditorForPreview.afterEdit()
+                        }
+                        return true
+                    }
+                    self.showDataWindow(panel)
+                case .changes(let changes):
+                    guard !changes.edits.isEmpty else { return }
+                    doc.perform(changes.edits, selectionAfter: changes.selections)
+                    if tool == .sql && doc.url == nil && doc.syntax.name == "Plain Text" {
+                        doc.syntax = SyntaxRegistry.syntax(named: "SQL")
+                        self.activeEditorForPreview.invalidateAll()
+                    }
+                    self.window?.makeFirstResponder(self.activeEditorForPreview)
+                    self.activeEditorForPreview.afterEdit()
+                }
+            } catch let error as JSONFormatter.Failure {
+                self.toolStatus("JSON · \(error.reason) (\(error.offset + 1))")
+                NSSound.beep()
+            } catch {
+                self.toolStatus(error.localizedDescription)
+                NSSound.beep()
+            }
+        }
+        if buffer.count < 65536 { done(work()) }
+        else {
+            toolBusy = true
+            toolStatus(title + "…")
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = work()
+                DispatchQueue.main.async { done(result) }
+            }
+        }
+    }
+
+    func showDataWindow(_ inspector: DataWindow, id: UUID = UUID()) {
+        dataWindows[id] = inspector
+        inspector.onClose = { [weak self] in self?.dataWindows[id] = nil }
+        inspector.showWindow(nil)
+        inspector.window?.makeKeyAndOrderFront(nil)
+    }
+
+    func archiveTemporary() throws -> String {
+        guard let tab = tabs.first(where: { $0.document === activeDocument }), tab.document.url == nil else { throw CocoaError(.fileWriteUnknown) }
+        try tab.webEditor?.flush()
+        let session = try EditorSession(tabs: [tab], activeIndex: 0, root: nil)
+        guard session.entries.first?.draft != nil else { throw CocoaError(.fileWriteUnknown) }
+        let name = archives.uniqueName(tab.document.tabTitle)
+        try archives.save(session, as: name)
+        return name
+    }
+
+    func reopenArchive(_ name: String) throws {
+        let saved = try EditorSession.read(from: archives.file(name))
+        guard let entry = saved.entries.first, entry.path == nil, entry.draft != nil, let tab = try entry.makeTab(host: self)
+        else { throw CocoaError(.fileReadCorruptFile) }
+        insertTab(tab, at: tabs.count)
+    }
+
+    private func workspaceSnapshot() throws -> EditorSession {
+        for tab in tabs { try tab.webEditor?.flush() }
+        return try snapshot()
+    }
+
+    func saveWorkspace(as name: String) throws {
+        var session = try workspaceSnapshot()
+        session.workspace = name
+        try workspaces.save(session, as: name)
+        workspaceName = name
+        checkpointNow()
+    }
+
+    func switchWorkspace(to name: String) throws {
+        if name == workspaceName { return }
+        guard canLeaveTables() else { throw CocoaError(.userCancelled) }
+        var incoming = try EditorSession.read(from: workspaces.file(name))
+        incoming.workspace = name
+        var outgoing = try workspaceSnapshot()
+        if workspaceName != nil || !outgoing.entries.isEmpty || outgoing.projectRoot != nil {
+            let previous = workspaceName ?? workspaces.uniqueName(T("Previous Workspace","上个工作区"))
+            outgoing.workspace = previous
+            try workspaces.save(outgoing, as: previous, replace: workspaceName != nil)
+            workspaceName = previous
+        }
+        try installSession(incoming, switching: true)
+        checkpointNow()
+        toolStatus(T("Workspace · ","工作区 · ") + name)
+    }
+
+    func canLeaveTables() -> Bool {
+        for case let csv as CSVWindow in dataWindows.values {
+            guard let panel = csv.window, csv.windowShouldClose(panel) else { return false }
+        }
+        return true
+    }
+
+    private func showLibrary(_ tool: DataTool) {
+        let spaces = tool == .switchSpace
+        let panel = SessionWindow(title: L(tool.rawValue), library: spaces ? workspaces : archives, owner: window)
+        panel.open = { [weak self] name in
+            if spaces { try self?.switchWorkspace(to: name) }
+            else { try self?.reopenArchive(name) }
+        }
+        if spaces {
+            panel.changed = { [weak self] name, replacement in
+                guard self?.workspaceName == name else { return }
+                self?.workspaceName = replacement
+                self?.checkpointNow()
+            }
+        }
+        showDataWindow(panel)
+    }
+}

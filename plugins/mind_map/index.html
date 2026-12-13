@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="./vendor/MindElixir.css">
+  <style>
+    :root { color-scheme: light; --surface:#f6f7f9; --ink:#272c37; --brand:#1164bb; --edge:#dadde3 }
+    :root.dark { color-scheme: dark; --surface:#24262b; --ink:#e7e8ec; --brand:#89c5ff; --edge:#41434b }
+    body { margin:0; height:100vh; display:flex; flex-direction:column; overflow:hidden;
+      background:var(--surface); color:var(--ink); font:13px -apple-system,sans-serif }
+    nav { display:flex; align-items:center; padding:6px 12px; gap:4px; border-bottom:1px solid var(--edge);
+      overflow:auto; white-space:nowrap; user-select:none }
+    button { background:none; border:0; color:inherit; border-radius:5px; font:inherit; padding:5px 8px }
+    button:first-child { font-weight:600; color:var(--brand) }
+    button:hover:enabled { background:color-mix(in srgb, currentColor 10%, transparent) }
+    button:disabled { opacity:.38 }
+    i { height:16px; border-left:1px solid var(--edge); margin:0 5px }
+    #smaller { margin-left:auto }
+    #map { flex:1; min-height:0; width:100%; overflow:hidden }
+    #map .map-container { background-image:none }
+  </style>
+</head>
+<body>
+  <nav>
+    <button id="child"></button><button id="sibling"></button><i></i>
+    <button id="undo" disabled></button><button id="redo" disabled></button>
+    <button id="smaller">−</button><button id="center"></button><button id="larger">＋</button>
+  </nav>
+  <div id="map"></div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

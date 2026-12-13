@@ -1,0 +1,136 @@
+import MindElixir from './vendor/MindElixir.js'
+import {zh_CN, en} from './vendor/i18n.js'
+
+let view, unsubscribe, composing = false, editingID
+const button = id => document.getElementById(id)
+document.addEventListener('input', event => {
+  if (event.target.id === 'input-box') LT.changed()
+}, true)
+document.addEventListener('focusout', event => {
+  if (event.target.id === 'input-box') queueMicrotask(() => LT.changed())
+}, true)
+document.addEventListener('compositionstart', () => { composing = true }, true)
+document.addEventListener('compositionend', () => { composing = false }, true)
+
+function commitLabel() {
+  if (composing) throw Error('IME_BUSY')
+  document.querySelector('#map #input-box')?.blur()
+}
+
+function decode(text) {
+  const doc = JSON.parse(text)
+  if (!['lightning-text.mindmap', 'sublime-lite.mindmap'].includes(doc.format) || doc.version !== 1 || !doc.data?.nodeData)
+    throw Error('UNSUPPORTED_FORMAT')
+  const ids = new Set()
+  function check(node, depth) {
+    if (depth > 128 || ids.size >= 10000 || typeof node?.topic !== 'string' ||
+        typeof node.id !== 'string' || ids.has(node.id) || !/^[a-zA-Z0-9_-]{1,128}$/.test(node.id))
+      throw Error('INVALID_NODE')
+    ids.add(node.id)
+    if (node.html || node.dangerouslySetInnerHTML || node.image || node.hyperLink)
+      throw Error('UNSUPPORTED_NODE')
+    for (const child of node.children ?? []) check(child,depth+1)
+  }
+  check(doc.data.nodeData, 0)
+  return doc.data
+}
+
+function setupToolbar(cn) {
+  document.documentElement.lang = cn ? 'zh-Hans' : 'en'
+  const bind = (id, label, hint, action) => {
+    const control = button(id)
+    if (label) control.textContent = label
+    control.title = hint
+    control.setAttribute('aria-label', hint)
+    control.onclick = () => { if (!composing) action() }
+  }
+  bind('child', cn ? '＋ 子主题' : '＋ Child', 'Tab', editor.addChild)
+  bind('sibling', cn ? '同级主题' : 'Sibling', 'Enter', editor.addSibling)
+  bind('undo', cn ? '撤销' : 'Undo', '⌘Z', editor.undo)
+  bind('redo', cn ? '重做' : 'Redo', '⇧⌘Z', editor.redo)
+  bind('smaller', null, cn ? '缩小' : 'Zoom out', () => view.scale(view.scaleVal / 1.15))
+  bind('larger', null, cn ? '放大' : 'Zoom in', () => view.scale(view.scaleVal * 1.15))
+  bind('center', cn ? '居中' : 'Center', cn ? '恢复缩放并居中' : 'Reset zoom and center',
+       () => { view.scale(1); view.toCenter() })
+}
+
+// 6.0.3 stores a full map per operation. Bound retained history by both count
+// and estimated serialized size without changing the library or file format.
+function historyChanged() {
+  const stack = view.historyStack
+  if (stack.index === stack.entries.length) {
+    let remaining = 8 * 1024 * 1024
+    for (let i = stack.index - 1; i >= 0; i--) {
+      const entry = stack.entries[i]
+      entry.chars ??= JSON.stringify(entry.after).length
+      remaining -= entry.chars
+      if (stack.index - i > 64 || (remaining < 0 && i < stack.index - 1)) {
+        stack.entries.splice(0, i + 1)
+        stack.index -= i + 1
+        break
+      }
+    }
+  }
+  button('undo').disabled = !stack.canUndo
+  button('redo').disabled = !stack.canRedo
+  LT.changed()
+}
+
+const editor = {
+  async open({mode,text,locale,dark,settings = {}}) {
+    const cn = locale?.startsWith('zh')
+    document.documentElement.classList.toggle('dark', dark)
+    setupToolbar(cn)
+    const data = mode === 'new' ? MindElixir.new(settings.centralTopic?.trim() || (cn ? '中心主题' : 'Central topic')) : decode(text)
+    unsubscribe?.()
+    view?.destroy()
+    view = new MindElixir({
+      el: '#map', direction: MindElixir.SIDE, editable: true, allowUndo: true, toolBar: false,
+      theme: dark ? MindElixir.DARK_THEME : MindElixir.THEME,
+      contextMenu: {locale: cn ? zh_CN : en}, newTopicName: cn ? '新主题' : 'New topic'
+    })
+    const error = await view.init(data)
+    if (error) throw error
+    if (settings.zoom && settings.zoom !== 100) view.scale(settings.zoom / 100)
+    view.bus.addListener('operation', op => {
+      if (op.name === 'beginEdit') editingID = op.target.id
+    })
+    unsubscribe = view.historyStack.subscribe(historyChanged)
+    view.selectNode(view.findEle(view.nodeData.id))
+    view.container.focus()
+  },
+  snapshot({reason}) {
+    if (reason !== 'checkpoint') commitLabel()
+    if (composing) throw Error('IME_BUSY')
+    const data = view.getData()
+    const input = document.getElementById('input-box')
+    if (input) {
+      // Preserve the active label for crash recovery without blurring the IME.
+      const queue = [data.nodeData]
+      while (queue.length) {
+        const node = queue.pop()
+        if (node.id === editingID) {
+          node.topic = input.innerText.trim() || node.topic
+          break
+        }
+        if (node.children) queue.push(...node.children)
+      }
+    }
+    const result = JSON.stringify({format:'lightning-text.mindmap', version:1, data})
+    decode(result) // Never save a document this editor cannot reopen.
+    return result
+  },
+  async addChild() {
+    commitLabel()
+    await view.addChild(view.currentNode ?? view.findEle(view.nodeData.id))
+  },
+  async addSibling() {
+    commitLabel()
+    if (view.currentNode?.nodeObj?.id === view.nodeData.id || !view.currentNode) return editor.addChild()
+    await view.insertSibling('after', view.currentNode)
+  },
+  undo() { commitLabel(); view.undo() },
+  redo() { commitLabel(); view.redo() },
+  dispose() { unsubscribe?.(); view?.destroy(); view = null }
+}
+LT.register(editor)

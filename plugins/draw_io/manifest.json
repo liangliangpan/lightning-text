@@ -1,0 +1,20 @@
+{
+  "id": "org.lightningtext.drawio",
+  "version": "32.8.3",
+  "apiVersion": 2,
+  "defaultEnabled": true,
+  "name": {"zh-Hans": "流程图", "en": "Diagram"},
+  "kind": "editor",
+  "icon": {"symbol": "flowchart"},
+  "entry": "editor.html",
+  "document": {
+    "extensions": ["drawio", "drawio.xml"],
+    "defaultExtension": "drawio",
+    "encoding": "utf-8"
+  },
+  "settings": [
+    {"key": "pageName", "type": "string", "label": "First page name", "labelZh": "新建流程图首页名称", "default": ""}
+  ],
+  "actions": ["new", "undo", "redo"],
+  "permissions": []
+}

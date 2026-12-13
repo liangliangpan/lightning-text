@@ -1,0 +1,337 @@
+import AppKit
+
+/// A restored background tab owns just this container and its snapshot. Resolve
+/// the plug-in only once AppKit actually puts the tab in a window.
+final class WebEditorView: NSView {
+    private let buffer: WebDocumentBuffer
+    private let document: Document
+    private weak var host: MainWindowController?
+    private(set) var webView: NSView?
+    private(set) var ready = false
+    private let requests = PluginRequests()
+    private var environment: PluginEnvironment?
+    private var previousValues: [String: PluginValue] = [:]
+    private var authorized: Set<String> = []
+    private var cliApprovals: [String: CLIApproval]?
+    private var timeout: Timer?
+    private var eviction: Timer?
+    private var hiddenAt: Date?
+    private var pendingFlush: String?
+    private var revision = 0
+    private var rejected = false
+    private var releaseAfterFlush = false
+    private let message = NSTextField(labelWithString: "")
+    private lazy var retry = NSButton(title: L("Retry"), target: self, action: #selector(reload))
+    override var acceptsFirstResponder: Bool { true }
+
+    init(buffer: WebDocumentBuffer, document: Document, host: MainWindowController) {
+        self.buffer = buffer
+        self.document = document
+        self.host = host
+        super.init(frame: .zero)
+        NotificationCenter.default.addObserver(self, selector: #selector(pluginChanged),
+                                               name: .pluginsChanged, object: PluginLibrary.shared)
+        message.alignment = .center
+        message.lineBreakMode = .byWordWrapping
+        message.maximumNumberOfLines = 3
+        message.textColor = .secondaryLabelColor
+        retry.isHidden = true
+        addSubview(message)
+        addSubview(retry)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        message.frame = NSRect(x: 8, y: bounds.midY, width: max(0, bounds.width - 16), height: 54)
+        retry.frame = NSRect(x: bounds.midX - 52, y: bounds.midY - 38, width: 104, height: 32)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        eviction?.invalidate()
+        hiddenAt = nil
+        releaseAfterFlush = false
+        if window != nil {
+            if webView == nil { reload() }
+            requests.setFilesActive(environment?.activeTab["id"] == document.pluginTabID)
+        } else if webView != nil {
+            requests.setFilesActive(false)
+            requests.cancel()
+            host?.webEditorDidHide(self)
+            guard ready else { stop(); return }
+            // A quick tab switch retains the editor and its undo history.
+            // Commit any label before throttling the hidden WebKit page.
+            requestFlush(reason: "hide")
+            hiddenAt = Date()
+            updateKeepAlive()
+        }
+    }
+
+    /// Changing preferences while the tab is hidden keeps the original
+    /// switch time. A shorter duration may already have elapsed.
+    func updateKeepAlive() {
+        guard let hiddenAt, window == nil else { return }
+        let seconds = SettingsStore.shared.settings.diagramKeepAliveSeconds
+        let deadline = hiddenAt.addingTimeInterval(TimeInterval(seconds))
+        eviction?.invalidate()
+        guard deadline > Date() else { releaseIfHidden(); return }
+        releaseAfterFlush = false
+        let timer = Timer(fire: deadline, interval: 0, repeats: false) { [weak self] _ in
+            self?.releaseIfHidden()
+        }
+        eviction = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func releaseIfHidden() {
+        guard window == nil else { return }
+        if pendingFlush != nil || buffer.pending || rejected {
+            releaseAfterFlush = true
+            // Inactive editors defer their next automatic checkpoint. A real
+            // eviction still needs their latest content before releasing JS.
+            if pendingFlush == nil && buffer.pending && !rejected { requestFlush(reason: "hide") }
+            return
+        }
+        stop()
+    }
+
+    @objc private func reload() {
+        stop()
+        retry.isHidden = true
+        revision = 0
+        rejected = false
+        message.stringValue = T("Loading plug-in…", "正在加载插件…")
+        let selector = NSSelectorFromString("editorWithHost:options:")
+        let plugin = buffer.plugin
+        guard let root = try? PluginLibrary.shared.verifiedFolder(plugin) else { failed(); return }
+        var options: [String: Any] = ["pluginRoot": root.path, "entry": plugin.manifest.entry,
+                                      "embeddedEditor": plugin.isDrawIO]
+        if plugin.manifest.needsApproval && !plugin.isBuiltIn {
+            guard let hashes = plugin.hashes, !hashes.isEmpty else { failed(); return }
+            options["hashes"] = hashes
+        }
+        guard let path = Bundle.main.builtInPlugInsURL?.appendingPathComponent("DiagramEditor.bundle"),
+              let factory = Bundle(url: path)?.principalClass as? NSObject.Type,
+              factory.responds(to: selector),
+              let view = factory.perform(selector, with: self, with: options)?.takeUnretainedValue() as? NSView
+        else { failed(); return }
+        webView = view
+        view.frame = bounds
+        view.autoresizingMask = [.width, .height]
+        view.isHidden = true
+        addSubview(view)
+        armLoadTimeout()
+    }
+
+    private func armLoadTimeout() {
+        timeout?.invalidate()
+        timeout = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in self?.failed() }
+    }
+
+    /// A committed close never enters the hidden-tab keepalive path.
+    func discardPage() { stop() }
+
+    private func stop() {
+        requests.resetFiles()
+        requests.cancel()
+        environment = nil
+        if ready { send(["action": "dispose"]) }
+        timeout?.invalidate()
+        eviction?.invalidate()
+        hiddenAt = nil
+        ready = false
+        pendingFlush = nil
+        webView?.perform(NSSelectorFromString("stopLoading"))
+        webView?.removeFromSuperview()
+        webView = nil
+    }
+
+    private func failed() {
+        stop()
+        message.stringValue = T("Cannot load this plug-in or document. You can reopen the file as text from its tab menu.",
+              "无法加载插件或文档。可通过标签页右键菜单以文本形式重新打开。")
+        retry.isHidden = false
+    }
+
+    func invoke(_ action: String) {
+        if ready { send(["action": "invokeAction", "actionName": action]) }
+    }
+
+    private func send(_ command: [String: Any]) {
+        _ = webView?.perform(NSSelectorFromString("diagramCommand:"), with: command)
+    }
+
+    func didSave() {
+        if ready { send(["action": "saved", "revision": revision]) }
+    }
+
+    private func requestFlush(reason: String = "save") {
+        rejected = false
+        let id = UUID().uuidString
+        pendingFlush = id
+        var command: [String: Any] = ["action": "flush", "id": id, "reason": reason]
+        if buffer.plugin.isDrawIO {
+            // Only a host-initiated checkpoint precedes an external reload.
+            // Finish a live label there. Automatic SDK checkpoints use cached XML.
+            if reason == "checkpoint" { command["reason"] = "save" }
+            if !buffer.pending { command["cachedRevision"] = revision }
+        }
+        send(command)
+    }
+
+    // AppKit's close and termination decisions are synchronous. Only wait
+    // at a persistence boundary, never during typing or periodic recovery.
+    func flush(reason: String = "save") throws {
+        guard ready else {
+            if buffer.pending { throw PluginError.waiting }
+            return
+        }
+        if window != nil || rejected || buffer.pending { requestFlush(reason: reason) }
+        let deadline = Date().addingTimeInterval(3)
+        while ready, pendingFlush != nil, Date() < deadline {
+            RunLoop.main.run(mode: .default, before: deadline)
+        }
+        if rejected || buffer.pending { throw PluginError.waiting }
+        guard pendingFlush == nil, ready || (releaseAfterFlush && window == nil) else {
+            throw NSError(domain: "PluginEditor", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: T("The editor did not respond. Try saving again.", "编辑器未响应，请重试保存。")
+            ])
+        }
+    }
+
+    var wantsEnvironment: Bool { webView != nil && environment != nil && registered?.canOpen == true }
+    func updateEnvironment(_ next: PluginEnvironment) {
+        guard environment != next else { return }
+        if environment?.project != next.project { requests.resetFiles() }
+        requests.setFilesActive(window != nil && next.activeTab["id"] == document.pluginTabID)
+        environment = next
+        send(["action": "environment", "environment": next.json])
+    }
+
+    private var registered: InstalledPlugin? {
+        let plugin = buffer.plugin
+        return PluginLibrary.shared.plugins.first { $0.id == plugin.id && $0.manifest.version == plugin.manifest.version }
+    }
+
+    @objc private func pluginChanged() {
+        guard webView != nil, environment != nil else { return }
+        guard let current = registered, current.canOpen else {
+            requests.resetFiles()
+            send(["action": "fsReset"])
+            requests.cancel()
+            authorized = []
+            return
+        }
+        let next = current.grants ?? []
+        if authorized.contains("filesystem.read") && !current.filesAllowed {
+            requests.resetFiles()
+            send(["action": "fsReset"])
+        }
+        if authorized != next || cliApprovals != current.cliApprovals { requests.cancel() }
+        cliApprovals = current.cliApprovals
+        authorized = next
+        if let host { updateEnvironment(host.pluginEnvironment()) }
+        if current.effectiveValues != previousValues {
+            previousValues = current.effectiveValues
+            send(["action": "settings", "settings": previousValues.mapValues(\.object)])
+        }
+    }
+
+    @objc(pluginView:request:reply:)
+    func pluginView(_ view: NSView, request: [String: Any], reply: @escaping (Any?, String?) -> Void) {
+        guard view === webView, window != nil, environment != nil, let plugin = registered, plugin.canOpen,
+              plugin.manifest.apiVersion == 2 else { reply(nil, "PERMISSION_DENIED"); return }
+        // Time spent in the native folder picker is outside the JS startup budget.
+        let choosing = !ready && plugin.filesAllowed && request["op"] as? String == "fs" &&
+            request["method"] as? String == "pickDirectory" && window?.attachedSheet == nil
+        if choosing { timeout?.invalidate() }
+        requests.handle(request, plugin: plugin, project: host?.projectRoot, window: window,
+                        send: { [weak self] in self?.send($0) }) { [weak self, weak view] response, error in
+            if choosing, let self, let view, view === self.webView, !self.ready { self.armLoadTimeout() }
+            reply(response, error)
+        }
+    }
+
+    @objc func diagramView(_ view: NSView, event: [String: Any]) {
+        guard view === webView, let name = event["event"] as? String else { return }
+        switch name {
+        case "init":
+            let plugin = buffer.plugin
+            guard environment == nil, let current = registered, let host else { return }
+            let context = host.pluginEnvironment()
+            environment = context
+            requests.setFilesActive(window != nil && context.activeTab["id"] == document.pluginTabID)
+            previousValues = current.effectiveValues
+            authorized = current.canOpen ? current.grants ?? [] : []
+            cliApprovals = current.cliApprovals
+            send(["action": "load", "settings": previousValues.mapValues(\.object), "environment": context.json,
+                  "tabId": document.pluginTabID, "mode": buffer.isNew ? "new" : (buffer.isDirty ? "restore" : "open"),
+                  "text": buffer.content, "embeddedEditor": plugin.isDrawIO, "tool": plugin.manifest.isTool, "locale": Localizer.chinese ? "zh-Hans" : "en",
+                  "dark": SettingsStore.shared.settings.colorScheme != "Light"])
+        case "ready":
+            guard !ready, let text = event["text"] as? String else { return }
+            if !buffer.plugin.acceptsSnapshot(text) { failed(); return }
+            timeout?.invalidate()
+            buffer.didLoad(text)
+            ready = true
+            message.stringValue = ""
+            view.isHidden = false
+            if window?.firstResponder === self { window?.makeFirstResponder(view) }
+        case "changed":
+            guard ready, !buffer.plugin.manifest.isTool, let next = event["revision"] as? Int, next > revision else { return }
+            revision = next
+            buffer.changed()
+            host?.documentDidChangeText(document)
+        case "checkpoint":
+            guard ready, !buffer.plugin.manifest.isTool, buffer.pending,
+                  event["revision"] as? Int == revision,
+                  let text = event["text"] as? String, buffer.plugin.acceptsSnapshot(text) else { return }
+            buffer.edited(text)
+            rejected = false
+            host?.documentDidChangeText(document)
+            if releaseAfterFlush { releaseIfHidden() }
+        case "rejected":
+            if event["id"] as? String == pendingFlush {
+                pendingFlush = nil
+                rejected = true
+            }
+        case "flushed":
+            if let id = pendingFlush, event["id"] as? String == id {
+                pendingFlush = nil
+                if !buffer.plugin.manifest.isTool {
+                    guard event["revision"] as? Int == revision else { rejected = true; return }
+                    if event["unchanged"] as? Bool == true && buffer.plugin.isDrawIO {
+                        guard !buffer.pending else { rejected = true; return }
+                    } else {
+                        guard let text = event["text"] as? String, buffer.plugin.acceptsSnapshot(text) else {
+                            rejected = true
+                            return
+                        }
+                        if buffer.pending || revision > 0 {
+                            buffer.edited(text)
+                            host?.documentDidChangeText(document)
+                        }
+                    }
+                }
+                if releaseAfterFlush { releaseIfHidden() }
+            }
+        case "save":
+            // Only the bundled canvas has an embedded Save command. Never
+            // allow a hidden page or a ZIP to initiate a write on its own.
+            guard ready, buffer.plugin.isDrawIO, pendingFlush == nil, window != nil,
+                  host?.activeDocument === document else { return }
+            host?.saveDocument(nil)
+        case "error":
+            failed()
+        default:
+            break
+        }
+    }
+
+    deinit {
+        timeout?.invalidate()
+        eviction?.invalidate()
+    }
+}

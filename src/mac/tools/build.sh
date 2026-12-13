@@ -1,0 +1,166 @@
+#!/bin/bash
+# Build LightningText and assemble a signed .app bundle.
+# Called by src/build.sh. Keep SwiftPM and app outputs under src/mac/.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+CONFIG="${1:-release}"
+APP_NAME="LightningText"
+BUNDLE_ID="com.local.lightningtext"
+OUT="build/${APP_NAME}.app"
+
+echo "==> swift build -c ${CONFIG}"
+tools/swift_tool.sh build -c "${CONFIG}"
+
+BIN="$(tools/swift_tool.sh build -c "${CONFIG}" --show-bin-path)"
+
+echo "==> assembling ${OUT}"
+rm -rf "${OUT}"
+mkdir -p "${OUT}/Contents/MacOS" "${OUT}/Contents/Resources"
+
+cp "${BIN}/LightningText" "${OUT}/Contents/MacOS/LightningText"
+cp -R "${BIN}/LightningText_LightningText.bundle" "${OUT}/Contents/Resources/"
+
+if [ ! -f build/AppIcon.icns ] || [ tools/make_icon.swift -nt build/AppIcon.icns ]; then
+    echo "==> rendering icon"
+    tools/swift_tool.sh swift tools/make_icon.swift build/AppIcon.iconset
+    iconutil -c icns -o build/AppIcon.icns build/AppIcon.iconset
+fi
+cp build/AppIcon.icns "${OUT}/Contents/Resources/AppIcon.icns"
+
+echo "==> building on-demand document preview"
+PREVIEW="$OUT/Contents/PlugIns/DocumentPreview.bundle"
+mkdir -p "$PREVIEW/Contents/MacOS" "$PREVIEW/Contents/Resources"
+cp preview/info.plist "$PREVIEW/Contents/Info.plist"
+xcrun clang -fobjc-arc -Wall -Os -bundle -mmacosx-version-min=13.0 \
+    -framework AppKit -framework WebKit -lz -Wl,-dead_strip -Wl,-x \
+    preview/document_preview.m -o "$PREVIEW/Contents/MacOS/DocumentPreview"
+python3 preview/resources.py "$PREVIEW/Contents/Resources"
+codesign -f -s - "$PREVIEW"
+
+echo "==> building on-demand plug-in runtime"
+DIAGRAM="$OUT/Contents/PlugIns/DiagramEditor.bundle"
+mkdir -p "$DIAGRAM/Contents/MacOS" "$DIAGRAM/Contents/Resources"
+cp diagram/info.plist "$DIAGRAM/Contents/Info.plist"
+python3 tools/bundle_plugins.py ../../plugins "$OUT/Contents/Resources"
+bash tools/build_plugin_services.sh "$OUT"
+cp diagram/plugin_sdk.js "$DIAGRAM/Contents/Resources/"
+xcrun clang -fobjc-arc -Wall -Os -bundle -mmacosx-version-min=13.0 \
+    -framework AppKit -framework WebKit -Wl,-dead_strip -Wl,-x \
+    diagram/diagram_editor.m -o "$DIAGRAM/Contents/MacOS/DiagramEditor"
+codesign -f -s - "$DIAGRAM"
+
+cat > "${OUT}/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>${APP_NAME}</string>
+    <key>CFBundleDisplayName</key><string>${APP_NAME}</string>
+    <key>CFBundleExecutable</key><string>LightningText</string>
+    <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>1.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>LSMinimumSystemVersion</key><string>13.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>UTImportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.local.lightningtext.mindmap</string>
+            <key>UTTypeDescription</key><string>LightningText Mind Map</string>
+            <key>UTTypeConformsTo</key><array><string>public.json</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>mindmap</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.local.lightningtext.drawio</string>
+            <key>UTTypeDescription</key><string>Draw.io Diagram</string>
+            <key>UTTypeConformsTo</key><array><string>public.xml</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>drawio</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.local.lightningtext.jsonl</string>
+            <key>UTTypeDescription</key><string>JSON Lines</string>
+            <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>jsonl</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.local.lightningtext.tsx</string>
+            <key>UTTypeDescription</key><string>TypeScript JSX Source</string>
+            <key>UTTypeConformsTo</key><array><string>public.source-code</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>tsx</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.local.lightningtext.jsx</string>
+            <key>UTTypeDescription</key><string>JavaScript JSX Source</string>
+            <key>UTTypeConformsTo</key><array><string>public.source-code</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>jsx</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>net.daringfireball.markdown</string>
+            <key>UTTypeDescription</key><string>Markdown</string>
+            <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>md</string><string>markdown</string></array></dict>
+        </dict>
+    </array>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key><string>LightningText Mind Map</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array><string>com.local.lightningtext.mindmap</string></array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key><string>Draw.io Diagram</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array><string>com.local.lightningtext.drawio</string></array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key><string>Text File</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.text</string><string>public.source-code</string>
+                <string>public.plain-text</string><string>com.apple.log</string>
+                <string>net.daringfireball.markdown</string><string>public.json</string>
+                <string>com.local.lightningtext.jsonl</string><string>public.ndjson</string>
+                <string>public.yaml</string><string>public.xml</string>
+                <string>com.sun.java-source</string><string>public.python-script</string>
+                <string>public.swift-source</string><string>public.c-source</string>
+                <string>public.c-header</string><string>public.c-plus-plus-source</string>
+                <string>public.c-plus-plus-header</string><string>com.netscape.javascript-source</string>
+                <string>com.local.lightningtext.jsx</string><string>com.local.lightningtext.tsx</string>
+                <string>public.css</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key><string>Binary File</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array><string>public.data</string></array>
+        </dict>
+    </array>
+</dict>
+</plist>
+PLIST
+
+echo "==> codesign (ad-hoc)"
+codesign -f -s - "${OUT}" 2>/dev/null
+
+echo "built $PWD/${OUT}"

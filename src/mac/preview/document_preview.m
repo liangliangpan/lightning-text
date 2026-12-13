@@ -1,0 +1,199 @@
+#import <WebKit/WebKit.h>
+#import <fcntl.h>
+#import <sys/stat.h>
+#import <unistd.h>
+#import <zlib.h>
+
+// Keep the handler independent of the web view. WKWebViewConfiguration
+// retains its handlers for the lifetime of the configuration.
+@interface LTPreviewFiles : NSObject <WKURLSchemeHandler>
+@property(nonatomic, copy) NSURL *directory;
+@property(atomic, copy) NSDictionary<NSString *, NSData *> *images;
+@property(nonatomic, strong) NSMutableSet<id<WKURLSchemeTask>> *pending;
+@end
+
+@implementation LTPreviewFiles
+
+- (NSData *)readResource:(NSString *)path {
+    NSData *draft = self.images[path];
+    if (draft) return draft;
+    if (!self.directory || !path.length || path.isAbsolutePath ||
+        [path.pathComponents containsObject:@".."]) return nil;
+
+    // Resolve the user-selected directory only. Avoid following even an
+    // intermediate symlink from an untrusted document into another folder.
+    int root = open(self.directory.fileSystemRepresentation, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+    if (root < 0) return nil;
+    int fd = openat(root, path.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC);
+    close(root);
+    if (fd < 0) return nil;
+    NSFileHandle *handle = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > 32 * 1024 * 1024) return nil;
+    return [handle readDataUpToLength:(NSUInteger)st.st_size error:nil];
+}
+
+- (void)respond:(id<WKURLSchemeTask>)task data:(NSData *)data type:(NSString *)type {
+    if (!data) {
+        [task didFailWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorFileDoesNotExist userInfo:nil]];
+        return;
+    }
+    NSURLResponse *response = [[NSURLResponse alloc] initWithURL:task.request.URL MIMEType:type
+                                         expectedContentLength:data.length textEncodingName:nil];
+    [task didReceiveResponse:response];
+    [task didReceiveData:data];
+    [task didFinish];
+}
+
+- (void)webView:(WKWebView *)view startURLSchemeTask:(id<WKURLSchemeTask>)task {
+    NSURL *url = task.request.URL;
+    if ([url.absoluteString isEqualToString:@"lightning-preview://local/"]) {
+        NSString *shell = @"<!doctype html><html><head><meta charset=utf-8>"
+            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
+            "style-src 'unsafe-inline' lightning-preview:; img-src lightning-preview: data:; "
+            "font-src lightning-preview: data:; base-uri 'none'; form-action 'none'\">"
+            "<meta name=color-scheme content=\"light dark\"></head><body></body></html>";
+        [self respond:task data:[shell dataUsingEncoding:NSUTF8StringEncoding] type:@"text/html"];
+        return;
+    }
+    NSString *path = [url.path hasPrefix:@"/"] ? [url.path substringFromIndex:1] : nil;
+    NSDictionary *types = @{@"css": @"text/css", @"jpg": @"image/jpeg", @"jpeg": @"image/jpeg",
+        @"png": @"image/png", @"webp": @"image/webp", @"gif": @"image/gif", @"svg": @"image/svg+xml",
+        @"heic": @"image/heic", @"avif": @"image/avif", @"woff": @"font/woff", @"woff2": @"font/woff2"};
+    NSString *type = path.length ? types[path.pathExtension.lowercaseString] : nil;
+    if (!type || ![url.host isEqualToString:@"local"]) {
+        [self respond:task data:nil type:nil];
+        return;
+    }
+    [self.pending addObject:task];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSData *data = [self readResource:path];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (![self.pending containsObject:task]) return;
+            [self.pending removeObject:task];
+            [self respond:task data:data type:type];
+        });
+    });
+}
+
+- (void)webView:(WKWebView *)view stopURLSchemeTask:(id<WKURLSchemeTask>)task {
+    [self.pending removeObject:task];
+}
+@end
+
+@interface LTDocumentPreview : WKWebView <WKNavigationDelegate>
+@property(nonatomic, copy) NSString *source;
+@property(nonatomic, copy) NSString *errorMessage;
+@property(nonatomic) BOOL markdown;
+@property(nonatomic) BOOL ready;
+@property(nonatomic) BOOL installed;
+@property(nonatomic) BOOL rendering;
+@property(nonatomic, strong) LTPreviewFiles *files;
+@property(nonatomic, weak) NSTextField *errorLabel;
+@end
+
+@implementation LTDocumentPreview
+
+// The host loads this principal class through NSBundle only on an explicit click.
++ (instancetype)previewWithOptions:(NSDictionary *)options {
+    LTPreviewFiles *files = [LTPreviewFiles new];
+    files.directory = options[@"directory"];
+    files.images = options[@"images"];
+    files.pending = [NSMutableSet set];
+    WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+    config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+    config.defaultWebpagePreferences.allowsContentJavaScript = NO;
+    config.preferences.javaScriptCanOpenWindowsAutomatically = NO;
+    [config setURLSchemeHandler:files forURLScheme:@"lightning-preview"];
+    LTDocumentPreview *view = [[self alloc] initWithFrame:NSZeroRect configuration:config];
+    view.navigationDelegate = view;
+    view.files = files;
+    view.source = options[@"source"];
+    view.markdown = [options[@"markdown"] boolValue];
+    view.errorMessage = options[@"error"];
+    [view loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"lightning-preview://local/"]]];
+    return view;
+}
+
+- (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
+decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
+    NSString *url = action.request.URL.absoluteString;
+    BOOL allowed = action.targetFrame.mainFrame &&
+        ((!self.ready && [url isEqualToString:@"lightning-preview://local/"]) ||
+         [url hasPrefix:@"lightning-preview://local/#"]);
+    decide(allowed ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+}
+
+- (NSString *)resource:(NSString *)name {
+    NSString *path = [[NSBundle bundleForClass:self.class] pathForResource:name ofType:@"gz"];
+    if (!path) return nil;
+    gzFile file = gzopen(path.fileSystemRepresentation, "rb");
+    if (!file) return nil;
+    NSMutableData *data = [NSMutableData data];
+    char buffer[8192];
+    int count;
+    while ((count = gzread(file, buffer, sizeof(buffer))) > 0) [data appendBytes:buffer length:count];
+    int result = gzclose(file);
+    if (count < 0 || result != Z_OK) return nil;
+    return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+}
+
+- (void)showError {
+    if (self.errorLabel) return;
+    NSTextField *label = [NSTextField wrappingLabelWithString:self.errorMessage];
+    label.frame = NSInsetRect(self.bounds, 24, 24);
+    label.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [self addSubview:label];
+    self.errorLabel = label;
+}
+
+- (void)webView:(WKWebView *)view didFinishNavigation:(WKNavigation *)navigation {
+    self.ready = YES;
+    [self renderLatest];
+}
+
+- (void)updatePreview:(NSDictionary *)options {
+    if (!options) { [self showError]; return; }
+    self.files.images = options[@"images"];
+    self.source = options[@"source"];
+    [self renderLatest];
+}
+
+// Install the libraries once per view. While WebKit is busy, retain only
+// the newest pending revision instead of enqueuing every edit over IPC.
+- (void)renderLatest {
+    if (!self.ready || !self.source || self.rendering) return;
+    NSString *script = @"globalThis.renderPreview(source)";
+    NSMutableDictionary *arguments = [@{@"source": self.source} mutableCopy];
+    if (!self.installed) {
+        NSString *marked = self.markdown ? [self resource:@"markdown.js"] : @"";
+        NSString *purify = [self resource:@"purify.js"];
+        NSString *render = [self resource:@"render.js"];
+        NSString *css = self.markdown ? [self resource:@"markdown.css"] : @"";
+        if (!marked || !purify || !render || !css) { [self showError]; return; }
+        arguments[@"stylesheet"] = self.markdown ? css : NSNull.null;
+        script = [@[marked, purify, @"globalThis.renderPreview = (source) => {\n", render,
+                    @"}", script] componentsJoinedByString:@"\n;\n"];
+    }
+    self.rendering = YES;
+    self.source = nil;
+    __weak typeof(self) weakView = self;
+    [self callAsyncJavaScript:script arguments:arguments inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld
+            completionHandler:^(id result, NSError *error) {
+        LTDocumentPreview *preview = weakView;
+        preview.rendering = NO;
+        preview.installed = !error;
+        if (error) [preview showError];
+        else [preview.errorLabel removeFromSuperview];
+        [preview renderLatest];
+    }];
+}
+
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView { [self showError]; }
+- (void)webView:(WKWebView *)view didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    if (error.code != NSURLErrorCancelled) [self showError];
+}
+- (void)webView:(WKWebView *)view didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    if (error.code != NSURLErrorCancelled) [self showError];
+}
+@end

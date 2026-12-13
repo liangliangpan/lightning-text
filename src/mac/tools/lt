@@ -1,0 +1,15 @@
+#!/bin/bash
+# Open LightningText or pass existing files and folders to the macOS app.
+set -eu
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    echo "Usage: lt [file or folder ...]"
+    exit 0
+fi
+script="$(realpath "$0")"
+for app in "${script%/*}/../build/LightningText.app" "$HOME/Applications/LightningText.app" /Applications/LightningText.app; do
+    if [[ -x "$app/Contents/MacOS/LightningText" ]]; then
+        # A path containing ".." can make Launch Services pick an installed copy.
+        exec /usr/bin/open -a "$(realpath "$app")" -- "$@"
+    fi
+done
+exec /usr/bin/open -a LightningText -- "$@"

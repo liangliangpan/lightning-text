@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Screenshots/LightningText.png" width="112" alt="LightningText icon">
+  <img src="screenshots/LightningText.png" width="112" alt="LightningText icon">
 </p>
 
 # LightningText
@@ -14,10 +14,10 @@ AppKit and Core Text handle everyday editing. Markdown and HTML previews,
 draw.io and mind maps use separate WebKit components that load on demand.
 The bundled editors work offline. The interface supports English and Simplified Chinese.
 
-![LightningText editing a Swift file](Screenshots/editor.png)
+![LightningText editing a Swift file](screenshots/editor.png)
 
 [Build](#build--install) · [Features](#whats-implemented) · [Data tools](#data-tools) ·
-[Performance](#performance) · [Plug-in protocol](Plugins/README.md) ·
+[Performance](#performance) · [Plug-in protocol](plugins/README.md) ·
 [Screenshots](#screenshots)
 
 ## Build & install
@@ -25,15 +25,18 @@ The bundled editors work offline. The interface supports English and Simplified 
 The deployment target is macOS 13. Build on macOS with Xcode or the Command
 Line Tools, a Swift 5.9 or newer toolchain and Python 3. The build script
 compiles the native editor, generates the icon, packages offline resources
-and signs the app locally. Run these commands from the repository root.
+and signs the app locally. From the repository root, choose a command below.
 
 ```sh
-./Tools/build.sh
-open build/LightningText.app
+./src/build.sh                      # Build the release app
+./src/build.sh debug                # Build the debug app
+./src/build.sh --run                # Build and open the release app
+./src/build.sh debug --run README.md  # Open a file in the debug app
 ```
 
-Use `./Tools/build.sh debug` for a debug build. To install the release, copy
-`build/LightningText.app` to Applications. The build is ad-hoc signed for local use.
+Both configurations write to `src/mac/build/LightningText.app`. To install
+the release, run `./src/build.sh` and copy the resulting app to Applications.
+The build is ad-hoc signed for local use.
 
 ### Command line
 
@@ -42,10 +45,10 @@ prefers the build in its checkout, then looks for an installed copy.
 
 ```sh
 mkdir -p "$HOME/.local/bin"
-ln -s "$PWD/Tools/lt" "$HOME/.local/bin/lt"
+ln -s "$PWD/src/mac/tools/lt" "$HOME/.local/bin/lt"
 lt
-lt README.md Package.swift
-lt Sources
+lt README.md src/mac/Package.swift
+lt src/mac/sources
 ```
 
 Pass existing file or directory paths. The launcher forwards them to macOS
@@ -403,7 +406,7 @@ Open a `.drawio` or `.drawio.xml` file to edit it visually. Ordinary
 `.drawio` type for Finder. To work alongside notes, right-click the
 diagram tab and choose **Open on Right**.
 
-The [built-in draw.io plug-in](Plugins/DrawIO/README.md) runs offline in a non-persistent
+The [built-in draw.io plug-in](plugins/draw_io/README.md) runs offline in a non-persistent
 WebKit view. It uses the app's language and appearance when the canvas
 loads. Cloud services, online images and external plug-ins are disabled.
 The bundle includes the standard shape libraries and English and Chinese
@@ -482,10 +485,10 @@ logging calls. Keep secrets and private data out of logs.
 
 Closing all tabs using a plug-in allows updates and removal.
 Uninstalling leaves documents and logs in place. User plug-ins live under `~/.lightning-text/plugins/<id>/<version>/`.
-The build packages official plug-ins from `Plugins/` with a catalog of defaults.
+The build packages official plug-ins from `plugins/` with a catalog of defaults.
 The registry stores metadata and preferences. Installation does not start
 a WebView or change system file associations. See the
-[package format and API](Plugins/README.md) for a working example and limits.
+[package format and API](plugins/README.md) for a working example and limits.
 **Help ▸ Plug-in Protocol** and **Settings ▸ Plug-ins ▸ View plug-in protocol**
 open the same bundled Markdown guide in preview mode.
 
@@ -501,9 +504,9 @@ The plug-in uses an ephemeral WKWebView. Document scripts, remote resources,
 navigation away from the document and form submission are disabled. Local
 images, CSS and web fonts resolve under the document directory. Symlinks and
 individual files over 32 MiB are skipped. HTML is a static preview. Markdown
-uses [Marked, DOMPurify and GitHub Markdown CSS](Preview/Vendor/README.md).
+uses [Marked, DOMPurify and GitHub Markdown CSS](src/mac/preview/vendor/README.md).
 The build uses the checked-in releases and includes their licenses. No
-network connection or Node installation is needed. Use `Tools/build.sh` to
+network connection or Node installation is needed. Use `./src/build.sh` to
 build the complete app, since `swift build` alone builds only the editor.
 
 ## Paste images into Markdown
@@ -587,7 +590,7 @@ Median typing time including a forced render was 2.6 ms, up from 2.1 ms.
 Sampled peak footprint fell from 460.3 to 143.5 MiB and steady RSS from
 500.1 to 209.9 MiB. Idle CPU stayed below 0.1% of one core in these samples.
 The production app was measured separately for ten seconds per case. See
-`Tools/benchmark.py` for the fixtures and sampling method.
+`src/mac/tools/benchmark.py` for the fixtures and sampling method.
 
 The fast storage path keeps LF-delimited ASCII input of at least 512 KiB in
 shared byte slices. Edits expand affected pages to UTF-16. Other encodings
@@ -881,8 +884,8 @@ this is not a memory-mapped viewer for arbitrarily large files.
 To reproduce the measurement and write a JSON report:
 
 ```sh
-./Tools/build.sh
-python3 Tools/benchmark.py --output /tmp/lightning-text-performance.json
+./src/build.sh
+python3 src/mac/tools/benchmark.py --output /tmp/lightning-text-performance.json
 # --quick uses one trial per case for a shorter diagnostic run.
 ```
 
@@ -907,7 +910,7 @@ preferences, flush system caches or stop an existing editor session.
   changing focus commits it as one undo step. The candidate rectangle follows
   the selection inside preedit, including horizontal scrolling.
 - **Selection** — olive band on the Monokai background, bright enough to spot
-  at a glance (`selection` in `Resources/palette.json`).
+  at a glance (`selection` in `src/mac/sources/lightning_text/resources/palette.json`).
 - **Paste** — verbatim (no auto-indent rewriting), `\r\n` normalised, replaces
   every selection, and falls back to RTF/HTML for apps that publish no plain
   text.
@@ -993,36 +996,41 @@ preferences, flush system caches or stop an existing editor session.
 
 | | |
 | --- | --- |
-| ![Editor](Screenshots/editor.png) | ![Selection](Screenshots/selection.png) |
-| ![Find panel](Screenshots/find-panel.png) | ![Command palette](Screenshots/command-palette.png) |
-| ![Word wrap](Screenshots/word-wrap.png) | ![Project sidebar](Screenshots/sidebar.png) |
-| ![JSON tree](Screenshots/json-tree.png) | ![CSV table](Screenshots/csv-table.png) |
+| ![Editor](screenshots/editor.png) | ![Selection](screenshots/selection.png) |
+| ![Find panel](screenshots/find-panel.png) | ![Command palette](screenshots/command-palette.png) |
+| ![Word wrap](screenshots/word-wrap.png) | ![Project sidebar](screenshots/sidebar.png) |
+| ![JSON tree](screenshots/json-tree.png) | ![CSV table](screenshots/csv-table.png) |
 
 ## Layout
 
 ```
-Sources/LightningText/
-  Core/          document, gap buffer and paged text, line and match indexes, data tools
-  Core/SyntaxDefs/  per-language rule tables
-  UI/            editor view (Core Text), chrome, panels, sidebar, menus
-  App/           app delegate, self-test, preview/bench/menutest harnesses
-  Resources/     palette.json (colours sampled from Sublime's Monokai + Adaptive)
-Diagram/         WebKit bridge and LightningText SDK
-Preview/         on-demand Markdown and HTML rendering
-Plugins/         built-in draw.io and Mind Map editors, SDK guide
-PluginServices/  HTTP and fixed-command XPC services
-Tools/           build.sh, make-icon.swift, lt, packaging and benchmark scripts
+src/
+  build.sh                   native build and optional launch
+  mac/
+    Package.swift            Swift package manifest
+    sources/lightning_text/
+      core/                  documents, text buffers, indexes and data tools
+        syntax_defs/         per-language rule tables
+      ui/                    Core Text editor, chrome, panels, sidebar and menus
+      app/                   app delegate, session handling and test harnesses
+      resources/             editor and chrome palette
+    diagram/                 WebKit bridge and LightningText SDK
+    preview/                 on-demand Markdown and HTML rendering
+    plugin_services/         HTTP and fixed-command XPC services
+    tools/                   app assembly, lt, packaging and benchmarks
+plugins/                     built-in draw.io and Mind Map editors, SDK guide
+screenshots/                 README images
 ```
 
 ## Verification harnesses
 
-Run `python3 Tools/regression.py` after building to run the entire suite
+Run `python3 src/mac/tools/regression.py` after building to run the entire suite
 from a logged-in macOS desktop session. Each case gets a fresh temporary
 home, preferences and recovery directory. Some checks create temporary windows.
 To run an individual harness, use the matching command below.
 
 ```sh
-LT_BIN="build/LightningText.app/Contents/MacOS/LightningText"
+LT_BIN="src/mac/build/LightningText.app/Contents/MacOS/LightningText"
 "$LT_BIN" --selftest         # engine assertions
 "$LT_BIN" --basiceditingtest # Chinese/Unicode insertion, selection, deletion, clipboard and IME contracts
 "$LT_BIN" --tooltest         # data tools, tables, log rotation, archives and workspace switching

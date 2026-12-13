@@ -1,0 +1,156 @@
+import AppKit
+
+struct EditorCommand {
+    var id: String
+    private var sourceTitle: String
+    var title: String { L(sourceTitle) }
+    var shortcut: String
+    init(id: String, title: String, shortcut: String = "") {
+        self.id = id; self.sourceTitle = title; self.shortcut = shortcut
+    }
+}
+
+enum CommandCatalog {
+    static let all: [EditorCommand] = [
+        .init(id: "file.new", title: "File: New File", shortcut: "⌘N"),
+        .init(id: "file.diagram", title: "File: New Diagram"),
+        .init(id: "file.open", title: "File: Open File…", shortcut: "⌘O"),
+        .init(id: "file.openHex", title: "File: Open in Hex…", shortcut: "⌥⌘O"),
+        .init(id: "hex.toggle", title: "Edit: Toggle Hex Mode", shortcut: "⌃H"),
+        .init(id: "hex.insert", title: "Edit: Toggle Insert Bytes", shortcut: "⌃⌘I"),
+        .init(id: "file.save", title: "File: Save", shortcut: "⌘S"),
+        .init(id: "file.saveAs", title: "File: Save As…", shortcut: "⇧⌘S"),
+        .init(id: "file.close", title: "File: Close Tab", shortcut: "⌘W"),
+        .init(id: "file.saveAll", title: "File: Save All", shortcut: "⌥⌘S"),
+        .init(id: "file.reopen", title: "File: Reopen Closed Tab", shortcut: "⇧⌘T"),
+        .init(id: "tab.others", title: "Tab: Close Other Tabs"),
+        .init(id: "tab.left", title: "Tab: Close Tabs to the Left"),
+        .init(id: "tab.right", title: "Tab: Close Tabs to the Right"),
+        .init(id: "tab.clean", title: "Tab: Close Unmodified Tabs"),
+        .init(id: "tab.all", title: "Tab: Close All Tabs"),
+        .init(id: "edit.undo", title: "Edit: Undo", shortcut: "⌘Z"),
+        .init(id: "edit.redo", title: "Edit: Redo", shortcut: "⇧⌘Z"),
+        .init(id: "edit.formatJSON", title: "Edit: Format JSON", shortcut: "⌥⇧F"),
+        .init(id: "edit.duplicate", title: "Edit: Duplicate Line", shortcut: "⇧⌘D"),
+        .init(id: "edit.deleteLine", title: "Edit: Delete Line", shortcut: "⌃⇧K"),
+        .init(id: "edit.moveLineUp", title: "Edit: Swap Line Up", shortcut: "⌘⌃↑"),
+        .init(id: "edit.moveLineDown", title: "Edit: Swap Line Down", shortcut: "⌘⌃↓"),
+        .init(id: "edit.comment", title: "Edit: Toggle Comment", shortcut: "⌘/"),
+        .init(id: "edit.indent", title: "Edit: Indent", shortcut: "⌘]"),
+        .init(id: "edit.outdent", title: "Edit: Outdent", shortcut: "⌘["),
+        .init(id: "edit.insertLineAfter", title: "Edit: Insert Line After", shortcut: "⌘↩"),
+        .init(id: "selection.undo", title: "Selection: Undo Selection", shortcut: "⌘U"),
+        .init(id: "selection.redo", title: "Selection: Redo Selection", shortcut: "⇧⌘U"),
+        .init(id: "selection.line", title: "Selection: Expand Selection to Line", shortcut: "⌘L"),
+        .init(id: "selection.split", title: "Selection: Split into Lines", shortcut: "⇧⌘L"),
+        .init(id: "selection.nextOccurrence", title: "Selection: Add Next Occurrence", shortcut: "⌘D"),
+        .init(id: "selection.allOccurrences", title: "Selection: Select All Occurrences", shortcut: "⌃⌘G"),
+        .init(id: "selection.unique", title: "Selection: Sort / Unique Lines"),
+        .init(id: "view.fold", title: "View: Fold", shortcut: "⌥⌘["),
+        .init(id: "view.unfold", title: "View: Unfold", shortcut: "⌥⌘]"),
+        .init(id: "view.foldAll", title: "View: Fold All", shortcut: ""),
+        .init(id: "view.unfoldAll", title: "View: Unfold All", shortcut: ""),
+        .init(id: "view.lineNumbers", title: "View: Toggle Line Numbers", shortcut: ""),
+        .init(id: "view.indentGuides", title: "View: Toggle Indent Guides", shortcut: ""),
+        .init(id: "view.occurrences", title: "View: Toggle Occurrence Highlights", shortcut: ""),
+        .init(id: "find.files", title: "Find: Find in Files…", shortcut: "⇧⌘F"),
+        .init(id: "find.show", title: "Find: Show Find Panel", shortcut: "⌘F"),
+        .init(id: "find.next", title: "Find: Find Next", shortcut: "⌘G"),
+        .init(id: "find.prev", title: "Find: Find Previous", shortcut: "⇧⌘G"),
+        .init(id: "find.replace", title: "Find: Replace…", shortcut: "⌥⌘F"),
+        .init(id: "find.all", title: "Find: Find All"),
+        .init(id: "find.replaceNext", title: "Find: Replace Next", shortcut: "⌥⌘E"),
+        .init(id: "find.replaceAll", title: "Find: Replace All"),
+        .init(id: "find.selection", title: "Find: Use Selection for Find", shortcut: "⌘E"),
+        .init(id: "find.replaceSelection", title: "Find: Use Selection for Replace", shortcut: "⇧⌘E"),
+        .init(id: "find.incremental", title: "Find: Incremental Find", shortcut: "⌘I"),
+        .init(id: "goto.anything", title: "Goto: Goto Anything…", shortcut: "⌘P"),
+        .init(id: "goto.line", title: "Goto: Goto Line…", shortcut: "⌃G"),
+        .init(id: "goto.symbol", title: "Goto: Goto Symbol…", shortcut: "⌘R"),
+        .init(id: "goto.commandPalette", title: "Goto: Command Palette…", shortcut: "⇧⌘P"),
+        .init(id: "view.sidebar", title: "View: Toggle Side Bar", shortcut: "⌘K,⌘B"),
+        .init(id: "view.minimap", title: "View: Toggle Minimap"),
+        .init(id: "view.wrap", title: "View: Toggle Word Wrap", shortcut: "⌥⌘W"),
+        .init(id: "view.zoomIn", title: "View: Increase Font Size", shortcut: "⌘+"),
+        .init(id: "view.zoomOut", title: "View: Decrease Font Size", shortcut: "⌘-"),
+        .init(id: "view.zoomReset", title: "View: Reset Font Size", shortcut: "⌘0"),
+        .init(id: "view.fullscreen", title: "View: Toggle Full Screen", shortcut: "⌃⌘F"),
+        .init(id: "tab.next", title: "Tab: Next Tab", shortcut: "⌃⇥"),
+        .init(id: "tab.prev", title: "Tab: Previous Tab", shortcut: "⌃⇧⇥"),
+    ] + DataTool.allCases.map { EditorCommand(id: $0.id, title: $0.rawValue, shortcut: $0.shortcut) }
+
+    static func perform(id: String, on controller: MainWindowController) {
+        if let tool = DataTool.allCases.first(where: { $0.id == id }) {
+            controller.runTool(tool)
+            return
+        }
+        switch id {
+        case "file.new": controller.newFile(nil)
+        case "file.diagram": controller.newDiagram(nil)
+        case "file.open": controller.openDocument(nil)
+        case "file.openHex": controller.openHex(nil)
+        case "hex.toggle": controller.toggleHex(nil)
+        case "hex.insert": controller.toggleHexInsert(nil)
+        case "file.save": controller.saveDocument(nil)
+        case "file.saveAs": controller.saveDocumentAs(nil)
+        case "file.close": controller.closeTab()
+        case "file.saveAll": controller.saveAllDocuments(nil)
+        case "file.reopen": controller.reopenClosedTab(nil)
+        case "tab.others": controller.performTabAction(.others)
+        case "tab.left": controller.performTabAction(.left)
+        case "tab.right": controller.performTabAction(.right)
+        case "tab.clean": controller.performTabAction(.clean)
+        case "tab.all": controller.performTabAction(.all)
+        case "edit.undo": controller.undo(nil)
+        case "edit.redo": controller.redo(nil)
+        case "edit.formatJSON": controller.formatJSON(nil)
+        case "edit.duplicate": controller.duplicateLine(nil)
+        case "edit.deleteLine": controller.deleteLine(nil)
+        case "edit.moveLineUp": controller.moveLineUp(nil)
+        case "edit.moveLineDown": controller.moveLineDown(nil)
+        case "edit.comment": controller.toggleComment(nil)
+        case "edit.indent": controller.indentMore(nil)
+        case "edit.outdent": controller.indentLess(nil)
+        case "edit.insertLineAfter": controller.insertLineAfter(nil)
+        case "selection.undo": controller.undoSelection(nil)
+        case "selection.redo": controller.redoSelection(nil)
+        case "selection.line": controller.expandToLine(nil)
+        case "selection.split": controller.splitIntoLines(nil)
+        case "selection.nextOccurrence": controller.addNextOccurrence(nil)
+        case "selection.allOccurrences": controller.selectAllOccurrences(nil)
+        case "selection.unique": controller.uniqueLines(nil)
+        case "view.fold": controller.foldCode(nil)
+        case "view.unfold": controller.unfoldCode(nil)
+        case "view.foldAll": controller.foldAllCode(nil)
+        case "view.unfoldAll": controller.unfoldAllCode(nil)
+        case "view.lineNumbers": controller.toggleLineNumbers(nil)
+        case "view.indentGuides": controller.toggleIndentGuides(nil)
+        case "view.occurrences": controller.toggleOccurrences(nil)
+        case "find.files": controller.showFindInFiles(nil)
+        case "find.show": controller.showFind(nil)
+        case "find.next": controller.findNextAction(nil)
+        case "find.prev": controller.findPreviousAction(nil)
+        case "find.replace": controller.showReplacePanel(nil)
+        case "find.all": controller.findAllAction(nil)
+        case "find.replaceNext": controller.replaceNextAction(nil)
+        case "find.replaceAll": controller.replaceAllAction(nil)
+        case "find.selection": controller.useSelectionForFind(nil)
+        case "find.replaceSelection": controller.useSelectionForReplace(nil)
+        case "find.incremental": controller.showIncrementalFind(nil)
+        case "goto.anything": controller.showGotoAnything(nil)
+        case "goto.line": controller.showGotoLine(nil)
+        case "goto.symbol": controller.showSymbolPanel(nil)
+        case "goto.commandPalette": controller.showCommandPalette(nil)
+        case "view.sidebar": controller.toggleSidebar()
+        case "view.minimap": controller.toggleMinimap(nil)
+        case "view.wrap": controller.toggleWordWrap(nil)
+        case "view.zoomIn": controller.increaseFontSize(nil)
+        case "view.zoomOut": controller.decreaseFontSize(nil)
+        case "view.zoomReset": controller.resetFontSize(nil)
+        case "view.fullscreen": controller.toggleFullScreen(nil)
+        case "tab.next": controller.nextTab(nil)
+        case "tab.prev": controller.previousTab(nil)
+        default: break
+        }
+    }
+}

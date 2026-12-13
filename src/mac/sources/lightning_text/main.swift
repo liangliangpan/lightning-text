@@ -1,0 +1,157 @@
+import AppKit
+
+let arguments = CommandLine.arguments
+if arguments.contains("--tooltest") { exit(ToolTest.run()) }
+if arguments.contains("--stresstest") { exit(StressTest.run()) }
+
+if arguments.contains("--sidebartest") {
+    exit(SidebarTest.run())
+}
+
+if arguments.contains("--pluginfiletest") {
+    exit(PluginFileTest.run())
+}
+
+if arguments.contains("--pluginv2test") {
+    exit(PluginV2Test.run())
+}
+
+if arguments.contains("--plugintest") {
+    exit(PluginTest.run())
+}
+
+if arguments.contains("--diagramtest") {
+    exit(DiagramTest.run())
+}
+
+if arguments.contains("--splittest") {
+    exit(SplitTest.run())
+}
+
+if arguments.contains("--previewtest") {
+    exit(DocumentPreviewTest.run())
+}
+
+if arguments.contains("--basiceditingtest") {
+    exit(BasicEditingTest.run())
+}
+
+if arguments.contains("--performancetest") {
+    exit(PerformanceTest.run())
+}
+
+if arguments.contains("--settingstest") {
+    exit(SettingsTest.run())
+}
+
+if arguments.contains("--undotest") {
+    exit(UndoTest.run())
+}
+
+if arguments.contains("--findtest") {
+    exit(FindTest.run())
+}
+
+if arguments.contains("--statustest") {
+    exit(StatusTest.run())
+}
+
+if arguments.contains("--difftest") {
+    exit(DiffTest.run())
+}
+
+if arguments.contains("--advancedtest") {
+    exit(AdvancedEditingTest.run())
+}
+
+if arguments.contains("--tabtest") {
+    exit(TabTest.run())
+}
+
+if arguments.contains("--filewatchtest") {
+    exit(FileWatchTest.run())
+}
+
+if arguments.contains("--recoverytest") {
+    exit(RecoveryTest.run())
+}
+
+if arguments.contains("--navigationtest") {
+    exit(NavigationTest.run())
+}
+
+if arguments.contains("--imagetest") {
+    exit(ImagePasteTest.run())
+}
+
+if arguments.contains("--jsontest") {
+    exit(JSONTest.run())
+}
+
+if arguments.contains("--quittest") {
+    QuitTest.run()
+}
+
+if arguments.contains("--hextest") {
+    exit(HexTest.run())
+}
+
+if arguments.contains("--selftest") {
+    SelfTest.run()
+    exit(0)
+}
+
+if arguments.contains("--pastetest") {
+    PasteTest.run()
+    exit(0)
+}
+
+if arguments.contains("--imetest") {
+    IMETest.run()
+    exit(0)
+}
+
+if arguments.contains("--mousetest") {
+    MouseTest.run()
+    exit(0)
+}
+
+if arguments.contains("--typetest") {
+    TypeTest.run()
+    exit(0)
+}
+
+if arguments.contains("--wraptest") {
+    exit(WrapTest.run())
+}
+
+if arguments.contains("--chrometest") {
+    exit(ChromeTest.run())
+}
+
+if arguments.contains("--menutest") {
+    MenuTest.run()
+    exit(0)
+}
+
+if let index = arguments.firstIndex(of: "--bench"), index + 1 < arguments.count {
+    Bench.run(path: arguments[index + 1])
+    exit(0)
+}
+
+if let index = arguments.firstIndex(of: "--preview"), index + 1 < arguments.count {
+    Preview.run(outputPath: arguments[index + 1])
+    exit(0)
+}
+
+let app = NSApplication.shared
+do {
+    try AppPaths.current.prepare()
+} catch {
+    NSAlert(error: error).runModal()
+    exit(1)
+}
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.run()

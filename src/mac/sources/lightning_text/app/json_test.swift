@@ -1,0 +1,139 @@
+import AppKit
+
+enum JSONTest {
+    static func run() -> Int32 {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        app.mainMenu = MainMenu.build(appName: "LightningText")
+        SyntaxRegistry.register(DefaultSyntaxes.all)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = MainWindowController(pasteboard: board)
+        controller.showWindow(nil)
+        guard let window = controller.window,
+              let menu = app.mainMenu?.items.compactMap(\.submenu).first(where: { $0.title == "Edit" }),
+              let item = menu.item(withTitle: "Format JSON") else {
+            print("json FAIL missing window or menu item")
+            return 1
+        }
+        if app.keyWindow == nil { item.target = controller }
+        var checks = 0
+        var failures = 0
+        func check(_ condition: Bool, _ message: String) {
+            checks += 1
+            if !condition {
+                failures += 1
+                print("json FAIL \(message)")
+            }
+        }
+        func contents(_ doc: Document) -> String { doc.string(in: 0..<doc.length) }
+        func paste(_ text: String) {
+            board.clearContents()
+            board.setString(text, forType: .string)
+            controller.paste(nil)
+        }
+        let unit = SettingsStore.shared.settings.indentUnit
+        let compact = #"{"z":[1,{"id":123456789012345678901234567890}],"a":-0.2500E+03,"a":"中文😀 \"\\\/\u0041,{}"}"#
+        let doc = controller.activeDocument
+        check(!controller.validateMenuItem(item), "empty tab disabled")
+        paste(compact)
+        check(controller.validateMenuItem(item), "untitled text enabled")
+        menu.performActionForItem(at: menu.index(of: item))
+        let pretty = contents(doc)
+        check(pretty.hasPrefix("{\n\(unit)\"z\": [\n\(unit)\(unit)1,"), "menu indents in source order")
+        check(pretty.contains("123456789012345678901234567890"), "large integer preserved")
+        check(pretty.contains(#""a": -0.2500E+03,"#) && pretty.contains(#""a": "中文😀 \"\\\/\u0041,{}""#),
+              "duplicate keys, precision, escaping and Unicode")
+        check(doc.syntax.name == "JSON" && controller.tabs.count == 1, "highlight in place")
+        let revision = doc.generation
+        CommandCatalog.perform(id: "edit.formatJSON", on: controller)
+        check(doc.generation == revision, "idempotent command palette action")
+        controller.undo(nil)
+        check(contents(doc) == compact && doc.selections.primary.head == doc.length, "one undo restores paste")
+        controller.redo(nil)
+        check(contents(doc) == pretty, "redo")
+        controller.undo(nil)
+        check(item.keyEquivalent.lowercased() == "f" && item.keyEquivalentModifierMask == [.option, .shift],
+              "menu shortcut")
+        if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.option, .shift],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            characters: "Ï", charactersIgnoringModifiers: "F", isARepeat: false, keyCode: 3) {
+            app.sendEvent(event)
+            check(contents(doc) == pretty, "Option Shift F dispatches instead of typing a character")
+        } else { check(false, "create shortcut event") }
+
+        let snippet = Document(string: "log\n  [true,null]  done")
+        controller.addTab(document: snippet)
+        snippet.selections.setPrimary(Selection(6, 17))
+        controller.formatJSON(nil)
+        check(contents(snippet) == "log\n  [\n  \(unit)true,\n  \(unit)null\n  ]  done", "format embedded selection")
+        check(snippet.syntax.name == "Plain Text" && !snippet.selections.primary.isEmpty, "keep host syntax and selection")
+        controller.undo(nil)
+        check(!snippet.isDirty && snippet.selections.primary == Selection(6, 17), "selection undo returns to clean state")
+
+        let multiple = Document(string: "[1] x [2]")
+        controller.addTab(document: multiple)
+        multiple.selections.setMany([Selection(0, 3), Selection(6, 9)])
+        controller.formatJSON(nil)
+        check(contents(multiple) == "[\n\(unit)1\n] x [\n\(unit)2\n]", "all selected values")
+        controller.undo(nil)
+        check(contents(multiple) == "[1] x [2]", "one undo for multiple values")
+
+        let malformed = Document(string: "[1]\n😀 [1,]")
+        controller.addTab(document: malformed)
+        malformed.selections.setMany([Selection(0, 3), Selection(7, 11)])
+        controller.formatJSON(nil)
+        check(!malformed.isDirty && !malformed.undo.canUndo && contents(malformed) == "[1]\n😀 [1,]",
+              "invalid selection prevents partial edits")
+        check(malformed.selections.primary == .caret(10), "absolute UTF-16 error location")
+        controller.toggleHex(nil)
+        check(!controller.validateMenuItem(item), "hex mode disabled")
+        controller.formatJSON(nil)
+        check(!malformed.isDirty, "hex data untouched")
+
+        for source in ["", "  ", "{", "[,1]", "[1,]", "{\"k\":1,}", "{x:1}", "[1 2]", "true false",
+                       "{ \"a\" 0 }", "01", "-", "1.", "[1e+]", "nul", #""\q""#, #""\u12xz""#,
+                       "\"a\nb\"", "\"unterminated", "[}"] {
+            var parser = JSONFormatter(source, indent: "  ")
+            check((try? parser.format()) == nil, "reject \(source.debugDescription)")
+        }
+        for source in ["true", "false", "null", "0", "-0.5e-2", #""\b\f\n\r\t\uD83D\uDE00""#, "[]", "{}"] {
+            var parser = JSONFormatter(source, indent: "  ")
+            check((try? parser.format()) == source, "valid token \(source)")
+        }
+        var deep = JSONFormatter(String(repeating: "[", count: 300) + "0" + String(repeating: "]", count: 300), indent: "\t")
+        check((try? deep.format())?.contains(String(repeating: "\t", count: 300) + "0") == true, "300 levels of nesting")
+        let newline = Document(string: " { \"a\" : [  ], \"b\": { } } \n")
+        controller.addTab(document: newline)
+        controller.formatJSON(nil)
+        check(contents(newline) == "{\n\(unit)\"a\": [],\n\(unit)\"b\": {}\n}\n", "final newline and empty containers")
+
+        let record = #"{"id":12345678901234567890,"ok":true,"tags":["blue","green"]}"#
+        let large = "[" + Array(repeating: record, count: 20000).joined(separator: ",") + "]"
+        let big = Document(string: large)
+        controller.addTab(document: big)
+        let tab = controller.tabs.last!
+        func waitForFormat() {
+            let deadline = Date().addingTimeInterval(20)
+            while tab.formattingJSON && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            check(!tab.formattingJSON, "background formatting completed")
+        }
+        let start = ProcessInfo.processInfo.systemUptime
+        controller.formatJSON(nil)
+        check(tab.formattingJSON, "large input uses a background queue")
+        waitForFormat()
+        check(big.lineCount == 160002 && big.lineText(0) == "[" && big.lineText(big.lineCount - 1) == "]",
+              "large array fully formatted")
+        print("json: \(large.utf8.count) bytes, \(big.lineCount) lines, \(Int((ProcessInfo.processInfo.systemUptime - start) * 1000)) ms")
+        controller.undo(nil)
+        check(contents(big) == large && !big.isDirty, "large input undo")
+        controller.formatJSON(nil)
+        big.insertPastedText("new")
+        waitForFormat()
+        check(contents(big) == "new" + large, "never overwrite edits made during formatting")
+        print("json: \(checks - failures)/\(checks) passed")
+        return failures == 0 ? 0 : 1
+    }
+}

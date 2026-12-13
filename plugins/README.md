@@ -1,0 +1,539 @@
+# LightningText 插件协议
+
+**API v2** · 本文可在「帮助 → 插件协议」或「设置 → 插件 → 查看插件协议」中离线阅读。旧版 API v1 文档插件和工具仍可使用原有接口。
+
+用户插件通过 ZIP 分发，官方插件随应用打包。两种插件都使用本地 HTML、CSS、JavaScript。宿主管理标签、文件、保存和恢复，向主页面注入 `window.LT`。插件只在打开时加载 WebView。选择 **工具** 可制作数据看板和 API 客户端，选择 **编辑器** 可定义自己的文档格式。
+
+### LightningText SDK 与旧版兼容性
+
+新插件使用 `window.LT`。旧版插件仍可通过 `window.SL` 访问同一个 SDK 对象，无需重新打包。此次更名保持 API 版本、权限审批和消息格式不变。ZIP 文件名可以自行选择，插件身份由清单中的 `id` 决定。
+
+首次启动会从 `~/.sublime-lite/` 导入缺失的设置、会话和插件目录。内置插件的旧 ID `org.sublimelite.mindmap` 和 `org.sublimelite.drawio` 分别对应 `org.lightningtext.mindmap` 和 `org.lightningtext.drawio`。已有图标顺序、启用状态、插件配置和未保存文档会沿用。第三方插件应保留自己的 ID。旧日志留在原目录，新日志写入 `~/.lightning-text/logs/plugins/`。
+
+脑图插件可以读取 `sublime-lite.mindmap` 和 `lightning-text.mindmap` 两种版本号为 1 的文档。新快照使用后者。流程图保持 draw.io XML 格式。
+
+## 1. 五分钟开发一个工具
+
+新建 `TabInfo` 文件夹，放入下面三个 UTF-8 文件。这个示例显示当前标签和打开数量，并在标题或配置发生变化时刷新。
+
+### manifest.json
+
+```json
+{
+  "apiVersion": 2,
+  "id": "org.example.tabinfo",
+  "version": "1.0.0",
+  "name": { "en": "Tab Info", "zh-Hans": "标签信息" },
+  "kind": "tool",
+  "entry": "index.html",
+  "icon": { "symbol": "list.bullet.rectangle" },
+  "permissions": [],
+  "settings": [
+    { "key": "prefix", "type": "string", "label": "Prefix", "labelZh": "前缀",
+      "default": "当前标签", "required": true },
+    { "key": "showCount", "type": "boolean", "label": "Show count",
+      "labelZh": "显示数量", "default": true }
+  ]
+}
+```
+
+### index.html
+
+```html
+<!doctype html>
+<meta charset="utf-8">
+<h2 id="title"></h2>
+<p id="count"></p>
+<script src="./app.js"></script>
+```
+
+### app.js
+
+```js
+const unsubscribe = []
+function render() {
+  const { tabs, activeTab } = LT.environment
+  document.querySelector('#title').textContent = LT.settings.prefix + ' · ' + activeTab.title
+  document.querySelector('#count').textContent = LT.settings.showCount ? String(tabs.length) : ''
+}
+
+LT.register({
+  open({ settings, environment, tabId, locale, dark }) {
+    document.documentElement.lang = locale
+    document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+    render()
+    for (const event of ['tabsChanged', 'activeTabChanged', 'activeTabTitleChanged', 'settingsChanged']) {
+      unsubscribe.push(LT.on(event, render))
+    }
+  },
+  dispose() { unsubscribe.forEach(stop => stop()) }
+})
+```
+
+### 打包和安装
+
+在项目根目录执行以下命令，或将上述三个文件直接压缩到 ZIP 根目录。
+
+```sh
+python3 src/mac/tools/pack_plugin.py /path/to/TabInfo /tmp/TabInfo.ltplugin.zip
+```
+
+进入「设置 → 插件 → 安装 ZIP…」，选择压缩包，再点击「打开」。未申请额外文件读取、网络或命令权限的插件无需审批。只安装可信来源的包。插件可以读取用它打开的文档，并获得当前项目路径和标签标题。临时文件的标题可能包含首行文字。
+
+## 2. 插件清单
+
+| 字段 | 含义 |
+| --- | --- |
+| `apiVersion` | 新插件使用整数 2。版本 1 的权限必须为空 |
+| `id` | 小写反向域名，含至少两段，允许数字和连字符，最多 100 个字符 |
+| `version` | 三段数字版本，例如 `1.2.0`。更新需要更换版本号 |
+| `name` | 本地化名称，必须有 `en`，可加 `zh-Hans` |
+| `kind` | `tool` 或 `editor`。工具不声明 `document`，不参与文档保存和恢复 |
+| `icon` | 推荐 SF Symbol 名称。也支持 `{"file":"icon.png"}`，最大 255 × 255、128 KiB |
+| `entry` | ZIP 根目录下 HTML 入口的相对路径 |
+| `document` | 仅编辑器必填，声明 UTF-8 文档及后缀 |
+| `permissions` | 可省略或填空数组。可选 `network`、`commands` 和 `filesystem.read`（第 9 节） |
+| `commands` | 声明最多 32 个可信程序或固定操作，与 `commands` 权限同时出现。调用名不能重复 |
+| `settings` | 最多 64 个配置项，未声明时使用空数组 |
+| `defaultEnabled` | 内置插件的默认启用状态，省略时为关闭。用户安装的 ZIP 初始启用 |
+
+## 3. 配置和执行环境
+
+宿主在执行 `open` 前合并清单默认值和用户覆盖值，并交给插件一个只读快照。配置保存在本机，按插件 ID 隔离。用户在「设置 → 插件 → 配置…」保存时，已加载的插件收到更新。重置会恢复配置默认值并取消权限勾选，点击保存才生效。
+
+```json
+{
+  "settings": [
+    {"key":"endpoint", "label":"API URL", "labelZh":"服务地址", "type":"string", "required":true},
+    {"key":"pageSize", "type":"integer", "default":20, "min":1, "max":200},
+    {"key":"ratio", "type":"number", "default":1.5, "min":0.1},
+    {"key":"autoRefresh", "type":"boolean", "default":false},
+    {"key":"format", "type":"enum", "options":["table","json"], "default":"table"}
+  ]
+}
+```
+
+- `key` 在插件内唯一，以字母开始，最多 64 个字符。可使用字母、数字、下划线、点和连字符。保留 `constructor`、`prototype`。
+- `label`、`labelZh` 为英文和中文标签，省略时回退到 key。`type` 必填，`default` 的 JSON 类型必须匹配。数值的 `min`、`max` 包含边界。枚举选项为不同的非空字符串。
+- `required` 默认为 false。必填字符串不能全为空白。0 和 false 属于有效值。缺少必填值时先在配置页填写。未配置且无默认值的可选字段可能不存在。
+- 配置为普通本地数据，插件 JavaScript 可以读取。请勿将长期密钥或密码写进清单、配置或源代码。
+
+### 初始参数与事件
+
+`open({ mode, text, tool, locale, dark, settings, environment, tabId })` 在每次创建或重建页面时调用。通过 `LT.settings`、`LT.environment`、`LT.tabId` 读取最新状态。初始参数保持快照语义。
+
+```json
+{
+  "tabs": [
+    {"id":"a1", "title":"notes.md"},
+    {"id":"b2", "title":"标签信息"}
+  ],
+  "activeTab": {"id":"b2", "title":"标签信息"},
+  "project": {"name":"demo", "path":"/Users/example/src/demo"}
+}
+```
+
+`tabs` 按标签栏顺序排列。每个标签只含会话内的标识与显示标题，不含路径或其他文档的正文。同名文件按 ID 区分。`activeTab` 是窗口当前选中的标签，`tabId` 始终指当前插件自己的标签。分屏时焦点变化会切换活动标签。
+
+所有插件都可以读取 `LT.environment.project`。未打开项目时值为 `null`。打开文件夹后，`name` 是文件夹名称，`path` 是绝对路径。未指定文件夹时，首次成功打开的文件所在目录会成为项目根目录。切换标签、隐藏侧栏或单独调整搜索范围不会改变项目根目录。目录对象是只读快照，目录切换后请从 `LT.environment` 重新读取。收到路径并不授予文件读取权限。读取项目文件需要第 9 节的 `filesystem.read`。
+
+| 订阅事件 | 回调参数 (新值, 旧值) | 触发条件 |
+| --- | --- | --- |
+| `tabsChanged` | 标签数组 | 新建、关闭、排序或标题变化 |
+| `activeTabChanged` | 标签对象 | 活动标签 ID 变化，同名也触发 |
+| `activeTabTitleChanged` | 标签对象 | 当前显示的标题变化，包括切换、首行编辑、另存为 |
+| `projectChanged` | 目录对象或 `null` | 项目路径变化，即使活动标签不变也触发 |
+| `settingsChanged` | 有效配置对象 | 用户保存后配置值改变 |
+
+```js
+const stop = LT.on('activeTabTitleChanged', (current, previous) => {
+  console.log(previous.title, current.title)
+})
+// 不再需要时调用 stop()
+```
+
+监听只在 WebView 驻留期间有效。应用默认保留最近隐藏的一个网页编辑器 60 秒，可在「设置 → 编辑」中调整。被回收时监听终止，再次打开将收到最新快照。无需常驻进程或轮询。
+
+## 4. HTTP 请求
+
+在清单中设置 `"permissions": ["network"]`。安装时只显示一个 HTTP/HTTPS 授权项，默认不勾选。授权后可访问任意 HTTP 或 HTTPS URL，包括本机和内网。插件可以发送它获得的数据，明文 HTTP 有泄露风险，建议优先使用 HTTPS。
+
+```js
+async function refresh() {
+  const output = document.querySelector('#result')
+  try {
+    const response = await LT.http.get(LT.settings.endpoint, {
+      params: { page: 1 },
+      headers: { Accept: 'application/json' }
+    })
+    output.textContent = response.ok
+      ? JSON.stringify(response.data, null, 2)
+      : 'HTTP ' + response.status
+  } catch (error) {
+    output.textContent = error.message
+  }
+}
+```
+
+| 调用 | 行为 |
+| --- | --- |
+| `LT.http.get(url, options)` | GET 查询，可传 `params`、`headers`、`signal` |
+| `LT.http.post(url, data, options)` | 将 data 编码为 JSON，默认 Content-Type 为 application/json |
+| `LT.http.request({url,method,params,headers,body,data,signal})` | 支持 GET、HEAD、POST、PUT、PATCH、DELETE、OPTIONS。body 是 UTF-8 字符串，data 优先 |
+
+结果包含 `status`、`ok`、小写键的 `headers`、原始文本 `body` 和 `data`。JSON 自动解析，其他 UTF-8 返回文本。非 2xx 响应仍返回结果，重定向不会自动跟随。网络错误、权限不足或取消时 Promise 拒绝。
+
+请求由宿主的独立网络服务执行，网页仍禁止直接跨站访问。服务不共享浏览器登录态，无持久 Cookie 或凭据缓存。需要认证时自行提供合法的请求头。只将 API 响应作为数据处理，显示文本请用 `textContent`。
+
+## 5. 本地命令
+
+在 API v2 清单中声明 `"permissions": ["commands"]`，然后在 `commands` 数组中列出需要的程序或固定操作。两种形式可以混用。安装时每项默认不勾选，用户可在「设置 → 插件 → 配置…」随时撤销。可选的 `required: true` 表示必须授权后才能打开插件。未勾选的可选项不会阻止插件启动。
+
+### 5.1 按程序授权
+
+以下字段可合并到工具插件清单。程序名就是调用名。每个程序只声明一次，`description` 用来向用户解释用途。
+
+```json
+{
+  "permissions": ["commands"],
+  "commands": [
+    {"executable":"git", "description":"查看当前项目的提交历史", "required":true}
+  ]
+}
+```
+
+**只向可信插件授权。** 勾选后，宿主以当前用户身份在沙箱外执行该程序。插件可传入任意参数，程序可以使用本地文件、环境变量、登录凭据和网络，也可能调用其他程序。说明文字不限制实际用途。例如，授予 Git 权限也允许插件调用 Git 的写操作。未勾选 HTTP 权限时，程序本身仍可联网。授权按插件保存，对打开的所有项目生效。
+
+- `executable` 只能是文件名，长度 1 至 80 位，以英文字母或数字开头，其余字符可用英文字母、数字和 `_ . + -`。不接受路径。可选 `description` 为 1 至 160 个字符。请勿混入固定操作的 `id`、`name`、`arguments`、`parameters` 或 `workingDirectory`。
+- 安装界面显示解析后的可执行文件路径。宿主查找应用的 `PATH` 和常用目录，包括 `/opt/homebrew/bin`、`/usr/local/bin`、`~/.local/bin` 和 `~/bin`。用户也可选择同名可执行文件。宿主不加载交互式 Shell 配置。常见 Shell、脚本解释器和提权工具不能直接勾选。
+- 授权绑定所选入口文件。调用前校验解析路径、文件身份和 SHA-256。入口被替换、移除或发生变化时，调用会以 `CLI_CHANGED` 失败。请在插件配置页重新核对路径并勾选。校验范围仅限入口文件，不包含其依赖、脚本解释器和项目配置。
+- `LT.commands.run(executable, args, { stdin, signal })` 接受字符串数组，省略 `args` 表示无参数。最多 1024 项，UTF-8 总长不超过 128 KiB，禁止空字符 U+0000。宿主直接传入参数，不拼接 Shell 命令。空格、通配符和 `$HOME` 按字面传入。工作目录取调用时的项目根目录，无项目时使用系统临时目录。插件不能通过调用选项指定其他路径或环境变量。
+- 返回值为 `{ exitCode, stdout, stderr }`。输出按 UTF-8 解码。非零退出码也会返回结果，启动失败、未授权或取消会使 Promise 拒绝。只在插件页面可见时发起请求。
+
+下面的 Git 历史工具需要在 HTML 中提供 `<pre id="history"></pre>`。打开或切换项目时更新最近 20 条提交，项目名称和路径可从同一个对象读取。
+
+```js
+const output = document.querySelector('#history')
+let request
+const stop = []
+async function refreshHistory() {
+  request?.abort()
+  if (LT.environment.activeTab.id !== LT.tabId) return
+  const project = LT.environment.project
+  if (!project) {
+    output.textContent = '请先打开项目文件夹'
+    return
+  }
+  output.textContent = project.name + ' · 正在读取…'
+  const current = request = new AbortController()
+  try {
+    const result = await LT.commands.run(
+      'git', ['log', '-n', '20', '--oneline'], {signal: current.signal}
+    )
+    if (!current.signal.aborted) {
+      output.textContent = project.path + '\n' + (result.exitCode === 0 ? result.stdout : result.stderr)
+    }
+  } catch (error) {
+    if (!current.signal.aborted) output.textContent = error.message
+  }
+}
+LT.register({
+  open() {
+    stop.push(LT.on('projectChanged', refreshHistory))
+    stop.push(LT.on('activeTabChanged', refreshHistory))
+    refreshHistory()
+  },
+  dispose() {
+    stop.forEach(off => off())
+    request?.abort()
+  }
+})
+```
+
+### 5.2 沙箱内的固定操作
+
+已有的固定操作声明和授权继续有效，不会自动获得按程序授权。只需要下表中的固定功能时，优先使用这种形式。每项提供唯一的 `id`、说明 `name`、程序名和参数数组。调用时使用操作 ID，第二个参数传命名参数对象。
+
+```json
+{
+  "permissions": ["commands"],
+  "commands": [
+    {"id":"count","name":"统计行数","executable":"wc","arguments":["-l"]},
+    {"id":"git-log","name":"最近提交","executable":"git","workingDirectory":"workspace",
+     "arguments":["log","--oneline","-n","${count}"],
+     "parameters":{"count":{"type":"integer","min":1,"max":100}},
+     "required":false}
+  ]
+}
+```
+
+```js
+const stats = await LT.commands.run('count', {}, { stdin: 'a\nb\n' })
+const history = await LT.commands.run('git-log', { count: 10 })
+if (history.exitCode === 0) console.log(history.stdout)
+else console.error(history.stderr)
+```
+
+每个操作由用户单独授权。`required: true` 表示该操作必须获准才能打开插件。宿主与独立沙箱进程分别校验参数，禁止 Shell 表达式、任意路径、未声明的参数和脚本解释器。未支持的操作置灰并标出风险。用户无需额外批准工作区。固定操作在无网络授权的沙箱进程中执行。
+
+参数占位符必须占用完整的参数位置。可变参数为整数，必须指定 1 到 10000 内的上下限。目前支持下列操作。
+
+| 程序 | 允许的参数 |
+| --- | --- |
+| `wc` | `-c`、`-l`、`-w`、`-m` |
+| `sort` / `uniq` | sort 支持 `-f -r -n -u`，uniq 支持 `-c -i -u -d`，每个选项单独填写 |
+| `head` / `tail` | 可指定 `-n` 和行数 |
+| `base64` | 编码，或用 `-D` 解码。输出按 UTF-8 读取 |
+| `uname` / `sw_vers` | uname 支持 `-m -r -s`，sw_vers 支持 `-productVersion` 或 `-buildVersion` |
+| `git status` | `--short`、`--porcelain`、`--branch`、`-s`、`-b` |
+| `git log` | 可选 `--oneline`，随后可选 `-n` 和数量，默认 100 条 |
+| `git diff` | `--stat`、`--name-only`、`--cached`、`--shortstat` |
+
+Git 在当前项目根目录运行，需要系统开发工具。项目必须有本地 `.git` 目录。含外部过滤器、配置引用等不支持的仓库会被拒绝。其余工具在隔离目录运行，输入通过 `stdin` 传入。省略 `workingDirectory` 时自动选择 Git 的 `workspace` 或其他命令的 `isolated`。
+
+### 5.3 资源限制和取消
+
+同一插件最多并发 4 个 HTTP 请求和 2 个命令。可信程序和固定操作共用这 2 个名额。单次超时 30 秒，HTTP 请求体和响应体各限 10 MiB，命令输入限 1 MiB，标准输出与错误输出合计限 10 MiB。两种 API 都接受 `AbortController` 的 `signal`。页面隐藏或关闭、插件停用或撤权时会取消相关请求。授权可以在配置页随时更改。升级有权限的 ZIP 时需重新授权。
+
+常见错误包括 `PERMISSION_DENIED`、`INVALID_PARAMETER`、`NO_PROJECT`、`UNSUPPORTED_REPOSITORY`、`TOOL_UNAVAILABLE`、`CLI_CHANGED`、`NETWORK_ERROR`、`BUSY`、`RESPONSE_TOO_LARGE`、`CANCELLED` 和 `TIMEOUT`。建议先完成页面初始化，再异步获取数据。
+
+## 6. 文档编辑器
+
+将 `kind` 设为 `editor`，声明如下字段。后缀使用小写，不带开头的点，最多 16 个。普通格式按最长后缀匹配。ZIP 不能占用已注册的格式或 txt、json、md、html、xml、drawio、drawio.xml 等保留后缀。宿主只把以 .drawio 或 .drawio.xml 结尾的文件交给内置流程图插件，即使其他插件声明了更长的复合后缀。
+
+```json
+{
+  "document": {
+    "extensions": ["example", "example.json"],
+    "defaultExtension": "example",
+    "encoding": "utf-8"
+  }
+}
+```
+
+页面内放置一个 `<textarea id="content"></textarea>`，并加载本地脚本。
+
+```js
+const field = document.getElementById('content')
+field.addEventListener('input', () => LT.changed())
+LT.register({
+  open({ mode, text }) { field.value = mode === 'new' ? '' : text },
+  snapshot({ reason }) { return field.value },
+  saved({ revision }) { field.dataset.savedRevision = String(revision) },
+  undo() { document.execCommand('undo') },
+  redo() { document.execCommand('redo') }
+})
+```
+
+- 每个页面注册一次。回调可以返回 Promise。`mode` 为 `new`、`open`、`restore`。传入的 `text` 是当前文档的完整 UTF-8 内容，工具的 `tool` 为 true。
+- 每次编辑、撤销或重做后调用 `LT.changed()`。宿主立即给当前插件的标签加上已修改标记。快照内容与已保存版本一致时，宿主会清除标记。`kind: "tool"` 不支持文档修改标记、保存或草稿恢复。
+- `snapshot({reason})` 返回完整字符串，普通插件的文档和快照按 UTF-8 编码后最多 16 MiB。内置流程图的兼容处理见第 7.1 节。原因有 `open`、`checkpoint`、`hide`、`save`。检查点保留输入法状态，保存时提交编辑。若无法提供一致内容，请抛出异常以阻止写入。
+- 可选回调有 `undo`、`redo`、`copy`、`cut`、`paste`、`selectAll`、`findReplace`、`saved({revision})` 和 `dispose()`。销毁通知只尽力发送，持久化请依赖快照。
+
+### 6.1 自动快照与恢复
+
+当前活动标签调用 `LT.changed()` 后，SDK 等待约 1 秒再请求一次 `checkpoint`，期间的多次修改会合并。宿主把快照留在内存中，按约 2 秒的间隔合并会话写入。空闲时没有周期性快照，会话内容和状态都没变时跳过写盘。
+
+切换标签时，宿主可请求一次 `hide` 快照。分屏切换焦点时，SDK 也会收集原标签尚未提交的编辑。非活动标签不启动 1 秒计时器。后台调用 `LT.changed()` 仍会标记修改，切回该标签后才自动补取快照。保存、关闭、回收页面或退出时可立即请求快照。外部程序修改了文件时，宿主也可能在重新加载前请求一次 `checkpoint`。
+
+未保存内容保存在 `~/.lightning-text/session.json` 的 `entries[].draft` 中。`pluginID` 标识插件，`text` 保存完整内容。草稿未加密。重启时，可用的编辑器插件通过 `open({mode: "restore", text})` 收到草稿，包括已有编辑但从未保存过的新文档。插件不可用时按文本恢复。宿主不会自动保存网页中的光标位置、缩放和撤销历史。进程突然终止或断电时，最近一次写盘之后的编辑可能丢失。
+
+### 6.2 保存时序
+
+用户按 ⌘S 时，宿主通常向当前运行的编辑器请求 `snapshot({reason: "save"})`，然后处理目标路径、冲突检查和文件写入。快照生成期间若再次调用了 `LT.changed()`，SDK 会重试一次。若版本仍在变化、快照失败、超限或等待超时，宿主会中止本次保存，保留未保存的修改。宿主等待快照的时间上限约为 3 秒。
+
+`save` 表示宿主需要完整内容。另存为、关闭确认和退出时保存会话也可能使用这一原因，用户随后可能取消操作。请让 `snapshot` 只负责生成内容，避免在其中写文件或向远端提交。隐藏或已释放的编辑器可能直接使用宿主缓存的快照。
+
+写盘成功且编辑器仍在运行、版本号仍匹配时，SDK 调用可选的 `saved({revision})`。取消、失败或仅写入恢复会话时不会调用它。普通插件依赖宿主的保存菜单和快捷键，没有单独的取消或失败回调。内置流程图工具栏的保存请求见第 7.1 节。
+
+## 7. 分发与兼容性
+
+源代码中的 `plugins/<名称>/manifest.json` 定义官方插件。构建脚本将官方资源和索引放入应用包。内置插件在「设置 → 插件」可选跟随默认、启用、停用，固定状态独立。默认启用不会在启动时创建 WebView。
+
+内置脑图位于 `plugins/mind_map`，使用 Mind Elixir 6.0.3（MIT）。支持 `.mindmap`、`.mindmap.json`。可配置新建中心主题与初始缩放。双击节点编辑，Tab 添加子节点，回车添加同级节点，⌘S 保存。节点最多 10000 个、深度最多 128，不支持内嵌 HTML、外链或图片。
+
+用户插件位于 `~/.lightning-text/plugins/<id>/<version>/`，元数据、授权和配置保存在 `registry.json`。更新和卸载前关闭对应标签。卸载保留用户文档和本地日志。插件不可覆盖内置 ID。
+
+右键点击标签栏的插件图标，选择「禁用」即可移除图标，选择「查看配置」可进入该插件的设置页。可在「设置 → 插件」重新启用。按住图标 3 秒，看到高亮后再拖动，松手保存位置。拖出图标区域松手可取消。重启后恢复排列，未固定或空间不足的插件在「…」中。
+
+ZIP 最多包含 2048 项，压缩及展开后的总量各限 32 MiB，单文件限 16 MiB，清单限 32 KiB。支持普通存储和 Deflate 压缩。相对路径禁止上级目录和符号链接。HTML、JS、CSS、字体和图片均须随包提供。网页脚本使用单独的本地文件。WebView 禁止外部脚本、内联脚本和直接访问任意本地文件。已授权的本地程序拥有第 5 节所述的独立访问能力。
+
+### 7.1 内置流程图插件
+
+`plugins/draw_io` 使用 API v2，ID 为 `org.lightningtext.drawio`，类型为 `editor`，默认启用。插件声明的 `permissions` 为空。宿主负责文档读写、外部修改冲突检查和草稿恢复。画图不需要目录读取、网络、命令授权或首次下载。
+
+- 在「设置 → 插件」或图标右键菜单里打开配置。字符串 `pageName` 控制新图第一页的名称，默认为空，使用当前界面语言的默认页名。已有文件保持原页名。
+- 支持 UTF-8 的 `.drawio` 和 `.drawio.xml`，默认保存为 `.drawio`。可读取压缩页和多页图。未编辑时保留原始 XML，修改后写出展开的 XML。普通 `.xml`、未通过图形结构检查的文件以及禁用插件后打开的图形文件均按源码处理。
+- 取消固定可以隐藏快捷图标并保留文件关联。禁用后不能新建或可视化打开图形，重新启用即可恢复。旧版隐藏按钮的偏好迁移为取消固定，原有图标顺序保留。旧会话的 `draft.diagram` 仍可恢复，新草稿采用 `pluginID` 和 `text`。插件不可用时两种草稿均保留可编辑的 XML。
+- 适配器通过 `LT.register` 注册。画布发出 `autosave` 时缓存最新 XML，内容变化才调用 `LT.changed()`。自动检查点直接使用缓存。保存、隐藏、退出和检测到外部修改而准备重新加载前，宿主要求提交正在输入的节点文字。宿主已持有相同版本时，可以省去重复传输 XML。
+
+宿主仅对随应用签名打包的这个编辑器开启以下兼容能力。ZIP 清单不能申请这些能力，也不能通过声明相同 ID 获得它们。
+
+- `editor.html` 可以嵌入固定的本地 `index.html` 画布。宿主按需解压随包提供的 DEFLATE 资源，只向顶层页面注入 SDK。普通插件仍禁止 iframe。
+- 图形文件展开后可能超过 16 MiB。该编辑器沿用原画图功能的文档大小处理，仍受可用内存和保存等待时间限制。ZIP 大小限制、普通插件文档上限和 `LT.fs` 的读取限制均保持不变。
+- 内置适配器通过 `invokeAction(name)` 将宿主编辑命令转给画布。用户点击画布内的保存按钮时，适配器调用 `LT.requestSave()` 请求正常保存流程。它不接收路径和文件内容，也不表示保存成功。普通插件、未就绪或非活动页面调用会同步抛出 `PERMISSION_DENIED`。宿主另行核验来源和当前标签，忽略隐藏页面或正在提交快照时发出的请求。
+
+## 8. 插件调试日志
+
+API v2 的工具和编辑器均可通过 `LT.log` 请求宿主写本地日志，无需新增权限或修改清单。在插件页面可见时调用。兼容较早的宿主时，可先检查 `LT.log` 是否存在。
+
+```js
+async function reportLoad(nodeCount, elapsedMs) {
+  if (!LT.log) return
+  const saved = await LT.log.debug('读取完成', { nodeCount, elapsedMs })
+  if (!saved) return
+  if (elapsedMs > 1000) await LT.log.warn('读取较慢', { elapsedMs })
+}
+```
+
+| 调用 | 适用场景 |
+| --- | --- |
+| `LT.log.debug(message, context?)` | 调试信息、计数和耗时 |
+| `LT.log.info(message, context?)` | 初始化或操作完成 |
+| `LT.log.warn(message, context?)` | 已处理的异常或降级 |
+| `LT.log.error(message, context?)` | 失败原因或错误码 |
+
+- `message` 为非空字符串。可选的 `context` 是可用 JSON 表示的值，建议使用只含必要字段的对象。四个方法均异步返回 `Promise<boolean>`。写入成功返回 `true`，数据无效、页面不可用、超限或写入失败时返回 `false`。不要在保存文档时依赖日志写入结果或反复重试。
+- 宿主使用调用页面对应的插件 ID 和版本，固定写入 `~/.lightning-text/logs/plugins/<插件ID>/plugin.log`。同一插件的多个标签共用一个文件，不同插件互相隔离。接口不接受文件路径，也不提供读取日志的能力。插件首次写入时才需要创建日志目录。
+- 右键点击图标，选择「查看配置 → 显示日志」即可在 Finder 中定位当前文件。也可在「设置 → 插件 → 配置…」进入同一页面。日志为 UTF-8 JSON Lines，每条记录一行，包含 UTC 时间、级别、插件版本、消息和可选上下文。消息中的换行会转义。
+- 单条记录含时间戳等全部字段及行尾换行最多 16 KiB。每个插件每秒最多接收 100 条，宿主最多同时处理 128 条。写入会在后台串行完成，不占用 HTTP 或命令的并发名额。
+- 当前日志追加下一条会超过 1 MiB 时，宿主先将 `plugin.1.log` 移为 `plugin.2.log`，再将当前文件移为 `plugin.1.log` 并新建 `plugin.log`。每个插件最多保留 3 份，共约 3 MiB。可手动删除不再需要的日志。
+
+记录示例
+
+```json
+{"time":"2026-01-01T12:00:00.000Z","level":"debug","version":"1.0.0","message":"读取完成","context":{"nodeCount":12,"elapsedMs":45}}
+```
+
+**隐私提示**　宿主仅处理插件主动提交的日志，不转存网页控制台、文档、配置、请求或命令输出。日志为本机明文，宿主不会自动识别消息中的敏感数据。请在调用前移除令牌、密码、用户内容、完整路径和服务响应。
+
+## 9. 只读文件访问 LT.fs
+
+API v2 的工具和编辑器可以在清单中申请以下权限，安装时默认不勾选。旧版宿主无法识别这项新权限。已有插件只处理通过 `open` 传入的文档时，仍然无需额外申请权限。
+
+```json
+{
+  "permissions": ["filesystem.read"]
+}
+```
+
+用户在安装页或「设置 → 插件 → 查看配置」勾选「读取项目文件」后，插件可以列出、读取和监听当前项目目录的内容，包括未在编辑器中打开的文件。单独打开文件时，文件所在目录也可能成为项目根目录。插件读取的是磁盘版本，不包含其他标签尚未保存的编辑。授权按插件保存，切换项目后适用于新项目。升级 ZIP 需要重新授权。
+
+`LT.fs` 没有写入、删除、重命名和执行程序的接口。HTTP 和命令需要单独授权。**同时允许读取文件和访问网络时，插件可以将本地内容发送到外部服务器。** 第 5 节的可信程序也有独立的本机访问能力。
+
+### 9.1 目录与路径
+
+默认根目录为 `LT.environment.project` 对应的目录。路径使用相对路径，例如 `data/report.json`。根目录写作 `.`。不接受绝对路径、空路径、空路径段、内嵌的 `.`、`..` 或空字符。宿主不展开通配符、环境变量或 `~`，拒绝经过符号链接的访问。目录枚举跳过符号链接和特殊文件。
+
+访问项目以外的目录时，在用户点击按钮后调用 `pickDirectory()`。宿主会显示插件名称、标识和系统文件夹选择框。选中后返回只读对象 `{id, name}`。将整个对象作为 `options.root` 传入其他方法。插件不能以绝对路径自行指定授权目录。没有打开项目时也可以选择文件夹。
+
+```js
+async function chooseFolder() {
+  const root = await LT.fs.pickDirectory()
+  const files = await LT.fs.list('.', { root, extensions: ['json'] })
+  const first = files[0]
+  if (first) return LT.fs.readJSON(first.path, { root })
+}
+```
+
+所选目录仅对当前插件页面有效，最多同时保留 8 个。关闭或回收页面、切换项目、禁用插件或撤权时，临时目录、分页游标和监听全部失效。不能把目录标识保存在配置或文档中供其他页面使用。切换项目后通过 `projectChanged` 获取新项目并重新订阅。
+
+### 9.2 读取和分页
+
+以下方法均返回 Promise。在可见页面中调用。除 `unwatch` 外，可以在最后一个参数中传入 `{signal: controller.signal}`，通过 `AbortController` 取消正在等待的请求。每个插件最多同时有 4 个文件请求，独立于 HTTP 和命令。文件操作在后台执行。一般请求超时 30 秒，选择目录最多等待 5 分钟。
+
+| 方法 | 返回值及参数 |
+|---|---|
+| `LT.fs.pickDirectory(options?)` | 在活动标签弹出目录选择框，返回临时目录对象 |
+| `LT.fs.list(path?, options?)` | 一页条目数组，默认列出根目录。数组属性 `nextCursor` 指向下一页，结束时为 `null` |
+| `LT.fs.stat(path?, options?)` | 单个文件或目录的元数据，默认查询根目录 |
+| `LT.fs.readText(path, options?)` | UTF-8 字符串，保留原有换行 |
+| `LT.fs.readJSON(path, options?)` | 读取 UTF-8 文本，跳过开头的 BOM 并用 `JSON.parse` 解析 |
+| `LT.fs.readBytes(path, options?)` | `Uint8Array`，适合二进制文件和任意分块 |
+| `LT.fs.watch(path, callback, options?)` | 监听已存在的文件或目录，返回当前页面内的订阅 ID |
+| `LT.fs.unwatch(id)` | 结束订阅。成功返回 `true`，已取消或未知 ID 返回 `false` |
+
+`stat` 和 `list` 的条目均为 `{name, path, type, size, modifiedAt}`。其中 `path` 相对于授权根目录，可以直接传给读取方法。`type` 是 `file` 或 `directory`。`size` 是字节数，目录的大小不包含子文件总量。`modifiedAt` 是 Unix 毫秒时间戳。
+
+- `list` 默认只列一层，隐藏以点开头的条目。可用 `recursive: true` 递归、`includeHidden: true` 显示点文件。递归最多同时遍历 32 层目录。非空 `extensions` 只返回匹配的文件，后缀不带开头的点，忽略大小写，最多 64 个，每个最多 64 个 UTF-8 字节。目录顺序随文件系统而定，扫描期间文件可能发生变化。
+- `limit` 默认 500，范围 1 至 1000。每次最多检查 4096 个目录项，过滤后可能得到空页。以 `nextCursor` 判断是否还有下一页。下一次传相同的目录和 `root`，并设置 `cursor`。游标沿用初次调用的过滤条件，只能使用一次，30 秒未使用就失效。每个页面最多保留 4 个未完成的遍历。
+- 三个读取方法均支持 `offset` 和 `length`，单位为字节。默认从 0 开始，读至文件末尾。一次最多读取 8 MiB。超过文件尾只返回实际读取的内容。分块时如果可能切断 UTF-8 字符，请使用 `readBytes` 和流式 `TextDecoder`。JSON 片段必须自身构成完整 JSON。
+
+```js
+const header = await LT.fs.readBytes('data/sample.bin', { offset: 0, length: 64 })
+const details = await LT.fs.stat('data/sample.bin')
+```
+
+### 9.3 示例：汇总多个 JSON 文件
+
+在第 1 节示例的清单里加入文件读取权限，在 HTML 的脚本前放置 `<button id="refresh">刷新</button><div id="chart"></div>`，并用下面的代码替换 `app.js`。打开一个含 `data` 子目录的项目，每个 JSON 文件形如 `{"value":42}`。示例只在页面打开或点击刷新时读取数据。
+
+```js
+const chart = document.querySelector('#chart')
+async function renderFiles() {
+  chart.replaceChildren()
+  let cursor
+  do {
+    const files = await LT.fs.list('data', {
+      recursive: true, extensions: ['json'], limit: 100, cursor
+    })
+    for (const file of files) {
+      const data = await LT.fs.readJSON(file.path)
+      const row = document.createElement('div')
+      const bar = document.createElement('meter')
+      bar.max = 100
+      bar.value = Number(data.value) || 0
+      row.append(bar, ' ' + file.path + ' · ' + bar.value)
+      chart.append(row)
+    }
+    cursor = files.nextCursor
+  } while (cursor)
+}
+function refresh() {
+  renderFiles().catch(error => { chart.textContent = error.message })
+}
+LT.register({
+  open() {
+    document.querySelector('#refresh').onclick = refresh
+    refresh()
+  }
+})
+```
+
+### 9.4 文件变更通知
+
+每个页面最多同时监听 8 个路径。目录默认递归，传入 `{recursive: false}` 只监听该目录和直接子项。宿主使用 macOS FSEvents 合并短时间内的变化，不做定时扫描。单文件监听也能识别原子替换。非活动标签暂停监听，重新激活后收到一次 `rescan`，此时应重新读取相关数据。切换项目后原订阅已失效。
+
+```js
+async function watchData(refresh) {
+  let timer
+  const id = await LT.fs.watch('data', event => {
+    if (event.type === 'rescan' || event.path.toLowerCase().endsWith('.json')) {
+      clearTimeout(timer)
+      timer = setTimeout(refresh, 150)
+    }
+  })
+  return () => {
+    clearTimeout(timer)
+    return LT.fs.unwatch(id)
+  }
+}
+```
+
+事件为 `{type, path}`。类型包括 `created`、`modified`、`removed` 和 `rescan`。路径相对于授权根目录。变更通知用于提示重新读取，不能依赖事件顺序或用它逐条还原操作历史。重命名、原子替换可能合并为修改或删除和新增。系统丢失事件或一次超过 256 个路径时，宿主会用 `rescan` 提示刷新。取消已建立的监听请调用 `unwatch`。
+
+### 9.5 错误处理
+
+请求失败时可以检查 `error.message`。常见值如下。
+
+| 错误 | 含义 |
+|---|---|
+| `PERMISSION_DENIED` | 未获授权、临时目录失效、页面不可用或访问被拒绝 |
+| `NO_PROJECT` | 未打开项目，也未传入已选目录 |
+| `INVALID_PARAMETER`、`INVALID_CURSOR` | 路径、参数或分页游标无效 |
+| `NOT_FOUND`、`NOT_FILE`、`NOT_DIRECTORY` | 路径不存在或类型不符 |
+| `FILE_TOO_LARGE`、`TOO_DEEP` | 默认读取剩余内容超过上限，或递归目录层数过多 |
+| `INVALID_UTF8`、`INVALID_JSON` | 内容无法按要求解析 |
+| `READ_FAILED`、`WATCH_FAILED` | 读取失败或无法建立监听 |
+| `BUSY` | 达到资源上限，或当前无法显示选择框 |
+| `CANCELLED`、`TIMEOUT` | 用户取消、操作被中断或请求超时 |

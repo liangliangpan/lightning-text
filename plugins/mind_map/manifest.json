@@ -1,0 +1,21 @@
+{
+  "id": "org.lightningtext.mindmap",
+  "version": "1.1.0",
+  "apiVersion": 2,
+  "defaultEnabled": true,
+  "settings": [
+    {"key": "centralTopic", "type": "string", "label": "New map title", "labelZh": "新脑图中心主题", "default": "", "required": false},
+    {"key": "zoom", "type": "integer", "label": "Initial zoom (%)", "labelZh": "初始缩放（%）", "min": 50, "max": 200, "default": 100, "required": true}
+  ],
+  "name": {"zh-Hans": "思维导图", "en": "Mind Map"},
+  "kind": "editor",
+  "icon": {"symbol": "point.3.connected.trianglepath.dotted"},
+  "entry": "index.html",
+  "document": {
+    "extensions": ["mindmap", "mindmap.json"],
+    "defaultExtension": "mindmap",
+    "encoding": "utf-8"
+  },
+  "actions": ["new", "addChild", "undo", "redo"],
+  "permissions": []
+}
