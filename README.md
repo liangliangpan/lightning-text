@@ -442,6 +442,20 @@ unsaved changes, with a fresh undo history.
 Closing a diagram releases its view. Saving and quitting commit an active
 label edit before writing the file or recovery snapshot.
 
+## Time and encoding
+
+Open **… ▸ Time & Encoding** on the tab bar, or **Settings ▸ Plug-ins ▸
+Time & Encoding ▸ Open**. The built-in tool is enabled and unpinned by default.
+Paste a Unix timestamp, an ISO 8601 date, or a local date such as
+`2026-01-01 14:30:00`. Auto treats integers with 11 or more digits as
+milliseconds. Choose the unit explicitly for dates near the epoch. **Now**
+captures the current time once. Copy individual results with the adjacent buttons.
+
+For Base64, Base64URL, URLs and hexadecimal, type in either pane to encode
+or decode UTF-8 text. Use form mode to convert spaces to `+`. Input stays
+in the current page and disappears when you close the tab or its web view
+is released. The tool has no network or file access and keeps no history.
+
 ## HTTP and JSON testing
 
 Open **… ▸ Postman** on the tab bar or use **Settings ▸ Plug-ins ▸ Postman ▸ Open**.
@@ -472,8 +486,9 @@ Mind Map is built in and enabled by default. Click its tab bar icon
 to start a map. **Settings ▸ Plug-ins** lets you follow the
 bundled default, enable or disable a built-in, and change its settings.
 The web editor loads only when a tab is shown.
-Double-click a topic to rename it, press Tab for a child and Return for a
-sibling. Save with ⌘S. Both `.mindmap` and `.mindmap.json` open as editable
+Double-click a topic to rename it. Select a topic and click its blue **+**
+or press Tab to add a child. Return adds a sibling. Save with ⌘S.
+Both `.mindmap` and `.mindmap.json` open as editable
 maps when the plug-in is enabled. Files are versioned UTF-8 JSON.
 A saved map can be reopened as text from its tab menu.
 
@@ -1062,7 +1077,7 @@ src/
     preview/                 on-demand Markdown and HTML rendering
     plugin_services/         HTTP and fixed-command XPC services
     tools/                   app assembly, lt, packaging and benchmarks
-plugins/                     built-in draw.io, Mind Map and Postman plug-ins, SDK guide
+plugins/                     draw.io, Mind Map, Postman, Time & Encoding and SDK guide
 screenshots/                 README images
 ```
 
@@ -1098,6 +1113,7 @@ LT_BIN="build/mac/LightningText.app/Contents/MacOS/LightningText"
 "$LT_BIN" --plugintest       # packaged app, migration, line numbers, install, tool, mind map, saving and recovery
 "$LT_BIN" --pluginv2test     # settings, grants, project & tab events, HTTP, trusted CLI, fixed actions and protocol preview
 "$LT_BIN" --postmantest      # local HTTP fixture, requests, profiles, secrets, import/export and response checks
+"$LT_BIN" --convertertest    # timestamps, UTF-8 conversions, copy and clean reopen
 "$LT_BIN" --pluginfiletest   # LT.fs permissions, boundaries, paging, byte ranges, folder selection and events
 "$LT_BIN" --diagramtest      # packaged app, offline diagrams, presentation, XML, undo, split, release and recovery
 "$LT_BIN" --diagramtest --large-diagram  # also open, edit and save an 18-page file larger than 16 MiB

@@ -20,6 +20,10 @@ if arguments.contains("--postmantest") {
     exit(PostmanTest.run())
 }
 
+if arguments.contains("--convertertest") {
+    exit(ConverterTest.run())
+}
+
 if arguments.contains("--plugintest") {
     exit(PluginTest.run())
 }

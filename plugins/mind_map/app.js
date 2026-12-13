@@ -1,7 +1,7 @@
 import MindElixir from './vendor/MindElixir.js'
 import {zh_CN, en} from './vendor/i18n.js'
 
-let view, unsubscribe, composing = false, editingID
+let view, unsubscribe, removeChildButton, composing = false, editingID
 const button = id => document.getElementById(id)
 document.addEventListener('input', event => {
   if (event.target.id === 'input-box') LT.changed()
@@ -54,6 +54,61 @@ function setupToolbar(cn) {
        () => { view.scale(1); view.toCenter() })
 }
 
+// Keep the button out of the topic DOM. It follows the canvas when panning
+// and stays the same size at every zoom without modifying the saved map.
+function installChildButton(map, cn) {
+  const add = document.createElement('button')
+  add.id = 'add-child'
+  add.hidden = true
+  add.title = cn ? '添加子主题 (Tab)' : 'Add child (Tab)'
+  add.setAttribute('aria-label', add.title)
+  map.map.appendChild(add)
+  let pending = false
+  function place() {
+    pending = false
+    if (!add.isConnected) return
+    const topic = map.currentNode
+    add.hidden = map.currentNodes?.length !== 1 || !topic?.isConnected || !!button('input-box')
+    if (add.hidden) return
+    const rect = topic.getBoundingClientRect(), canvas = map.map.getBoundingClientRect()
+    const left = !!topic.closest('.lhs')
+    const scale = map.scaleVal
+    const x = left ? rect.left - 6 : rect.right + 6
+    add.style.left = ((x - canvas.left) / scale) + 'px'
+    add.style.top = ((rect.top - canvas.top - 3) / scale) + 'px'
+    add.style.transform = 'translate(-50%, -50%) scale(' + (1 / scale) + ')'
+  }
+  function update() {
+    // Selection is set while the WebKit view is still hidden. A frame
+    // callback can be suspended until a later interaction with the window.
+    if (pending) return
+    pending = true
+    queueMicrotask(place)
+  }
+  const events = ['selectNodes', 'unselectNodes', 'scale', 'operation', 'refresh', 'linkDiv']
+  for (const name of events) map.bus.addListener(name, update)
+  for (const name of ['pointerdown', 'mousedown', 'dblclick']) {
+    add.addEventListener(name, event => { event.stopPropagation(); event.preventDefault() })
+  }
+  add.onclick = event => {
+    event.stopPropagation()
+    if (composing || add.hidden || map.currentNodes?.length !== 1) return
+    add.hidden = true
+    editor.addChild()
+  }
+  map.container.addEventListener('focusout', update)
+  map.map.addEventListener('transitionend', update)
+  document.addEventListener('visibilitychange', update)
+  update()
+  return () => {
+    for (const name of events) map.bus.removeListener(name, update)
+    map.container.removeEventListener('focusout', update)
+    map.map.removeEventListener('transitionend', update)
+    document.removeEventListener('visibilitychange', update)
+    add.remove()
+  }
+}
+
 // 6.0.3 stores a full map per operation. Bound retained history by both count
 // and estimated serialized size without changing the library or file format.
 function historyChanged() {
@@ -83,6 +138,7 @@ const editor = {
     setupToolbar(cn)
     const data = mode === 'new' ? MindElixir.new(settings.centralTopic?.trim() || (cn ? '中心主题' : 'Central topic')) : decode(text)
     unsubscribe?.()
+    removeChildButton?.()
     view?.destroy()
     view = new MindElixir({
       el: '#map', direction: MindElixir.SIDE, editable: true, allowUndo: true, toolBar: false,
@@ -96,6 +152,7 @@ const editor = {
       if (op.name === 'beginEdit') editingID = op.target.id
     })
     unsubscribe = view.historyStack.subscribe(historyChanged)
+    removeChildButton = installChildButton(view, cn)
     view.selectNode(view.findEle(view.nodeData.id))
     view.container.focus()
   },
@@ -131,6 +188,6 @@ const editor = {
   },
   undo() { commitLabel(); view.undo() },
   redo() { commitLabel(); view.redo() },
-  dispose() { unsubscribe?.(); view?.destroy(); view = null }
+  dispose() { unsubscribe?.(); removeChildButton?.(); view?.destroy(); view = null }
 }
 LT.register(editor)

@@ -215,8 +215,24 @@ enum DiagramTest {
                 editor.invoke("selectAll")
                 editor.invoke("duplicate")
                 check(wait { blank.isDirty }, "duplicate shapes")
-                editor.invoke("save")
-                check(wait { !blank.isDirty } && (try? String(contentsOf: file, encoding: .utf8)) == blank.content, "embedded Save updates disk")
+                // Never block unattended regressions on a failed embedded save.
+                let unexpectedAlert = Timer(timeInterval: 0.05, repeats: true) { _ in
+                    guard NSApp.modalWindow != nil else { return }
+                    check(false, "unexpected alert while saving the canvas")
+                    NSApp.stopModal(withCode: .cancel)
+                }
+                RunLoop.main.add(unexpectedAlert, forMode: .modalPanel)
+                for step in 0..<3 {
+                    if step != 0 {
+                        editor.invoke("insertRectangle")
+                        check(wait { blank.isDirty }, "edit before another embedded save")
+                    }
+                    editor.invoke("save")
+                    let clean = wait { !blank.isDirty }
+                    check(clean && (try? String(contentsOf: file, encoding: .utf8)) == blank.content, "embedded Save updates disk")
+                    if !clean { unexpectedAlert.invalidate(); return false }
+                }
+                unexpectedAlert.invalidate()
                 let canvas = editor.webView
                 controller.selectTab(at: 0)
                 controller.selectTab(at: 1)

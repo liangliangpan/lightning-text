@@ -1,0 +1,12 @@
+{
+  "id": "org.lightningtext.converter",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "name": {"en": "Time & Encoding", "zh-Hans": "时间与编码转换"},
+  "kind": "tool",
+  "entry": "index.html",
+  "icon": {"symbol": "arrow.left.arrow.right"},
+  "defaultEnabled": true,
+  "defaultPinned": false,
+  "permissions": []
+}

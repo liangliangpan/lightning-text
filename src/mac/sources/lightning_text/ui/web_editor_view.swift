@@ -255,7 +255,18 @@ final class WebEditorView: NSView {
     func pluginView(_ view: NSView, request: [String: Any], reply: @escaping (Any?, String?) -> Void) {
         guard view === webView, window != nil, environment != nil, let plugin = registered, plugin.canOpen,
               plugin.manifest.apiVersion == 2 else { reply(nil, "PERMISSION_DENIED"); return }
-        if request["op"] as? String == "postman" {
+        let op = request["op"] as? String
+        if op == "copyResult" || (op == "postman" && request["action"] as? String == "copy") {
+            guard (op == "copyResult" ? plugin.isConverter : plugin.isPostman),
+                  let host, host.activeWebEditor === self else { reply(nil, "PERMISSION_DENIED"); return }
+            guard let text = request["text"] as? String, text.utf8.count <= 16 * 1024 * 1024 else {
+                reply(nil, "REQUEST_TOO_LARGE"); return
+            }
+            host.pasteboard.clearContents()
+            reply(host.pasteboard.setString(text, forType: .string) ? "true" : "false", nil)
+            return
+        }
+        if op == "postman" {
             guard plugin.isPostman, let host,
                   request["action"] as? String == "load" || host.activeWebEditor === self else {
                 reply(nil, "PERMISSION_DENIED"); return
@@ -264,12 +275,6 @@ final class WebEditorView: NSView {
             case "authorize":
                 if !plugin.networkAllowed { _ = PluginOptionsPanel.edit(plugin) }
                 reply(registered?.networkAllowed == true ? "true" : "false", nil)
-            case "copy":
-                guard let text = request["text"] as? String, text.utf8.count <= 16 * 1024 * 1024 else {
-                    reply(nil, "REQUEST_TOO_LARGE"); return
-                }
-                host.pasteboard.clearContents()
-                reply(host.pasteboard.setString(text, forType: .string) ? "true" : "false", nil)
             case "load", "save":
                 PostmanStore.perform(request, in: PluginLibrary.shared.directory, reply: reply)
             default: reply(nil, "INVALID_REQUEST")
@@ -301,7 +306,7 @@ final class WebEditorView: NSView {
             cliApprovals = current.cliApprovals
             send(["action": "load", "settings": previousValues.mapValues(\.object), "environment": context.json,
                   "tabId": document.pluginTabID, "mode": buffer.isNew ? "new" : (buffer.isDirty ? "restore" : "open"),
-                  "text": postmanSession ?? buffer.content, "postman": plugin.isPostman,
+                  "text": postmanSession ?? buffer.content, "postman": plugin.isPostman, "converter": plugin.isConverter,
                   "embeddedEditor": plugin.isDrawIO, "tool": plugin.manifest.isTool, "locale": Localizer.chinese ? "zh-Hans" : "en",
                   "dark": SettingsStore.shared.settings.colorScheme != "Light"])
         case "ready":
@@ -363,7 +368,14 @@ final class WebEditorView: NSView {
             // allow a hidden page or a ZIP to initiate a write on its own.
             guard ready, buffer.plugin.isDrawIO, !presenting, pendingFlush == nil, window != nil,
                   host?.activeDocument === document else { return }
-            host?.saveDocument(nil)
+            // Saving synchronously waits for another message from this web
+            // process. Let WebKit finish delivering the request before flushing.
+            RunLoop.main.perform { [weak self, weak view] in
+                guard let self, let view, self.webView === view, self.ready,
+                      !self.presenting, self.pendingFlush == nil, self.window != nil,
+                      self.host?.activeDocument === self.document else { return }
+                self.host?.saveDocument(nil)
+            }
         case "error":
             failed()
         default:

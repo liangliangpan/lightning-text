@@ -81,6 +81,7 @@ struct InstalledPlugin: Codable {
     var isBuiltIn: Bool { builtIn == true }
     var isDrawIO: Bool { isBuiltIn && id == PluginLibrary.drawIOID }
     var isPostman: Bool { isBuiltIn && id == PluginLibrary.postmanID }
+    var isConverter: Bool { isBuiltIn && id == PluginLibrary.converterID }
     func acceptsSnapshot(_ text: String) -> Bool { isDrawIO || text.utf8.count <= PluginArchive.fileLimit }
     var enabled: Bool {
         get { enabledOverride ?? (isBuiltIn ? manifest.defaultEnabled ?? false : true) }
@@ -108,6 +109,7 @@ final class PluginLibrary {
     static let drawIOID = "org.lightningtext.drawio"
     static let mapID = "org.lightningtext.mindmap"
     static let postmanID = "org.lightningtext.postman"
+    static let converterID = "org.lightningtext.converter"
 
     static func canonicalID(_ id: String) -> String {
         switch id {
@@ -191,6 +193,8 @@ final class PluginLibrary {
     }
 
     func image(_ plugin: InstalledPlugin) -> NSImage? {
+        if plugin.isDrawIO { return PluginIcons.diagram }
+        if plugin.isBuiltIn && plugin.id == Self.mapID { return PluginIcons.mindMap }
         if let file = plugin.manifest.icon?.file, let root = try? verifiedFolder(plugin) {
             let url = root.appendingPathComponent(file)
             guard url.resolvingSymlinksInPath().path.hasPrefix(root.resolvingSymlinksInPath().path + "/"),

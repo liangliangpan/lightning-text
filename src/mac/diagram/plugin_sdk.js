@@ -218,6 +218,7 @@
         if (postman) {
           command.workspace = (action, options = {}) => request({...options, op: 'postman', action})
         }
+        if (command.converter) command.copyResult = text => request({op: 'copyResult', text})
         await api.open(command)
         const text = tool ? '' : await snapshot('open')
         active = true

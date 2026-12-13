@@ -259,6 +259,8 @@ enum PluginV2Test {
             check(promise("LT.http.get('http://localhost:1')").contains("PERMISSION_DENIED"), "HTTP requires consent")
             check(promise("window.webkit.messageHandlers.pluginAPI.postMessage({op:'postman',action:'load'})").contains("PERMISSION_DENIED"),
                   "ZIP cannot read the built-in HTTP client's saved requests")
+            check(promise("window.webkit.messageHandlers.pluginAPI.postMessage({op:'copyResult',text:'test'})").contains("PERMISSION_DENIED"),
+                  "ZIP cannot use the built-in converter clipboard operation")
             let grants: Set<String> = ["network","command:count","command:first","command:status"]
             try lib.update(id) { $0.grants = grants; $0.values?["title"] = .text("Beta") }
             check(wait { eval("LT.settings.title") == "Beta" && eval("events.join(',')").contains("settingsChanged:Beta") },

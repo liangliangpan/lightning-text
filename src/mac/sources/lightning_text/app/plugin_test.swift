@@ -53,7 +53,9 @@ enum PluginTest {
                 controller.newPlugin(PluginLibrary.mapID)
                 guard wait({ controller.activeWebEditor?.ready == true }) else { return 1 }
                 for i in 1...3 {
-                    _ = evaluate("document.getElementById('child').click()")
+                    let button = i == 1 ? "child" : "add-child"
+                    guard wait({ evaluate("String(document.getElementById('\(button)')?.hidden === false)") == "true" }) else { return 1 }
+                    _ = evaluate("document.getElementById('\(button)').click()")
                     guard wait({ evaluate("String(!!document.getElementById('input-box'))") == "true" }) else { return 1 }
                     _ = evaluate("""
                         (() => {
@@ -98,7 +100,7 @@ enum PluginTest {
             try Data().write(to: prior.appendingPathComponent(".migration-v1"))
             try Data("current".utf8).write(to: prior.appendingPathComponent("session.json"))
             try Data(#"{"sublimelite_line_padding":5}"#.utf8).write(to: prior.appendingPathComponent("Preferences.json"))
-            var registrations = library.plugins.filter { !$0.isPostman }
+            var registrations = library.plugins.filter { $0.id == PluginLibrary.mapID || $0.isDrawIO }
             for i in registrations.indices {
                 registrations[i].manifest.id = registrations[i].id.replacingOccurrences(of: "org.lightningtext.", with: "org.sublimelite.")
                 registrations[i].pinned = false
@@ -106,7 +108,8 @@ enum PluginTest {
             try JSONEncoder().encode(registrations).write(to: registry)
             try upgrade.prepare()
             let upgraded = PluginLibrary(directory: upgrade.plugins)
-            check(!upgraded.indexError && upgraded.plugins.count == 3 && upgraded.plugins.allSatisfy { $0.isBuiltIn && !$0.pinned }
+            check(!upgraded.indexError && upgraded.plugins.count == 4 && upgraded.plugins.allSatisfy { $0.isBuiltIn && !$0.pinned }
+                  && upgraded.enabled(PluginLibrary.converterID) != nil
                   && upgraded.enabled(PluginLibrary.postmanID)?.networkAllowed == false,
                   "previous registry retains official plug-in choices")
             check(try String(contentsOf: upgrade.session, encoding: .utf8) == "current", "prefer previous home over oldest session")
@@ -135,6 +138,9 @@ enum PluginTest {
 
             let id = PluginLibrary.mapID
             guard let plugin = library.enabled(id), plugin.isBuiltIn else { print("plugin FAIL no built-in map"); return 1 }
+            check(library.image(plugin) === PluginIcons.mindMap && PluginIcons.mindMap.isTemplate &&
+                  library.enabled(PluginLibrary.drawIOID).flatMap(library.image) === PluginIcons.diagram &&
+                  PluginIcons.diagram.isTemplate, "custom template icons for the diagram and mind map")
             check(!fm.fileExists(atPath: paths.plugins.path), "built-ins need no user directory")
             let zip = home.appendingPathComponent("map.zip")
             let pack = Process()
@@ -307,7 +313,23 @@ enum PluginTest {
                     return 'ok'
                 })()
                 """
-            _ = evaluate("document.getElementById('child').click()")
+            let plusVisible = """
+                String((() => {
+                    const plus = document.getElementById('add-child')
+                    const node = document.querySelector('.me-tpc.selected')
+                    if (!plus || plus.hidden || !node) return false
+                    const p = plus.getBoundingClientRect(), n = node.getBoundingClientRect()
+                    const x = p.left+p.width/2, y = p.top+p.height/2
+                    return Math.abs(p.width-26) < 1 && Math.abs(y-n.top+3)<2 &&
+                        Math.abs(x-(node.closest('.lhs') ? n.left-6 : n.right+6)) < 2 &&
+                        document.elementFromPoint(x,y) === plus
+                })())
+                """
+            check(evaluate(plusVisible) == "true", "single selected root has an accessible add button at startup")
+            capture(controller.window, "-root")
+            _ = evaluate("document.getElementById('larger').click()")
+            check(wait { evaluate(plusVisible) == "true" }, "node button stays aligned after zoom")
+            _ = evaluate("document.getElementById('center').click();document.getElementById('add-child').click()")
             guard wait({ evaluate("String(!!document.getElementById('input-box'))") == "true" }) else {
                 print("plugin FAIL missing input", evaluate("document.body.innerText")); return 1
             }
@@ -320,6 +342,8 @@ enum PluginTest {
             controller.saveDocument(nil)
             let saved = try String(contentsOf: name, encoding: .utf8)
             check(saved.contains("中文测试") && !doc.isDirty, "save commits inline edit")
+            check(wait { evaluate(plusVisible) == "true" }, "child button follows new selection after inline edit")
+            check(!saved.contains("add-child"), "node control is not serialized")
             capture(controller.window, "-map")
             controller.undo(nil)
             try web.flush()

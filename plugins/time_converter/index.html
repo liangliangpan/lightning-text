@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Time &amp; Encoding</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body hidden>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
+    <symbol id="braces" viewBox="0 0 24 24"><path d="M8 3C2 3 9 12 2 12c7 0 0 9 6 9M16 3c6 0-1 9 6 9-7 0 0 9-6 9"/></symbol>
+    <symbol id="link" viewBox="0 0 24 24"><path d="M10 14l4-4M7 12l-2 2a4 4 0 0 0 5.6 5.6l3.4-3.4M17 12l2-2a4 4 0 0 0-5.6-5.6L10 7.8"/></symbol>
+    <symbol id="hash" viewBox="0 0 24 24"><path d="M10 3 6 21M18 3l-4 18M4 9h17M3 15h17"/></symbol>
+    <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 1 1 8 0v3"/></symbol>
+    <symbol id="duplicate" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2.5"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/></symbol>
+    <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+  </svg>
+  <main>
+    <header>
+      <h1 data-zh="时间与编码转换">Time &amp; Encoding</h1>
+      <span class="privacy"><svg><use href="#lock"/></svg><span data-zh="本地转换，不保存记录">Local only · No history</span></span>
+    </header>
+    <nav aria-label="Tools">
+      <button data-mode="time" aria-pressed="true"><svg><use href="#clock"/></svg><span data-zh="时间戳">Timestamp</span></button>
+      <button data-mode="base64"><svg><use href="#braces"/></svg>Base64</button>
+      <button data-mode="url"><svg><use href="#link"/></svg>URL</button>
+      <button data-mode="hex"><svg><use href="#hash"/></svg><span data-zh="十六进制">Hex</span></button>
+    </nav>
+    <section id="time">
+      <div class="bar">
+        <label for="stamp" data-zh="时间戳或日期时间">Timestamp or date</label>
+        <button class="link" id="clearTime" data-zh="清空">Clear</button>
+      </div>
+      <div class="entry">
+        <div class="field">
+          <input id="stamp" type="text" autocomplete="off" spellcheck="false" placeholder="2026-01-01 00:00:00">
+          <select id="unit" aria-label="Input format">
+            <option value="auto" data-zh="自动识别">Auto</option>
+            <option value="s" data-zh="秒">Seconds</option>
+            <option value="ms" data-zh="毫秒">Milliseconds</option>
+            <option value="local" data-zh="本地日期">Local date</option>
+            <option value="utc" data-zh="UTC 日期">UTC date</option>
+          </select>
+        </div>
+        <button class="primary" id="now"><svg><use href="#clock"/></svg><span data-zh="当前时间">Now</span></button>
+      </div>
+      <p id="timeHint" class="hint" role="status"></p>
+      <div class="results">
+        <div><span data-zh="Unix 秒">Unix seconds</span><output id="seconds"></output></div>
+        <div><span data-zh="Unix 毫秒">Unix milliseconds</span><output id="millis"></output></div>
+        <div><span data-zh="本地时间">Local time</span><output id="local"></output></div>
+        <div><span data-zh="UTC 时间">UTC time</span><output id="utc"></output></div>
+        <div><span>ISO 8601</span><output id="iso"></output></div>
+      </div>
+    </section>
+    <section id="codec" hidden>
+      <div class="bar options">
+        <select id="variant" aria-label="Encoding"></select>
+        <button id="example" class="link" data-zh="填入示例">Example</button>
+        <button id="clearText" class="link" data-zh="清空">Clear</button>
+      </div>
+      <div class="panes">
+        <div class="pane">
+          <div class="bar"><label for="plain" data-zh="原文">Text</label><span>UTF-8</span></div>
+          <textarea id="plain" spellcheck="false" autocomplete="off" autocapitalize="off"
+            placeholder="Type or paste text to encode" data-ph="输入或粘贴原文，自动编码"></textarea>
+        </div>
+        <div class="pane">
+          <div class="bar"><label id="kind" for="encoded"></label></div>
+          <textarea id="encoded" spellcheck="false" autocomplete="off" autocapitalize="off"
+            placeholder="Paste encoded text to decode" data-ph="粘贴已编码的内容，自动解码"></textarea>
+        </div>
+      </div>
+      <p class="hint" id="codecHint" role="status"></p>
+    </section>
+    <div id="notice" role="status" hidden></div>
+  </main>
+  <script src="./conversions.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
