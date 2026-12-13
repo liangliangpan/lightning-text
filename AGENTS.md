@@ -14,6 +14,14 @@ and tab switching, large files and long lines, peak and resident memory, idle CP
 size where relevant. Repeat measurements and report variability. Treat small differences
 within run-to-run noise accordingly.
 
+# Temporary files during development and testing
+
+By default, create a separate directory under the system temporary directory (`$TMPDIR`
+on macOS) for each run. Keep temporary screenshots, helper scripts, test profiles,
+fixtures and scratch logs there. Clean them up when testing finishes, including after
+a failed run. Only test reports may remain in the system temporary directory for
+automatic cleanup by the OS. Keep these files out of Git.
+
 # Plug-in protocol
 
 Whenever a change affects the plug-in protocol, finish the implementation by updating `plugins/README.md` in the same commit. Document the final manifest fields, SDK behavior, permissions, errors and compatibility changes that apply. Use public, reproducible examples.
