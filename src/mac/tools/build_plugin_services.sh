@@ -1,5 +1,5 @@
 #!/bin/bash
-# Two separately sandboxed, on-demand services. Only HTTP gets network access.
+# Separately sandboxed, on-demand services. Only HTTP gets network access.
 set -euo pipefail
 build_dir="$(dirname "$1")"
 for kind in Commands HTTP; do
@@ -40,3 +40,12 @@ PLIST
         "${sources[@]}" -o "$out/Contents/MacOS/$name"
     codesign -f -s - --entitlements "$build_dir/$name.entitlements" "$out"
 done
+
+# Text commands get their own disposable process so even a runaway script
+# can be stopped without interrupting the host or another plug-in.
+helper="$1/Contents/Helpers/PluginText"
+mkdir -p "$(dirname "$helper")"
+tools/swift_tool.sh swiftc -swift-version 5 -Osize -whole-module-optimization -target "$(uname -m)-apple-macosx13.0" \
+    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker plugin_services/text_commands.plist \
+    plugin_services/text_commands.swift -o "$helper"
+codesign -f -s - -i com.local.lightningtext.PluginText --entitlements "$build_dir/PluginCommands.entitlements" "$helper"

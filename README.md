@@ -1,3 +1,5 @@
+[简体中文](readme_cn.md)
+
 <p align="center">
   <img src="screenshots/LightningText.png" width="112" alt="LightningText icon">
 </p>
@@ -14,6 +16,25 @@ AppKit and Core Text handle everyday editing. Markdown and HTML previews,
 draw.io and mind maps use separate WebKit components that load on demand.
 The bundled editors work offline. The interface supports English and Simplified Chinese.
 
+[Download 1.0 for Apple silicon](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) · [GPLv3](LICENSE)
+
+**Where it fits.** If you spend the day looking through logs, checking HTTP
+responses or editing Markdown on a Mac, start with the tools below. You can
+follow a rotating log, compare JSON by value and turn notes into a diagram
+without leaving the editor. File formats and tools work locally. Network
+requests such as sending an HTTP test require a separate grant.
+
+| I want to… | Start here |
+| --- | --- |
+| Investigate a failed request | [Filter a log](#data-tools), jump to a matching line, then [replay the request](#http-and-json-testing) |
+| Review an API change | [Compare two tabs](#compare-two-tabs) or ignore object key order with JSON Diff |
+| Write a technical note | [Preview Markdown](#side-by-side-editing), [insert a contents list](#text-command-plug-ins) or [draw a diagram](#offline-diagrams) |
+| Bring a Sublime Text workflow | Try ⌘P, ⌘D and ⇧⌘P. Python packages, project files and custom keymaps are not importable. |
+
+Teams that depend on a shared cross-platform setup or an existing Python
+package collection should factor those migration costs into their choice.
+See the [Sublime Text comparison and measurement notes (中文)](report/sublime_text_comparison.md).
+
 ![LightningText editing a Swift file](screenshots/editor.png)
 
 [Build](#build--install) · [Features](#whats-implemented) · [Data tools](#data-tools) ·
@@ -21,6 +42,13 @@ The bundled editors work offline. The interface supports English and Simplified 
 [Screenshots](#screenshots)
 
 ## Build & install
+
+The [1.0 disk image](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0)
+contains an **arm64** app for Apple silicon, macOS 13 or later. Drag
+LightningText to Applications. This release has an ad hoc signature and
+has not been notarized by Apple. macOS may block the first launch.
+Verify the SHA-256 published on the release page before opening a download.
+The optional `markdown_polish.zip` on the disk image installs separately.
 
 The deployment target is macOS 13. Build on macOS with Xcode or the Command
 Line Tools, a Swift 5.9 or newer toolchain and Python 3. The build script
@@ -492,7 +520,7 @@ Both `.mindmap` and `.mindmap.json` open as editable
 maps when the plug-in is enabled. Files are versioned UTF-8 JSON.
 A saved map can be reopened as text from its tab menu.
 
-Use **Install ZIP…** to add another trusted local editor or tool. Local
+Use **Install ZIP…** to add a trusted editor, tool or [text command](#text-command-plug-ins). Local
 document plug-ins without additional file, network or command access need no approval.
 Review the single HTTP/HTTPS permission (any address, including internal
 services) and check each requested program individually. A trusted CLI runs
@@ -511,12 +539,12 @@ Changing projects or revoking access discards watches and directory handles.
 This API exposes no write operations. See section 9 of the plug-in guide.
 
 Use **Settings…** on a plug-in to change its settings and revoke grants.
-Plug-ins receive the current folder name and absolute path, plus open tab
+Web plug-ins receive the current folder name and absolute path, plus open tab
 titles, which can include the first line of a draft. A folder change triggers
 `projectChanged`. Trusted programs start in the current project folder, or
 the system temporary directory when there is no project.
 
-Right-click a plug-in icon for **Hide**, **Disable** or **View Settings…**.
+For plug-ins with a page, right-click the icon for **Hide**, **Disable** or **View Settings…**.
 Hiding an icon keeps the plug-in enabled and preserves its file associations.
 Right-click empty space to the right of the tabs to see each plug-in's
 icon and name. Check or uncheck an entry to show or hide its icon. This
@@ -550,6 +578,25 @@ a WebView or change system file associations. See the
 [package format and API](plugins/README.md) for a working example and limits.
 **Help ▸ Plug-in Protocol** and **Settings ▸ Plug-ins ▸ View plug-in protocol**
 open the same bundled Markdown guide in preview mode.
+
+## Text command plug-ins
+
+**Settings ▸ Plug-ins ▸ Install ZIP…** accepts API v3 text commands.
+Try [Markdown Polish](plugins/examples/markdown_polish/README.md) from the disk
+image. Review the access scopes and grant **Read and edit the current text**.
+Focus a plain text editor and open **Tools ▸ Markdown Polish**. Press ⌃⌘B to
+quote every selection, remove a quote level from the menu, or press ⌃⌘K to
+wrap text as inline code. **Insert Table of Contents** reads headings in the
+current document and inserts a linked list at the primary caret. Undo the
+entire operation with ⌘Z.
+
+These commands have only menu and keyboard entry points. The host starts
+a sandboxed JavaScriptCore helper on demand and discards it after the call.
+By default a command sees the selected text and can edit only those ranges.
+Whole-document access must be declared per command. A stale or invalid
+batch leaves the buffer untouched. No project paths, file, network or shell
+APIs are supplied. See [the protocol](plugins/README.md) for limits and
+examples. Existing v1/v2 web plug-ins keep their original APIs.
 
 ## Markdown and HTML preview
 
@@ -616,6 +663,15 @@ See [AGENTS.md](AGENTS.md) for the review criteria.
 
 The following measurements describe specific revisions and workloads. Use
 the benchmark script below to compare releases on the same machine.
+
+For version 1.0, see the [same-machine comparison](report/sublime_text_comparison.md)
+with Sublime Text 4 and the previous LightningText build. It separates window
+appearance, resident memory and idle CPU from file-open and typing latency.
+On an M1 Pro, the 1.0 empty window appeared in 199 ms (median of three
+fresh-profile launches, 187–200 ms). In a 10 MiB log, insertion plus layout
+averaged 1.03 ms per edit in the median run, the same as the previous build.
+Neither figure measures key-to-screen latency. The historical results below
+use other hardware and measurement points.
 
 ### Large files and native data tools
 
@@ -1090,6 +1146,7 @@ To run an individual harness, use the matching command below.
 
 ```sh
 LT_BIN="build/mac/LightningText.app/Contents/MacOS/LightningText"
+"$LT_BIN" --textplugintest   # package and exercise Markdown Polish from the checkout
 "$LT_BIN" --selftest         # engine assertions
 "$LT_BIN" --basiceditingtest # Chinese/Unicode insertion, selection, deletion, clipboard and IME contracts
 "$LT_BIN" --tooltest         # data tools, tables, log rotation, archives and workspace switching
@@ -1155,3 +1212,10 @@ window-server property), so `--wraptest` asserts `alphaValue` instead.
 - JSON trees, tables and matching log rows consume memory while open.
   Follow keeps matching rows until the filter changes or the file resets.
   Close the tool window when finished.
+
+## License
+
+LightningText's original code is licensed under the [GNU General Public License,
+version 3 only](LICENSE) (`GPL-3.0-only`). Third-party components retain their
+own licenses and notices. See [draw.io](plugins/draw_io/vendor/), [Mind Elixir](plugins/mind_map/vendor/)
+and the [preview libraries](src/mac/preview/vendor/README.md).

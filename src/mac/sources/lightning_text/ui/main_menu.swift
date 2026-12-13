@@ -252,6 +252,8 @@ enum MainMenu {
         mainMenu.addItem(helpItem)
 
         Localizer.menu(mainMenu)
+        toolsItem.identifier = TextCommandMenu.toolsID
+        TextCommandMenu.update(mainMenu)
         return mainMenu
     }
 

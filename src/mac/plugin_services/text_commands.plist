@@ -1,0 +1,5 @@
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.local.lightningtext.PluginText</string>
+<key>CFBundleExecutable</key><string>PluginText</string>
+<key>CFBundleVersion</key><string>1</string>
+</dict></plist>

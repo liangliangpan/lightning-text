@@ -79,7 +79,8 @@ final class PluginManagerView: NSStackView {
             icon.symbolConfiguration = .init(pointSize: 18, weight: .medium)
             icon.widthAnchor.constraint(equalToConstant: 24).isActive = true
             icon.heightAnchor.constraint(equalToConstant: 24).isActive = true
-            let formats = plugin.manifest.document?.extensions.map { "." + $0 }.joined(separator: ", ") ?? T("Tool", "工具")
+            let formats = plugin.manifest.isText ? T("Text commands", "文本命令") :
+                plugin.manifest.document?.extensions.map { "." + $0 }.joined(separator: ", ") ?? T("Tool", "工具")
             let detail = plugin.isBuiltIn ? T("Built-in", "内置") : formats
             let info = NSStackView(views: [label(plugin.title), label(plugin.manifest.version + "  ·  " + detail, secondary: true)])
             info.toolTip = plugin.id + "\n" + formats
@@ -108,7 +109,14 @@ final class PluginManagerView: NSStackView {
                 let remove = button(T("Uninstall", "卸载"), #selector(uninstall(_:)), id: plugin.id)
                 actions = [enabled, pinned, config, open, remove]
             }
-            addArrangedSubview(row([icon, info, NSView()] + actions))
+            if plugin.manifest.isText {
+                let location = label(plugin.configured ? T("Tools menu", "工具菜单") :
+                                     T("Needs access", "需配置授权"), secondary: true)
+                location.toolTip = plugin.manifest.textCommands?.map(\.label).joined(separator: "\n")
+                addArrangedSubview(row([info, location, NSView()] + actions.filter { $0 !== pinned && $0 !== open }))
+            } else {
+                addArrangedSubview(row([icon, info, NSView()] + actions))
+            }
         }
         status.font = .systemFont(ofSize: 12)
         status.preferredMaxLayoutWidth = 570

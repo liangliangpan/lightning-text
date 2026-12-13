@@ -81,12 +81,20 @@ final class PluginOptionsPanel: NSPanel, NSWindowDelegate {
                 label(T("Granting both allows sending command output over the network.",
                         "同时授权后，插件可以通过网络发送命令输出。"), color: .systemOrange)
             }
-            if !manifest.isTool {
+            if manifest.isText {
+                permission("text.edit", T("Read and edit the current text", "读取和修改当前文本"),
+                           T("Only when you run a command. No network, file or shell access.",
+                             "只在你执行命令时生效，不能访问网络、文件或终端。"), caution: true)
+                for command in manifest.textCommands ?? [] {
+                    let scope = command.whole ? T("Document", "全文") : T("Selections", "选区")
+                    label(scope + "  ·  " + command.label + "  " + (command.shortcut ?? ""), color: .secondaryLabelColor)
+                }
+            } else if !manifest.isTool {
                 label(T("This plug-in receives documents opened with it.", "插件可读取用它打开的文档。"), color: .secondaryLabelColor)
             }
-            label(T("Plug-ins receive the project path and tab titles, which may include the first line of unsaved documents.",
+            if !manifest.isText { label(T("Plug-ins receive the project path and tab titles, which may include the first line of unsaved documents.",
                     "插件会收到项目路径和标签标题。标题可能包含临时文档的首行文字。"),
-                  color: .secondaryLabelColor)
+                  color: .secondaryLabelColor) }
         }
         if !manifest.fields.isEmpty {
             section(T("Settings", "配置项"))

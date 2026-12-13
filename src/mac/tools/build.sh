@@ -30,6 +30,7 @@ if [ ! -f "$BUILD_DIR/AppIcon.icns" ] || [ tools/make_icon.swift -nt "$BUILD_DIR
     iconutil -c icns -o "$BUILD_DIR/AppIcon.icns" "$BUILD_DIR/AppIcon.iconset"
 fi
 cp "$BUILD_DIR/AppIcon.icns" "${OUT}/Contents/Resources/AppIcon.icns"
+cp "$ROOT/LICENSE" "$OUT/Contents/Resources/LICENSE"
 
 echo "==> building on-demand document preview"
 PREVIEW="$OUT/Contents/PlugIns/DocumentPreview.bundle"

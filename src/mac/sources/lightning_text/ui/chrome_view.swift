@@ -169,7 +169,7 @@ final class TabBarView: NSView, NSViewToolTipOwner {
     private var pluginCapacity = -1
     private var overflowPlugins: [InstalledPlugin] = []
     private var iconOrder: [String] {
-        let available = PluginLibrary.shared.plugins.map(\.id)
+        let available = PluginLibrary.shared.plugins.filter { !$0.manifest.isText }.map(\.id)
         var remaining = Set(available)
         let saved = SettingsStore.shared.settings.pluginIconOrder.filter { remaining.remove($0) != nil }
         return saved + available.filter { remaining.contains($0) }
@@ -186,7 +186,7 @@ final class TabBarView: NSView, NSViewToolTipOwner {
         for button in creationButtons.dropFirst() { button.removeFromSuperview() }
         creationButtons = [newTabButton]
         let library = PluginLibrary.shared
-        let enabled = library.plugins.filter(\.enabled)
+        let enabled = library.plugins.filter { $0.enabled && !$0.manifest.isText }
         let byID = Dictionary(uniqueKeysWithValues: enabled.map { ($0.id, $0) })
         let order = iconOrder
         let plugins = order.compactMap { byID[$0] }

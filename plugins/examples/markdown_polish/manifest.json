@@ -1,0 +1,19 @@
+{
+  "apiVersion": 3,
+  "kind": "text",
+  "id": "org.lightningtext.markdown-polish",
+  "version": "1.0.0",
+  "name": { "en": "Markdown Polish", "zh-Hans": "Markdown 排版" },
+  "entry": "commands.js",
+  "permissions": ["text.edit"],
+  "settings": [
+    { "key": "depth", "type": "integer", "min": 1, "max": 6, "default": 3,
+      "label": "Deepest heading in contents", "labelZh": "目录包含的最深标题级别" }
+  ],
+  "textCommands": [
+    { "id": "quote", "title": "Quote Selections", "titleZh": "添加引用", "shortcut": "cmd+ctrl+b" },
+    { "id": "unquote", "title": "Remove One Quote Level", "titleZh": "去掉一层引用" },
+    { "id": "code", "title": "Wrap as Inline Code", "titleZh": "包裹为行内代码", "shortcut": "cmd+ctrl+k" },
+    { "id": "contents", "title": "Insert Table of Contents", "titleZh": "插入目录", "scope": "document" }
+  ]
+}

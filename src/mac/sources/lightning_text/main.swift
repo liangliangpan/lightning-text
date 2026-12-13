@@ -12,6 +12,7 @@ if arguments.contains("--pluginfiletest") {
     exit(PluginFileTest.run())
 }
 
+if arguments.contains("--textplugintest") { exit(TextPluginTest.run()) }
 if arguments.contains("--pluginv2test") {
     exit(PluginV2Test.run())
 }

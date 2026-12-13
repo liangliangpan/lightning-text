@@ -165,6 +165,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     var workspaceName: String?
     var dataWindows: [UUID: DataWindow] = [:]
     var toolBusy = false
+    var textCommandBusy = false
     private var following: [UUID: URL] = [:]
     func followLog(_ id: UUID, url: URL?) {
         guard following[id] != url else { return }
@@ -472,7 +473,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     }
 
     func newPlugin(_ id: String) {
-        guard var plugin = PluginLibrary.shared.enabled(id) else { return }
+        guard var plugin = PluginLibrary.shared.enabled(id), !plugin.manifest.isText else { return }
         if plugin.isBuiltIn && plugin.manifest.isTool,
            let index = tabs.firstIndex(where: { $0.document.webDocument?.plugin.id == id }) {
             selectTab(at: index)
@@ -1771,6 +1772,11 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         activeEditor.afterEdit()
     }
 
+    var canRunTextCommand: Bool {
+        !tabs.isEmpty && !textCommandBusy && !toolBusy && isTextEditor && activeTab.formatting == nil &&
+            window?.firstResponder === activeEditor && !activeEditor.hasMarkedText()
+    }
+
     private var canFormatText: Bool {
         isTextEditor && activeDocument.length > 0 && activeTab.formatting == nil && !activeEditor.hasMarkedText()
     }
@@ -2547,6 +2553,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     /// Keep the check marks in the View menu in sync with the live settings.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(runTextCommand(_:)) { return canRunTextCommand }
         let settings = SettingsStore.shared.settings
         switch item.action {
         case #selector(newDiagram(_:)):

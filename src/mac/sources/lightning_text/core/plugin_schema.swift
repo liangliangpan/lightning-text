@@ -83,8 +83,15 @@ extension PluginManifest {
     var tools: [PluginCommand] { commands ?? [] }
     func validateCapabilities() throws {
         let list = permissions ?? []
-        guard apiVersion == 2 || (apiVersion == 1 && list.isEmpty && fields.isEmpty && tools.isEmpty),
-              Set(list).isSubset(of: ["network", "commands", "filesystem.read"]), Set(list).count == list.count,
+        if isText {
+            guard apiVersion == 3, list == ["text.edit"], commands == nil, let textCommands,
+                  (1...32).contains(textCommands.count), Set(textCommands.map(\.id)).count == textCommands.count,
+                  textCommands.allSatisfy(\.valid) else { throw PluginError.manifest }
+        } else {
+            guard textCommands == nil, apiVersion == 2 || (apiVersion == 1 && list.isEmpty && fields.isEmpty && tools.isEmpty),
+                  Set(list).isSubset(of: ["network", "commands", "filesystem.read"]) else { throw PluginError.manifest }
+        }
+        guard Set(list).count == list.count,
               list.contains("commands") == !tools.isEmpty,
               tools.count <= 32, Set(tools.map(\.id)).count == tools.count,
               fields.count <= 64, Set(fields.map(\.key)).count == fields.count else { throw PluginError.manifest }
@@ -102,6 +109,7 @@ extension InstalledPlugin {
         return result
     }
     var configured: Bool {
+        if manifest.isText && grants?.contains("text.edit") != true { return false }
         let current = effectiveValues
         return manifest.fields.allSatisfy { $0.accepts(current[$0.key]) } &&
             manifest.tools.allSatisfy { $0.required != true || allowed($0) }

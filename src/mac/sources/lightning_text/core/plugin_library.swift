@@ -37,9 +37,11 @@ struct PluginManifest: Codable {
     var defaultPinned: Bool?
     var settings: [PluginField]?
     var commands: [PluginCommand]?
+    var textCommands: [TextPluginCommand]?
 
     var title: String { name[Localizer.chinese ? "zh-Hans" : "en"] ?? name["en"] ?? id }
     var isTool: Bool { kind == "tool" }
+    var isText: Bool { kind == "text" }
 
     static func validPath(_ path: String) -> Bool {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
@@ -55,7 +57,11 @@ struct PluginManifest: Codable {
               id.count <= 100, id != "registry.json", version.count <= 40,
               version.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+\z"#, options: .regularExpression) != nil,
               name["en"] != nil, name.values.allSatisfy({ (1...60).contains($0.count) && $0.rangeOfCharacter(from: .controlCharacters) == nil }),
-              Self.validPath(entry), entry.hasSuffix(".html") else { throw PluginError.manifest }
+              Self.validPath(entry), entry.hasSuffix(isText ? ".js" : ".html") else { throw PluginError.manifest }
+        if isText {
+            guard document == nil, icon == nil, defaultPinned != true, actions == nil else { throw PluginError.manifest }
+            return
+        }
         if let file = icon?.file, !Self.validPath(file) || !file.hasSuffix(".png") { throw PluginError.manifest }
         if isTool && document == nil { return }
         guard kind == "editor", let document, document.encoding.lowercased() == "utf-8",
@@ -158,16 +164,16 @@ final class PluginLibrary {
                 for manifest in manifests {
                     try manifest.validate(bundled: true)
                     guard !plugins.contains(where: { $0.id == manifest.id }) else { throw PluginError.conflict }
-                    var item = InstalledPlugin(manifest: manifest, builtIn: true, pinned: manifest.defaultPinned ?? true)
+                    var item = InstalledPlugin(manifest: manifest, builtIn: true, pinned: manifest.defaultPinned ?? !manifest.isText)
                     if let i = local.firstIndex(where: { $0.id == manifest.id }) {
                         let old = local.remove(at: i)
-                        item.pinned = old.pinned
+                        item.pinned = !manifest.isText && old.pinned
                         item.enabledOverride = old.enabledOverride
                         if old.isBuiltIn {
                             item.values = Self.compatibleValues(old.values, manifest)
                             if old.manifest.version == manifest.version,
                                old.manifest.usesHTTP == manifest.usesHTTP, old.manifest.usesFiles == manifest.usesFiles,
-                               old.manifest.tools == manifest.tools {
+                               old.manifest.tools == manifest.tools, old.manifest.textCommands == manifest.textCommands {
                                 item.grants = old.grants
                                 item.cliApprovals = old.cliApprovals
                             }
@@ -193,6 +199,7 @@ final class PluginLibrary {
     }
 
     func image(_ plugin: InstalledPlugin) -> NSImage? {
+        if plugin.manifest.isText { return nil }
         if plugin.isDrawIO { return PluginIcons.diagram }
         if plugin.isBuiltIn && plugin.id == Self.mapID { return PluginIcons.mindMap }
         if let file = plugin.manifest.icon?.file, let root = try? verifiedFolder(plugin) {
@@ -212,7 +219,7 @@ final class PluginLibrary {
     func enabled(_ id: String) -> InstalledPlugin? { plugins.first { $0.enabled && $0.id == id } }
 
     func availableEditor(_ id: String) -> InstalledPlugin? {
-        guard let plugin = enabled(id), plugin.configured, !plugin.manifest.isTool,
+        guard let plugin = enabled(id), plugin.configured, plugin.manifest.kind == "editor",
               let folder = try? verifiedFolder(plugin),
               fm.isReadableFile(atPath: folder.appendingPathComponent(plugin.manifest.entry).path) else { return nil }
         return plugin
@@ -271,8 +278,13 @@ final class PluginLibrary {
             let assets = try PluginArchive.read(url)
             guard let data = assets["manifest.json"], data.count <= 32768,
                   let manifest = try? JSONDecoder().decode(PluginManifest.self, from: data),
-                  let html = assets[manifest.entry], !html.isEmpty else { throw PluginError.manifest }
+                  let entry = assets[manifest.entry], !entry.isEmpty else { throw PluginError.manifest }
             try manifest.validate()
+            if manifest.isText {
+                guard entry.count <= TextPluginCommand.scriptLimit, String(data: entry, encoding: .utf8) != nil else {
+                    throw PluginError.manifest
+                }
+            }
             guard manifest.id != PluginLibrary.drawIOID else { throw PluginError.conflict }
             if let path = manifest.icon?.file {
                 guard let png = assets[path], png.count <= 131072, png.count > 24,
@@ -298,6 +310,7 @@ final class PluginLibrary {
         }
         var plugin = old ?? InstalledPlugin(manifest: manifest)
         plugin.manifest = manifest
+        if manifest.isText { plugin.pinned = false }
         plugin.values = values ?? Self.compatibleValues(old?.values, manifest)
         plugin.grants = grants
         plugin.cliApprovals = cliApprovals.isEmpty ? nil : cliApprovals
@@ -328,6 +341,7 @@ final class PluginLibrary {
         var legal = Set(manifest.tools.filter(\.supported).map(\.grant))
         if manifest.usesHTTP { legal.insert("network") }
         if manifest.usesFiles { legal.insert("filesystem.read") }
+        if manifest.isText { legal.insert("text.edit") }
         let approved = Set(manifest.tools.filter { $0.isHostCLI && plugin.grants?.contains($0.grant) == true }.map(\.executable))
         guard (plugin.grants ?? []).isSubset(of: legal), Set((plugin.cliApprovals ?? [:]).keys) == approved,
               Self.compatibleValues(plugin.values, manifest) == plugin.values else { throw PluginError.unsafe }
