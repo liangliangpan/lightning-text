@@ -138,6 +138,10 @@ if arguments.contains("--chrometest") {
     exit(ChromeTest.run())
 }
 
+if arguments.contains("--minimaptest") {
+    exit(MinimapTest.run())
+}
+
 if arguments.contains("--menutest") {
     MenuTest.run()
     exit(0)

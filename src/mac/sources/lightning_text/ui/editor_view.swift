@@ -1028,15 +1028,27 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
             let y = top + CGFloat(index - first) * minimapLineHeight
             if y > bounds.height { break }
             let row = visualRow(index)
-            for token in document.tokens(forLine: row.line).tokens {
-                let start = max(row.startColumn, token.start)
-                let end = min(row.endColumn, token.end)
-                guard end > start else { continue }
-                let x = left + 3 + CGFloat(start - row.startColumn) * minimapCharWidth
-                if x > maxX { break }
-                let w = max(1, CGFloat(end - start) * minimapCharWidth)
-                theme.color(for: token.role).withAlphaComponent(0.8).setFill()
-                NSRect(x: x, y: y, width: min(w, maxX - x), height: 1.4).fill()
+            let tokens = document.tokens(forLine: row.line).tokens
+            if tokens.isEmpty {
+                // Plain text and unknown extensions produce no tokens, so map
+                // the row's visible columns with a single muted bar instead of
+                // leaving the strip blank.
+                let width = CGFloat(row.endColumn - row.startColumn) * minimapCharWidth
+                if width > 0 {
+                    theme.color("foreground").withAlphaComponent(0.4).setFill()
+                    NSRect(x: left + 3, y: y, width: min(width, maxX - left - 3), height: 1.4).fill()
+                }
+            } else {
+                for token in tokens {
+                    let start = max(row.startColumn, token.start)
+                    let end = min(row.endColumn, token.end)
+                    guard end > start else { continue }
+                    let x = left + 3 + CGFloat(start - row.startColumn) * minimapCharWidth
+                    if x > maxX { break }
+                    let w = max(1, CGFloat(end - start) * minimapCharWidth)
+                    theme.color(for: token.role).withAlphaComponent(0.8).setFill()
+                    NSRect(x: x, y: y, width: min(w, maxX - x), height: 1.4).fill()
+                }
             }
             index += 1
         }
