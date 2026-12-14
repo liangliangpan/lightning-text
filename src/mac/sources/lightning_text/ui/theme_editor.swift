@@ -75,6 +75,7 @@ final class ThemeEditor: NSWindowController, NSTextFieldDelegate {
     private let note = NSTextField(wrappingLabelWithString: "")
     private let message = NSTextField(wrappingLabelWithString: "")
     private let saveButton = NSButton()
+    private let deleteButton = NSButton()
     private let copyButton = NSButton()
     private var fields: [String: NSTextField] = [:]
     private var wells: [String: NSColorWell] = [:]
@@ -160,16 +161,22 @@ final class ThemeEditor: NSWindowController, NSTextFieldDelegate {
         put(list, 320, 82, 406, 372)
         message.font = .systemFont(ofSize: 12)
         message.textColor = .systemRed
-        put(message, 22, 13, 443, 46)
+        put(message, 22, 13, 335, 46)
         let cancel = NSButton(title: L("Cancel"), target: self, action: #selector(cancelEdits))
         cancel.keyEquivalent = "\u{1b}"
-        put(cancel, 466, 18, 106, 34)
+        put(cancel, 359, 18, 106, 34)
         saveButton.bezelStyle = .rounded
         saveButton.title = T("Save & Apply", "保存并应用")
         saveButton.target = self
         saveButton.action = #selector(save)
         saveButton.keyEquivalent = "\r"
-        put(saveButton, 573, 18, 159, 34)
+        put(saveButton, 466, 18, 159, 34)
+        deleteButton.bezelStyle = .rounded
+        deleteButton.title = T("Delete…", "删除…")
+        deleteButton.contentTintColor = .systemRed
+        deleteButton.target = self
+        deleteButton.action = #selector(deleteTheme)
+        put(deleteButton, 626, 18, 106, 34)
         loadGroup()
     }
 
@@ -258,6 +265,7 @@ final class ThemeEditor: NSWindowController, NSTextFieldDelegate {
         canvas.palette = palette
         name.isEditable = editable
         copyButton.isEnabled = !copying && invalid.isEmpty
+        deleteButton.isEnabled = original != nil && !copying
         note.stringValue = editable
             ? T("Based on \(draft.base). Pick a color or enter #RRGGBB or #RRGGBBAA. Changes stay here until you save.",
                 "基于 \(draft.base)。点选颜色或输入 #RRGGBB 或 #RRGGBBAA。保存前仅在此预览。")
@@ -305,23 +313,45 @@ final class ThemeEditor: NSWindowController, NSTextFieldDelegate {
         fields[key]?.stringValue = palette.swatch(key).preferenceHex
     }
 
-    @objc func save() {
-        store.reloadIfChanged()
-        refresh()
-        guard saveButton.isEnabled else { return }
+    private func applyChange(_ change: (inout EditorSettings) -> Void) {
         if !copying && store.settings.customThemes[source] != original {
             message.stringValue = T("Theme changed on disk. Reopen to edit.", "主题已在磁盘上更改，请重新打开。")
             return
         }
+        if store.update(change) {
+            cancelEdits()
+        } else { message.stringValue = store.errorMessage ?? "" }
+    }
+
+    @objc func save() {
+        store.reloadIfChanged()
+        refresh()
+        guard saveButton.isEnabled else { return }
         let target = trimmed
-        if store.update({ s in
+        applyChange { s in
             if !copying { s.customThemes.removeValue(forKey: source) }
             s.customThemes[target] = draft
             s.colorScheme = target
             s.colors = [:]
-        }) {
-            cancelEdits()
-        } else { message.stringValue = store.errorMessage ?? "" }
+        }
+    }
+
+    @objc private func deleteTheme() {
+        guard let original, !copying else { return }
+        let alert = NSAlert()
+        alert.messageText = T("Delete theme “\(source)”?", "删除主题“\(source)”？")
+        alert.informativeText = T("This action cannot be undone.", "此操作无法撤销。")
+        alert.addButton(withTitle: L("Cancel"))
+        alert.addButton(withTitle: T("Delete", "删除")).hasDestructiveAction = true
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        store.reloadIfChanged()
+        applyChange { s in
+            s.customThemes.removeValue(forKey: source)
+            if s.colorScheme == source {
+                s.colorScheme = original.base
+                s.colors = [:]
+            }
+        }
     }
 
     @objc func cancelEdits() {
@@ -330,5 +360,6 @@ final class ThemeEditor: NSWindowController, NSTextFieldDelegate {
     }
 
     var nameForTesting: NSTextField { name }
+    var deleteButtonForTesting: NSButton { deleteButton }
     var fieldsForTesting: [String: NSTextField] { fields }
 }

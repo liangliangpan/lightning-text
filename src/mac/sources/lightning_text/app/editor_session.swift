@@ -80,6 +80,8 @@ struct EditorSession: Codable {
     let projectRoot: String?
     var history: FileHistory?
     var workspace: String?
+    // AppKit includes the display bounds so it can adapt to screen changes.
+    var windowFrame: String?
 
     init(tabs: [EditorTab], activeIndex: Int, root: URL?) throws {
         projectRoot = root?.path

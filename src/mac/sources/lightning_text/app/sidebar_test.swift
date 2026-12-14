@@ -103,6 +103,19 @@ enum SidebarTest {
             try fm.createDirectory(at: root.appendingPathComponent("Assets"), withIntermediateDirectories: true)
 
             check(controller.projectSearch == nil && sidebar.isHidden, "search UI is lazy")
+            let viewMenu = app.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" }
+            let toggle = viewMenu?.items.first { $0.action == #selector(MainWindowController.toggleSidebarAction(_:)) }
+            toggle?.target = controller
+            func key(_ letter: String, _ code: UInt16, _ modifiers: NSEvent.ModifierFlags = .command) -> NSEvent {
+                NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, characters: letter, charactersIgnoringModifiers: letter, isARepeat: false, keyCode: code)!
+            }
+            check(app.mainMenu?.performKeyEquivalent(with: key("s", 1, [.control, .command])) == true &&
+                  !sidebar.isHidden && SettingsStore.shared.settings.showSidebar, "Control-Command-S shows sidebar")
+            controller.activeEditorForPreview.keyDown(with: key("k", 40))
+            controller.activeEditorForPreview.keyDown(with: key("b", 11))
+            check(sidebar.isHidden && !SettingsStore.shared.settings.showSidebar, "Command-K then Command-B still toggles sidebar")
             controller.activeDocument.insertPastedText("user6 新笔记")
             controller.activeDocument.selections.setPrimary(Selection(0, 4))
             controller.showFindInFiles(nil)

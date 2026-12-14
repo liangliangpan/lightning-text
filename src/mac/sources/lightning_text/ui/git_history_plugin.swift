@@ -2,23 +2,7 @@ import AppKit
 
 /// Only this signed, bundled panel can receive the native file context.
 final class GitHistoryPlugin {
-    static var enabled: Bool {
-        get { !UserDefaults.standard.bool(forKey: "DisableBundledGitHistory") }
-        set {
-            UserDefaults.standard.set(!newValue, forKey: "DisableBundledGitHistory")
-            NotificationCenter.default.post(name: settingChanged, object: nil)
-        }
-    }
-    static let settingChanged = Notification.Name("LightningTextGitHistorySettingChanged")
     private(set) var panels: [URL: NSWindowController] = [:]
-
-    init() {
-        NotificationCenter.default.addObserver(self, selector: #selector(updateEnabledState), name: Self.settingChanged, object: nil)
-    }
-
-    @objc private func updateEnabledState() {
-        if !Self.enabled { closePanels() }
-    }
 
     func closePanels() {
         for panel in Array(panels.values) { panel.close() }
@@ -39,8 +23,13 @@ final class GitHistoryPlugin {
         return Bundle(url: path)?.principalClass as? NSObject.Type
     }
 
+    func makeSidebar(host: MainWindowController) -> NSView? {
+        let selector = NSSelectorFromString("sidebarForHost:")
+        guard let factory = Self.factory, factory.responds(to: selector) else { return nil }
+        return factory.perform(selector, with: host)?.takeUnretainedValue() as? NSView
+    }
+
     func open(_ url: URL, host: MainWindowController) {
-        guard Self.enabled else { return }
         let path = url.standardizedFileURL
         if let panel = panels[path] { panel.showWindow(nil); return }
         let selector = NSSelectorFromString("panelWithOptions:")
@@ -63,11 +52,17 @@ extension MainWindowController {
     @objc func showGitHistory(_ url: URL) { gitHistory.open(url, host: self) }
 
     @objc func canCommitGitFile(_ url: URL) -> NSNumber {
-        let blocked = siblingEditors.flatMap { $0.tabs }.contains {
-            guard let file = $0.document.url, file.resolvingSymlinksInPath() == url.resolvingSymlinksInPath() else { return false }
-            return $0.document.needsRecovery || $0.document.webDocument?.pending == true
+        canCommitGitFiles([url])
+    }
+
+    @objc func canCommitGitFiles(_ urls: [URL]) -> NSNumber {
+        let dirty = siblingEditors.flatMap { $0.tabs }.compactMap { tab -> URL? in
+            guard tab.document.needsRecovery || tab.document.webDocument?.pending == true else { return nil }
+            return tab.document.url?.resolvingSymlinksInPath()
         }
-        return NSNumber(value: GitHistoryPlugin.enabled && !blocked)
+        guard !dirty.isEmpty else { return true }
+        let paths = Set(dirty)
+        return NSNumber(value: !urls.contains { paths.contains($0.resolvingSymlinksInPath()) })
     }
 
     @objc func showCurrentGitHistory(_ sender: Any?) {

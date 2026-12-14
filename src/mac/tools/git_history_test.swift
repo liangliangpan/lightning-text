@@ -34,6 +34,13 @@ import Foundation
         try check(initial.untracked && initial.head.isEmpty, "untracked on unborn branch")
         let project = try GitHistory(file: root, chinese: false)
         let unborn = try project.checkout()
+        let beforeFirst = try project.sourceControl()
+        try check(beforeFirst.head == "(initial)" && beforeFirst.unstaged.first?.code == "U", "unborn branch lists new file")
+        try project.setStaged(true, entries: beforeFirst.unstaged, reviewed: beforeFirst)
+        let stagedFirst = try project.sourceControl()
+        try check(stagedFirst.staged.first?.path == file.lastPathComponent, "literal path staged on unborn branch")
+        try project.setStaged(false, entries: stagedFirst.staged, reviewed: stagedFirst)
+        try check(try project.sourceControl().unstaged == beforeFirst.unstaged, "unstage leaves new file on disk")
         try check(project.isFolder && project.path == "." && unborn.head.isEmpty &&
                   unborn.changes.map(\.path) == [file.lastPathComponent], "root before initial commit")
         try rejected("never commit an entire folder") { _ = try project.commit("all", reviewed: unborn) }
@@ -107,6 +114,37 @@ import Foundation
         try check(deleted.count == 2 && deleted[0].subject == "Remove nested file" &&
                   deleted[1].subject == "Mixed folders", "directory history after deletion")
         try check(try sub.changedFiles(in: deleted[0]).first?.status == "D", "historical deletion")
+        let sidebar = try GitHistory(file: nested.deletingLastPathComponent(), chinese: false, wholeRepository: true)
+        let odd = root.appendingPathComponent(" [a]\n测试.txt")
+        try "new".write(to: odd, atomically: true, encoding: .utf8)
+        try "staged".write(to: moved, atomically: true, encoding: .utf8)
+        try manager.removeItem(at: other)
+        let working = try sidebar.sourceControl()
+        try check(working.unstaged.count == 3 && working.unstaged.contains { $0.path == odd.lastPathComponent },
+                  "nested project lists whole repository with literal paths")
+        try sidebar.setStaged(true, entries: working.unstaged, reviewed: working)
+        let all = try sidebar.sourceControl()
+        try check(all.staged.count == 3 && all.unstaged.isEmpty, "stage all including deletion")
+        try sidebar.setStaged(false, entries: all.staged.filter { $0.code == "D" }, reviewed: all)
+        let selected = try sidebar.sourceControl()
+        try check(selected.staged.count == 2 && selected.unstaged.first?.code == "D", "unstage just deletion")
+        try rejected("reject stale staged list") { _ = try sidebar.commitStaged("stale", reviewed: all) }
+        try rejected("reject empty commit message") { _ = try sidebar.commitStaged("  ", reviewed: selected) }
+        try "working".write(to: moved, atomically: true, encoding: .utf8)
+        try git("add", "--", name)
+        try rejected("reject changed blob for same staged paths") { _ = try sidebar.commitStaged("stale", reviewed: selected) }
+        try "latest".write(to: moved, atomically: true, encoding: .utf8)
+        let partial = try sidebar.sourceControl()
+        try check(partial.staged.count == 2 && partial.unstaged.count == 2, "partial paths in both groups")
+        _ = try sidebar.commitStaged("Two selected files", reviewed: partial)
+        try check(try git("show", "HEAD:" + name) == "working" && git("show", "HEAD:" + odd.lastPathComponent) == "new",
+                  "commit includes only the reviewed staged versions")
+        let after = try sidebar.sourceControl()
+        try check(after.staged.isEmpty && after.unstaged.count == 2, "commit preserves unstaged edits and deletion")
+        try sidebar.setStaged(true, entries: after.unstaged, reviewed: after)
+        let batch = try sidebar.sourceControl()
+        try sidebar.setStaged(false, entries: batch.staged, reviewed: batch)
+        try check(try sidebar.sourceControl().unstaged == after.unstaged, "bulk unstage keeps working changes")
         print("Git history: \(count) checks passed")
     }
 }

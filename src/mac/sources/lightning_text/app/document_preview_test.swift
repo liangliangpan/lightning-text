@@ -413,10 +413,9 @@ enum DocumentPreviewTest {
                     document.querySelector('h1')?.textContent === 'LightningText' &&
                     document.querySelector('a')?.getAttribute('href') === 'readme_cn.md' &&
                     document.querySelector('a')?.textContent === '简体中文' &&
-                    !!document.querySelector('table') && \(threeImages) &&
-                    Array.from(document.images).every(img => img.naturalWidth <= 720) &&
+                    !!document.querySelector('table') && document.images.length === 0 &&
                     !!document.querySelector('a[href^="https:"]')
-                    """), "Help previews three compact screenshots, tables and the language link")
+                    """), "Help shows tables and the language link without bundled screenshots")
             let originalPreview = controller.preview
             app.sendAction(readme, to: controller, from: nil)
             check(controller.tabs.count == count && controller.preview === originalPreview, "reuse English preview")

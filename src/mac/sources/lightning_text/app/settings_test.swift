@@ -33,6 +33,16 @@ enum SettingsTest {
             let content = text(view)
             check(content.contains("LightningText") && content.contains("天生极速。") == (language == "zh-Hans"),
                   "localized brand and slogan in " + language)
+            func hasRepositoryLink(_ view: NSView) -> Bool {
+                let address = "https://github.com/liangliangpan/lightning-text"
+                if let field = view as? NSTextView, field.isSelectable, !field.isEditable,
+                   field.string.hasSuffix(address), let storage = field.textStorage {
+                    let start = storage.length - address.utf16.count
+                    return (storage.attribute(.link, at: start, effectiveRange: nil) as? URL)?.absoluteString == address
+                }
+                return view.subviews.contains(where: hasRepositoryLink)
+            }
+            check(hasRepositoryLink(view), "About ends with a clickable GitHub URL in " + language)
             if let path = ProcessInfo.processInfo.environment["LT_ABOUT_PREVIEW"] {
                 Preview.snapshot(window: panel, to: path, suffix: "-" + language)
             }
@@ -232,6 +242,7 @@ enum SettingsTest {
             settle()
             let designer = ThemeEditor(store: .shared)
             check(!designer.nameForTesting.isEditable, "built-in cannot be renamed")
+            check(!designer.deleteButtonForTesting.isEnabled, "built-in cannot be deleted")
             designer.duplicate()
             designer.nameForTesting.stringValue = "Light"
             designer.save()
@@ -268,6 +279,7 @@ enum SettingsTest {
             check(SettingsStore.shared.settings.colorScheme == "Harbor" && SettingsStore.shared.settings.customThemes["Lagoon"] == nil, "rename custom theme")
             let copy = ThemeEditor(store: .shared)
             copy.duplicate()
+            check(!copy.deleteButtonForTesting.isEnabled, "unsaved duplicate cannot delete its source")
             copy.save()
             check(SettingsStore.shared.settings.customThemes.count == 2, "clone a custom theme")
             let light = CustomTheme(base: "Light", colors: ["keyword": "#001122", "accent": "#446688",
@@ -292,6 +304,38 @@ enum SettingsTest {
             check((rich.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)?.preferenceHex == "#123456FF",
                   "existing rich text color updates")
             let theme = dialog.controlsForTesting["color_scheme"] as! NSPopUpButton
+            func requestDeletion(_ editor: ThemeEditor, _ response: NSApplication.ModalResponse) {
+                var prompted = false
+                let timer = Timer(timeInterval: 0.05, repeats: true) { _ in
+                    guard NSApp.modalWindow != nil else { return }
+                    prompted = true
+                    NSApp.stopModal(withCode: response)
+                }
+                RunLoop.main.add(timer, forMode: .modalPanel)
+                editor.deleteButtonForTesting.performClick(nil)
+                timer.invalidate()
+                check(prompted, "delete requires confirmation")
+            }
+            let active = SettingsStore.shared.settings
+            let deletion = ThemeEditor(store: .shared)
+            dialog.window?.beginSheet(deletion.window!)
+            settle()
+            deletion.nameForTesting.stringValue = "Harbor"
+            requestDeletion(deletion, .alertFirstButtonReturn)
+            check(SettingsStore.shared.settings == active && deletion.nameForTesting.stringValue == "Harbor" &&
+                  dialog.window?.attachedSheet === deletion.window, "cancel keeps the theme and draft open")
+            requestDeletion(deletion, .alertSecondButtonReturn)
+            settle()
+            check(dialog.window?.attachedSheet == nil && SettingsStore.shared.settings.customThemes.keys.sorted() == ["Harbor"] &&
+                  theme.item(withTitle: active.colorScheme) == nil, "delete targets the saved theme despite a pending rename")
+            check(SettingsStore.shared.settings.colorScheme == active.currentTheme.base && !foreground.isEnabled &&
+                  theme.selectedItem?.representedObject as? String == active.currentTheme.base, "restore base theme and refresh settings")
+            let inactive = ThemeEditor(store: customDisk)
+            customDisk.update { $0.colorScheme = "Harbor" }
+            requestDeletion(inactive, .alertSecondButtonReturn)
+            let reopened = SettingsStore(url: customDisk.url).settings
+            check(reopened.colorScheme == "Harbor" && reopened.customThemes.keys.sorted() == ["Harbor"],
+                  "deletion persists and preserves a different active theme")
             theme.selectItem(at: 1); dialog.changeForTesting(theme)
             check(Theme.shared.color("background").preferenceHex == "#FFFFFFFF" && SettingsStore.shared.settings.colors.isEmpty,
                   "light theme switches palette and clears overrides")

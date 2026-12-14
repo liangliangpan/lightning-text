@@ -51,7 +51,7 @@ extension MainWindowController: NSMenuDelegate {
         add(.copyPath, enabled: tab.document.url != nil)
         add(.reveal, enabled: tab.document.url != nil)
         add(.revealSidebar, enabled: projectFileIndex(for: tab.document) != nil)
-        if tab.document.url != nil { add(.gitHistory, enabled: GitHistoryPlugin.enabled) }
+        if tab.document.url != nil { add(.gitHistory) }
         menu.addItem(.separator())
         add(.close)
         add(.others, enabled: tabs.count > 1)

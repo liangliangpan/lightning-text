@@ -106,11 +106,13 @@ to zoom and restore it.
 
 **File ▸ New Window** (⇧⌘N) opens an empty editor with its own tabs, project and recovery file.
 Closing one of several editor windows prompts for modified documents and removes that window’s recovery file.
-Quitting restores all windows left open on the next launch.
+The next new window reuses the position and size of the window you just closed.
+On relaunch, each window left open at quit returns to its own position and size.
 
 The sidebar and minimap each have a **×** button in their top-right corner.
 Closing either immediately saves its visibility preference for the next launch.
 Reopen them with **View ▸ Show Side Bar / Show Minimap** or the settings dialog.
+Press **⌃⌘S** to toggle the sidebar. In the text editor, **⌘K** followed by **⌘B** also works.
 
 Right-click a tab and choose **Reveal in Sidebar** directly below **Reveal in Finder**.
 LightningText selects that tab, opens **Files**, expands just its ancestor folders and scrolls to the file.
@@ -120,6 +122,22 @@ Right-click a folder in **Files** to create an item or search the folder. Rename
 or Esc to cancel. Copy and paste use file URLs, including copies from Finder. A name collision creates a
 numbered copy. Dropping onto another folder and moving to the Trash both require confirmation.
 Moving a folder updates its open files across windows. Save or close modified files before trashing them.
+
+### Git source control
+
+Choose **Git** next to **Files** and **Search**. The repository picker displays its name and current branch.
+It defaults to the worktree containing the open folder. Use **Choose Repository…** to point the panel
+elsewhere without changing the editor project. The clock opens repository history. The refresh button
+updates the list after an external Git operation.
+
+- **Changes** lists saved edits, deletions and untracked files. **+** stages a file or the entire group.
+- **Staged Changes** includes the existing Git index. **−** removes a file or group from the index
+  while preserving working files. After a partial edit, the same path can appear in both groups.
+- **Commit** and **⌘Return** in the message box ask for confirmation before committing the staged
+  versions locally. Save the selected files in every editor window and resolve merge conflicts first.
+  If the index or branch has changed, review the refreshed list. Repository hooks can run during a commit.
+
+### Git history
 
 Right-click any folder in **Files**, including the project root, and choose **Show Git History**.
 The left column shows the working tree and commits that affect that directory and its descendants.
@@ -132,8 +150,8 @@ and follows renames. Search loaded commits by message, author or hash. Load olde
 **Changes** shows a patch, **Split** aligns the two sides of small patches and **File** reads a revision.
 Select **Working tree** to inspect saved edits against HEAD. Save and refresh after editing.
 A confirmed **Commit file** runs locally and can invoke Git hooks. New files are staged first and
-may remain staged if the commit fails. Resolve conflicts and partially staged edits in Git before committing.
-Other staged paths are excluded. The panel limits Git output to 4 MiB. Git History is enabled by default and has no tab bar icon. Disabling it in **Settings ▸ Plug-ins** closes its panels and dims its context menu commands.
+may remain staged if the commit fails. Resolve conflicts first. For partially staged edits, use the Git sidebar to commit the staged version.
+Other staged paths are excluded. The panel limits Git output to 4 MiB. Git History is always enabled. Open it from the context menu. It has no tab bar icon or plug-in setting.
 
 **Settings (⌘,) ▸ File Associations ▸ Set as Default Text Editor** asks macOS
 to open these file types in LightningText when you double-click them in Finder.
@@ -1204,7 +1222,7 @@ LT_BIN="build/mac/LightningText.app/Contents/MacOS/LightningText"
 "$LT_BIN" --tabtest          # dragging, menus, shortcuts, history and batch saves
 "$LT_BIN" --advancedtest     # folding, columns, guides and recursive search
 "$LT_BIN" --newwindowtest    # window creation, Finder events, independent drafts and recovery
-"$LT_BIN" --fileactiontest   # reveal, file operations, confirmations and Git panel
+"$LT_BIN" --fileactiontest   # reveal, file actions, Git history, staging and commit confirmation
 "$LT_BIN" --sidebartest     # folders, scoped search, result groups, replacements, focus and resizing
 "$LT_BIN" --findtest         # regex, scope, shortcuts, history and cross-file replacement
 "$LT_BIN" --undotest         # cross-mode undo/redo, saved state, branches, menus and selection redo

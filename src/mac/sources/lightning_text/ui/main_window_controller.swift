@@ -181,6 +181,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     private(set) var diffWindows: [UUID: DiffWindow] = [:]
 
     private var recovery: RecoveryStore?
+    private var frameBeforeFullScreen: String?
+    var restorableFrame: String? { frameBeforeFullScreen ?? window?.frameDescriptor }
     var libraryRoot = AppPaths.current.root
     var workspaceName: String?
     var dataWindows: [UUID: DataWindow] = [:]
@@ -235,7 +237,10 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     private let sidebar = SidebarView()
     private(set) var projectRoot: URL? {
         didSet {
-            if oldValue != projectRoot { notifyPluginEnvironment() }
+            if oldValue != projectRoot {
+                notifyPluginEnvironment()
+                updateGitSidebar()
+            }
         }
     }
     private(set) var projectSearch: ProjectSearchView?
@@ -318,6 +323,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             self.window?.makeFirstResponder(self.documentFocus)
         }
         sidebar.onResize = { [weak self] event in self?.resizeSidebar(event) }
+        sidebar.onGit = { [weak self] in self?.showGitSidebar() }
         editorArea.wantsLayer = true
         // The padding above the first line shows this, so it must match the
         // editor background rather than the (transparent) window backing.
@@ -358,8 +364,10 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             }
             if projectSearch?.searching == true { projectSearch?.cancelSearch() }
         }
+        let reopening = !sidebarVisible && settings.showSidebar
         sidebarVisible = settings.showSidebar
         sidebar.applySettings()
+        updateGitSidebar(refresh: reopening)
         window?.backgroundColor = Theme.shared.color("background")
         window?.appearance = settings.windowAppearance
         editorArea.layer?.backgroundColor = Theme.shared.color("background").cgColor
@@ -439,7 +447,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         var editorLeft: CGFloat = 0
         if sidebarVisible {
             let preferred = draggingSidebarWidth ?? SettingsStore.shared.settings.sidebarWidth
-            let sidebarWidth = min(preferred ?? (sidebar.showingSearch ? 326 : 236), maxSidebarWidth)
+            let sidebarWidth = min(preferred ?? (sidebar.showingSearch || sidebar.showingGit ? 326 : 236), maxSidebarWidth)
             sidebar.frame = NSRect(x: 0, y: bodyTop, width: sidebarWidth, height: bodyHeight)
             sidebar.isHidden = false
             editorLeft = sidebarWidth
@@ -1361,6 +1369,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             settingsError()
         }
         history.opened(document)
+        updateGitSidebar()
         if checkpoint {
             refreshChrome()
             checkpointNow()
@@ -1494,6 +1503,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     func windowDidBecomeKey(_ notification: Notification) {
         editorOwner?.didFocus(self)
         checkVisibleFiles()
+        updateGitSidebar()
     }
 
     @objc func checkExternalChanges() {
@@ -2759,6 +2769,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         gitHistory.dismiss(under: url)
         history.removeReferences(under: url)
         sidebar.list.filesChanged(from: url, to: target)
+        updateGitSidebar()
         watchesNeedSync = true
         if let root = projectRoot, SidebarFiles.includes(root, url) || target.map({ SidebarFiles.includes($0, root) }) == true {
             projectSearch?.setFolder(projectRoot)
@@ -2807,7 +2818,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         let settings = SettingsStore.shared.settings
         switch item.action {
         case #selector(showCurrentGitHistory(_:)):
-            return GitHistoryPlugin.enabled && activeDocument.url != nil
+            return activeDocument.url != nil
         case #selector(newDiagram(_:)):
             return PluginLibrary.shared.enabled(PluginLibrary.drawIOID) != nil
         case #selector(toggleSplit(_:)):
@@ -2888,6 +2899,27 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     }
 
     // MARK: - View actions
+
+    private func showGitSidebar() {
+        guard let view = sidebar.gitView ?? gitHistory.makeSidebar(host: self) else {
+            toolStatus(T("Could not load Git History.", "无法加载 Git 历史插件。"))
+            return
+        }
+        window?.makeFirstResponder(documentFocus)
+        sidebar.showGit(view)
+        layoutChrome()
+        updateGitSidebar()
+    }
+
+    private func updateGitSidebar(refresh: Bool = true) {
+        guard sidebarVisible, sidebar.showingGit, let view = sidebar.gitView else { return }
+        let theme = Theme.shared
+        var options: [String: Any] = ["chinese": Localizer.chinese, "refresh": refresh,
+            "foreground": theme.chromeColor("sidebarForeground"), "muted": theme.chromeColor("sidebarMutedForeground"),
+            "accent": theme.chromeColor("accent"), "size": theme.uiFont.pointSize]
+        options["root"] = projectRoot ?? activeDocument.url?.deletingLastPathComponent()
+        _ = view.perform(NSSelectorFromString("updateSourceControl:"), with: options)
+    }
 
     @objc func toggleSidebarAction(_ sender: Any?) {
         toggleSidebar()
@@ -3070,6 +3102,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         var session = try EditorSession(tabs: tabs, activeIndex: activeIndex, root: projectRoot)
         session.history = history
         session.workspace = workspaceName
+        session.windowFrame = restorableFrame
         // A checkpoint during startup must retain clean files still loading.
         for (url, saved) in restoring.sorted(by: { $0.value.index < $1.value.index }) {
             let i = min(saved.index, session.entries.count)
@@ -3104,7 +3137,10 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     }
 
     func restoreSession(from source: URL) throws {
-        try installSession(EditorSession.read(from: source), switching: false)
+        let session = try EditorSession.read(from: source)
+        // Restore even an empty window, but leave workspace switches in place.
+        if let frame = session.windowFrame { window?.setFrame(from: frame) }
+        try installSession(session, switching: false)
     }
 
     func installSession(_ session: EditorSession, switching: Bool) throws {
@@ -3162,6 +3198,13 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     }
 
     // MARK: - Window delegate
+
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        frameBeforeFullScreen = window?.frameDescriptor
+    }
+
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { frameBeforeFullScreen = nil }
+    func windowDidExitFullScreen(_ notification: Notification) { frameBeforeFullScreen = nil }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard let editorOwner, editorOwner.editors.count > 1 else {

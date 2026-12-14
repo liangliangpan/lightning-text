@@ -13,6 +13,13 @@ enum FileActionTest {
         let folder = root.appendingPathComponent("Sources", isDirectory: true)
         let to = root.appendingPathComponent("Archive", isDirectory: true)
         let original = folder.appendingPathComponent("Metrics.swift")
+        // Simulate upgrading with Git History turned off without touching disk preferences.
+        let defaults = UserDefaults.standard
+        let arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        var legacy = arguments
+        legacy["DisableBundledGitHistory"] = true
+        defaults.setVolatileDomain(legacy, forName: UserDefaults.argumentDomain)
+        defer { defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain) }
         let controller = MainWindowController(pasteboard: board)
         defer { board.releaseGlobally(); try? fm.removeItem(at: base) }
         var passed = 0
@@ -237,42 +244,98 @@ enum FileActionTest {
             controller.showGitHistory(original)
             try check(controller.gitHistory.panels.count == 1, "reuse history panel")
             let manager = PluginManagerView()
-            func gitSwitch() throws -> NSButton {
-                guard let toggle = views(manager).first(where: {
-                    $0.identifier?.rawValue == "org.lightningtext.git-history"
-                }) as? NSButton else { throw FileActionError("Git History switch missing") }
-                return toggle
-            }
-            func checkGitMenus(_ enabled: Bool) throws {
-                let click = try event(original)
-                let editor = controller.activeEditorForPreview.menu(for: click)
-                editor?.update()
-                let menus = [list.menu(for: click), list.menu(for: try event(original, open: true)),
-                             list.menu(for: try event(root)), list.menu(for: try event(folder)),
-                             controller.tabBar(menuFor: 0), editor]
-                try check(menus.allSatisfy { menu in
-                    guard let git = menu?.item(withTitle: "Show Git History") else { return false }
-                    return git.isEnabled == enabled && git.image == nil
-                }, "Git entries stay visible without icons and follow the setting")
-            }
-            try check(try gitSwitch().state == .on && GitHistoryPlugin.enabled, "enabled by default")
-            try checkGitMenus(true)
-            let preference = "DisableBundledGitHistory"
-            let prior = UserDefaults.standard.object(forKey: preference)
-            defer { UserDefaults.standard.set(prior, forKey: preference) }
-            try gitSwitch().performClick(nil)
-            try check(!GitHistoryPlugin.enabled && controller.gitHistory.panels.isEmpty && !panel.isVisible,
-                      "disabling closes the panel")
-            try checkGitMenus(false)
-            controller.showGitHistory(original)
-            try check(controller.gitHistory.panels.isEmpty && !controller.canCommitGitFile(original).boolValue,
-                      "disabled plug-in rejects stale actions and commits")
-            try gitSwitch().performClick(nil)
-            try checkGitMenus(true)
-            controller.showGitHistory(original)
-            guard let reopened = controller.gitHistory.panels.values.first else { throw FileActionError("re-enable Git") }
-            reopened.close()
+            try check(!views(manager).contains { $0.identifier?.rawValue == "org.lightningtext.git-history" ||
+                ($0 as? NSButton)?.title == "Git History" }, "no Git History setting")
+            let click = try event(original)
+            let editor = controller.activeEditorForPreview.menu(for: click)
+            editor?.update()
+            let menus = [list.menu(for: click), list.menu(for: try event(original, open: true)),
+                         list.menu(for: try event(root)), list.menu(for: try event(folder)),
+                         controller.tabBar(menuFor: 0), editor]
+            try check(menus.allSatisfy { menu in
+                guard let git = menu?.item(withTitle: "Show Git History") else { return false }
+                return git.isEnabled && git.image == nil
+            }, "all six Git menus remain enabled without icons despite a legacy opt-out")
+            try check(controller.canCommitGitFile(original).boolValue, "legacy opt-out does not block saved files")
+            panel.close()
             try check(controller.gitHistory.panels.isEmpty, "release closed panel")
+
+            // Exercise the native Git sidebar against the disposable repository.
+            try git("config", "user.name", "Test Author")
+            try git("config", "user.email", "example@example.invalid")
+            try git("config", "commit.gpgSign", "false")
+            try check(sidebar.gitView == nil, "source control view is lazy")
+            sidebar.gitButton.performClick(nil)
+            guard let source = sidebar.gitView, let window = controller.window else { throw FileActionError("Git tab") }
+            func control(_ id: String) -> NSView? { views(source).first { $0.identifier?.rawValue == "git." + id } }
+            guard let changes = control("changes") as? NSTableView, let message = control("message") as? NSTextView,
+                  let commit = control("commit") as? NSButton, let refresh = control("refresh") as? NSButton else {
+                throw FileActionError("Git sidebar controls")
+            }
+            func action(_ name: String, row: Int) throws {
+                guard changes.numberOfRows > row, let cell = changes.view(atColumn: 0, row: row, makeIfNecessary: true),
+                      let button = views(cell).first(where: { $0.identifier?.rawValue == "git." + name }) as? NSButton
+                else { throw FileActionError("Git button \(name)") }
+                button.performClick(nil)
+            }
+            try check(wait { sidebar.showingGit && !source.isHidden && refresh.isEnabled && changes.numberOfRows == 2 },
+                      "project repository loads working change")
+            let size = window.contentView!.bounds.size
+            window.setContentSize(window.minSize)
+            window.contentView?.layoutSubtreeIfNeeded()
+            try check(source.bounds.contains(commit.frame) && changes.enclosingScrollView!.frame.height > 52 &&
+                      message.bounds.width > 125 && sidebar.gitButton.frame.maxX < sidebar.closeButton.frame.minX,
+                      "Git tab and controls fit the minimum window")
+            window.setContentSize(size)
+            window.contentView?.layoutSubtreeIfNeeded()
+            message.string = "Update backoff from the sidebar"
+            message.didChangeText()
+            try check(!commit.isEnabled, "no implicit commit of unstaged files")
+            let beforeEdit = controller.activeDocument.lineText(0)
+            controller.activeDocument.insertText("// unsaved")
+            try action("stage", row: 1)
+            try check(refresh.isEnabled && !commit.isEnabled, "block staging a file with unsaved edits")
+            controller.undo(nil)
+            try check(!controller.activeDocument.isDirty && controller.activeDocument.lineText(0) == beforeEdit, "undo pending edit")
+            try action("stage", row: 1)
+            try check(wait { commit.isEnabled }, "stage one file")
+            try action("unstageAll", row: 0)
+            try check(wait { refresh.isEnabled && !commit.isEnabled }, "unstage without discarding edits")
+            try action("stageAll", row: 0)
+            try check(wait { commit.isEnabled }, "stage group")
+            sidebar.showFiles()
+            sidebar.gitButton.performClick(nil)
+            try check(wait { commit.isEnabled && sidebar.gitView === source && !message.string.isEmpty }, "retain draft across pages")
+            let shortcut = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!
+            try check(!message.performKeyEquivalent(with: shortcut), "unfocused message leaves Command-Return to editor")
+            func confirm(_ response: NSApplication.ModalResponse, keyboard: Bool = false) throws {
+                var answered = false
+                let timer = Timer(timeInterval: 0.05, repeats: true) { timer in
+                    guard NSApp.modalWindow != nil else { return }
+                    timer.invalidate()
+                    answered = true
+                    NSApp.stopModal(withCode: response)
+                }
+                RunLoop.main.add(timer, forMode: .modalPanel)
+                if keyboard {
+                    window.makeFirstResponder(message)
+                    _ = window.performKeyEquivalent(with: shortcut)
+                } else {
+                    commit.performClick(nil)
+                }
+                timer.invalidate()
+                try check(answered, "commit confirmation")
+            }
+            try confirm(.alertSecondButtonReturn, keyboard: true)
+            try check(wait { commit.isEnabled && !message.string.isEmpty }, "cancel preserves selection and message")
+            try confirm(.alertFirstButtonReturn)
+            try check(wait { refresh.isEnabled && changes.numberOfRows == 0 && message.string.isEmpty },
+                      "commit refreshes changes and clears the message")
+            try git("diff", "--quiet", "HEAD", "--", "Sources/Metrics.swift")
+            sidebar.showFiles()
+            try check(source.isHidden && !sidebar.showingGit, "back to Files")
 
             controller.sidebarAction(.copy, at: original)
             try check(board.availableType(from: [.fileURL]) != nil, "copy to isolated pasteboard")

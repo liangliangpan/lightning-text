@@ -297,7 +297,7 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
         } else {
             add(.open, L("Open"), "doc")
         }
-        add(.git, L("Show Git History"), enabled: GitHistoryPlugin.enabled)
+        add(.git, L("Show Git History"))
         menu.addItem(.separator())
         if inTree && url != rootURL { add(.rename, T("Rename", "重命名"), "pencil") }
         add(.copy, L("Copy"), "doc.on.doc")
@@ -427,7 +427,13 @@ final class SidebarView: NSView {
     var onFiles: (() -> Void)?
     enum Resize { case drag(CGFloat), end, reset }
     var onResize: ((Resize) -> Void)?
-    private(set) var showingSearch = false
+    let gitButton = FindButton()
+    var onGit: (() -> Void)?
+    private(set) var gitView: NSView?
+    private enum Page { case files, search, git }
+    private var page = Page.files
+    var showingSearch: Bool { page == .search }
+    var showingGit: Bool { page == .git }
     var listForTesting: SidebarList { list }
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { true }
@@ -438,7 +444,9 @@ final class SidebarView: NSView {
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.documentView = list
-        for view in [scrollView, filesButton, searchButton, closeButton, divider] { addSubview(view) }
+        for view in [scrollView, filesButton, searchButton, gitButton, closeButton, divider] { addSubview(view) }
+        gitButton.target = self
+        gitButton.action = #selector(showGitPage)
         filesButton.target = self
         filesButton.action = #selector(showFiles)
         searchButton.target = self
@@ -463,7 +471,10 @@ final class SidebarView: NSView {
         filesButton.title = T("Files", "文件")
         searchButton.title = T("Search", "搜索")
         searchButton.toolTip = L("Find in Files…") + "  ⇧⌘F"
-        filesButton.isOn = !showingSearch
+        gitButton.title = "Git"
+        gitButton.toolTip = T("Source Control", "源代码管理")
+        gitButton.isOn = showingGit
+        filesButton.isOn = page == .files
         searchButton.isOn = showingSearch
         divider.setAccessibilityLabel(T("Resize Side Bar", "调整侧边栏宽度"))
         divider.toolTip = T("Drag to resize. Double-click to reset.", "拖动调整宽度，双击恢复默认宽度。")
@@ -472,11 +483,19 @@ final class SidebarView: NSView {
 
     @objc private func showSearch() { onSearch?(nil) }
 
-    @objc func showFiles() {
-        showingSearch = false
-        search?.isHidden = true
-        scrollView.isHidden = false
+    @objc private func showGitPage() { onGit?() }
+
+    private func select(_ page: Page) {
+        self.page = page
+        search?.isHidden = !showingSearch
+        gitView?.isHidden = !showingGit
+        scrollView.isHidden = page != .files
         updateHeader()
+        needsLayout = true
+    }
+
+    @objc func showFiles() {
+        select(.files)
         onFiles?()
     }
 
@@ -492,23 +511,29 @@ final class SidebarView: NSView {
             self.search = search
             addSubview(search, positioned: .below, relativeTo: divider)
         }
-        showingSearch = true
-        scrollView.isHidden = true
-        search.isHidden = false
-        updateHeader()
-        needsLayout = true
+        select(.search)
+    }
+
+    func showGit(_ view: NSView) {
+        if gitView == nil {
+            gitView = view
+            addSubview(view, positioned: .below, relativeTo: divider)
+        }
+        select(.git)
     }
 
     override func layout() {
         super.layout()
         let width = max(1, bounds.width - 5)
-        let buttonWidth = min(94, max(1, floor((width - 38) / 2)))
+        let buttonWidth = min(82, max(1, floor((width - 38) / 3)))
         filesButton.frame = NSRect(x: 7, y: 4, width: buttonWidth, height: headerHeight - 8)
         searchButton.frame = filesButton.frame.offsetBy(dx: buttonWidth + 2, dy: 0)
+        gitButton.frame = searchButton.frame.offsetBy(dx: buttonWidth + 2, dy: 0)
         closeButton.frame = NSRect(x: width - 22, y: 5, width: 22, height: 22)
         divider.frame = NSRect(x: width, y: 0, width: 5, height: bounds.height)
         let body = NSRect(x: 0, y: headerHeight, width: width, height: max(0, bounds.height - headerHeight))
         if showingSearch { search?.frame = body }
+        else if showingGit { gitView?.frame = body }
         else {
             scrollView.frame = body
             list.frame = NSRect(x: 0, y: 0, width: scrollView.contentSize.width,

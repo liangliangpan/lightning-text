@@ -1465,7 +1465,6 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
                 let item = menu.addItem(withTitle: L("Show Git History"),
                                         action: #selector(MainWindowController.showCurrentGitHistory(_:)), keyEquivalent: "")
                 item.target = controller
-                item.isEnabled = GitHistoryPlugin.enabled
             }
             TextCommandMenu.appendContextGroups(to: menu, target: controller)
         }

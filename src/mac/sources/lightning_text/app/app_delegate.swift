@@ -3,6 +3,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var editors: [MainWindowController] = []
     private weak var lastEditor: MainWindowController?
+    private var lastClosedFrame: String?
     private var pendingFiles: [URL] = []
     var primarySession = MainWindowController.sessionURL
     private var otherSessions: URL {
@@ -44,7 +45,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let previous = focusedEditor?.window
         let controller = MainWindowController()
         controller.editorOwner = self
-        if let previous {
+        if source == nil, let frame = lastClosedFrame {
+            controller.window?.setFrame(from: frame)
+            lastClosedFrame = nil
+        } else if let previous {
             let origin = NSPoint(x: previous.frame.minX + 24, y: previous.frame.maxY - 24)
             controller.window?.cascadeTopLeft(from: origin)
         }
@@ -83,6 +87,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func didClose(_ controller: MainWindowController) {
+        // Closing one of several windows discards its tabs. Keep only its frame.
+        lastClosedFrame = controller.restorableFrame
         editors.removeAll { $0 === controller }
         if lastEditor === controller { lastEditor = editors.last }
         lastEditor?.bindRecentMenu()

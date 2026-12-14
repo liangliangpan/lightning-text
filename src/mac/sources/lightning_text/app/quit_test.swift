@@ -45,6 +45,7 @@ final class QuitTest: NSObject, NSApplicationDelegate {
         guard controller.activeDocument.lineText(0) == "unsaved!" else { exit(1) }
         readyToQuit = true
         controller.enableRecovery(at: directory.appendingPathComponent("session.json"))
+        window.setContentSize(NSSize(width: 676, height: 473))
         window.performClose(nil)
         print("quit FAIL quit returned")
         exit(1)
@@ -65,7 +66,8 @@ final class QuitTest: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         defer { try? FileManager.default.removeItem(at: directory) }
         let restored = try? EditorSession.read(from: directory.appendingPathComponent("session.json"))
-        guard readyToQuit, answers == 3, restored?.entries.first?.draft?.text == "unsaved!" else { exit(1) }
-        print("quit PASS cancel three failed writes, edit, hot exit and recover")
+        guard readyToQuit, answers == 3, restored?.entries.first?.draft?.text == "unsaved!",
+              let frame = restored?.windowFrame, frame == controller.window?.frameDescriptor else { exit(1) }
+        print("quit PASS cancel three failed writes, edit, hot exit and recover draft and window frame")
     }
 }

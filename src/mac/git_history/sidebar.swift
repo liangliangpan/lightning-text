@@ -1,0 +1,534 @@
+import AppKit
+
+extension GitHistoryPanel {
+    @objc(sidebarForHost:) static func sidebar(for host: NSObject) -> NSView {
+        GitSidebar(host: host)
+    }
+}
+
+private final class CommitMessage: NSTextView {
+    private let history = UndoManager()
+    override var undoManager: UndoManager? { history }
+    var placeholder = "" { didSet { needsDisplay = true } }
+    var submit: (() -> Void)?
+
+    func reset() {
+        string = ""
+        history.removeAllActions()
+        needsDisplay = true
+    }
+
+    override func draw(_ rect: NSRect) {
+        super.draw(rect)
+        if string.isEmpty {
+            (placeholder as NSString).draw(in: bounds.insetBy(dx: 9, dy: 6), withAttributes: [
+                .font: font ?? NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.placeholderTextColor])
+        }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if window?.firstResponder === self, !hasMarkedText(),
+           event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+           event.keyCode == 36 || event.keyCode == 76 {
+            submit?()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+private enum ChangeGroup: Int, CaseIterable {
+    case conflicts, staged, changes
+
+    func entries(_ state: GitStatus) -> [GitStatus.Entry] {
+        switch self {
+        case .conflicts: return state.conflicts
+        case .staged: return state.staged
+        case .changes: return state.unstaged
+        }
+    }
+}
+
+private final class ChangeCell: NSTableCellView {
+    let name = NSTextField(labelWithString: "")
+    let badge = NSTextField(labelWithString: "")
+    let symbol = NSImageView()
+    let action = NSButton()
+    let disclosure = NSButton()
+    var header = false
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        name.lineBreakMode = .byTruncatingTail
+        badge.alignment = .center
+        badge.font = .systemFont(ofSize: 11, weight: .semibold)
+        badge.wantsLayer = true
+        badge.layer?.cornerRadius = 8
+        badge.layer?.masksToBounds = true
+        for button in [action, disclosure] {
+            button.isBordered = false
+            button.imagePosition = .imageOnly
+            button.title = ""
+            button.symbolConfiguration = .init(pointSize: 12, weight: .semibold)
+        }
+        symbol.symbolConfiguration = .init(pointSize: 12, weight: .medium)
+        for view in [name, symbol, badge, action, disclosure] { addSubview(view) }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        let h = bounds.height
+        let right = bounds.width - (action.isHidden ? 6 : 29)
+        let count = header ? max(22, ceil(badge.intrinsicContentSize.width) + 10) : 17
+        let left: CGFloat = header ? 25 : 37
+        action.frame = NSRect(x: right, y: 0, width: 26, height: h)
+        badge.frame = NSRect(x: right - count, y: floor((h - 16) / 2), width: count, height: 16)
+        symbol.frame = NSRect(x: header ? 6 : 15, y: 0, width: 16, height: h)
+        name.frame = NSRect(x: left, y: floor((h - name.intrinsicContentSize.height) / 2),
+                            width: max(1, badge.frame.minX - left - 4), height: name.intrinsicContentSize.height)
+        disclosure.frame = NSRect(x: 0, y: 0, width: right, height: h)
+    }
+}
+
+/// Loaded from the signed Git bundle only when the user opens the third tab.
+private final class GitSidebar: NSView, NSTableViewDelegate, NSTableViewDataSource, NSTextViewDelegate {
+    private weak var host: NSObject?
+    private let title = NSTextField(labelWithString: "")
+    private let history = NSButton()
+    private let refresh = NSButton()
+    private let repository = NSButton()
+    private let message = CommitMessage()
+    private let input = NSScrollView()
+    private let commit = NSButton()
+    private let list = NSScrollView()
+    private let table = NSTableView()
+    private let note = NSTextField(wrappingLabelWithString: "")
+    private let queue = DispatchQueue(label: "LightningText.sourceControl", qos: .userInitiated)
+    private var project: URL?
+    private var chosen: URL?
+    private var source: URL? { chosen ?? project }
+    private var repo: GitHistory?
+    private var state = GitStatus()
+    private var rows: [(group: ChangeGroup, change: GitStatus.Entry?)] = []
+    private var collapsed = Set<ChangeGroup>()
+    private var loading = false
+    private var writing = false
+    private var pending = false
+    private var confirming = false
+    private var notice: (text: String, error: Bool)?
+    private var chinese = false
+    private var ink = NSColor.labelColor
+    private var muted = NSColor.secondaryLabelColor
+    private var accent = NSColor.controlAccentColor
+    private var size: CGFloat = 13
+    private var busy: Bool { loading || writing }
+    private var draft: String { message.string.trimmingCharacters(in: .whitespacesAndNewlines) }
+    override var isFlipped: Bool { true }
+
+    init(host: NSObject) {
+        self.host = host
+        super.init(frame: .zero)
+        identifier = .init("git.sidebar")
+        for view in [title, history, refresh, repository, input, commit, list, note] { addSubview(view) }
+        func button(_ button: NSButton, _ id: String, _ image: String, _ selector: Selector) {
+            button.identifier = .init("git." + id)
+            button.title = ""
+            button.image = NSImage(systemSymbolName: image, accessibilityDescription: nil)
+            button.imagePosition = .imageOnly
+            button.isBordered = false
+            button.target = self
+            button.action = selector
+            button.symbolConfiguration = .init(pointSize: 13, weight: .medium)
+        }
+        button(history, "history", "clock.arrow.circlepath", #selector(showHistory))
+        button(refresh, "refresh", "arrow.clockwise", #selector(reload))
+        button(repository, "repository", "arrow.triangle.branch", #selector(chooseRepository))
+        repository.imagePosition = .imageLeading
+        repository.alignment = .left
+        repository.lineBreakMode = .byTruncatingMiddle
+        button(commit, "commit", "checkmark", #selector(commitSelection))
+        commit.isBordered = true
+        commit.bezelStyle = .rounded
+        commit.bezelColor = .controlAccentColor
+        commit.imagePosition = .imageLeading
+        title.lineBreakMode = .byTruncatingTail
+        note.maximumNumberOfLines = 2
+        note.lineBreakMode = .byTruncatingTail
+        input.wantsLayer = true
+        input.layer?.cornerRadius = 5
+        input.layer?.borderWidth = 1
+        input.layer?.masksToBounds = true
+        input.hasVerticalScroller = true
+        input.autohidesScrollers = true
+        input.documentView = message
+        message.identifier = .init("git.message")
+        message.isRichText = false
+        message.allowsUndo = true
+        message.isAutomaticQuoteSubstitutionEnabled = false
+        message.isAutomaticDashSubstitutionEnabled = false
+        message.isVerticallyResizable = true
+        message.isHorizontallyResizable = false
+        message.autoresizingMask = .width
+        message.textContainer?.widthTracksTextView = true
+        message.textContainer?.containerSize = NSSize(width: 300, height: CGFloat.greatestFiniteMagnitude)
+        message.textContainerInset = NSSize(width: 4, height: 6)
+        message.delegate = self
+        message.submit = { [weak self] in self?.commitSelection() }
+        table.identifier = .init("git.changes")
+        table.headerView = nil
+        table.backgroundColor = .clear
+        table.style = .plain
+        table.intercellSpacing = .zero
+        let column = NSTableColumn(identifier: .init("change"))
+        column.resizingMask = .autoresizingMask
+        column.minWidth = 1
+        table.addTableColumn(column)
+        table.delegate = self
+        table.dataSource = self
+        table.target = self
+        table.doubleAction = #selector(openChange)
+        list.documentView = table
+        list.drawsBackground = false
+        list.hasVerticalScroller = true
+        list.autohidesScrollers = true
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+    private func t(_ en: String, _ zh: String) -> String { chinese ? zh : en }
+
+    @objc(updateSourceControl:) func update(_ options: NSDictionary) {
+        let root = options["root"] as? URL
+        let changed = root != project
+        let language = options["chinese"] as? Bool ?? false
+        let translate = language != chinese
+        chinese = language
+        ink = options["foreground"] as? NSColor ?? .labelColor
+        muted = options["muted"] as? NSColor ?? .secondaryLabelColor
+        accent = options["accent"] as? NSColor ?? .controlAccentColor
+        size = options["size"] as? CGFloat ?? 13
+        title.stringValue = t("SOURCE CONTROL", "源代码管理")
+        title.textColor = muted
+        title.font = .systemFont(ofSize: max(11, size - 2), weight: .semibold)
+        note.font = .systemFont(ofSize: max(11, size - 2))
+        note.textColor = muted
+        repository.font = .systemFont(ofSize: size, weight: .medium)
+        for button in [repository, refresh, history] { button.contentTintColor = ink }
+        history.toolTip = t("Show repository history", "显示仓库历史")
+        refresh.toolTip = t("Refresh", "刷新")
+        message.font = .systemFont(ofSize: size)
+        message.placeholder = t("Message (⌘↩ to commit)", "提交说明（⌘↩ 提交）")
+        message.setAccessibilityLabel(t("Commit message", "提交说明"))
+        commit.toolTip = t("Commit staged changes locally (⌘↩)", "在本地提交已暂存的更改（⌘↩）")
+        table.rowHeight = max(26, size + 13)
+        input.layer?.borderColor = muted.withAlphaComponent(0.45).cgColor
+        if changed {
+            project = root
+            switchFolder(nil)
+        } else if translate || options["refresh"] as? Bool == true {
+            reload()
+        } else {
+            table.reloadData()
+            updateButtons()
+        }
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width
+        let inner = max(1, w - 20)
+        let compact = bounds.height < 330
+        let box: CGFloat = compact ? 40 : 64
+        title.frame = NSRect(x: 11, y: 8, width: max(1, w - 77), height: 21)
+        history.frame = NSRect(x: w - 59, y: 2, width: 26, height: 28)
+        refresh.frame = history.frame.offsetBy(dx: 26, dy: 0)
+        repository.frame = NSRect(x: 9, y: 29, width: inner, height: 26)
+        input.frame = NSRect(x: 10, y: 59, width: inner, height: box)
+        message.minSize = NSSize(width: 0, height: input.contentSize.height)
+        message.setFrameSize(NSSize(width: input.contentSize.width, height: max(message.frame.height, input.contentSize.height)))
+        commit.frame = NSRect(x: 4, y: input.frame.maxY + 1, width: inner + 12, height: 34)
+        let footer: CGFloat = note.stringValue.isEmpty ? 0 : (compact ? 32 : 42)
+        let y = commit.frame.maxY + 3
+        list.frame = NSRect(x: 0, y: y, width: w, height: max(1, bounds.height - y - footer))
+        table.tableColumns.first?.width = max(1, list.contentSize.width)
+        note.frame = NSRect(x: 10, y: list.frame.maxY + 2, width: inner, height: max(0, footer - 4))
+    }
+
+    private func updateButtons() {
+        let count = state.staged.count
+        commit.title = t("Commit", "提交") + (count == 0 ? "" : " (\(count))")
+        commit.isEnabled = !busy && state.canCommit && !draft.isEmpty
+        refresh.isEnabled = !busy
+        history.isEnabled = !busy && repo != nil
+        repository.isEnabled = !writing
+        message.isEditable = !writing
+        repository.title = repo.map { "  " + $0.directory.lastPathComponent + "  ·  " + state.branch + "  ▾" }
+            ?? t("  Choose Repository…", "  选择仓库…")
+        repository.toolTip = repo?.directory.path ?? source?.path ?? repository.title
+    }
+
+    func textDidChange(_ notification: Notification) { updateButtons() }
+    func textDidBeginEditing(_ notification: Notification) { input.layer?.borderColor = accent.cgColor }
+    func textDidEndEditing(_ notification: Notification) { input.layer?.borderColor = muted.withAlphaComponent(0.45).cgColor }
+
+    private func tell(_ text: String, error: Bool = false) {
+        note.stringValue = text
+        note.toolTip = text
+        note.textColor = error ? .systemRed : muted
+        needsLayout = true
+    }
+
+    private func switchFolder(_ url: URL?) {
+        chosen = url
+        notice = nil
+        repo = nil
+        state = GitStatus()
+        message.reset()
+        collapsed.removeAll()
+        rebuild()
+        reload()
+    }
+
+    @objc private func chooseRepository() {
+        let menu = NSMenu()
+        if let project {
+            let item = menu.addItem(withTitle: project.path, action: #selector(useProject), keyEquivalent: "")
+            item.target = self
+            item.state = chosen == nil ? .on : .off
+        }
+        let choose = menu.addItem(withTitle: t("Choose Repository…", "选择仓库…"), action: #selector(browse), keyEquivalent: "")
+        choose.target = self
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: 0), in: repository)
+    }
+
+    @objc private func useProject() { if chosen != nil { switchFolder(nil) } }
+
+    @objc private func browse() {
+        guard let window else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.directoryURL = source
+        panel.beginSheetModal(for: window) { [weak self] result in
+            if result == .OK, let url = panel.url { self?.switchFolder(url) }
+        }
+    }
+
+    @objc private func showHistory() {
+        if let repo { _ = host?.perform(NSSelectorFromString("showGitHistory:"), with: repo.directory) }
+    }
+
+    @objc private func reload() {
+        if confirming { return }
+        if busy { pending = true; return }
+        guard let folder = source else {
+            tell(t("Choose a Git repository to view changes.", "请选择 Git 仓库以查看更改。"))
+            updateButtons()
+            return
+        }
+        loading = true
+        updateButtons()
+        if repo == nil { tell(t("Loading changes…", "正在读取更改…")) }
+        let language = chinese
+        queue.async { [weak self] in
+            let result = Result { () -> (GitHistory, GitStatus) in
+                let repo = try GitHistory(file: folder, chinese: language, wholeRepository: true)
+                return (repo, try repo.sourceControl())
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.loading = false
+                if self.pending || self.source != folder {
+                    self.pending = false
+                    self.reload()
+                    return
+                }
+                switch result {
+                case .success(let (repo, snapshot)):
+                    self.repo = repo
+                    self.state = snapshot
+                    if let notice = self.notice {
+                        self.tell(notice.text, error: notice.error)
+                        self.notice = nil
+                    } else if !snapshot.conflicts.isEmpty {
+                        self.tell(self.t("Resolve conflicts before committing.", "提交前请先解决冲突。"), error: true)
+                    } else {
+                        self.tell(snapshot.staged.isEmpty && snapshot.unstaged.isEmpty ?
+                                  self.t("No changes", "没有更改") : "")
+                    }
+                case .failure(let error):
+                    self.repo = nil
+                    self.state = GitStatus()
+                    let reason = error.localizedDescription
+                    self.tell(reason.contains("not a git repository") ?
+                              self.t("This folder is not a Git repository.", "当前文件夹不是 Git 仓库。") : reason, error: true)
+                }
+                self.rebuild()
+            }
+        }
+    }
+
+    private func rebuild() {
+        rows.removeAll(keepingCapacity: true)
+        for group in ChangeGroup.allCases {
+            let entries = group.entries(state)
+            if entries.isEmpty { continue }
+            rows.append((group, nil))
+            if !collapsed.contains(group) {
+                for entry in entries { rows.append((group, entry)) }
+            }
+        }
+        table.reloadData()
+        updateButtons()
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { rows[row].change != nil }
+
+    func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row index: Int) -> NSView? {
+        let (group, change) = rows[index]
+        let header = change == nil
+        let id = NSUserInterfaceItemIdentifier(header ? "group" : "file")
+        let cell = table.makeView(withIdentifier: id, owner: nil) as? ChangeCell ?? ChangeCell(frame: .zero)
+        cell.identifier = id
+        cell.header = header
+        cell.disclosure.isHidden = !header
+        cell.action.isHidden = group == .conflicts
+        cell.action.target = self
+        cell.action.action = #selector(stage(_:))
+        cell.action.tag = index
+        let add = group == .changes
+        let command = add ? "stage" : "unstage"
+        cell.action.identifier = .init("git." + command + (header ? "All" : ""))
+        cell.action.image = NSImage(systemSymbolName: add ? "plus" : "minus", accessibilityDescription: nil)
+        cell.action.contentTintColor = ink
+        let label = add ? (header ? t("Stage All Changes", "暂存所有更改") : t("Stage Changes", "暂存更改"))
+                        : (header ? t("Unstage All Changes", "取消全部暂存") : t("Unstage Changes", "取消暂存"))
+        cell.action.toolTip = label
+        cell.action.setAccessibilityLabel(label + (change.map { " " + $0.path } ?? ""))
+        if let change {
+            let path = change.path as NSString
+            let filename = path.lastPathComponent
+            let directory = path.deletingLastPathComponent
+            let text = NSMutableAttributedString(string: filename, attributes: [.foregroundColor: ink, .font: NSFont.systemFont(ofSize: size)])
+            if !directory.isEmpty {
+                text.append(NSAttributedString(string: "  " + directory, attributes: [
+                    .foregroundColor: muted, .font: NSFont.systemFont(ofSize: max(10, size - 2))]))
+            }
+            cell.name.attributedStringValue = text
+            cell.toolTip = change.path
+            cell.symbol.image = NSImage(systemSymbolName: "doc.text", accessibilityDescription: nil)
+            cell.symbol.contentTintColor = muted
+            cell.badge.stringValue = change.code
+            switch change.code {
+            case "D", "!": cell.badge.textColor = .systemRed
+            case "A", "U": cell.badge.textColor = .systemGreen
+            default: cell.badge.textColor = .systemOrange
+            }
+        } else {
+            switch group {
+            case .conflicts: cell.name.stringValue = t("Merge Changes", "合并冲突")
+            case .staged: cell.name.stringValue = t("Staged Changes", "已暂存的更改")
+            case .changes: cell.name.stringValue = t("Changes", "更改")
+            }
+            cell.name.font = .systemFont(ofSize: size, weight: .semibold)
+            cell.name.textColor = ink
+            cell.symbol.image = NSImage(systemSymbolName: collapsed.contains(group) ? "chevron.right" : "chevron.down",
+                                        accessibilityDescription: nil)
+            cell.symbol.contentTintColor = ink
+            cell.disclosure.target = self
+            cell.disclosure.action = #selector(fold(_:))
+            cell.disclosure.tag = group.rawValue
+            cell.disclosure.setAccessibilityLabel(cell.name.stringValue)
+            cell.badge.stringValue = String(group.entries(state).count)
+            cell.badge.textColor = ink
+            cell.badge.layer?.backgroundColor = ink.withAlphaComponent(0.13).cgColor
+            cell.wantsLayer = true
+            cell.layer?.backgroundColor = ink.withAlphaComponent(0.055).cgColor
+        }
+        cell.needsLayout = true
+        return cell
+    }
+
+    @objc private func fold(_ sender: NSButton) {
+        guard let group = ChangeGroup(rawValue: sender.tag) else { return }
+        if !collapsed.insert(group).inserted { collapsed.remove(group) }
+        rebuild()
+    }
+
+    @objc private func openChange() {
+        guard let repo, rows.indices.contains(table.clickedRow), let change = rows[table.clickedRow].change else { return }
+        let url = repo.localFile(GitChange(status: change.code, path: change.path)) ?? repo.directory
+        _ = host?.perform(NSSelectorFromString("showGitHistory:"), with: url)
+    }
+
+    private func saved(_ entries: [GitStatus.Entry], in repo: GitHistory) -> Bool {
+        let paths = entries.map { repo.directory.appendingPathComponent($0.path, isDirectory: false) }
+        let check = NSSelectorFromString("canCommitGitFiles:")
+        guard let allowed = host?.perform(check, with: paths)?.takeUnretainedValue() as? NSNumber, allowed.boolValue else {
+            tell(t("Save the selected files in all windows first.", "请先在所有窗口中保存选中的文件。"), error: true)
+            return false
+        }
+        return true
+    }
+
+    @objc private func stage(_ sender: NSButton) {
+        guard !busy, let repo, rows.indices.contains(sender.tag) else { return }
+        let (group, change) = rows[sender.tag]
+        let entries = change.map { [$0] } ?? group.entries(state)
+        let add = group == .changes
+        guard group != .conflicts, !add || saved(entries, in: repo) else { return }
+        let reviewed = state
+        write {
+            try repo.setStaged(add, entries: entries, reviewed: reviewed)
+            return nil
+        }
+    }
+
+    @objc private func commitSelection() {
+        guard let repo, commit.isEnabled, !confirming, !busy, saved(state.staged, in: repo) else { return }
+        let reviewed = state
+        let text = draft
+        let count = state.staged.count
+        let alert = NSAlert()
+        alert.messageText = t("Commit \(count) staged changes to \(state.branch)?", "将 \(count) 项暂存更改提交到 \(state.branch)？")
+        alert.informativeText = repo.directory.path + "\n\n" + String(text.prefix(250)) + "\n\n" +
+            t("Only staged versions will be committed locally. Git may run repository hooks.",
+              "仅在本地提交暂存版本。Git 可能执行仓库的钩子脚本。")
+        alert.addButton(withTitle: t("Commit", "提交"))
+        alert.addButton(withTitle: t("Cancel", "取消"))
+        confirming = true
+        let answer = alert.runModal()
+        confirming = false
+        guard answer == .alertFirstButtonReturn else { return }
+        write { try repo.commitStaged(text, reviewed: reviewed) }
+    }
+
+    private func write(_ action: @escaping () throws -> String?) {
+        writing = true
+        let origin = source
+        updateButtons()
+        tell(t("Updating…", "正在更新…"))
+        queue.async { [weak self] in
+            let result = Result { try action() }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.writing = false
+                self.pending = false
+                if self.source == origin {
+                    switch result {
+                    case .success(let hash):
+                        if let hash {
+                            self.message.reset()
+                            self.notice = (self.t("Committed \(hash) locally", "已在本地提交 \(hash)"), false)
+                        }
+                    case .failure(let error): self.notice = (error.localizedDescription, true)
+                    }
+                }
+                self.reload()
+            }
+        }
+    }
+}

@@ -414,7 +414,7 @@ The host passes the following private options only to this tool’s `open(option
 
 ### 7.4 Built-in Git History
 
-Right-click a saved file or folder in a trusted Git repository and choose **Show Git History**. Folder history lists commits and changes under the selected path. Double-click a local file for its own history. LightningText loads a native panel from its own app bundle on demand. Git History is enabled by default and has no tab bar icon. Disabling it in Settings → Plug-ins closes its panels and keeps the Git context menu commands visible but disabled. The panel uses the system Git to read history and commit one saved file locally after confirmation. Git may run configured repository hooks.
+Right-click a saved file or folder in a trusted Git repository and choose **Show Git History**. Folder history lists commits and changes under the selected path. Double-click a local file for its own history. LightningText loads a native panel from its own app bundle on demand. Git History is always enabled and has no tab bar icon or toggle in Settings. The history panel uses the system Git to read history and commit one saved file locally after confirmation. The Git sidebar can select a repository, stage or unstage individual files or groups and commit all staged changes after confirmation. Git may run configured repository hooks.
 
 This native integration adds no manifest fields, SDK calls, permissions or error codes. ZIP plug-ins cannot use its private host interface or run Git through the SDK.
 

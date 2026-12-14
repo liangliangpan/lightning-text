@@ -12,9 +12,11 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 
 [Download 1.0 for Apple silicon](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) · [User guide](GUIDE.md) · [Performance report](report/sublime_text_comparison.en.md) · [Plug-in protocol](plugins/README.en.md)
 
+<!-- online-only -->
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
+<!-- /online-only -->
 
-This page describes `main`. Build from source for the theme editor, project file actions, Git History, multiple windows and SVG file associations.
+Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
 
 ## Try it on a real request
 
@@ -40,7 +42,7 @@ For a local build, install Xcode or the Command Line Tools with Swift 5.9 or lat
 open build/mac/LightningText.app
 ```
 
-The script assembles the editor, helpers, offline assets and bundled plug-ins. Open **Help → README** for offline documentation, selected screenshots and the benchmark charts. The full screenshot gallery is on GitHub. For debug builds, the `lt` launcher and migration from Sublime Lite, see the [user guide](GUIDE.md).
+The script assembles the editor, helpers, offline assets and bundled plug-ins. Open **Help → README** for offline documentation and benchmark charts. Screenshots stay in the [GitHub gallery](https://github.com/liangliangpan/lightning-text/tree/main/screenshots). The link at the bottom of **About LightningText** opens the project on GitHub. For debug builds, the `lt` launcher and migration from Sublime Lite, see the [user guide](GUIDE.md).
 
 ## Custom themes
 
@@ -49,21 +51,36 @@ Press **⌘,** to open Settings. In **Appearance**, click the gear beside **Them
 1. Select **Duplicate** to start from Monokai, Light or a saved custom theme. Both built-ins are read-only. A saved copy can also be renamed and edited directly.
 2. Enter a unique name. Choose a group such as Editor, Syntax, Tabs or Minimap. Pick colors or enter `#RRGGBB` or `#RRGGBBAA`. The curved arrow restores an individual inherited color.
 3. Check the sample on the left. **Save & Apply** activates the theme. **Cancel** discards the draft.
+4. To remove a saved custom theme, click **Delete…** and confirm. If the theme is active, LightningText switches to its built-in base.
 
 Copies are independent. Existing color overrides on a built-in theme migrate to a custom copy. You can switch the interface between English and Simplified Chinese in the same settings pane.
 
+<!-- online-only -->
 ![Editing a copy of Monokai with a live sample and hex color fields](screenshots/theme-editor.png)
+<!-- /online-only -->
 
 ## Project files and Git
 
 Open a folder with **⌘O**. Use **File → New Window** (⇧⌘N) to keep another project, its tabs and its drafts in a separate window.
+On relaunch, each open window returns to its own position and size. If you close one of several windows, the next new window reuses that space with a blank tab.
 
 - Right-click a tab and choose **Reveal in Sidebar** below **Reveal in Finder**. The Files panel expands the folders and scrolls to the file. The command is disabled for tabs outside the current project tree.
 - Right-click an item in **Files** to create, rename, copy, paste or reveal it in Finder. Press Return to finish a rename or Esc to cancel. Drag onto a folder to move. Moves and transfers to the Trash ask for confirmation.
 - Right-click a folder or the project root in **Files** and choose **Show Git History**. Select a commit to see which files changed under that folder. Click a file to compare versions or double-click to open its own history.
-- Right-click a file or its tab and choose **Show Git History**. Filter by author, message or hash, compare the two sides of a change or read an earlier version. Save edits, refresh **Working tree** and enter a message to commit just that file locally. Other staged files stay staged. Requires Git. The plug-in is enabled by default without a tab bar icon. Turn it off in **Settings → Plug-ins** to disable the Git menu commands.
+- Right-click a file or its tab and choose **Show Git History**. Filter by author, message or hash, compare the two sides of a change or read an earlier version. Save edits, refresh **Working tree** and enter a message to commit just that file locally. Other staged files stay staged. Requires Git. Git is always enabled. There is no switch in Plug-ins or icon on the tab bar.
 
+<!-- online-only -->
 ![Git History showing a change to the retry limit, with the previous and new lines side by side](screenshots/git-history.png)
+<!-- /online-only -->
+
+### Stage and commit
+
+1. Select **Git** in the sidebar. The top row shows the repository and branch. Click it to choose another repository. Even when the project is a subfolder, the list covers the whole worktree.
+2. Save your edits. Click **+** beside a file in **Changes** to stage it, or **−** in **Staged Changes** to unstage it without discarding edits. The same controls beside a group apply to all its files.
+3. Check the staged list. It includes changes staged in other tools. A file with additional unstaged edits appears in both groups. Double-click a local file to see its history or use the clock button for repository history.
+4. Type a message, click **Commit** or press **⌘Return** in the message box, then confirm. Only staged versions enter the local commit. Your remaining edits stay on disk. No push runs automatically.
+
+Use the refresh button after external changes. If the branch or index changes during review, refresh and check the staged list again. Only use repositories you trust because Git may run local hooks.
 
 ## Everyday editing
 
@@ -71,6 +88,7 @@ Open a folder with **⌘O**. Use **File → New Window** (⇧⌘N) to keep anoth
 | --- | --- |
 | Navigate to a file, symbol or line | ⌘P, ⌘R, ⌃G |
 | Open the command palette | ⇧⌘P |
+| Show or hide the sidebar | ⌃⌘S or, in the text editor, ⌘K then ⌘B |
 | Select the next match or all matches | ⌘D, ⌃⌘G |
 | Edit a rectangular selection | Hold Option and drag |
 | Find or replace | ⌘F, ⌥⌘F. Use ⇧Return for a newline in the replacement |

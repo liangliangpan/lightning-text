@@ -69,7 +69,7 @@ enum CommandCatalog {
         .init(id: "goto.line", title: "Goto: Goto Line…", shortcut: "⌃G"),
         .init(id: "goto.symbol", title: "Goto: Goto Symbol…", shortcut: "⌘R"),
         .init(id: "goto.commandPalette", title: "Goto: Command Palette…", shortcut: "⇧⌘P"),
-        .init(id: "view.sidebar", title: "View: Toggle Side Bar", shortcut: "⌘K,⌘B"),
+        .init(id: "view.sidebar", title: "View: Toggle Side Bar", shortcut: "⌃⌘S / ⌘K, ⌘B"),
         .init(id: "view.minimap", title: "View: Toggle Minimap"),
         .init(id: "view.wrap", title: "View: Toggle Word Wrap", shortcut: "⌥⌘W"),
         .init(id: "view.zoomIn", title: "View: Increase Font Size", shortcut: "⌘+"),

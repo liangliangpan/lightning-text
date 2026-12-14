@@ -87,22 +87,23 @@ struct GitHistory {
         return data
     }
 
-    init(file: URL, chinese: Bool) throws {
+    init(file: URL, chinese: Bool, wholeRepository: Bool = false) throws {
         let pathURL = file.standardizedFileURL
         let info = try pathURL.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey])
-        isFolder = info.isDirectory == true
-        guard isFolder || info.isRegularFile == true, info.isSymbolicLink != true else {
+        let folder = info.isDirectory == true
+        guard folder || info.isRegularFile == true, info.isSymbolicLink != true else {
             throw GitProblem(chinese ? "请选择文件或文件夹。" : "Select a regular file or folder.")
         }
-        let base = isFolder ? pathURL : pathURL.deletingLastPathComponent()
+        let base = folder ? pathURL : pathURL.deletingLastPathComponent()
         let bytes = try Self.run(["rev-parse", "--show-toplevel"], at: base)
         let root = URL(fileURLWithPath: String(decoding: bytes.dropLast(), as: UTF8.self), isDirectory: true)
         let prefix = root.resolvingSymlinksInPath().pathComponents
         let components = pathURL.resolvingSymlinksInPath().pathComponents
-        guard components.starts(with: prefix), isFolder || components.count > prefix.count else { throw GitProblem("Invalid worktree.") }
-        self.file = pathURL
+        guard components.starts(with: prefix), folder || components.count > prefix.count else { throw GitProblem("Invalid worktree.") }
+        self.isFolder = wholeRepository || folder
+        self.file = wholeRepository ? root : pathURL
         self.directory = root
-        self.path = components == prefix ? "." : components.dropFirst(prefix.count).joined(separator: "/")
+        self.path = wholeRepository || components == prefix ? "." : components.dropFirst(prefix.count).joined(separator: "/")
         self.chinese = chinese
     }
 
@@ -228,6 +229,101 @@ struct GitHistory {
         }
         if latest.untracked { _ = try output(["add", "--", path]) }
         _ = try output(["commit", "--only", "-m", title, "--", path])
+        return try output(["rev-parse", "--short", "HEAD"]).trimmingCharacters(in: .newlines)
+    }
+}
+
+/// One status call captures both sides of partially staged files and the exact
+/// index blobs being offered for commit. Paths are relative to the worktree.
+struct GitStatus {
+    struct Entry: Equatable {
+        let path: String
+        let code: String
+        var indexVersion = ""
+    }
+    var head = ""
+    var branch = ""
+    var staged: [Entry] = []
+    var unstaged: [Entry] = []
+    var conflicts: [Entry] = []
+    var canCommit: Bool { !staged.isEmpty && conflicts.isEmpty }
+}
+
+extension GitHistory {
+    func sourceControl() throws -> GitStatus {
+        guard isFolder, path == "." else { throw GitProblem("Expected repository root.") }
+        let data = try Self.run(["--no-optional-locks", "status", "--porcelain=v2", "--branch",
+                                 "--no-ahead-behind", "--no-renames", "--untracked-files=all", "-z"], at: directory)
+        var state = GitStatus()
+        for bytes in data.split(separator: 0) {
+            guard let line = String(bytes: bytes, encoding: .utf8) else {
+                throw GitProblem(t("A file name is not valid UTF-8.", "存在非 UTF-8 文件名。"))
+            }
+            if line.hasPrefix("# branch.oid ") { state.head = String(line.dropFirst(13)) }
+            else if line.hasPrefix("# branch.head ") { state.branch = String(line.dropFirst(14)) }
+            else if line.hasPrefix("? ") {
+                state.unstaged.append(.init(path: String(line.dropFirst(2)), code: "U"))
+            } else if line.hasPrefix("1 ") || line.hasPrefix("u ") {
+                let conflict = line.hasPrefix("u ")
+                let count = conflict ? 10 : 8
+                let fields = line.split(separator: " ", maxSplits: count, omittingEmptySubsequences: false)
+                guard fields.count == count + 1, fields[1].count == 2 else { throw GitProblem("Invalid Git status.") }
+                let name = String(fields[count])
+                if conflict {
+                    state.conflicts.append(.init(path: name, code: "!"))
+                    continue
+                }
+                if fields[1].first != "." {
+                    state.staged.append(.init(path: name, code: String(fields[1].prefix(1)),
+                                              indexVersion: fields[4] + ":" + fields[7]))
+                }
+                if fields[1].last != "." {
+                    state.unstaged.append(.init(path: name, code: String(fields[1].suffix(1))))
+                }
+            } else if !line.hasPrefix("# ") { throw GitProblem("Unexpected Git status record.") }
+        }
+        guard !state.branch.isEmpty, !state.head.isEmpty else { throw GitProblem("Missing Git branch.") }
+        if state.branch == "(detached)" { state.branch = String(state.head.prefix(9)) }
+        return state
+    }
+
+    private func verifyIndex(_ reviewed: GitStatus) throws -> GitStatus {
+        let current = try sourceControl()
+        guard current.head == reviewed.head, current.branch == reviewed.branch, current.staged == reviewed.staged,
+              current.conflicts == reviewed.conflicts else {
+            throw GitProblem(t("Branch or staged changes changed. Refresh and review.", "分支或暂存区已变化，请刷新后重新检查。"))
+        }
+        return current
+    }
+
+    func setStaged(_ stage: Bool, entries: [GitStatus.Entry], reviewed: GitStatus) throws {
+        let current = try verifyIndex(reviewed)
+        let available = stage ? current.unstaged : current.staged
+        let paths = entries.map(\.path)
+        guard !paths.isEmpty, (entries == available || (entries.count == 1 && available.contains(entries[0]))),
+              paths.allSatisfy({ !$0.isEmpty && !$0.hasSuffix("/") }) else {
+            throw GitProblem(t("Changes no longer match. Refresh the list.", "变更列表不一致，请刷新。"))
+        }
+        // Preserve literal filenames and avoid the process argument limit for large groups.
+        let command = stage ? ["add"] : ["reset", "-q"]
+        if paths.count == 1 {
+            _ = try output(command + ["--", paths[0]])
+        } else {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: file) }
+            try Data(paths.joined(separator: "\0").utf8).write(to: file, options: .withoutOverwriting)
+            _ = try output(command + ["--pathspec-from-file=" + file.path, "--pathspec-file-nul"])
+        }
+    }
+
+    func commitStaged(_ message: String, reviewed: GitStatus) throws -> String {
+        let title = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, !title.contains("\0"), reviewed.canCommit else {
+            throw GitProblem(t("Check staged changes and the commit message.", "请检查暂存更改及提交说明。"))
+        }
+        _ = try verifyIndex(reviewed)
+        // No path arguments: commit the index, leaving unstaged edits alone.
+        _ = try output(["commit", "-m", title])
         return try output(["rev-parse", "--short", "HEAD"]).trimmingCharacters(in: .newlines)
     }
 }

@@ -8,10 +8,17 @@ extension NSApplication {
     @objc func showLightningTextAbout(_ sender: Any?) {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
-        let credits = NSAttributedString(
-            string: T("Fast by nature.", "Fast by nature.\n闪电文本 · 天生极速。"),
+        let credits = NSMutableAttributedString(
+            string: T("Fast by nature.", "Fast by nature.\n闪电文本 · 天生极速。") + "\n",
             attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .medium),
                          .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph])
+        let repository = URL(string: "https://github.com/liangliangpan/lightning-text")!
+        let linkStyle = NSMutableParagraphStyle()
+        linkStyle.alignment = .center
+        linkStyle.paragraphSpacingBefore = 6
+        credits.append(NSAttributedString(string: repository.absoluteString, attributes: [
+            .link: repository, .font: NSFont.systemFont(ofSize: 11),
+            .paragraphStyle: linkStyle, .foregroundColor: NSColor.linkColor]))
         orderFrontStandardAboutPanel(options: [.applicationName: "LightningText", .credits: credits])
     }
 }
@@ -195,7 +202,7 @@ enum MainMenu {
         viewMenu.addItem(item("Show Line Numbers", #selector(MainWindowController.toggleLineNumbers(_:)), ""))
         viewMenu.addItem(item("Indent Guides", #selector(MainWindowController.toggleIndentGuides(_:)), ""))
         viewMenu.addItem(item("Highlight Occurrences", #selector(MainWindowController.toggleOccurrences(_:)), ""))
-        viewMenu.addItem(item("Show Side Bar", #selector(MainWindowController.toggleSidebarAction(_:)), ""))
+        viewMenu.addItem(item("Show Side Bar", #selector(MainWindowController.toggleSidebarAction(_:)), "s", [.control, .command]))
         viewMenu.addItem(item("Show Minimap", #selector(MainWindowController.toggleMinimap(_:)), ""))
         let wrap = item("Word Wrap", #selector(MainWindowController.toggleWordWrap(_:)), "w")
         wrap.keyEquivalentModifierMask = [.command, .option]
