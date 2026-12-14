@@ -264,6 +264,10 @@ enum FileActionTest {
             try git("config", "user.name", "Test Author")
             try git("config", "user.email", "example@example.invalid")
             try git("config", "commit.gpgSign", "false")
+            let remote = base.appendingPathComponent("test.git")
+            try git("init", "-q", "--bare", remote.path)
+            try git("remote", "add", "origin", remote.path)
+            try git("push", "-uq", "origin", "HEAD:refs/heads/test-main")
             try check(sidebar.gitView == nil, "source control view is lazy")
             sidebar.gitButton.performClick(nil)
             guard let source = sidebar.gitView, let window = controller.window else { throw FileActionError("Git tab") }
@@ -280,10 +284,20 @@ enum FileActionTest {
             }
             try check(wait { sidebar.showingGit && !source.isHidden && refresh.isEnabled && changes.numberOfRows == 2 },
                       "project repository loads working change")
+            guard let pull = control("pull") as? NSButton, let push = control("push") as? NSButton,
+                  let fetch = control("fetch") as? NSButton, let branch = control("branch") as? NSButton,
+                  let commitMenu = control("commitMenu") as? NSButton else { throw FileActionError("sync controls") }
+            try check(pull.title == "0" && push.title == "0" && pull.isEnabled && push.isEnabled && fetch.isEnabled,
+                      "tracking counts and remote commands")
+            fetch.performClick(nil)
+            try check(wait { refresh.isEnabled && push.title == "0" }, "fetch preserves worktree")
             let size = window.contentView!.bounds.size
             window.setContentSize(window.minSize)
             window.contentView?.layoutSubtreeIfNeeded()
-            try check(source.bounds.contains(commit.frame) && changes.enclosingScrollView!.frame.height > 52 &&
+            try check(branch.frame.maxX <= pull.frame.minX && pull.frame.maxX <= push.frame.minX &&
+                      push.frame.maxX <= fetch.frame.minX && source.bounds.contains(fetch.frame) &&
+                      commit.frame.maxX <= commitMenu.frame.minX && source.bounds.contains(commit.convert(commit.bounds, to: source)) &&
+                      changes.enclosingScrollView!.frame.height > 52 &&
                       message.bounds.width > 125 && sidebar.gitButton.frame.maxX < sidebar.closeButton.frame.minX,
                       "Git tab and controls fit the minimum window")
             window.setContentSize(size)
@@ -291,9 +305,25 @@ enum FileActionTest {
             message.string = "Update backoff from the sidebar"
             message.didChangeText()
             try check(!commit.isEnabled, "no implicit commit of unstaged files")
+            let marks = GitLineMarks.compare("a\nold\nb\ngone\nc", "a\nnew\nb\nc\nd")
+            try check(marks.added == IndexSet(integer: 4) && marks.changed == IndexSet(integer: 1) &&
+                      marks.deleted == IndexSet(integer: 3), "line change kinds and removal boundary")
+            try check(GitLineMarks.compare("first\nsecond", "first").deleted.contains(1) &&
+                      GitLineMarks.compare("first", "").deleted.contains(0), "end and whole-file removals")
+            try check(GitLineMarks.compare("a", String(repeating: "b", count: 262145)).isEmpty, "skip large buffers")
+            try check(GitLineMarks.compare("", "a\nb\n").added == IndexSet(integersIn: 0..<2),
+                      "new file skips synthetic final row")
+            let editorView = controller.activeEditorForPreview
+            try check(wait { editorView.gitLines?.marks.changed.contains(3) == true }, "gutter compares saved text with HEAD")
+            editorView.insertText("// live\n", replacementRange: NSRange(location: 0, length: 0))
+            try check(wait { editorView.gitLines?.marks.added.contains(0) == true }, "gutter includes unsaved input")
+            controller.undo(nil)
+            try check(wait { editorView.gitLines?.marks.added.isEmpty == true && !controller.activeDocument.isDirty },
+                      "gutter updates after undo")
             let beforeEdit = controller.activeDocument.lineText(0)
             controller.activeDocument.insertText("// unsaved")
             try action("stage", row: 1)
+            try check(!controller.canUpdateGitWorktree(root).boolValue, "worktree operations guard unsaved files")
             try check(refresh.isEnabled && !commit.isEnabled, "block staging a file with unsaved edits")
             controller.undo(nil)
             try check(!controller.activeDocument.isDirty && controller.activeDocument.lineText(0) == beforeEdit, "undo pending edit")
@@ -437,6 +467,45 @@ enum FileActionTest {
             try check(wait { refresh.isEnabled && changes.numberOfRows == 0 && message.string.isEmpty },
                       "commit refreshes changes and clears the message")
             try git("diff", "--quiet", "HEAD", "--", "Sources/Metrics.swift")
+            try check(push.title == "1" && pull.title == "0", "commit updates outgoing count")
+            try check(wait { editorView.gitLines?.marks.isEmpty == true }, "commit clears gutter decorations")
+            func syncAction(_ action: () -> Void, ready: () -> Bool) throws {
+                var confirmed = false
+                let timer = Timer(timeInterval: 0.04, repeats: true) { timer in
+                    guard NSApp.modalWindow != nil else { return }
+                    timer.invalidate()
+                    confirmed = true
+                    NSApp.stopModal(withCode: .alertFirstButtonReturn)
+                }
+                RunLoop.main.add(timer, forMode: .modalPanel)
+                defer { timer.invalidate() }
+                action()
+                try check(wait { confirmed && refresh.isEnabled && ready() }, "sync confirmed and refreshed")
+            }
+            try syncAction({ push.performClick(nil) }, ready: { push.title == "0" })
+            try syncAction({ pull.performClick(nil) }, ready: { pull.title == "0" })
+            let example = base.appendingPathComponent("Notebook/Archive/Log.txt")
+            try "Notes v2".write(to: example, atomically: true, encoding: .utf8)
+            try git("add", "--", "Archive/Log.txt")
+            refresh.performClick(nil)
+            try check(wait { refresh.isEnabled && changes.numberOfRows == 2 }, "stage before combined action")
+            message.string = "Commit and push"
+            message.didChangeText()
+            try syncAction({ _ = source.perform(NSSelectorFromString("commitAndPush")) },
+                           ready: { message.string.isEmpty && push.title == "0" && changes.numberOfRows == 0 })
+            try git("diff", "--quiet", "origin/test-main", "HEAD")
+            branch.performClick(nil)
+            func popoverControl(_ id: String) -> NSView? {
+                NSApp.windows.compactMap(\.contentView).flatMap(views).first { $0.identifier?.rawValue == "git." + id }
+            }
+            try check(wait { popoverControl("branchSearch") != nil }, "searchable branch picker")
+            guard let search = popoverControl("branchSearch") as? NSSearchField,
+                  let create = popoverControl("createBranch") as? NSButton else { throw FileActionError("branch controls") }
+            search.stringValue = "topic/ui"
+            search.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: search))
+            create.performClick(nil)
+            try check(wait { refresh.isEnabled && branch.title.contains("topic/ui") && !pull.isEnabled && push.isEnabled },
+                      "created and switched to unpublished branch")
             sidebar.showFiles()
             try check(source.isHidden && !sidebar.showingGit, "back to Files")
 

@@ -31,7 +31,7 @@ def main():
                 if name == 'git-history':
                     probe = Path(home) / 'git-history-test'
                     subprocess.run(['tools/swift_tool.sh', 'swiftc', '-swift-version', '5',
-                                    'git_history/repository.swift', 'tools/git_history_test.swift',
+                                    'git_history/repository.swift', 'git_history/sync.swift', 'tools/git_history_test.swift',
                                     '-o', str(probe)], cwd=mac, check=True, timeout=120)
                     args = [str(probe)]
                 run = subprocess.run(args, env=env, cwd=mac, timeout=240,

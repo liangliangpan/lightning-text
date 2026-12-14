@@ -20,6 +20,25 @@ enum Preview {
         guard let window = controller.window else { return }
         window.setFrame(NSRect(x: 80, y: 80, width: 1240, height: 780), display: true)
 
+        if let file = ProcessInfo.processInfo.environment["LT_PREVIEW_GIT_FILE"] {
+            let url = URL(fileURLWithPath: file)
+            controller.open(urls: [url.deletingLastPathComponent(), url])
+            controller.sidebarForPreview.gitButton.performClick(nil)
+            RunLoop.main.run(until: Date().addingTimeInterval(1.2))
+            if let text = ProcessInfo.processInfo.environment["LT_PREVIEW_GIT_MESSAGE"] {
+                func fill(_ view: NSView) {
+                    if view.identifier?.rawValue == "git.message", let message = view as? NSTextView {
+                        message.string = text
+                        message.didChangeText()
+                    } else { view.subviews.forEach(fill) }
+                }
+                fill(controller.sidebarForPreview)
+            }
+            controller.focusEditor()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            snapshot(window: window, to: outputPath, suffix: "")
+            return
+        }
         let sample = makeSampleFile()
         let secondary = makeSecondaryFile()
         controller.open(urls: [sample, secondary].compactMap { $0 })

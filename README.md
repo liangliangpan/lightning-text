@@ -75,14 +75,16 @@ On relaunch, each open window returns to its own position and size. If you close
 
 ### Stage and commit
 
-1. Select **Git** in the sidebar. The top row shows the repository and branch. Click it to choose another repository. Even when the project is a subfolder, the list covers the whole worktree.
+1. Select **Git** in the sidebar. Click the repository name to choose a different worktree. Click the branch name to search local and remote branches or create a branch from HEAD. The list covers the whole worktree, even when the project is a subfolder.
 2. Save your edits. Click **+** beside a file in **Changes** to stage it, or **−** in **Staged Changes** to unstage it without discarding edits. The same controls beside a group apply to all its files.
 3. Click a filename to review a read-only diff in the editor. **Changes** compares the index with the saved file. **Staged Changes** compares HEAD with the index, including changes staged elsewhere. A partially staged file appears in both groups. Double-click to keep a comparison open.
 4. Type a message, click **Commit** or press **⌘Return** in the message box, then confirm. Only staged versions enter the local commit. Your remaining edits stay on disk. No push runs automatically.
 
 Use the arrows to jump between changes, switch between side-by-side and inline views, or stage or unstage the whole file. Click the file icon to edit the original. For merge conflicts, review **Ours** and **Theirs**, then open the working file to resolve them. Right-click a file for history or **Discard Changes…**. Confirming restores the staged version or moves an untracked file to the Trash.
 
-Use the refresh button after external changes. If the branch or index changes during review, refresh and check the staged list again. Only use repositories you trust because Git may run local hooks.
+The arrows beside the branch show incoming **↓** and outgoing **↑** commits based on the last fetch. Use the cloud button to **Fetch**, **↓** to **Pull** by fast-forward, or **↑** to **Push** or publish a new branch. The menu beside **Commit** offers **Commit & Push**. If the push fails, the local commit is kept. Retry with **↑**. Remote actions use your existing Git credentials and run on demand.
+
+Beside line numbers, green bars mark additions, blue bars mark edits and red triangles mark deletions since HEAD, including unsaved edits. Large files skip these markers. Use refresh after external changes. Check the staged list again if the branch or index changes. Only use repositories you trust because Git may run local hooks.
 
 ## Everyday editing
 

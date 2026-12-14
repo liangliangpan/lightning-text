@@ -127,7 +127,10 @@ private final class ChangeCell: NSTableCellView {
 /// Loaded from the signed Git bundle only when the user opens the third tab.
 private final class GitSidebar: NSView, NSTableViewDelegate, NSTableViewDataSource, NSTextViewDelegate {
     private weak var host: NSObject?
-    private let title = NSTextField(labelWithString: "")
+    private let branch = NSButton()
+    private let pull = NSButton(), push = NSButton(), fetch = NSButton()
+    private let commitBar = NSView(), divider = NSBox(), commitMenu = NSButton()
+    private var branchMenu: NSPopover?
     private let history = NSButton()
     private let refresh = NSButton()
     private let repository = NSButton()
@@ -163,7 +166,12 @@ private final class GitSidebar: NSView, NSTableViewDelegate, NSTableViewDataSour
         self.host = host
         super.init(frame: .zero)
         identifier = .init("git.sidebar")
-        for view in [title, history, refresh, repository, input, commit, list, note] { addSubview(view) }
+        for view in [history, refresh, repository, branch, pull, push, fetch, input, commitBar, list, note] { addSubview(view) }
+        commitBar.wantsLayer = true
+        commitBar.layer?.cornerRadius = 6
+        commitBar.layer?.cornerCurve = .continuous
+        divider.boxType = .separator
+        for view in [commit, divider, commitMenu] { commitBar.addSubview(view) }
         func button(_ button: NSButton, _ id: String, _ image: String, _ selector: Selector) {
             button.identifier = .init("git." + id)
             button.title = ""
@@ -176,16 +184,29 @@ private final class GitSidebar: NSView, NSTableViewDelegate, NSTableViewDataSour
         }
         button(history, "history", "clock.arrow.circlepath", #selector(showHistory))
         button(refresh, "refresh", "arrow.clockwise", #selector(reload))
-        button(repository, "repository", "arrow.triangle.branch", #selector(chooseRepository))
+        button(repository, "repository", "folder", #selector(chooseRepository))
+        button(branch, "branch", "arrow.triangle.branch", #selector(chooseBranch))
+        button(pull, "pull", "arrow.down", #selector(sync(_:)))
+        button(push, "push", "arrow.up", #selector(sync(_:)))
+        button(fetch, "fetch", "icloud.and.arrow.down", #selector(sync(_:)))
+        branch.imagePosition = .imageLeading
+        branch.alignment = .left
+        branch.lineBreakMode = .byTruncatingMiddle
+        for control in [pull, push] {
+            control.imagePosition = .imageLeading
+            control.imageHugsTitle = true
+            control.symbolConfiguration = .init(pointSize: 11, weight: .semibold)
+            control.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        }
         repository.imagePosition = .imageLeading
         repository.alignment = .left
         repository.lineBreakMode = .byTruncatingMiddle
         button(commit, "commit", "checkmark", #selector(commitSelection))
-        commit.isBordered = true
-        commit.bezelStyle = .rounded
-        commit.bezelColor = .controlAccentColor
+        button(commitMenu, "commitMenu", "chevron.down", #selector(chooseCommit))
+        commitMenu.symbolConfiguration = .init(pointSize: 10, weight: .semibold)
         commit.imagePosition = .imageLeading
-        title.lineBreakMode = .byTruncatingTail
+        commit.imageHugsTitle = true
+        commit.font = .systemFont(ofSize: 13, weight: .semibold)
         note.maximumNumberOfLines = 2
         note.lineBreakMode = .byTruncatingTail
         input.wantsLayer = true
@@ -242,12 +263,14 @@ private final class GitSidebar: NSView, NSTableViewDelegate, NSTableViewDataSour
         muted = options["muted"] as? NSColor ?? .secondaryLabelColor
         accent = options["accent"] as? NSColor ?? .controlAccentColor
         size = options["size"] as? CGFloat ?? 13
-        title.stringValue = t("SOURCE CONTROL", "源代码管理")
-        title.textColor = muted
-        title.font = .systemFont(ofSize: max(11, size - 2), weight: .semibold)
+        branch.font = .systemFont(ofSize: size)
+        branch.contentTintColor = ink
+        fetch.contentTintColor = muted
+        fetch.toolTip = t("Fetch from remote", "从远端获取更新")
+        commitMenu.toolTip = t("More commit actions", "更多提交操作")
         note.font = .systemFont(ofSize: max(11, size - 2))
         note.textColor = muted
-        repository.font = .systemFont(ofSize: size, weight: .medium)
+        repository.font = .systemFont(ofSize: size, weight: .semibold)
         for button in [repository, refresh, history] { button.contentTintColor = ink }
         history.toolTip = t("Show repository history", "显示仓库历史")
         refresh.toolTip = t("Refresh", "刷新")
@@ -273,18 +296,26 @@ private final class GitSidebar: NSView, NSTableViewDelegate, NSTableViewDataSour
         super.layout()
         let w = bounds.width
         let inner = max(1, w - 20)
-        let compact = bounds.height < 330
-        let box: CGFloat = compact ? 40 : 64
-        title.frame = NSRect(x: 11, y: 8, width: max(1, w - 77), height: 21)
-        history.frame = NSRect(x: w - 59, y: 2, width: 26, height: 28)
+        let compact = bounds.height < 344
+        let box: CGFloat = compact ? 38 : 62
+        history.frame = NSRect(x: w - 59, y: 3, width: 26, height: 26)
         refresh.frame = history.frame.offsetBy(dx: 26, dy: 0)
-        repository.frame = NSRect(x: 9, y: 29, width: inner, height: 26)
-        input.frame = NSRect(x: 10, y: 59, width: inner, height: box)
+        repository.frame = NSRect(x: 11, y: 3, width: max(1, history.frame.minX - 15), height: 26)
+        fetch.frame = NSRect(x: w - 33, y: 30, width: 26, height: 25)
+        let width: CGFloat = w < 260 ? 36 : 46
+        push.frame = NSRect(x: fetch.frame.minX - width, y: 30, width: width, height: 25)
+        pull.frame = push.frame.offsetBy(dx: -width, dy: 0)
+        branch.frame = NSRect(x: 11, y: 30, width: max(1, pull.frame.minX - 15), height: 25)
+        input.frame = NSRect(x: 10, y: compact ? 56 : 62, width: inner, height: box)
         message.minSize = NSSize(width: 0, height: input.contentSize.height)
         message.setFrameSize(NSSize(width: input.contentSize.width, height: max(message.frame.height, input.contentSize.height)))
-        commit.frame = NSRect(x: 4, y: input.frame.maxY + 1, width: inner + 12, height: 34)
-        let footer: CGFloat = note.stringValue.isEmpty ? 0 : (compact ? 32 : 42)
-        let y = commit.frame.maxY + 3
+        commitBar.frame = NSRect(x: 10, y: input.frame.maxY + 7, width: inner, height: 28)
+        commit.frame = NSRect(x: 0, y: 0, width: max(1, inner - 32), height: 28)
+        divider.frame = NSRect(x: commit.frame.maxX, y: 5, width: 1, height: 18)
+        commitMenu.frame = NSRect(x: divider.frame.maxX, y: 0, width: 31, height: 28)
+        let footer: CGFloat = note.stringValue.isEmpty ? 0 : (compact ? 21 : 42)
+        note.maximumNumberOfLines = compact ? 1 : 2
+        let y = commitBar.frame.maxY + (compact ? 4 : 8)
         list.frame = NSRect(x: 0, y: y, width: w, height: max(1, bounds.height - y - footer))
         table.tableColumns.first?.width = max(1, list.contentSize.width)
         note.frame = NSRect(x: 10, y: list.frame.maxY + 2, width: inner, height: max(0, footer - 4))
@@ -294,11 +325,35 @@ private final class GitSidebar: NSView, NSTableViewDelegate, NSTableViewDataSour
         let count = state.staged.count
         commit.title = t("Commit", "提交") + (count == 0 ? "" : " (\(count))")
         commit.isEnabled = !busy && state.canCommit && !draft.isEmpty
+        commitMenu.isEnabled = !busy && repo != nil
+        let fill = commit.isEnabled ? accent : muted.withAlphaComponent(0.14)
+        commitBar.layer?.backgroundColor = fill.cgColor
+        let rgb = accent.usingColorSpace(.sRGB)
+        let bright = rgb.map { 0.299 * $0.redComponent + 0.587 * $0.greenComponent + 0.114 * $0.blueComponent > 0.57 } ?? false
+        let foreground = bright ? NSColor(white: 0.1, alpha: 1) : NSColor.white
+        commit.contentTintColor = commit.isEnabled ? foreground : muted
+        commitMenu.contentTintColor = commit.isEnabled ? foreground : ink
         refresh.isEnabled = !busy
+        let ready = !busy && repo != nil
+        branch.isEnabled = ready && state.head != "(initial)"
+        fetch.isEnabled = ready
+        push.isEnabled = ready && !state.detached && state.head != "(initial)"
+        pull.isEnabled = ready && state.upstream != nil && state.conflicts.isEmpty
+        let upstream = state.upstream.map { " · " + $0 } ?? ""
+        func counter(_ button: NSButton, _ n: Int?, _ label: String) {
+            button.title = n.map { $0 > 99 ? "99+" : String($0) } ?? ""
+            button.contentTintColor = (n ?? 0) > 0 ? accent : muted
+            button.toolTip = label + upstream + (n.map { " (\($0))" } ?? "")
+            button.setAccessibilityLabel(button.toolTip)
+        }
+        counter(pull, state.behind, t("Pull (fast-forward only)", "拉取（仅快进）"))
+        counter(push, state.ahead, state.upstream == nil ? t("Publish Branch", "发布分支") : t("Push", "推送"))
+        branch.title = repo == nil ? t("  No repository", "  未选择仓库") : "  " + state.branch + "  ▾"
+        branch.toolTip = t("Switch or create branch", "切换或创建分支") + " · " + state.branch + upstream
         history.isEnabled = !busy && repo != nil
         repository.isEnabled = !writing
         message.isEditable = !writing
-        repository.title = repo.map { "  " + $0.directory.lastPathComponent + "  ·  " + state.branch + "  ▾" }
+        repository.title = repo.map { "  " + $0.directory.lastPathComponent + "  ▾" }
             ?? t("  Choose Repository…", "  选择仓库…")
         repository.toolTip = repo?.directory.path ?? source?.path ?? repository.title
     }
@@ -315,6 +370,7 @@ private final class GitSidebar: NSView, NSTableViewDelegate, NSTableViewDataSour
     }
 
     private func switchFolder(_ url: URL?) {
+        branchMenu?.close()
         chosen = url
         notice = nil
         repo = nil
@@ -633,6 +689,145 @@ private final class GitSidebar: NSView, NSTableViewDelegate, NSTableViewDataSour
         }
     }
 
+    // Run preparatory Git queries off the UI thread. A user can switch
+    // projects or close the sidebar while the query is pending.
+    private func prepare<T>(_ read: @escaping () throws -> T, then apply: @escaping (T) -> Void) {
+        let origin = source
+        loading = true
+        updateButtons()
+        queue.async { [weak self] in
+            let result = Result { try read() }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.loading = false
+                self.updateButtons()
+                if self.pending || self.source != origin {
+                    self.pending = false
+                    self.reload()
+                    return
+                }
+                guard self.window != nil, !self.isHiddenOrHasHiddenAncestor else { return }
+                switch result {
+                case .success(let value): apply(value)
+                case .failure(let error): self.tell(error.localizedDescription, error: true)
+                }
+            }
+        }
+    }
+
+    private func mayChangeWorktree(_ repo: GitHistory) -> Bool {
+        let check = NSSelectorFromString("canUpdateGitWorktree:")
+        guard let ok = host?.perform(check, with: repo.directory)?.takeUnretainedValue() as? NSNumber, ok.boolValue else {
+            tell(t("Save open edits in this repository first.", "请先保存此仓库中打开的文件。"), error: true)
+            return false
+        }
+        return true
+    }
+
+    @objc private func chooseBranch() {
+        guard !busy, let repo else { return }
+        let reviewed = state
+        prepare({ try repo.branches() }) { [weak self] branches in
+            guard let self else { return }
+            let menu = NSPopover()
+            menu.behavior = .transient
+            menu.animates = false
+            menu.contentViewController = BranchPicker(branches, current: reviewed.detached ? nil : reviewed.branch,
+                                                       chinese: self.chinese) { [weak self, weak menu] selection in
+                menu?.close()
+                guard let self, self.repo?.directory == repo.directory, !self.busy,
+                      !(selection.kind == .local && !reviewed.detached && selection.name == reviewed.branch),
+                      self.mayChangeWorktree(repo) else { return }
+                self.write(worktree: true) {
+                    try repo.switchBranch(selection, reviewed: reviewed)
+                    return Receipt(text: repo.t("Switched to ", "已切换至 ") + selection.name)
+                }
+            }
+            self.branchMenu = menu
+            menu.show(relativeTo: self.branch.bounds, of: self.branch, preferredEdge: .maxY)
+        }
+    }
+
+    @objc private func chooseCommit() {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let local = menu.addItem(withTitle: t("Commit", "提交"), action: #selector(commitSelection), keyEquivalent: "")
+        local.target = self
+        local.isEnabled = commit.isEnabled
+        let send = menu.addItem(withTitle: t("Commit & Push…", "提交并推送…"), action: #selector(commitAndPush), keyEquivalent: "")
+        send.target = self
+        send.isEnabled = commit.isEnabled && !state.detached
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: commitMenu.bounds.minY), in: commitMenu)
+    }
+
+    @objc private func commitAndPush() { performSync(.commitAndPush) }
+
+    @objc private func sync(_ sender: NSButton) {
+        performSync(sender === fetch ? .fetch : sender === pull ? .pull : .push)
+    }
+
+    private func performSync(_ operation: GitOperation) {
+        guard let repo, !busy, !confirming else { return }
+        let reviewed = state
+        prepare({ try repo.target(for: operation, reviewed: reviewed) }) { [weak self] target in
+            guard let self else { return }
+            let text = self.draft
+            if operation == .pull && !self.mayChangeWorktree(repo) { return }
+            if operation == .commitAndPush && (!self.commit.isEnabled || !self.saved(reviewed.staged, in: repo)) { return }
+            let label: String
+            let detail: String
+            switch operation {
+            case .fetch:
+                label = repo.t("Fetch", "获取")
+                detail = ""
+            case .pull:
+                label = repo.t("Pull", "拉取")
+                detail = target.label + " → " + reviewed.branch + "\n" + repo.t("Fast-forward only.", "仅允许快进更新。")
+            case .push, .commitAndPush:
+                label = operation == .commitAndPush ? repo.t("Commit & Push", "提交并推送") :
+                    (target.publish ? repo.t("Publish Branch", "发布分支") : repo.t("Push", "推送"))
+                let summary = operation == .commitAndPush ?
+                    repo.t("Commit \(reviewed.staged.count) staged changes locally first.",
+                           "先在本地提交 \(reviewed.staged.count) 项暂存更改。") + "\n\n" + String(text.prefix(250)) + "\n\n" : ""
+                detail = summary + reviewed.branch + " → " + target.label + "\n" +
+                    repo.t("Push all outgoing commits on this branch.", "推送该分支所有尚未上传的提交。")
+            }
+            if operation != .fetch {
+                let alert = NSAlert()
+                alert.messageText = label + " · " + repo.directory.lastPathComponent
+                alert.informativeText = detail
+                alert.addButton(withTitle: label)
+                alert.addButton(withTitle: repo.t("Cancel", "取消"))
+                self.confirming = true
+                let answer = alert.runModal()
+                self.confirming = false
+                guard answer == .alertFirstButtonReturn else { return }
+            }
+            self.write(worktree: operation == .pull, progress: label + "…") {
+                switch operation {
+                case .fetch:
+                    try repo.fetch(target, reviewed: reviewed)
+                    return Receipt(text: repo.t("Fetched ", "已获取 ") + target.remote)
+                case .pull:
+                    try repo.pull(target, reviewed: reviewed)
+                    return Receipt(text: repo.t("Up to date with ", "已同步至 ") + target.label)
+                case .push:
+                    try repo.push(target, reviewed: reviewed)
+                    return Receipt(text: repo.t("Pushed to ", "已推送至 ") + target.label)
+                case .commitAndPush:
+                    let outcome = try repo.commitAndPush(text, target: target, reviewed: reviewed)
+                    if let failure = outcome.failure {
+                        return Receipt(text: repo.t("Committed \(outcome.hash) locally. Push failed. ",
+                                                    "已在本地提交 \(outcome.hash)，推送失败。") + failure,
+                                       error: true, committed: true)
+                    }
+                    return Receipt(text: repo.t("Pushed \(outcome.hash) to ", "已推送 \(outcome.hash) 至 ") + target.label,
+                                   committed: true)
+                }
+            }
+        }
+    }
+
     @objc private func commitSelection() {
         guard let repo, commit.isEnabled, !confirming, !busy, saved(state.staged, in: repo) else { return }
         let reviewed = state
@@ -649,26 +844,39 @@ private final class GitSidebar: NSView, NSTableViewDelegate, NSTableViewDataSour
         let answer = alert.runModal()
         confirming = false
         guard answer == .alertFirstButtonReturn else { return }
-        write { try repo.commitStaged(text, reviewed: reviewed) }
+        write {
+            let hash = try repo.commitStaged(text, reviewed: reviewed)
+            return Receipt(text: repo.t("Committed \(hash) locally", "已在本地提交 \(hash)"), committed: true)
+        }
     }
 
-    private func write(_ action: @escaping () throws -> String?) {
+    private struct Receipt {
+        let text: String
+        var error = false
+        var committed = false
+    }
+
+    private func write(worktree: Bool = false, progress: String? = nil, _ action: @escaping () throws -> Receipt?) {
+        let root = repo?.directory
         writing = true
         let origin = source
         updateButtons()
-        tell(t("Updating…", "正在更新…"))
+        tell(progress ?? t("Updating…", "正在更新…"))
         queue.async { [weak self] in
             let result = Result { try action() }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.writing = false
+                if worktree, let root, case .success = result {
+                    _ = self.host?.perform(NSSelectorFromString("gitWorktreeDidChange:"), with: root)
+                }
                 self.pending = false
                 if self.source == origin {
                     switch result {
-                    case .success(let hash):
-                        if let hash {
-                            self.message.reset()
-                            self.notice = (self.t("Committed \(hash) locally", "已在本地提交 \(hash)"), false)
+                    case .success(let receipt):
+                        if let receipt {
+                            if receipt.committed { self.message.reset() }
+                            self.notice = (receipt.text, receipt.error)
                         }
                     case .failure(let error): self.notice = (error.localizedDescription, true)
                     }
@@ -676,5 +884,13 @@ private final class GitSidebar: NSView, NSTableViewDelegate, NSTableViewDataSour
                 self.reload()
             }
         }
+    }
+}
+
+extension GitHistoryPanel {
+    @objc(gutterBase:) static func gutterBase(_ url: URL) -> NSString? {
+        guard let repo = try? GitHistory(file: url, chinese: false),
+              let text = try? repo.gutterBase() else { return nil }
+        return text as NSString
     }
 }

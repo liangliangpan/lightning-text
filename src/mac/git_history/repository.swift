@@ -48,6 +48,9 @@ struct GitHistory {
                              "-c", "core.fsmonitor=false", "-C", dir.path] + args
         var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
         env["GIT_TERMINAL_PROMPT"] = "0"
+        if ["ls-tree", "cat-file", "rev-parse", "--no-optional-locks"].contains(args.first ?? "") {
+            env["GIT_NO_LAZY_FETCH"] = "1"
+        }
         env["GIT_EDITOR"] = "/usr/bin/false"
         env["LC_ALL"] = "C"
         process.environment = env
@@ -82,7 +85,9 @@ struct GitHistory {
         guard data.count <= bound else { throw GitProblem("Output exceeds the 4 MiB preview limit.") }
         if !accepted.contains(process.terminationStatus) {
             let details = diagnostic.data.isEmpty ? data : diagnostic.data
-            let reason = String(decoding: details.prefix(1500), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            let reason = String(decoding: details.prefix(1500), as: UTF8.self)
+                .replacingOccurrences(of: #"(?i)(https?://)[^/@\s]+@"#, with: "$1", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             throw GitProblem(reason.isEmpty ? "Git exited with code \(process.terminationStatus)." : reason)
         }
         return data
@@ -244,6 +249,10 @@ struct GitStatus {
     }
     var head = ""
     var branch = ""
+    var detached = false
+    var upstream: String?
+    var ahead: Int?
+    var behind: Int?
     var staged: [Entry] = []
     var unstaged: [Entry] = []
     var conflicts: [Entry] = []
@@ -254,7 +263,7 @@ extension GitHistory {
     func sourceControl() throws -> GitStatus {
         guard isFolder, path == "." else { throw GitProblem("Expected repository root.") }
         let data = try Self.run(["--no-optional-locks", "status", "--porcelain=v2", "--branch",
-                                 "--no-ahead-behind", "--no-renames", "--untracked-files=all", "-z"], at: directory)
+                                 "--ahead-behind", "--no-renames", "--untracked-files=all", "-z"], at: directory)
         var state = GitStatus()
         for bytes in data.split(separator: 0) {
             guard let line = String(bytes: bytes, encoding: .utf8) else {
@@ -262,7 +271,14 @@ extension GitHistory {
             }
             if line.hasPrefix("# branch.oid ") { state.head = String(line.dropFirst(13)) }
             else if line.hasPrefix("# branch.head ") { state.branch = String(line.dropFirst(14)) }
-            else if line.hasPrefix("? ") {
+            else if line.hasPrefix("# branch.upstream ") { state.upstream = String(line.dropFirst("# branch.upstream ".count)) }
+            else if line.hasPrefix("# branch.ab ") {
+                let counts = line.split(separator: " ")
+                if counts.count == 4 {
+                    state.ahead = Int(counts[2].dropFirst())
+                    state.behind = Int(counts[3].dropFirst())
+                }
+            } else if line.hasPrefix("? ") {
                 state.unstaged.append(.init(path: String(line.dropFirst(2)), code: "U"))
             } else if line.hasPrefix("1 ") || line.hasPrefix("u ") {
                 let conflict = line.hasPrefix("u ")
@@ -284,13 +300,17 @@ extension GitHistory {
             } else if !line.hasPrefix("# ") { throw GitProblem("Unexpected Git status record.") }
         }
         guard !state.branch.isEmpty, !state.head.isEmpty else { throw GitProblem("Missing Git branch.") }
-        if state.branch == "(detached)" { state.branch = String(state.head.prefix(9)) }
+        if state.branch == "(detached)" {
+            state.detached = true
+            state.branch = String(state.head.prefix(9))
+        }
         return state
     }
 
-    private func verifyIndex(_ reviewed: GitStatus) throws -> GitStatus {
+    func verifyIndex(_ reviewed: GitStatus) throws -> GitStatus {
         let current = try sourceControl()
-        guard current.head == reviewed.head, current.branch == reviewed.branch, current.staged == reviewed.staged,
+        guard current.head == reviewed.head, current.branch == reviewed.branch, current.detached == reviewed.detached,
+              current.staged == reviewed.staged,
               current.conflicts == reviewed.conflicts else {
             throw GitProblem(t("Branch or staged changes changed. Refresh and review.", "分支或暂存区已变化，请刷新后重新检查。"))
         }

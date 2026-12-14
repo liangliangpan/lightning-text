@@ -14,10 +14,38 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
             foldCandidateGeneration = -1
             foldedLines.removeAll()
             invalidateAll()
+            refreshGitLines(reload: true)
         }
     }
 
     weak var host: EditorHost?
+    private(set) var gitLines: GitLineTracker?
+
+    func refreshGitLines(reload: Bool = false) {
+        guard window != nil, !isHiddenOrHasHiddenAncestor, settings.lineNumbers,
+              let url = document.url, url.isFileURL, document.binary == nil, document.richText == nil,
+              document.webDocument == nil, document.length <= 262144, document.lineCount <= 8192 else {
+            if gitLines != nil { gitLines = nil; needsDisplay = true }
+            return
+        }
+        if gitLines?.tracks(url) != true { gitLines = GitLineTracker(url: url) }
+        gitLines?.schedule(self, reload: reload)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        refreshGitLines(reload: true)
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        gitLines = nil
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        refreshGitLines(reload: true)
+    }
 
     var scrollY: CGFloat = 0
     var caretAlwaysVisible = false
@@ -240,6 +268,7 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
     }
 
     @objc private func settingsChanged() {
+        refreshGitLines()
         layoutMinimapButton()
         invalidateAll()
         clampScroll()
@@ -925,6 +954,8 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
         let current = Set(document.selections.items.map { document.lineIndex(for: $0.head) })
         for rowIndex in firstRow...lastRow {
             let row = visualRow(rowIndex)
+            gitLines?.marks.draw(line: row.line, last: rowIndex == rowCount - 1, firstRow: row.startColumn == 0,
+                                 x: gutterWidth - 5, y: CGFloat(rowIndex) * lineHeight - scrollY, height: lineHeight)
             // Wrapped continuations keep an empty gutter, like Sublime.
             guard row.startColumn == 0 else { continue }
             let line = row.line

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Compile alongside git_history/repository.swift. All commits and index changes
+/// Compile with repository.swift and sync.swift. All commits and index changes
 /// are made inside a temporary repository with its own author and configuration.
 @main enum GitHistoryTest {
     static func main() throws {
@@ -21,6 +21,88 @@ import Foundation
             throw GitProblem(message)
         }
 
+        func testSync() throws {
+            let area = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try manager.createDirectory(at: area, withIntermediateDirectories: true)
+            defer { try? manager.removeItem(at: area) }
+            let remote = area.appendingPathComponent("remote.git")
+            let local = area.appendingPathComponent("local")
+            let peer = area.appendingPathComponent("peer")
+            func run(_ at: URL, _ args: String...) throws { _ = try GitHistory.run(args, at: at) }
+            try run(area, "init", "-q", "--bare", "-b", "main", remote.path)
+            for work in [local, peer] {
+                try run(area, "init", "-q", "-b", "main", work.path)
+                try run(work, "config", "user.name", "Test Author")
+                try run(work, "config", "user.email", "example@example.invalid")
+                try run(work, "config", "commit.gpgSign", "false")
+                try run(work, "remote", "add", "origin", remote.path)
+            }
+            func save(_ work: URL, _ value: String) throws {
+                try value.write(to: work.appendingPathComponent("a"), atomically: true, encoding: .utf8)
+                try run(work, "add", "a")
+            }
+            let repo = try GitHistory(file: local, chinese: false)
+            try save(local, "first")
+            let initial = try repo.sourceControl()
+            let destination = try repo.target(for: .commitAndPush, reviewed: initial)
+            try check(destination.publish && destination.label == "origin/main", "first push selects origin")
+            let first = try repo.commitAndPush("initial", target: destination, reviewed: initial)
+            let clean = try repo.sourceControl()
+            try check(first.failure == nil && clean.upstream == "origin/main" && clean.ahead == 0 && clean.behind == 0, "publish and track")
+            try run(peer, "pull", "-q", "origin", "main")
+            try save(peer, "second")
+            try run(peer, "commit", "-qm", "incoming")
+            try run(peer, "push", "-q", "origin", "main")
+            let target = try repo.target(for: .fetch, reviewed: clean)
+            try repo.fetch(target, reviewed: clean)
+            let behind = try repo.sourceControl()
+            try check(behind.head == clean.head && behind.behind == 1 && behind.ahead == 0, "fetch counts without editing file")
+            try repo.pull(target, reviewed: behind)
+            try check(try String(contentsOf: local.appendingPathComponent("a"), encoding: .utf8) == "second", "fast-forward pull")
+            try rejected("stale push") { try repo.push(target, reviewed: behind) }
+            try save(local, "third")
+            try run(local, "commit", "-qm", "outgoing")
+            let ahead = try repo.sourceControl()
+            try check(ahead.ahead == 1 && ahead.behind == 0, "outgoing count")
+            try repo.push(target, reviewed: ahead)
+            try check(try repo.sourceControl().ahead == 0, "push one branch")
+            try save(peer, "diverge")
+            try run(peer, "commit", "-qm", "diverge")
+            try run(peer, "push", "-q", "origin", "HEAD:refs/heads/other")
+            try run(local, "fetch", "-q", "origin")
+            try run(local, "branch", "--set-upstream-to=origin/other")
+            try save(local, "local")
+            let state = try repo.sourceControl()
+            let other = try repo.target(for: .push, reviewed: state)
+            try check(other.label == "origin/other" && state.ahead == 1 && state.behind == 1, "diverged, differently named upstream")
+            let partial = try repo.commitAndPush("kept", target: other, reviewed: state)
+            let kept = try repo.sourceControl()
+            try check(partial.failure != nil && kept.head.hasPrefix(partial.hash) && kept.ahead == 2 && kept.staged.isEmpty,
+                      "rejected push retains successful local commit")
+            try rejected("never merge diverged branches") { try repo.pull(other, reviewed: kept) }
+            try check(try repo.sourceControl().head == kept.head, "pull leaves diverged HEAD alone")
+            let list = try repo.branches()
+            let main = GitBranch(name: "main", kind: .local)
+            let tracking = GitBranch(name: "origin/other", kind: .remote)
+            try check(list.contains(main) && list.contains(tracking), "list local and remote branches")
+            for invalid in ["--force", "foo..bar", "@{-1}", "bad name"] {
+                try rejected("invalid branch name") { try repo.switchBranch(.init(name: invalid, kind: .create), reviewed: kept) }
+            }
+            try repo.switchBranch(.init(name: "feature/示例", kind: .create), reviewed: kept)
+            let created = try repo.sourceControl()
+            try check(created.branch == "feature/示例" && created.head == kept.head, "create and switch")
+            try rejected("stale branch selection") { try repo.switchBranch(main, reviewed: kept) }
+            try repo.switchBranch(tracking, reviewed: created)
+            let tracked = try repo.sourceControl()
+            try check(tracked.branch == "other" && tracked.upstream == "origin/other", "track remote branch")
+            try "unsaved on disk".write(to: local.appendingPathComponent("a"), atomically: true, encoding: .utf8)
+            try rejected("do not overwrite local changes") { try repo.switchBranch(main, reviewed: tracked) }
+            try run(local, "restore", "a")
+            try repo.switchBranch(main, reviewed: tracked)
+            try check(try repo.sourceControl().branch == "main", "switch local branch")
+        }
+        try testSync()
+
         let file = root.appendingPathComponent("Notes [1].swift")
         let other = root.appendingPathComponent("Notes 1.swift")
         try "let answer = 1\n".write(to: file, atomically: true, encoding: .utf8)
@@ -30,6 +112,7 @@ import Foundation
         try git("config", "user.email", "test@example.invalid")
         try git("config", "commit.gpgSign", "false")
         let repo = try GitHistory(file: file, chinese: false)
+        try check(try repo.gutterBase() == "", "unborn gutter baseline")
         let initial = try repo.checkout()
         try check(initial.untracked && initial.head.isEmpty, "untracked on unborn branch")
         let project = try GitHistory(file: root, chinese: false)
@@ -48,6 +131,12 @@ import Foundation
         try rejected("never commit an entire folder") { _ = try project.commit("all", reviewed: unborn) }
         _ = try repo.commit("Initial notes", reviewed: initial)
         try check(try !repo.checkout().changed, "clean after initial commit")
+        try check(try repo.gutterBase() == "let answer = 1\n", "read committed gutter text")
+        let ignoredURL = root.appendingPathComponent("excluded.txt")
+        try "excluded.txt\n".write(to: root.appendingPathComponent(".git/info/exclude"), atomically: true, encoding: .utf8)
+        try "ignored".write(to: ignoredURL, atomically: true, encoding: .utf8)
+        try check(try GitHistory(file: ignoredURL, chinese: false).gutterBase() == nil, "no gutter for ignored files")
+        try manager.removeItem(at: ignoredURL)
         try "unrelated\n".write(to: other, atomically: true, encoding: .utf8)
         try git("add", "--", other.lastPathComponent)
         try "let answer = 42\n".write(to: file, atomically: true, encoding: .utf8)
@@ -140,6 +229,7 @@ import Foundation
         try check(partial.staged.count == 2 && partial.unstaged.count == 2, "partial paths in both groups")
         let stagedDiff = try sidebar.versions(name, .staged)
         let workingDiff = try sidebar.versions(name, .working)
+        try check(try GitHistory(file: moved, chinese: false).gutterBase() == stagedDiff.left, "gutter includes staged changes")
         try check(try stagedDiff.left == git("show", "HEAD:" + name) && stagedDiff.right == "working", "HEAD to index")
         try check(workingDiff.left == "working" && workingDiff.right == "latest", "index to disk")
         let missing = try sidebar.versions(other.lastPathComponent, .working)

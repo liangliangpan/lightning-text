@@ -125,10 +125,24 @@ Moving a folder updates its open files across windows. Save or close modified fi
 
 ### Git source control
 
-Choose **Git** next to **Files** and **Search**. The repository picker displays its name and current branch.
-It defaults to the worktree containing the open folder. Use **Choose Repository…** to point the panel
-elsewhere without changing the editor project. The clock opens repository history. The refresh button
-updates the list after an external Git operation.
+Choose **Git** next to **Files** and **Search**. Click the repository name to choose a worktree
+without changing the editor project. The clock opens repository history. Refresh rereads local
+state after external Git operations. Click the branch on the second row to search, switch or create
+a branch. Choosing a remote branch creates a local tracking branch. Save open edits before
+switching or pulling. Git will refuse a switch that would overwrite local changes.
+
+**↓** and **↑** show incoming and outgoing commit counts relative to the locally known upstream.
+The cloud button fetches updates without changing files. **↓** pulls by fast-forward only.
+If the branches have diverged, reconcile them in Git first. **↑** pushes the current branch
+or publishes it and sets its upstream. With no upstream, the sole remote or `origin` is used.
+The menu next to **Commit** includes **Commit & Push**. Review the destination before confirming.
+If push fails, the local commit remains. Use **↑** to retry. Set up credentials in Git first.
+The sidebar uses system Git and never polls the remote.
+
+The text editor compares the buffer with HEAD after a brief pause, including staged and unsaved
+changes. Green and blue bars mark added and edited lines. A red triangle marks a deletion.
+Turn on line numbers to see them. Markers skip ignored new files, non-UTF-8 or binary baselines,
+and text over 256 KiB or 8,192 lines. Hidden tabs release the cached baseline.
 
 - **Changes** lists saved edits, deletions and untracked files. **+** stages a file or the entire group.
 - **Staged Changes** includes the existing Git index. **−** removes a file or group from the index

@@ -1170,6 +1170,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         if document === activeDocument && document.isDirty && document.url == nil { focusRequest = nil }
         if document === activeDocument || document.webDocument?.pending != true { scheduleRecovery() }
         if let index = tabs.firstIndex(where: { $0.document === document }) {
+            tabs[index].loadedEditor?.refreshGitLines()
             let title = document.tabTitle
             if tabBar.tabs[index].isDirty != document.isDirty || tabBar.tabs[index].title != title {
                 var tab = tabBar.tabs[index]
@@ -1386,6 +1387,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             settingsError()
         }
         history.opened(document)
+        if let savedTab = tabs.first(where: { $0.document === document }) { savedTab.loadedEditor?.refreshGitLines() }
         updateGitSidebar()
         if checkpoint {
             refreshChrome()
@@ -2963,13 +2965,43 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         }
     }
 
+    @objc func canUpdateGitWorktree(_ root: URL) -> NSNumber {
+        let directory = root.resolvingSymlinksInPath()
+        for editor in siblingEditors {
+            for tab in editor.tabs {
+                guard let url = tab.document.url,
+                      tab.document.needsRecovery || tab.document.webDocument?.pending == true else { continue }
+                if SidebarFiles.includes(directory, url.resolvingSymlinksInPath()) { return false }
+            }
+        }
+        return true
+    }
+
+    @objc func gitWorktreeDidChange(_ root: URL) {
+        for editor in siblingEditors {
+            editor.checkExternalChanges()
+            if let project = editor.projectRoot?.resolvingSymlinksInPath(),
+               SidebarFiles.includes(root, project) || SidebarFiles.includes(project, root) {
+                editor.refreshProjectFiles()
+            }
+            if editor !== self { editor.updateGitSidebar() }
+        }
+    }
+
+    private func refreshGitViews() {
+        guard !tabs.isEmpty else { return }
+        activeTab.gitDiff?.reload()
+        activeTab.loadedEditor?.refreshGitLines(reload: true)
+        split?.other?.loadedEditor?.refreshGitLines(reload: true)
+    }
+
     @objc func gitSidebarDidRefresh(_ view: NSView) {
-        if view === sidebar.gitView, !tabs.isEmpty { activeTab.gitDiff?.reload() }
+        if view === sidebar.gitView { refreshGitViews() }
     }
 
     private func updateGitSidebar(refresh: Bool = true) {
         guard sidebarVisible, sidebar.showingGit, let view = sidebar.gitView else {
-            if refresh, !tabs.isEmpty { activeTab.gitDiff?.reload() }
+            if refresh { refreshGitViews() }
             return
         }
         let theme = Theme.shared
