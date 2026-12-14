@@ -32,7 +32,7 @@ fi
 cp "$BUILD_DIR/AppIcon.icns" "${OUT}/Contents/Resources/AppIcon.icns"
 cp "$ROOT/LICENSE" "$OUT/Contents/Resources/LICENSE"
 
-echo "==> packaging text-only offline help"
+echo "==> packaging offline help and selected illustrations"
 python3 tools/bundle_help.py "$ROOT" "$OUT/Contents/Resources/help"
 
 echo "==> building on-demand Git history plug-in"

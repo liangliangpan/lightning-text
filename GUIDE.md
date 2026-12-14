@@ -704,7 +704,7 @@ profiles. Editing figures show the median and P95 of 56 actions per app.
 
 Typing and tab switching were close. LightningText had lower medians,
 Sublime Text had lower P95s, and both used little CPU while idle.
-The [tables, ranges and methodology](report/sublime_text_comparison.en.md) explain
+The [charts, ranges and methodology](report/sublime_text_comparison.en.md) explain
 the impact of wrapping and startup time. The historical results below use
 other hardware and measurement points.
 

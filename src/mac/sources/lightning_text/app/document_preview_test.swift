@@ -400,6 +400,10 @@ enum DocumentPreviewTest {
             }
             defer { if let legacy { try? manager.removeItem(at: legacy) } }
             guard let url = HelpPage.readme.url, let chinese = HelpPage.chinese.url else { return 1 }
+            let threeImages = """
+                document.images.length === 3 && Array.from(document.images).every(img =>
+                    img.complete && img.naturalWidth > 0 && img.naturalHeight > 0)
+                """
             let originalGuide = try String(contentsOf: url, encoding: .utf8)
             let project = controller.projectRoot
             app.sendAction(readme, to: controller, from: nil)
@@ -409,9 +413,10 @@ enum DocumentPreviewTest {
                     document.querySelector('h1')?.textContent === 'LightningText' &&
                     document.querySelector('a')?.getAttribute('href') === 'readme_cn.md' &&
                     document.querySelector('a')?.textContent === '简体中文' &&
-                    !!document.querySelector('table') && document.images.length === 0 &&
+                    !!document.querySelector('table') && \(threeImages) &&
+                    Array.from(document.images).every(img => img.naturalWidth <= 720) &&
                     !!document.querySelector('a[href^="https:"]')
-                    """), "Help previews the text-only README with tables and the language link")
+                    """), "Help previews three compact screenshots, tables and the language link")
             let originalPreview = controller.preview
             app.sendAction(readme, to: controller, from: nil)
             check(controller.tabs.count == count && controller.preview === originalPreview, "reuse English preview")
@@ -425,8 +430,8 @@ enum DocumentPreviewTest {
                   "Chinese preview renders offline")
             check(follow(.comparison) && rendered("""
                 document.querySelector('h1')?.textContent.includes('Sublime Text') &&
-                document.images.length === 0 && document.querySelectorAll('table').length >= 3
-                """), "Chinese comparison retains benchmark tables without images")
+                \(threeImages) && document.querySelectorAll('table').length >= 3
+                """), "Chinese comparison shows all three offline charts and benchmark tables")
             controller.closeTab()
             app.sendAction(readme, to: controller, from: nil)
             _ = follow(.chinese)
@@ -453,8 +458,8 @@ enum DocumentPreviewTest {
             app.sendAction(readme, to: controller, from: nil)
             check(follow(.comparisonEnglish) && rendered("""
                 document.querySelector('h1')?.textContent.includes('Sublime Text') &&
-                document.images.length === 0 && document.querySelectorAll('table').length >= 3
-                """), "English comparison retains benchmark tables without images")
+                \(threeImages) && document.querySelectorAll('table').length >= 3
+                """), "English comparison shows all three offline charts and benchmark tables")
             controller.closeTab()
             app.sendAction(readme, to: controller, from: nil)
             controller.escapePressed()

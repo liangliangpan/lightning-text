@@ -12,9 +12,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 
 [Download 1.0 for Apple silicon](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) · [User guide](GUIDE.md) · [Performance report](report/sublime_text_comparison.en.md) · [Plug-in protocol](plugins/README.en.md)
 
-<!-- online-only -->
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
-<!-- /online-only -->
 
 This page describes `main`. Build from source for the theme editor, project file actions, Git History, multiple windows and SVG file associations.
 
@@ -42,7 +40,7 @@ For a local build, install Xcode or the Command Line Tools with Swift 5.9 or lat
 open build/mac/LightningText.app
 ```
 
-The script assembles the editor, helpers, offline assets and bundled plug-ins. Open **Help → README** for the offline text and tables. Screenshots and charts are available in the GitHub edition. For debug builds, the `lt` launcher and migration from Sublime Lite, see the [user guide](GUIDE.md).
+The script assembles the editor, helpers, offline assets and bundled plug-ins. Open **Help → README** for offline documentation, selected screenshots and the benchmark charts. The full screenshot gallery is on GitHub. For debug builds, the `lt` launcher and migration from Sublime Lite, see the [user guide](GUIDE.md).
 
 ## Custom themes
 
@@ -54,11 +52,7 @@ Press **⌘,** to open Settings. In **Appearance**, click the gear beside **Them
 
 Copies are independent. Existing color overrides on a built-in theme migrate to a custom copy. You can switch the interface between English and Simplified Chinese in the same settings pane.
 
-<!-- online-only -->
-| Appearance | Theme editor |
-| --- | --- |
-| ![Theme selector and gear in Appearance](screenshots/appearance.png) | ![Editing a copy of Monokai with a live sample and hex color fields](screenshots/theme-editor.png) |
-<!-- /online-only -->
+![Editing a copy of Monokai with a live sample and hex color fields](screenshots/theme-editor.png)
 
 ## Project files and Git
 
@@ -69,9 +63,7 @@ Open a folder with **⌘O**. Use **File → New Window** (⇧⌘N) to keep anoth
 - Right-click a folder or the project root in **Files** and choose **Show Git History**. Select a commit to see which files changed under that folder. Click a file to compare versions or double-click to open its own history.
 - Right-click a file or its tab and choose **Show Git History**. Filter by author, message or hash, compare the two sides of a change or read an earlier version. Save edits, refresh **Working tree** and enter a message to commit just that file locally. Other staged files stay staged. Requires Git. The plug-in is enabled by default without a tab bar icon. Turn it off in **Settings → Plug-ins** to disable the Git menu commands.
 
-<!-- online-only -->
 ![Git History showing a change to the retry limit, with the previous and new lines side by side](screenshots/git-history.png)
-<!-- /online-only -->
 
 ## Everyday editing
 
@@ -95,7 +87,7 @@ Use the tab bar to create offline draw.io diagrams and mind maps. The **…** me
 
 On one M1 Pro Mac with 16 GiB RAM, LightningText `54dc583` displayed text in a 100 MiB log in **339 ms** versus **1,408 ms** for Sublime Text Build 4215. Those are medians of four fresh-process launches using default settings. With wrapping disabled in both editors, the medians were **383 ms** and **1,120 ms**. Timing stops at the first visible text. Typing and tab-switching results were close.
 
-Read the [full comparison with tables, ranges and methodology](report/sublime_text_comparison.en.md) or the [historical benchmarks](GUIDE.md#performance). These figures belong to the tested builds and machine.
+Read the [full comparison with charts, ranges and methodology](report/sublime_text_comparison.en.md) or the [historical benchmarks](GUIDE.md#performance). These figures belong to the tested builds and machine.
 
 ## Extend and test
 
