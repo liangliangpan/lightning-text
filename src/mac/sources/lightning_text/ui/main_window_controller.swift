@@ -317,8 +317,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         sidebar.onSearch = { [weak self] folder in
             guard let self else { return }
             if let folder { self.showProjectSearch(root: folder, resetScope: true) }
-            else if let search = self.projectSearch { self.presentSearch(search) }
-            else { self.showFindInFiles(nil) }
+            else { self.showSearchPanel(nil) }
         }
         sidebar.onFiles = { [weak self] in
             guard let self else { return }
@@ -326,7 +325,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             self.window?.makeFirstResponder(self.documentFocus)
         }
         sidebar.onResize = { [weak self] event in self?.resizeSidebar(event) }
-        sidebar.onGit = { [weak self] in self?.showGitSidebar() }
+        sidebar.onGit = { [weak self] in self?.showGitPanel(nil) }
         editorArea.wantsLayer = true
         // The padding above the first line shows this, so it must match the
         // editor background rather than the (transparent) window backing.
@@ -1216,11 +1215,14 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     func toggleSidebar() {
         SettingsStore.shared.mutate { $0.showSidebar.toggle() }
         sidebarVisible = SettingsStore.shared.settings.showSidebar
-        if sidebarVisible, projectRoot == nil, let url = activeDocument.url {
-            projectRoot = url.deletingLastPathComponent()
-            refreshProjectFiles()
-        }
+        if sidebarVisible { ensureProjectRoot() }
         layoutChrome()
+    }
+
+    private func ensureProjectRoot() {
+        guard projectRoot == nil, let url = activeDocument.url else { return }
+        projectRoot = url.deletingLastPathComponent()
+        refreshProjectFiles()
     }
 
     // MARK: - File actions
@@ -2319,9 +2321,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     private func presentSearch(_ search: ProjectSearchView) {
         if overlayPanel != nil { hideOverlay(restoreFocus: false) }
-        if !sidebarVisible { SettingsStore.shared.mutate { $0.showSidebar = true } }
         sidebar.show(search)
-        layoutChrome()
+        showSelectedPanel()
         sidebar.layoutSubtreeIfNeeded()
         search.query.focus()
         search.query.scrollToVisible(search.query.bounds)
@@ -2435,10 +2436,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     private func presentOverlay(mode: OverlayMode) {
         hideOverlay()
         overlayMode = mode
-        if projectRoot == nil, let url = activeDocument.url {
-            projectRoot = url.deletingLastPathComponent()
-            refreshProjectFiles()
-        }
+        ensureProjectRoot()
         let panel = OverlayPanelView(frame: NSRect(x: 0, y: 44, width: 600, height: 40))
         panel.delegate = self
         panel.placeholder = mode == .drafts ? T("Search temporary tabs by title or text…","搜索临时标签标题或正文…") : L(mode == .files ? "Goto Anything…  (⌘P)" : "Command Palette…  (⇧⌘P)")
@@ -2814,6 +2812,10 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
                 self.projectTree = tree
                 self.scanningProject = false
                 self.sidebar.reload(tabs: self.tabs, activeIndex: self.activeIndex, tree: tree)
+                if self.sidebarVisible, self.sidebar.showingFiles, self.window?.firstResponder === self.sidebar.list,
+                   let file = self.projectFileIndex(for: self.activeDocument) {
+                    self.sidebar.scrollToFile(file)
+                }
                 if self.overlayPanel != nil, self.overlayMode == .files {
                     self.rebuildOverlayItems(query: self.overlayQuery)
                 }
@@ -2920,6 +2922,12 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             item.state = settings.showMinimap ? .on : .off
         case #selector(toggleSidebarAction(_:)):
             item.state = sidebarVisible ? .on : .off
+        case #selector(showFilesPanel(_:)):
+            item.state = sidebarVisible && sidebar.showingFiles ? .on : .off
+        case #selector(showSearchPanel(_:)):
+            item.state = sidebarVisible && sidebar.showingSearch ? .on : .off
+        case #selector(showGitPanel(_:)):
+            item.state = sidebarVisible && sidebar.showingGit ? .on : .off
         default:
             break
         }
@@ -2928,15 +2936,39 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     // MARK: - View actions
 
-    private func showGitSidebar() {
+    // Select the page before revealing the sidebar. Reopening refreshes the visible page.
+    private func showSelectedPanel() {
+        if sidebarVisible { layoutChrome() }
+        else { SettingsStore.shared.mutate { $0.showSidebar = true } }
+    }
+
+    @objc func showFilesPanel(_ sender: Any?) {
+        if overlayPanel != nil { hideOverlay(restoreFocus: false) }
+        sidebar.showFiles()
+        ensureProjectRoot()
+        if !sidebarVisible { SettingsStore.shared.mutate { $0.showSidebar = true } }
+        window?.makeFirstResponder(sidebar.list)
+        if let file = projectFileIndex(for: activeDocument) { sidebar.scrollToFile(file) }
+    }
+
+    @objc func showSearchPanel(_ sender: Any?) {
+        if let projectSearch { presentSearch(projectSearch) }
+        else { showProjectSearch(root: projectRoot ?? activeTab.gitDiff?.root ?? activeDocument.url?.deletingLastPathComponent()) }
+    }
+
+    @objc func showGitPanel(_ sender: Any?) {
         guard let view = sidebar.gitView ?? gitHistory.makeSidebar(host: self) else {
             toolStatus(T("Could not load Git History.", "无法加载 Git 历史插件。"))
             return
         }
-        window?.makeFirstResponder(documentFocus)
-        sidebar.showGit(view)
-        layoutChrome()
-        updateGitSidebar()
+        if overlayPanel != nil { hideOverlay(restoreFocus: false) }
+        if !sidebarVisible || !sidebar.showingGit {
+            let wasVisible = sidebarVisible
+            sidebar.showGit(view)
+            showSelectedPanel()
+            if wasVisible { updateGitSidebar() }
+        }
+        _ = view.perform(NSSelectorFromString("focusChanges"))
     }
 
     @objc func openGitFile(_ url: URL) {

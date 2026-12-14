@@ -93,6 +93,7 @@ Beside line numbers, green bars mark additions, blue bars mark edits and red tri
 | Navigate to a file, symbol or line | ⌘P, ⌘R, ⌃G |
 | Open the command palette | ⇧⌘P |
 | Show or hide the sidebar | ⌃⌘S or, in the text editor, ⌘K then ⌘B |
+| Focus Files, Search or Git, even with the sidebar hidden | ⌃⌘1, ⌃⌘2, ⌃⌘3 |
 | Select the next match or all matches | ⌘D, ⌃⌘G |
 | Edit a rectangular selection | Hold Option and drag |
 | Find or replace | ⌘F, ⌥⌘F. Use ⇧Return for a newline in the replacement |

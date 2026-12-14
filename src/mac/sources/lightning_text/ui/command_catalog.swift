@@ -70,6 +70,9 @@ enum CommandCatalog {
         .init(id: "goto.symbol", title: "Goto: Goto Symbol…", shortcut: "⌘R"),
         .init(id: "goto.commandPalette", title: "Goto: Command Palette…", shortcut: "⇧⌘P"),
         .init(id: "view.sidebar", title: "View: Toggle Side Bar", shortcut: "⌃⌘S / ⌘K, ⌘B"),
+        .init(id: "view.files", title: "View: Show Files Panel", shortcut: "⌃⌘1"),
+        .init(id: "view.search", title: "View: Show Search Panel", shortcut: "⌃⌘2"),
+        .init(id: "view.git", title: "View: Show Git Panel", shortcut: "⌃⌘3"),
         .init(id: "view.minimap", title: "View: Toggle Minimap"),
         .init(id: "view.wrap", title: "View: Toggle Word Wrap", shortcut: "⌥⌘W"),
         .init(id: "view.zoomIn", title: "View: Increase Font Size", shortcut: "⌘+"),
@@ -144,6 +147,9 @@ enum CommandCatalog {
         case "goto.symbol": controller.showSymbolPanel(nil)
         case "goto.commandPalette": controller.showCommandPalette(nil)
         case "view.sidebar": controller.toggleSidebar()
+        case "view.files": controller.showFilesPanel(nil)
+        case "view.search": controller.showSearchPanel(nil)
+        case "view.git": controller.showGitPanel(nil)
         case "view.minimap": controller.toggleMinimap(nil)
         case "view.wrap": controller.toggleWordWrap(nil)
         case "view.zoomIn": controller.increaseFontSize(nil)

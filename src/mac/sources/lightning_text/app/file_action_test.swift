@@ -437,8 +437,14 @@ enum FileActionTest {
             try action("stageAll", row: 0)
             try check(wait { commit.isEnabled }, "stage group")
             sidebar.showFiles()
-            sidebar.gitButton.performClick(nil)
-            try check(wait { commit.isEnabled && sidebar.gitView === source && !message.string.isEmpty }, "retain draft across pages")
+            controller.toggleSidebar()
+            CommandCatalog.perform(id: "view.git", on: controller)
+            try check(wait { commit.isEnabled && sidebar.gitView === source && window.firstResponder === changes &&
+                message.string == "Update backoff from the sidebar" }, "Git command restores draft and focuses changes")
+            window.makeFirstResponder(message)
+            controller.showGitPanel(nil)
+            try check(window.firstResponder === changes && commit.isEnabled && !message.string.isEmpty,
+                      "repeated Git command refocuses changes without refreshing")
             let shortcut = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                 context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!

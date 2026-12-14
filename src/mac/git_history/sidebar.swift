@@ -253,6 +253,10 @@ private final class GitSidebar: NSView, NSTableViewDelegate, NSTableViewDataSour
     required init?(coder: NSCoder) { fatalError() }
     private func t(_ en: String, _ zh: String) -> String { chinese ? zh : en }
 
+    @objc func focusChanges() {
+        window?.makeFirstResponder(table)
+    }
+
     @objc(updateSourceControl:) func update(_ options: NSDictionary) {
         let root = options["root"] as? URL
         let changed = root != project

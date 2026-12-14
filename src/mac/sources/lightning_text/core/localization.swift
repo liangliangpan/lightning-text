@@ -199,6 +199,9 @@ enum Localizer {
         Indent Guides|缩进参考线
         Highlight Occurrences|高亮相同内容
         Show Side Bar|显示侧边栏
+        Show Files Panel|显示文件面板
+        Show Search Panel|显示搜索面板
+        Show Git Panel|显示 Git 面板
         Show Minimap|显示缩略图
         Side Bar|侧边栏
         Close Side Bar|关闭侧边栏

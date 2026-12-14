@@ -17,6 +17,7 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
     var onResize: (() -> Void)?
     private var rowHeight: CGFloat { max(22, Theme.shared.uiLineHeight + 6) }
     private var hoverRow: Int?
+    private var keyboardRow: Int? { didSet { needsDisplay = true } }
     private var rows: [Row] = []
     private var tabsExpanded = true
     private var tabRows: Int { tabsExpanded ? rows.count : min(rows.count, 1) }
@@ -32,7 +33,10 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
     }
 
     func update(rows: [Row], tree: ProjectTree?, selected: URL?) {
-        if rows.count != self.rows.count { finishRename(save: false) }
+        if rows.count != self.rows.count {
+            keyboardRow = nil
+            finishRename(save: false)
+        }
         self.rows = rows
         selectedURL = selected
         if self.tree !== tree {
@@ -49,6 +53,7 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
     // Ordinary layout, tab changes and typing never walk the project tree.
     private func rebuildTree() {
         finishRename(save: false)
+        keyboardRow = nil
         items.removeAll(keepingCapacity: true)
         func append(_ folder: ProjectTree.Folder) {
             items.append(.folder(folder))
@@ -79,7 +84,42 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
         }) else { return nil }
         selectedURL = file.url
         needsDisplay = true
+        if window?.firstResponder === self { keyboardRow = tabRows + position }
         return rect(for: tabRows + position)
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        keyboardRow = (0..<tabRows).first {
+            if case .tab(_, _, _, true) = rows[$0] { return true }
+            return false
+        } ?? 0
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        keyboardRow = nil
+        return super.resignFirstResponder()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard rowCount > 0, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else {
+            super.keyDown(with: event)
+            return
+        }
+        let current = min(keyboardRow ?? 0, rowCount - 1)
+        switch event.keyCode {
+        case 125, 126:
+            let next = max(0, min(rowCount - 1, current + (event.keyCode == 125 ? 1 : -1)))
+            keyboardRow = next
+            scrollToVisible(rect(for: next))
+        case 36, 76:
+            activate(current, clicks: 1)
+            if window?.firstResponder === self { keyboardRow = current }
+        default: super.keyDown(with: event)
+        }
     }
 
     private func row(at index: Int) -> Row {
@@ -141,6 +181,12 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
                 guard active || hoverRow == index else { return }
                 theme.chromeColor(active ? "sidebarSelection" : "sidebarHover").setFill()
                 NSBezierPath(roundedRect: frame.insetBy(dx: 5, dy: 0), xRadius: 5, yRadius: 5).fill()
+            }
+            defer {
+                if keyboardRow == index {
+                    theme.chromeColor("accent").setStroke()
+                    NSBezierPath(roundedRect: frame.insetBy(dx: 5.5, dy: 0.5), xRadius: 5, yRadius: 5).stroke()
+                }
             }
             func indent(_ depth: Int) -> CGFloat { min(CGFloat(depth) * 14, bounds.width * 0.44) }
             switch row(at: index) {
@@ -432,6 +478,7 @@ final class SidebarView: NSView {
     private(set) var gitView: NSView?
     private enum Page { case files, search, git }
     private var page = Page.files
+    var showingFiles: Bool { page == .files }
     var showingSearch: Bool { page == .search }
     var showingGit: Bool { page == .git }
     var listForTesting: SidebarList { list }
@@ -469,12 +516,13 @@ final class SidebarView: NSView {
 
     private func updateHeader() {
         filesButton.title = T("Files", "文件")
+        filesButton.toolTip = L("Show Files Panel") + "  ⌃⌘1"
         searchButton.title = T("Search", "搜索")
-        searchButton.toolTip = L("Find in Files…") + "  ⇧⌘F"
+        searchButton.toolTip = L("Show Search Panel") + "  ⌃⌘2"
         gitButton.title = "Git"
-        gitButton.toolTip = T("Source Control", "源代码管理")
+        gitButton.toolTip = L("Show Git Panel") + "  ⌃⌘3"
         gitButton.isOn = showingGit
-        filesButton.isOn = page == .files
+        filesButton.isOn = showingFiles
         searchButton.isOn = showingSearch
         divider.setAccessibilityLabel(T("Resize Side Bar", "调整侧边栏宽度"))
         divider.toolTip = T("Drag to resize. Double-click to reset.", "拖动调整宽度，双击恢复默认宽度。")
@@ -489,7 +537,7 @@ final class SidebarView: NSView {
         self.page = page
         search?.isHidden = !showingSearch
         gitView?.isHidden = !showingGit
-        scrollView.isHidden = page != .files
+        scrollView.isHidden = !showingFiles
         updateHeader()
         needsLayout = true
     }
@@ -501,6 +549,10 @@ final class SidebarView: NSView {
 
     func reveal(file index: Int) {
         showFiles()
+        scrollToFile(index)
+    }
+
+    func scrollToFile(_ index: Int) {
         guard let row = list.expandToFile(index) else { return }
         layoutSubtreeIfNeeded()
         list.scrollToVisible(row)

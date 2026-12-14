@@ -113,6 +113,16 @@ The sidebar and minimap each have a **×** button in their top-right corner.
 Closing either immediately saves its visibility preference for the next launch.
 Reopen them with **View ▸ Show Side Bar / Show Minimap** or the settings dialog.
 Press **⌃⌘S** to toggle the sidebar. In the text editor, **⌘K** followed by **⌘B** also works.
+Reopening the sidebar restores the last panel. Use **View** or the **Command Palette** (⇧⌘P)
+to focus a specific panel, even when the sidebar is hidden.
+
+| View command | Shortcut | Where the keyboard focus goes |
+| --- | --- | --- |
+| Show Files Panel | ⌃⌘1 | The file tree. The current file is revealed if it belongs to the project. Use ↑ and ↓ to move and Return to open a file or expand a folder. |
+| Show Search Panel | ⌃⌘2 | The query field, keeping the current scope, filters and results. Use ⇧⌘F to search for selected text. |
+| Show Git Panel | ⌃⌘3 | The changes list, keeping your commit message. If no repository is open, choose one in the panel. |
+
+Repeating a command returns focus to that panel. **⌘1** through **⌘9** still select editor tabs.
 
 Right-click a tab and choose **Reveal in Sidebar** directly below **Reveal in Finder**.
 LightningText selects that tab, opens **Files**, expands just its ancestor folders and scrolls to the file.
@@ -1165,7 +1175,7 @@ preferences, flush system caches or stop an existing editor session.
 - **Project sidebar** — View ▸ Show Side Bar shows open tabs and a collapsible
   project tree. Click **Open Files**, the project root or a folder to fold
   or expand it. Click a file to open or activate its tab. Drag the right
-  edge to resize the sidebar. Files and Search share the width you choose.
+  edge to resize the sidebar. Files, Search and Git share the width you choose.
   It is saved on mouse release and restored after relaunch. Narrow windows
   temporarily limit the width. Double-click the edge to restore the default
   widths for each panel (`lightningtext_sidebar_width` set to 0).

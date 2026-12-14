@@ -106,6 +106,14 @@ enum SidebarTest {
             let viewMenu = app.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" }
             let toggle = viewMenu?.items.first { $0.action == #selector(MainWindowController.toggleSidebarAction(_:)) }
             toggle?.target = controller
+            let panels = viewMenu?.items.filter { $0.title.hasSuffix(" Panel") } ?? []
+            check(panels.map(\.title) == ["Show Files Panel", "Show Search Panel", "Show Git Panel"], "View panel order")
+            for panel in panels { panel.target = controller }
+            func checked(_ active: String?) -> Bool {
+                guard let toggle, controller.validateMenuItem(toggle),
+                      toggle.state == (active == nil ? .off : .on) else { return false }
+                return panels.allSatisfy { controller.validateMenuItem($0) && $0.state == ($0.title == active ? .on : .off) }
+            }
             func key(_ letter: String, _ code: UInt16, _ modifiers: NSEvent.ModifierFlags = .command) -> NSEvent {
                 NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
@@ -116,8 +124,18 @@ enum SidebarTest {
             controller.activeEditorForPreview.keyDown(with: key("k", 40))
             controller.activeEditorForPreview.keyDown(with: key("b", 11))
             check(sidebar.isHidden && !SettingsStore.shared.settings.showSidebar, "Command-K then Command-B still toggles sidebar")
+            func panelKey(_ number: Int) -> Bool {
+                app.mainMenu?.performKeyEquivalent(with: key(String(number), UInt16(17 + number), [.control, .command])) == true
+            }
+            check(checked(nil) && panelKey(1) && checked("Show Files Panel") && window.firstResponder === list,
+                  "Files shortcut shows hidden sidebar and focuses list")
+            check(sidebar.gitView == nil && controller.projectSearch == nil, "Files does not load other panels")
+            controller.toggleSidebar()
             controller.activeDocument.insertPastedText("user6 新笔记")
             controller.activeDocument.selections.setPrimary(Selection(0, 4))
+            check(panelKey(2) && checked("Show Search Panel") && controller.projectSearch?.query.stringValue == "",
+                  "show Search from hidden sidebar without seeding selection")
+            sidebar.showFiles()
             controller.showFindInFiles(nil)
             guard let view = controller.projectSearch else { return 1 }
             check(view.window === window && sidebar.showingSearch && !sidebar.isHidden, "search in main window")
@@ -126,9 +144,19 @@ enum SidebarTest {
             view.startSearch()
             check(wait { !view.searching } && view.result.hits.count == 1 && view.result.hits.first?.source.url == nil,
                   "scratch tab searchable without choosing a folder")
-            sidebar.showFiles()
+            controller.toggleSidebar()
+            check(checked(nil) && panelKey(3) && checked("Show Git Panel") && sidebar.gitView != nil,
+                  "Git shortcut works without a project")
+            controller.toggleSidebar()
+            controller.toggleSidebar()
+            check(checked("Show Git Panel"), "toggle restores Git")
+            CommandCatalog.perform(id: "view.files", on: controller)
             controller.open(urls: [readme])
-            check(wait { !controller.scanningProject }, "project loaded")
+            controller.showFilesPanel(nil)
+            controller.showSearchPanel(nil)
+            check(wait { !controller.scanningProject } && window.firstResponder === view.query.textView,
+                  "finishing project scan does not steal focus from Search")
+            sidebar.showFiles()
             layout()
             check(visible("README.md") && !visible("Store.swift") && event(for: "Assets") != nil &&
                   event(for: "node_modules") == nil, "root expanded, empty folder shown, exclusions retained")
@@ -142,6 +170,13 @@ enum SidebarTest {
             check(visible("API.swift"), "child expansion retained")
             controller.open(urls: [store])
             check(visible("API.swift"), "active tab changes preserve expansion")
+            expand("Sources")
+            check(!visible("Store.swift") && panelKey(1) && visible("Store.swift") && list.selectedURL == store &&
+                  window.firstResponder === list && checked("Show Files Panel"), "Files refocus reveals active file")
+            list.keyDown(with: key("\u{f700}", 126, []))
+            list.keyDown(with: key("\r", 36, []))
+            check(controller.activeDocument.url == api, "Files arrow and Return open previous row")
+            controller.open(urls: [store])
             let openCount = list.rowCount
             if let click = NSEvent.mouseEvent(with: .leftMouseDown, location: list.convert(list.rowFrameForTesting(at: 0).center, to: nil),
                 modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) {
@@ -151,6 +186,10 @@ enum SidebarTest {
                 check(list.rowCount == openCount, "restore open tabs")
             }
             SettingsStore.shared.mutate { $0.language = "zh-Hans" }
+            check(CommandCatalog.all.filter { ["view.files", "view.search", "view.git"].contains($0.id) }.map(\.title) ==
+                  ["视图：显示文件面板", "视图：显示搜索面板", "视图：显示 Git 面板"], "localized palette commands")
+            check(sidebar.gitButton.toolTip?.contains("⌃⌘3") == true && sidebar.searchButton.toolTip?.contains("⌃⌘2") == true,
+                  "localized panel shortcuts")
             snapshot("tree")
             guard let menuEvent = event(for: "Sources", right: true), let item = list.menu(for: menuEvent)?.items.first,
                   let action = item.action else { print("sidebar FAIL folder menu"); return 1 }
@@ -174,6 +213,12 @@ enum SidebarTest {
             check(!sidebar.showingSearch && visible("API.swift"), "back to tree")
             sidebar.searchButton.performClick(nil)
             check(sidebar.showingSearch && view.results.rowCount == 3 && view.query.stringValue == "user", "results retained across modes")
+            controller.showFilesPanel(nil)
+            controller.activeDocument.selections.setPrimary(Selection(0, 3))
+            CommandCatalog.perform(id: "view.search", on: controller)
+            check(view.root?.lastPathComponent == "Sources" && view.results.rowCount == 3 &&
+                  view.query.stringValue == "user" && view.replacement.stringValue == "account" &&
+                  window.firstResponder === view.query.textView, "palette retains scope, query, replacement and folded results")
             controller.nextSearchResult(nil)
             check(view.results.currentHit == 0 && view.results.rowCount == 5 && controller.activeDocument.url == store,
                   "F4 opens folded group")
