@@ -4,9 +4,21 @@ struct EditorCommand {
     var id: String
     private var sourceTitle: String
     var title: String { L(sourceTitle) }
-    var shortcut: String
+    private var defaultShortcut: String
+    var shortcut: String {
+        let keys = SettingsStore.shared.settings.shortcuts
+        if keys.isEmpty { return defaultShortcut }
+        let idTitle = Self.menuTitles[id] ?? sourceTitle.components(separatedBy: ": ").last ?? sourceTitle
+        guard let raw = keys[idTitle], let shortcut = Shortcut(stored: raw) else { return defaultShortcut }
+        if id == "view.sidebar" { return (raw.isEmpty ? "" : shortcut.display + " / ") + "⌘K, ⌘B" }
+        return shortcut.display
+    }
+    private static let menuTitles = ["hex.toggle":"Hex Mode", "hex.insert":"Insert Bytes", "selection.unique":"Sort and Unique Lines",
+        "view.sidebar":"Show Side Bar", "view.lineNumbers":"Show Line Numbers", "view.minimap":"Show Minimap",
+        "view.occurrences":"Highlight Occurrences", "view.wrap":"Word Wrap", "view.zoomIn":"Bigger Font",
+        "view.zoomOut":"Smaller Font", "view.zoomReset":"Reset Font Size", "find.show":"Find…", "goto.symbol":"Goto Symbol…"]
     init(id: String, title: String, shortcut: String = "") {
-        self.id = id; self.sourceTitle = title; self.shortcut = shortcut
+        self.id = id; self.sourceTitle = title; self.defaultShortcut = shortcut
     }
 }
 
@@ -79,6 +91,7 @@ enum CommandCatalog {
         .init(id: "view.zoomOut", title: "View: Decrease Font Size", shortcut: "⌘-"),
         .init(id: "view.zoomReset", title: "View: Reset Font Size", shortcut: "⌘0"),
         .init(id: "view.fullscreen", title: "View: Toggle Full Screen", shortcut: "⌃⌘F"),
+        .init(id: "tools.folders", title: "Tools: Compare Folders…"),
         .init(id: "tab.next", title: "Tab: Next Tab", shortcut: "⌃⇥"),
         .init(id: "tab.prev", title: "Tab: Previous Tab", shortcut: "⌃⇧⇥"),
     ] + DataTool.allCases.map { EditorCommand(id: $0.id, title: $0.rawValue, shortcut: $0.shortcut) }
@@ -156,6 +169,7 @@ enum CommandCatalog {
         case "view.zoomOut": controller.decreaseFontSize(nil)
         case "view.zoomReset": controller.resetFontSize(nil)
         case "view.fullscreen": controller.toggleFullScreen(nil)
+        case "tools.folders": controller.compareFolders(nil)
         case "tab.next": controller.nextTab(nil)
         case "tab.prev": controller.previousTab(nil)
         default: break

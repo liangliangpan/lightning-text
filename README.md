@@ -20,7 +20,7 @@ Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch b
 
 ## Try it on a real request
 
-1. **Find the request ID.** Open a log and choose **Tools → Filter Lines & Follow Log**. Filter by text or regex and double-click a match to jump to its source. Follow tracks appends, truncation and rotation in saved UTF-8 files with no local changes. Matches stay in memory.
+1. **Find the request ID.** Open a saved UTF-8 log and choose **Tools → Log Monitor Mode**. Filter by text, case or regex, exclude matches and pause auto-scroll. The monitor tracks appends, truncation and rotation. Its adjustable limits default to the latest 50,000 lines or 16 MiB of text before filtering, whichever comes first.
 2. **Replay the request.** Open the bundled **Postman** tool from **…** on the tab bar. Import cURL, select an environment and press ⌘Return to send. Review the HTTP permission first. Authentication values you explicitly remember are stored in plain text.
 3. **Check what changed.** Copy each response into a separate tab. Right-click one tab to mark it as **Diff Source** and choose **JSON Diff Target** on the other. Reordering object keys produces no diff. Array order and numeric spelling still matter.
 4. **Write it up.** Paste screenshots into Markdown and save to place them in a nearby `assets/` folder. Use the eye icon for a full preview or press ⌘\ for a live split. Markdown and HTML previews can load remote resources automatically.
@@ -104,7 +104,11 @@ Beside line numbers, green bars mark additions, blue bars mark edits and red tri
 | Compare text or bytes | Mark a tab as the source, then compare another tab. Hex mode shows byte differences |
 | Resume work | Quit with tabs open to restore drafts, selections and previews. Use named workspaces to switch projects |
 
-Folder search skips unopened files over 16 MiB and stops at 10,000 results. Open a large log directly to search it. Replace All is disabled for truncated results. Recovery data under `$HOME/.lightning-text/` can include unsaved text.
+Folder search skips unopened files over 16 MiB by default. Click the skipped count to see paths and reasons, or check **Include large files** and search again. Double-click a result to go to the match. Results stop at 10,000. Truncated sets and those containing large on-disk matches are read-only.
+
+Use **⌘R** in Markdown to filter headings and jump in source or preview. **Tools → Compare Folders** compares relative paths and file contents. Double-click a pair for a read-only diff. **Settings → Keyboard Shortcuts** lets you search, record and reset menu shortcuts. The **Help** menu includes local examples, getting started and GitHub issue forms.
+
+Recovery data under `$HOME/.lightning-text/` can include unsaved text.
 
 Use the tab bar to create offline draw.io diagrams and mind maps. The **…** menu also offers timestamp and encoding conversions. Choose **LightningText → Theme** to switch palettes. Under **LightningText → Open in Preview**, enable Markdown, HTML and SVG independently. Existing tabs and restored sessions retain their own modes. **Settings → File Associations** includes .svg in the Web development group. To change only SVG, use Finder’s **Get Info → Open with → Change All** on an SVG file.
 

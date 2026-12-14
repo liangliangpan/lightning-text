@@ -90,7 +90,7 @@
 @property(nonatomic) BOOL rendering;
 @property(nonatomic, strong) LTPreviewFiles *files;
 @property(nonatomic, weak) id<LTPreviewHost> previewTarget;
-@property(nonatomic, copy) NSString *pendingFragment;
+@property(nonatomic, copy) id pendingFragment;
 @property(nonatomic, weak) NSTextField *errorLabel;
 @end
 
@@ -143,13 +143,13 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
     });
 }
 
-- (void)scrollToFragment:(NSString *)fragment {
+- (void)scrollToFragment:(id)fragment {
     if (!self.installed || self.rendering) {
         self.pendingFragment = fragment;
         return;
     }
     self.pendingFragment = nil;
-    [self callAsyncJavaScript:@"(document.getElementById(id) || document.getElementsByName(id)[0])?.scrollIntoView()"
+    [self callAsyncJavaScript:@"(typeof id === 'number' ? document.body.querySelectorAll(':scope > :is(h1,h2,h3,h4,h5,h6)')[id] : (document.getElementById(id) || document.getElementsByName(id)[0]))?.scrollIntoView()"
                     arguments:@{@"id":fragment} inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld
             completionHandler:nil];
 }

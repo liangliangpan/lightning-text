@@ -402,9 +402,38 @@ enum SettingsTest {
             let selectionMenu = menus.first { $0.title == "选择" }!
             check(selectionMenu.items.contains { $0.title == "重做选择" && $0.keyEquivalent == "U" }, "localized menu preserves shortcuts: " + selectionMenu.items.map { "\($0.title):\($0.keyEquivalent)" }.joined(separator: ", "))
             let pages = dialog.controlsForTesting["pages"] as! NSSegmentedControl
-            check(pages.trackingMode == .selectOne && pages.segmentCount == 4 &&
-                  (0..<4).map { pages.label(forSegment: $0) } == ["Appearance", "Editing", "File Associations", "Plug-ins"].map(L),
-                  "settings uses four localized native tabs")
+            check(pages.trackingMode == .selectOne && pages.segmentCount == 5 &&
+                  (0..<5).map { pages.label(forSegment: $0) } == ["Appearance", "Editing", "File Associations", "Plug-ins", "Keyboard Shortcuts"].map(L),
+                  "settings uses five localized native tabs")
+            selectPage(dialog, 4)
+            guard let keys = dialog.shortcuts, let menu = NSApp.mainMenu as? ShortcutMenu,
+                  let save = menu.commands.first(where: { $0.id == "Save" }) else { check(false,"shortcut catalog"); return 1 }
+            keys.filter.stringValue = L("Save")
+            keys.refresh()
+            check(keys.table.numberOfRows > 0 && keys.table.numberOfRows < menu.commands.count, "shortcut filter")
+            keys.filter.stringValue = ""
+            keys.refresh()
+            guard let index = menu.commands.firstIndex(where: { $0.id == "Save" }) else { return 1 }
+            keys.table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+            func press(_ key: String, _ flags: NSEvent.ModifierFlags, _ code: UInt16) {
+                keys.beginRecording()
+                keys.handle(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                    windowNumber: dialog.window!.windowNumber, context: nil, characters: key,
+                    charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!)
+            }
+            press("o", .command, 31)
+            check(save.item.keyEquivalent == "s", "conflicting shortcut rejected")
+            press("y", [.control,.option,.command], 16)
+            check(Shortcut(save.item).display == "⌃⌥⌘Y" && CommandCatalog.all.first { $0.id == "file.save" }?.shortcut == "⌃⌥⌘Y",
+                  "shortcut updates menu and command palette")
+            let encoded = try JSONSerialization.data(withJSONObject: SettingsStore.shared.settings.json)
+            var roundTrip = EditorSettings.defaults
+            roundTrip.apply(try SettingsStore.parse(encoded))
+            check(roundTrip.shortcuts["Save"] == "⌃⌥⌘y", "shortcut persistence")
+            press("\u{1b}", [], 53)
+            check(save.item.keyEquivalent == "y", "Escape cancels recording")
+            keys.restore()
+            check(Shortcut(save.item).display == "⌘S" && SettingsStore.shared.settings.shortcuts["Save"] == nil, "reset one shortcut")
             selectPage(dialog, 1)
             let english = dialog.controlsForTesting["language"] as! NSPopUpButton
             english.selectItem(at: 0); dialog.changeForTesting(english)

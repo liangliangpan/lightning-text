@@ -20,6 +20,7 @@ struct EditorSettings: Equatable {
     var rulers: [Int] = []
     var scrollPastEnd: Bool = true
     var showMinimap: Bool = true
+    var shortcuts: [String:String] = [:]
     var previewTypes: Set<PreviewType> = []
     var showSidebar: Bool = false
     static let minSidebarWidth: CGFloat = 220
@@ -123,6 +124,7 @@ struct EditorSettings: Equatable {
         if let v = json["rulers"] as? [NSNumber] { rulers = v.map(\.intValue) }
         if let v = json["scroll_past_end"] as? Bool { scrollPastEnd = v }
         if let v = json["show_minimap"] as? Bool { showMinimap = v }
+        if let values = json["keyboard_shortcuts"] as? [String:String] { shortcuts = values }
         if let names = json["preview_file_types"] as? [String] {
             previewTypes = Set(names.compactMap(PreviewType.init(rawValue:)))
         } else if let all = json["open_in_preview"] as? Bool {
@@ -186,6 +188,7 @@ struct EditorSettings: Equatable {
          "line_numbers": lineNumbers, "highlight_line": highlightLine, "draw_white_space": drawWhiteSpace,
          "auto_close_brackets": autoCloseBrackets, "auto_indent": autoIndent, "rulers": rulers,
          "scroll_past_end": scrollPastEnd, "show_minimap": showMinimap,
+         "keyboard_shortcuts": shortcuts,
          "preview_file_types": previewTypes.map(\.rawValue).sorted(),
          "diagram_keep_alive_seconds": diagramKeepAliveSeconds,
          "plugin_icon_order": pluginIconOrder,

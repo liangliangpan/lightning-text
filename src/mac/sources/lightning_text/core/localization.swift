@@ -11,7 +11,15 @@ enum Localizer {
     static var chinese: Bool { SettingsStore.shared.settings.language == "zh-Hans" }
     static let translations: [String: String] = {
         let rows = """
+        Getting Started|快速上手
+        Try Sample Files|体验示例文件
+        Report an Issue…|报告问题…
+        Request a Feature…|建议新功能…
+        View Issues|查看问题列表
+        GitHub Repository|GitHub 项目主页
         Tools|工具
+        Log Monitor Mode|日志监控模式
+        Compare Folders…|对比文件夹…
         Conversions|编解码与时间
         Format SQL|格式化 SQL
         JSON Tree & JSONPath…|JSON 树与 JSONPath…

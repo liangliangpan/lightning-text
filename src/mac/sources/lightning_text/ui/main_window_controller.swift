@@ -190,7 +190,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     var workspaceName: String?
     var dataWindows: [UUID: DataWindow] = [:]
     var toolBusy = false
-    var textCommandBusy = false
+    var activeTextCommand: UUID?
+    var textCommandBusy: Bool { activeTextCommand != nil }
     private var following: [UUID: URL] = [:]
     func followLog(_ id: UUID, url: URL?) {
         guard following[id] != url else { return }
@@ -258,6 +259,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         case files
         case commands
         case drafts
+        case outline
     }
 
     private var activeTab: EditorTab { tabs[activeIndex] }
@@ -693,6 +695,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         }
         activeDocument.layout = activeEditor
         searchTask?.cancel()
+        searchTask = nil
+        headings = nil
         overlayItems = []
         let editor = activeTab.surface
         let secondary = split?.other?.surface ?? split?.live?.view
@@ -888,6 +892,22 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     func canDiff(with document: Document) -> Bool {
         guard let source = diffSource, source !== document else { return false }
         return tabs.contains { $0.document === source } && tabs.contains { $0.document === document }
+    }
+
+    @objc func compareFolders(_ sender: Any?) {
+        let panel = FolderWindow(owner: window, folder: projectRoot ?? activeDocument.url?.deletingLastPathComponent())
+        panel.open = { [weak self] a, b in
+            guard let self else { return }
+            if let b {
+                let id = UUID(), diff = DiffWindow()
+                diff.diskFiles = (a,b)
+                self.diffWindows[id] = diff
+                diff.onClose = { [weak self] in self?.diffWindows[id] = nil }
+                diff.showWindow(nil)
+                diff.reload()
+            } else { self.open(urls: [a]) }
+        }
+        showDataWindow(panel)
     }
 
     private func openDiff(target: Document, json: Bool = false) {
@@ -2390,15 +2410,22 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         } else { return "This unsaved tab was closed. Run Find again." }
         guard activeHex == nil else { return "This file is open in Hex Mode. Switch to text and run Find again." }
         guard activeWebEditor == nil else { return T("This file now uses a visual editor.", "此文件当前使用可视化编辑器。") }
-        let current = activeRich?.string ?? activeDocument.string(in: 0..<activeDocument.length)
         var range = hit.range
-        if !current.utf8.elementsEqual(hit.source.text.utf8) {
-            if let buffer = activeDocument.richText, !activeDocument.isDirty,
-               activeDocument.string(in: 0..<activeDocument.length) == hit.source.text {
-                range = buffer.displayedRange(for: range)
-            } else { return "The contents changed. Run Find again to update the results." }
+        if let stamp = hit.source.stamp {
+            guard let url = hit.source.url, !activeDocument.isDirty, activeDocument.diskVersion?.lastChecked == stamp,
+                  DiskStamp(url) == stamp else { return T("File changed. Run Find again.", "文件已变化，请重新搜索。") }
+            if let rich = activeDocument.richText { range = rich.displayedRange(for: range) }
+        } else {
+            let current = activeRich?.string ?? activeDocument.string(in: 0..<activeDocument.length)
+            if !current.utf8.elementsEqual(hit.source.text.utf8) {
+                if let buffer = activeDocument.richText, !activeDocument.isDirty,
+                   activeDocument.string(in: 0..<activeDocument.length) == hit.source.text {
+                    range = buffer.displayedRange(for: range)
+                } else { return "The contents changed. Run Find again to update the results." }
+            }
         }
-        guard NSMaxRange(range) <= current.utf16.count else { return "Run Find again to update the results." }
+        guard NSMaxRange(range) <= (activeRich?.textStorage?.length ?? activeDocument.length)
+        else { return "Run Find again to update the results." }
         endPreview()
         if let rich = activeRich {
             rich.setSelectedRange(range)
@@ -2429,7 +2456,48 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         rebuildOverlayItems(query: prefix)
     }
 
+    private var headings: [MarkdownHeading]?
+    private var hasOutline: Bool {
+        guard !tabs.isEmpty, activeTab.gitDiff == nil, activeHex == nil, activeWebEditor == nil else { return false }
+        let doc = activeDocument
+        return doc.syntax.name == "Markdown" || doc.url.map(MarkdownAssets.isMarkdown) == true || activeRich != nil
+    }
+
+    private func showOutline(_ panel: OverlayPanelView, query: String) {
+        guard let headings else {
+            if searchTask != nil { return }
+            panel.setItems([OverlayItem(title: T("Reading headings…", "正在读取标题…"), detail: "")])
+            let doc = activeDocument, rich = activeRich?.string
+            let source = rich == nil ? (doc.buffer, doc.lineIndex) : nil
+            searchTask = Task.detached(priority: .userInitiated) { [weak self, weak panel] in
+                let buffer = source?.0 ?? GapBuffer(string: rich ?? "")
+                let index = source?.1 ?? LineIndex(units: buffer.units)
+                let matches = MarkdownHeading.scan(buffer, index)
+                await MainActor.run { [weak self, weak panel] in
+                    guard let self, let panel, !Task.isCancelled, self.overlayPanel === panel,
+                          self.activeDocument === doc else { return }
+                    self.headings = matches
+                    self.showOutline(panel, query: self.overlayQuery)
+                }
+            }
+            return
+        }
+        let caret = activeRich?.selectedRange().location ?? activeDocument.selections.primary.start
+        var selected = 0
+        var items: [OverlayItem] = []
+        for h in headings where query.isEmpty || h.title.localizedCaseInsensitiveContains(query) {
+            if h.offset <= caret && query.isEmpty { selected = items.count }
+            let label = String(repeating: "    ", count: h.level-1) + (h.title.isEmpty ? T("Untitled", "无标题") : h.title)
+            items.append(OverlayItem(title: label, detail: T("Line \(h.line + 1)", "第 \(h.line + 1) 行"),
+                                     keyHint: "H\(h.level)", payload: h))
+        }
+        if items.isEmpty { items.append(OverlayItem(title: T("No matching headings", "没有匹配的标题"), detail: "")) }
+        showOverlayResults(items, query: query, in: panel)
+        panel.highlight(selected)
+    }
+
     @objc func showSymbolPanel(_ sender: Any?) {
+        if hasOutline { presentOverlay(mode: .outline); return }
         presentOverlay(mode: .files)
         overlayPanel?.field.stringValue = "@"
         rebuildOverlayItems(query: "@")
@@ -2438,10 +2506,11 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     private func presentOverlay(mode: OverlayMode) {
         hideOverlay()
         overlayMode = mode
-        ensureProjectRoot()
+        if mode != .outline { ensureProjectRoot() }
         let panel = OverlayPanelView(frame: NSRect(x: 0, y: 44, width: 600, height: 40))
         panel.delegate = self
         panel.placeholder = mode == .drafts ? T("Search temporary tabs by title or text…","搜索临时标签标题或正文…") : L(mode == .files ? "Goto Anything…  (⌘P)" : "Command Palette…  (⇧⌘P)")
+        if mode == .outline { panel.placeholder = T("Markdown Outline · Filter headings…", "Markdown 大纲 · 筛选标题…") }
         overlayPanel = panel
         editorArea.addSubview(panel)
         layoutChrome()
@@ -2452,6 +2521,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     private func hideOverlay(restoreFocus: Bool = true) {
         searchTask?.cancel()
+        searchTask = nil
+        headings = nil
         overlayItems = []
         overlayPanel?.removeFromSuperview()
         overlayPanel = nil
@@ -2460,10 +2531,13 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     private func rebuildOverlayItems(query: String) {
         guard let overlayPanel else { return }
-        searchTask?.cancel()
+        if overlayMode != .outline { searchTask?.cancel() }
         overlayQuery = query
         var items: [OverlayItem] = []
         switch overlayMode {
+        case .outline:
+            showOutline(overlayPanel, query: query)
+            return
         case .files:
             if query.hasPrefix(":") {
                 let lineText = query.dropFirst()
@@ -2559,6 +2633,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             let commands = CommandCatalog.all.filter { command in
                 if command.id.hasPrefix("tools."), let tool = DataTool.allCases.first(where: { $0.id == command.id }) { return canRun(tool) }
                 if command.id == "file.diagram" { return PluginLibrary.shared.enabled(PluginLibrary.drawIOID) != nil }
+                if command.id == "goto.symbol" && hasOutline { return true }
                 if isTextEditor { return command.id != "hex.insert" }
                 if (activeRich != nil || activeWebEditor != nil) && (command.id.hasPrefix("hex.") || command.id == "goto.line") { return false }
                 if activeWebEditor != nil && command.id.hasPrefix("find.") &&
@@ -2567,6 +2642,9 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
                 return !command.id.hasPrefix("selection.") &&
                     !["goto.symbol", "view.wrap", "view.minimap", "view.fold", "view.unfold", "view.foldAll", "view.unfoldAll", "view.indentGuides", "view.occurrences"].contains(command.id)
             }.map { command in
+                if hasOutline && command.id == "goto.symbol" {
+                    return EditorCommand(id: command.id, title: T("Goto: Markdown Outline…", "跳转：Markdown 大纲…"), shortcut: command.shortcut)
+                }
                 if activeHex != nil && command.id == "goto.line" {
                     return EditorCommand(id: command.id, title: "Goto: Go to Byte Offset…", shortcut: command.shortcut)
                 }
@@ -2825,6 +2903,18 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         }
     }
 
+    func jumpToLogLine(_ line: Int, live: Bool) {
+        guard isTextEditor else { return }
+        if live, let url = activeDocument.url, activeDocument.diskVersion?.lastChecked != DiskStamp(url) {
+            guard !activeDocument.isDirty, !reloadBlocked(activeTab) else {
+                toolStatus(T("Save your changes before reloading the log.", "请先保存修改再刷新日志。"))
+                return
+            }
+            reloadFile(activeTab)
+        }
+        gotoLine(line)
+    }
+
     func gotoLine(_ line: Int) {
         endPreview()
         let document = activeDocument
@@ -2849,6 +2939,11 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         }
         let settings = SettingsStore.shared.settings
         switch item.action {
+        case #selector(toggleLogMonitor(_:)):
+            let active = activeLogMonitor != nil
+            item.state = active ? .on : .off
+            item.toolTip = T("Monitor a saved UTF-8 file without local edits", "监控已保存且没有本地改动的 UTF-8 文件")
+            return active || (isTextEditor && activeDocument.url != nil && !activeDocument.isDirty && activeDocument.encoding == .utf8)
         case #selector(showCurrentGitHistory(_:)):
             return activeDocument.url != nil
         case #selector(newDiagram(_:)):
@@ -2914,8 +3009,11 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
              #selector(moveLineDown(_:)), #selector(toggleComment(_:)), #selector(indentMore(_:)),
              #selector(indentLess(_:)), #selector(insertLineAfter(_:)), #selector(addNextOccurrence(_:)),
              #selector(expandToLine(_:)), #selector(splitIntoLines(_:)),
-             #selector(selectAllOccurrences(_:)), #selector(uniqueLines(_:)), #selector(showSymbolPanel(_:)):
+             #selector(selectAllOccurrences(_:)), #selector(uniqueLines(_:)):
             return isTextEditor
+        case #selector(showSymbolPanel(_:)):
+            item.title = hasOutline ? T("Markdown Outline…", "Markdown 大纲…") : L("Goto Symbol…")
+            return isTextEditor || hasOutline
         case #selector(toggleWordWrap(_:)):
             guard isTextEditor else { return false }
             item.state = settings.wordWrap ? .on : .off
@@ -3142,6 +3240,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     @objc func openPluginProtocol(_ sender: Any?) {
         openHelpPreview(Localizer.chinese ? .protocolGuide : .protocolEnglish)
     }
+
+    @objc func gettingStarted(_ sender: Any?) { openHelpPreview(Localizer.chinese ? .chinese : .guide) }
 
     @objc func openReadme(_ sender: Any?) { openHelpPreview(.readme) }
 
@@ -3661,6 +3761,18 @@ extension MainWindowController: OverlayPanelDelegate {
     }
 
     func overlayDidChoose(_ item: OverlayItem, index: Int) {
+        if let h = item.payload as? MarkdownHeading {
+            hideOverlay()
+            let live = preview ?? split?.live
+            live?.scrollToHeading(h.ordinal)
+            if preview != nil || collapsedPreview != nil { return }
+            if let rich = activeRich {
+                let range = NSRange(location: min(h.offset, (rich.string as NSString).length), length: 0)
+                rich.setSelectedRange(range)
+                rich.scrollRangeToVisible(range)
+            } else { gotoLine(h.line + 1) }
+            return
+        }
         if case .commands = overlayMode {
             if let id = item.payload as? String {
                 hideOverlay()

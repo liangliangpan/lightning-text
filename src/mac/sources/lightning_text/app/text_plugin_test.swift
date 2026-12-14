@@ -153,6 +153,18 @@ enum TextPluginTest {
             doc.selections.setPrimary(.caret(2))
             wait()
             check(text() == "xnew", "changed selection")
+            doc.selections.setPrimary(Selection(0, doc.length))
+            try start(0)
+            guard let expired = controller.activeTextCommand else { return 1 }
+            controller.expireTextCommand(expired)
+            check(!controller.textCommandBusy, "expired run releases menu")
+            try start(0)
+            controller.expireTextCommand(expired)
+            check(controller.textCommandBusy, "old timeout cannot clear a later run")
+            wait()
+            check(text() == "> xnew", "late completion cannot apply an expired command")
+            set("xnew")
+            doc.selections.setPrimary(.caret(2))
             let oldMenu = try context(0, 2).item(withTitle: "Markdown Polish")?.submenu
             try fromContext(0, column: 2)
             try lib.update(id) { $0.grants = [] }

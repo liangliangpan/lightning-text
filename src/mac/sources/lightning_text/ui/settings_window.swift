@@ -13,7 +13,8 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
     private var observers: [NSObjectProtocol] = []
     private var language = ""
     private var rebuilding = false
-    private let pages = ["Appearance", "Editing", "File Associations", "Plug-ins"]
+    private let pages = ["Appearance", "Editing", "File Associations", "Plug-ins", "Keyboard Shortcuts"]
+    private(set) var shortcuts: ShortcutPage?
     private let intro = NSTextField(wrappingLabelWithString: "")
     var associations = TextFileAssociations()
     private var associationTask: Task<Void, Never>?
@@ -37,7 +38,8 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
     required init?(coder: NSCoder) { fatalError() }
     deinit { for observer in observers { NotificationCenter.default.removeObserver(observer) } }
 
-    func windowWillClose(_ notification: Notification) { associationTask?.cancel() }
+    func windowWillClose(_ notification: Notification) { associationTask?.cancel(); shortcuts?.stopRecording() }
+    func windowDidResignKey(_ notification: Notification) { shortcuts?.stopRecording() }
 
     override func showWindow(_ sender: Any?) {
         refresh()
@@ -236,10 +238,17 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
             self?.close()
             self?.onLaunchPlugin?(id)
         }
-        let views = [appearance, stack(rows, vertical: true, spacing: 14), associationPage(), manager]
+        let keys = ShortcutPage(store: store)
+        shortcuts = keys
+        let views = [appearance, stack(rows, vertical: true, spacing: 14), associationPage(), manager, keys]
         for (name, view) in zip(pages, views) {
             let tab = NSTabViewItem(identifier: name)
             tab.label = L(name)
+            if view === keys {
+                tab.view = keys
+                tabs.addTabViewItem(tab)
+                continue
+            }
             let container = FlippedContainer()
             let scroll = NSScrollView()
             scroll.hasVerticalScroller = true
@@ -268,7 +277,7 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
         pageSelector.segmentCount = pages.count
         for (i, tab) in tabs.tabViewItems.enumerated() {
             pageSelector.setLabel(tab.label, forSegment: i)
-            pageSelector.setWidth(128, forSegment: i)
+            pageSelector.setWidth([108, 82, 148, 90, 170][i], forSegment: i)
         }
         pageSelector.target = self
         pageSelector.action = #selector(selectPage(_:))
@@ -394,6 +403,11 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
             intro.stringValue = T("Pin a plug-in to open it from the tab bar. Its editor loads on demand.",
                                   "固定后可从标签栏打开插件。编辑器仅在使用时加载。")
         }
+        if tabs.selectedTabViewItem?.identifier as? String == "Keyboard Shortcuts" {
+            intro.stringValue = T("Double-click a command to change its shortcut. Changes are saved automatically.",
+                                  "双击命令修改快捷键，更改将自动保存。")
+            shortcuts?.refresh()
+        } else { shortcuts?.stopRecording() }
         message.isHidden = (isAssociations || isPlugins) && store.errorMessage == nil
         refreshAssociations()
     }

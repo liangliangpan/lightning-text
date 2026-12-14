@@ -125,6 +125,10 @@ final class DocumentPreview {
         }
     }
 
+    func scrollToHeading(_ index: Int) {
+        _ = view.perform(NSSelectorFromString("scrollToFragment:"), with: NSNumber(value: index))
+    }
+
     func scrollToFragment(_ fragment: String) {
         guard !fragment.isEmpty else { return }
         _ = view.perform(NSSelectorFromString("scrollToFragment:"), with: fragment)

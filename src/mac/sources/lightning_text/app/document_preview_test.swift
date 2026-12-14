@@ -62,6 +62,15 @@ enum DocumentPreviewTest {
             return condition()
         }
         do {
+            let sample = GapBuffer(string: "# 初始 😀 ###\n~~~txt\n# ignored\n~~~\n## Middle\n    # code\nTitle\n===\n\nLast\n---\n## Middle\n#tag")
+            let outline = MarkdownHeading.scan(sample, LineIndex(units: sample.units))
+            check(outline.map(\.level) == [1,2,1,2,2] && outline.map(\.title) == ["初始 😀","Middle","Title","Last","Middle"] &&
+                  outline.map(\.line) == [0,4,6,9,11], "Markdown ATX, Setext, fences, repeated titles and Unicode")
+            func openOutline() {
+                controller.showSymbolPanel(nil)
+                let end = Date().addingTimeInterval(3)
+                while controller.overlayItems.first?.payload as? MarkdownHeading == nil && Date() < end { spin(0.01) }
+            }
             let folder = root.appendingPathComponent("docs")
             try manager.createDirectory(at: folder, withIntermediateDirectories: true)
             let md = folder.appendingPathComponent("笔记.MD")
@@ -75,6 +84,16 @@ enum DocumentPreviewTest {
             let document = controller.activeDocument
             document.insertPastedText("# 未保存 😀\n\n")
             controller.activeEditorForPreview.afterEdit()
+            openOutline()
+            controller.overlayDidChangeQuery("未保存")
+            check(controller.overlayItems.first?.keyHint == "H1", "filter current unsaved headings")
+            if let first = controller.overlayItems.first { controller.overlayDidChoose(first, index: 0) }
+            check(document.selections.primary.start == 0, "outline navigates source")
+            document.insertPastedText("## Added\n")
+            openOutline()
+            check(controller.overlayItems.count == 2, "reopening outline reindexes edits")
+            controller.overlayDidCancel()
+            document.undoLast()
             document.selections.setPrimary(Selection(5, 8))
             controller.activeEditorForPreview.setScroll(y: 300)
             let editor = controller.activeEditorForPreview
@@ -90,6 +109,9 @@ enum DocumentPreviewTest {
                 webView = controller.preview?.view
                 check(editor.isHidden && webView?.window === controller.window, "preview replaces editor")
                 check(rendered("document.querySelector('h1')?.textContent === '未保存 😀' && document.querySelectorAll('td').length === 2 && document.images[0]?.naturalWidth === 1 && document.body.classList.contains('markdown-body')"), "live Markdown, table, local image and CSS")
+                openOutline()
+                if let first = controller.overlayItems.first { controller.overlayDidChoose(first, index: 0) }
+                check(controller.preview?.view === webView && document.selections.primary.start == selection.primary.start, "outline keeps full preview and source selection")
                 stage("active")
                 if CommandLine.arguments.contains("--profile-preview") {
                     controller.toggleSplit(nil)

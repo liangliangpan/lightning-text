@@ -204,6 +204,30 @@ enum AdvancedEditingTest {
             try handle.close()
             let limitCheck = ProjectSearch.search(root: directory, snapshots: [], expression: expression, cancelled: { false })
             check(!limitCheck.hits.contains { $0.source.url == large } && limitCheck.skipped >= 2, "large files skipped and reported")
+            check(limitCheck.omissions.contains { $0.url == large && $0.reason == .size } &&
+                  limitCheck.omissions.contains { $0.reason == .binary }, "skip reasons")
+            search.root = directory
+            search.whereField.stringValue = "<open folders>"
+            search.query.stringValue = "LT-unique"
+            search.startSearch()
+            check(wait { !search.searching } && search.largeFiles.state == .off && !search.skipped.isHidden, "skip count is actionable")
+            search.skipped.performClick(nil)
+            search.largeFiles.performClick(nil)
+            let count = ProcessInfo.processInfo.environment["LT_SEARCH_100"] == "1" ? 100 : 17
+            let block = Data(String(repeating: String(repeating: "x", count: 126) + "\r\n", count: 8192).utf8)
+            let output = try FileHandle(forWritingTo: large)
+            for _ in 0..<count { try output.write(contentsOf: block) }
+            try output.write(contentsOf: Data("汉😀 LT-unique\n".utf8))
+            try output.close()
+            search.startSearch()
+            check(wait { !search.searching } && search.result.hits.count == 1 && !search.replaceButton.isEnabled,
+                  "opt-in search returns a read-only match")
+            guard let last = search.result.hits.first else { return 1 }
+            check(last.line == count * 8192 + 1 && last.column == 5 && last.source.text.isEmpty,
+                  "UTF-16 coordinates and bounded hit content")
+            search.results.activate(row: 1)
+            check(wait { !controller.isOpeningFiles } && controller.activeDocument.url == large &&
+                  controller.activeDocument.selections.primary.start == last.range.location, "navigate to last line")
             let many = SearchSource(id: "many", url: nil, title: "many", text: String(repeating: "needle\n", count: 10002))
             let bounded = ProjectSearch.search(root: directory, snapshots: [many], expression: expression, cancelled: { false })
             check(bounded.hits.count == 10_000 && bounded.limited, "result limit reported")

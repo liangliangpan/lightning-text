@@ -276,6 +276,17 @@ are cached per line so moving the caret does not rescan the document.
 Narrow windows prioritize counts and omit other fields when needed. Hover
 over the status bar to see the counting rules and the full text statistics.
 
+## Compare folders
+
+Choose **Tools ▸ Compare Folders…** and set the two directories. The active
+project or file's parent provides a starting point. The comparison matches
+relative paths and checks file bytes in the background, including hidden files
+except `.git` and `.DS_Store`. Links and special files are skipped. Start with
+differences, filter paths, switch sides, or refresh after an external change.
+Double-click a pair to compare read-only disk snapshots, or a one-sided file to
+open it. Preview is limited to 16 MiB per file and 512 KiB for hex. The scan
+itself compares larger files too. Use the context menu to reveal either side.
+
 ## Compare two tabs
 
 Right-click the first tab and choose **Diff Source**, then right-click the
@@ -398,9 +409,13 @@ Closed Markdown files are searched and replaced as source, retaining image links
 
 Search runs in the background and can be cancelled. It follows the project
 scanner's exclusions for hidden, dependency and build folders. Binary,
-unreadable, symbolic-link and on-disk files over 16 MiB are skipped.
-The status reports skipped files and a 10,000-match limit when reached.
-Replacement is disabled for a truncated result set.
+unreadable and symbolic-link files are skipped. Click the skipped count for paths
+and reasons. Double-click a match to select the source text. Unopened files
+over 16 MiB are skipped by default. **Include large files** scans them on demand.
+Single-line literal searches stream UTF-8 in blocks of complete lines.
+Very long lines, other encodings, multiline patterns and regex may use more memory.
+Results stop at 10,000 matches. A truncated set or one with large on-disk
+matches is read-only. Open the file and search again to replace text.
 
 ## Format JSON
 
@@ -435,6 +450,7 @@ native AppKit windows and run locally. They add no permanent tab-bar controls.
 | Tools ▸ JSON | Minify a JSON document, escape plain text as a JSON string or unescape a string. |
 | Tab context menu | Mark one tab as **Diff Source**. Choose **JSON Diff Target** on another to compare canonical views. Object key order is ignored. Array order and numeric spelling still matter. Both source tabs stay untouched. |
 | Tools ▸ Filter Lines & Follow Log | Filter the current snapshot by text or regular expression, invert the filter or copy matching lines. Double-click a line to jump to the source. **Follow** tracks a saved, unmodified UTF-8 file on disk, including appends, truncation and rotation. |
+| Tools ▸ Log Monitor Mode | Open the live monitor on a saved UTF-8 file. The menu is off by default. Turn it off or close the monitor to stop. |
 | Tools ▸ Edit CSV Table | Edit fields, add columns and add or remove rows. Quoted fields can contain commas, quotes and newlines. Files with a `.tsv` extension use tabs. |
 | Tools ▸ Conversions | Convert UTF-8 text to or from Base64, percent-encode or decode a URL component, or convert between Unix timestamps and UTC. Timestamp units are inferred by magnitude. |
 
@@ -663,7 +679,27 @@ batch leaves the buffer untouched. No project paths, file, network or shell
 APIs are supplied. See [the protocol](plugins/README.en.md) for limits and
 examples. Existing v1/v2 web plug-ins keep their original APIs.
 
+## Log monitor controls
+
+Follow retains the latest **50,000 lines or 16 MiB** of UTF-8 line text,
+whichever comes first. Set either value in the monitor and press Return or
+leave the field. Limits apply before filtering, in this window, and exclude
+the editor buffer and object overhead. Reset restores the defaults. Lowering a
+limit drops older lines immediately. Increasing it gives new lines more room.
+Each live line uses at most its first 256 KiB for display and matching.
+
+Type to filter retained and incoming lines. **Aa** matches case, `.*` uses a
+regular expression and **Exclude** reverses the match. Clear the query to see all
+retained rows. **Clear** empties the list without changing the file. Scroll up
+to pause automatic scrolling while collection continues. Jump to the latest
+line to resume. Double-clicking a new line may reload the clean source tab.
+
 ## Markdown, HTML and SVG preview
+
+In Markdown, **Goto ▸ Markdown Outline…** (⌘R) lists ATX and Setext headings
+in document order. Type to narrow the list and use the arrow keys and Return
+to jump. Esc dismisses it. The outline uses the current buffer, skips fenced
+code and loads only when opened. Full preview stays open during navigation.
 
 Switch built-in and custom palettes from **LightningText → Theme**. Choose **LightningText → Open in Preview** to toggle Markdown, HTML or SVG independently. The settings key `preview_file_types` holds an array of `markdown`, `html` and `svg`. The default is empty. The legacy `open_in_preview` setting enables all three when true. Existing tabs and restored sessions keep their own mode.
 SVG files render as images, including when you edit their source in a split.
@@ -1155,7 +1191,12 @@ preferences, flush system caches or stop an existing editor session.
 - **View ▸ Show Line Numbers** toggles the gutter in all text tabs. Its
   checkmark follows **Settings ▸ Editing ▸ Show line numbers**. The
   `line_numbers` preference defaults to true and persists across launches.
-- **Settings** — ⌘, opens Appearance, Editing, File Associations and Plug-ins.
+- **Settings** — ⌘, opens Appearance, Editing, File Associations, Plug-ins and Keyboard Shortcuts.
+  Search for a command and double-click it to record a combination with ⌘ or ⌃,
+  or a function key. Esc cancels. Conflicts with existing menu bindings are
+  reported. Remove clears the binding. Reset restores one or all shortcuts.
+- **Help** includes Getting Started, local sample tabs, GitHub Issues and
+  separate bug and feature forms. Review the text before submitting on GitHub.
   The editor defaults to Menlo 14 pt with 2 pt of padding above and below
   each line. **⌘0** restores the default font size and keeps your line padding.
   **Appearance ▸ Interface font size** (`ui_font_size`, 11–18 pt, default
@@ -1318,7 +1359,7 @@ window-server property), so `--wraptest` asserts `alphaValue` instead.
   take time on the main thread. Narrow the query before selecting more
   than 100,000 matches in a large document.
 - JSON trees, tables and matching log rows consume memory while open.
-  Follow keeps matching rows until the filter changes or the file resets.
+  The live monitor bounds retained rows and text. Snapshot filters can show all matches.
   Close the tool window when finished.
 
 ## License

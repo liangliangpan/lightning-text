@@ -81,6 +81,12 @@ final class TextCommandMenu {
 }
 
 extension MainWindowController {
+    func expireTextCommand(_ id: UUID) {
+        guard activeTextCommand == id else { return }
+        activeTextCommand = nil
+        toolStatus(T("Text command timed out.", "文本命令执行超时。"))
+    }
+
     @objc func runTextCommand(_ sender: NSMenuItem) {
         let item = sender.representedObject as? NSMenuItem ?? sender
         let library = PluginLibrary.shared
@@ -92,12 +98,18 @@ extension MainWindowController {
         let doc = activeDocument, generation = doc.generation, mode = doc.modeID
         let run = TextCommandRun(command: command, plugin: plugin, folder: folder,
                                  language: doc.syntax.name, selections: doc.selections)
-        textCommandBusy = true
+        // The worker cancels the helper after four seconds. A delayed pipe
+        // completion must neither hold the menu busy nor edit a later run.
+        let id = UUID()
+        activeTextCommand = id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            self?.expireTextCommand(id)
+        }
         toolStatus(plugin.title + " · " + command.label + "…")
         run.start(doc) { [weak self, weak item] result in
             DispatchQueue.main.async {
-                guard let self else { return }
-                self.textCommandBusy = false
+                guard let self, self.activeTextCommand == id else { return }
+                self.activeTextCommand = nil
                 guard self.canRunTextCommand, self.activeDocument === doc, doc.modeID == mode,
                       doc.generation == generation, doc.syntax.name == run.language,
                       doc.selections.items == run.selections.items, doc.selections.primaryIndex == run.selections.primaryIndex,

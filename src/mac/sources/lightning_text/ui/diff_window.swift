@@ -294,6 +294,7 @@ final class DiffWindow: NSWindowController, NSWindowDelegate {
     private(set) var selectedChange = -1
     var structuredJSON = false
     var capture: (() throws -> (DiffSnapshot, DiffSnapshot)?)?
+    var diskFiles: (URL, URL)?
     var onClose: (() -> Void)?
     private var task: Task<Void, Never>?
     private var revision = 0
@@ -386,13 +387,31 @@ final class DiffWindow: NSWindowController, NSWindowDelegate {
         updateStatus()
     }
 
+    private static func readFiles(_ a: URL, _ b: URL) throws -> (DiffSnapshot, DiffSnapshot) {
+        func read(_ url: URL) throws -> Document {
+            let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+            guard info.isRegularFile == true, info.isSymbolicLink != true, let size = info.fileSize, size <= 16 * 1024 * 1024 else {
+                throw ToolError(T("File preview requires regular files up to 16 MiB.", "对比预览仅支持 16 MiB 以内的普通文件。"))
+            }
+            return try Document.load(url: url, renderMarkdown: false, allowPlugin: false)
+        }
+        let x = try read(a), y = try read(b)
+        let hex = x.binary != nil || y.binary != nil
+        if hex && [x,y].contains(where: { ($0.binary?.data.count ?? $0.length) > 512 * 1024 }) {
+            throw ToolError(T("Hex preview is limited to 512 KiB.", "十六进制预览上限为 512 KiB。"))
+        }
+        return (try DiffSnapshot.capture(x, tabNumber: 1, asHex: hex),
+                try DiffSnapshot.capture(y, tabNumber: 2, asHex: hex))
+    }
+
     @objc func reload() {
         task?.cancel()
         revision += 1
         let current = revision
         comparing = false
         do {
-            guard let (left, right) = try capture?() else {
+            let tabs = try capture?(), files = diskFiles
+            guard tabs != nil || files != nil else {
                 status.stringValue = L("A compared tab was closed or changed mode. Choose Diff Source and Diff Target again.")
                 refresh.isEnabled = false
                 return
@@ -400,15 +419,18 @@ final class DiffWindow: NSWindowController, NSWindowDelegate {
             comparing = true
             previous.isEnabled = false
             next.isEnabled = false
-            status.stringValue = L("Comparing current tab contents…")
+            status.stringValue = files == nil ? L("Comparing current tab contents…") : T("Comparing files…", "正在对比文件…")
             let json = structuredJSON
-            let source = left, target = right
             task = Task.detached(priority: .userInitiated) { [weak self] in
                 let left: DiffSnapshot, right: DiffSnapshot
                 do {
-                    left = json ? try source.canonicalJSON() : source
-                    if Task.isCancelled { return }
-                    right = json ? try target.canonicalJSON() : target
+                    if let (a,b) = files {
+                        (left,right) = try Self.readFiles(a,b)
+                    } else if let (source,target) = tabs {
+                        left = json ? try source.canonicalJSON() : source
+                        if Task.isCancelled { return }
+                        right = json ? try target.canonicalJSON() : target
+                    } else { return }
                 } catch {
                     await MainActor.run { [weak self] in
                         guard let self, self.revision == current else { return }

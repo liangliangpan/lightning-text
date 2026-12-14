@@ -35,21 +35,34 @@ extension MainWindowController {
                 try saveWorkspace(as: name)
                 toolStatus(T("Workspace saved · ","已保存工作区 · ") + name)
             } catch { showToolError(error, title: title) }
-        case .log:
-            let doc = activeDocument
-            let id = UUID(), url = doc.url
-            let view = LogWindow(doc: doc, clipboard: pasteboard, owner: window)
-            view.followChanged = { [weak self] on in self?.followLog(id, url: on ? url : nil) }
-            view.jump = { [weak self, weak doc] line in
-                guard let self, let doc,
-                      let index = self.tabs.firstIndex(where: { $0.document === doc || (url != nil && $0.document.url == url) }) else { return }
-                self.selectTab(at: index)
-                self.window?.makeKeyAndOrderFront(nil)
-                if self.isTextEditor { self.gotoLine(line) }
-            }
-            showDataWindow(view, id: id)
+        case .log: showLog(monitor: false)
         default: prepare(tool)
         }
+    }
+
+    var activeLogMonitor: LogWindow? {
+        dataWindows.values.compactMap { $0 as? LogWindow }.first { $0.monitors(activeDocument.url) }
+    }
+
+    @objc func toggleLogMonitor(_ sender: Any?) {
+        if let monitor = activeLogMonitor { monitor.close(); return }
+        guard isTextEditor, activeDocument.url != nil, !activeDocument.isDirty, activeDocument.encoding == .utf8 else { return }
+        showLog(monitor: true)
+    }
+
+    private func showLog(monitor: Bool) {
+        let doc = activeDocument
+        let id = UUID(), url = doc.url
+        let view = LogWindow(doc: doc, clipboard: pasteboard, owner: window, monitor: monitor)
+        view.followChanged = { [weak self] on in self?.followLog(id, url: on ? url : nil) }
+        if monitor { followLog(id, url: url) }
+        view.jump = { [weak self, weak doc, weak view] line in
+            guard let self, let index = self.tabs.firstIndex(where: { $0.document === doc || (url != nil && $0.document.url == url) }) else { return }
+            self.selectTab(at: index)
+            self.window?.makeKeyAndOrderFront(nil)
+            self.jumpToLogLine(line, live: view?.monitoring == true)
+        }
+        showDataWindow(view, id: id)
     }
 
     private func prepare(_ tool: DataTool) {

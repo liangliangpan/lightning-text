@@ -54,6 +54,11 @@ final class SettingsStore {
                 throw Failure.invalid("Expected a finite number: " + key)
             }
         }
+        if let value = json["keyboard_shortcuts"] {
+            guard let bindings = value as? [String:String], bindings.values.allSatisfy({ Shortcut(stored: $0) != nil }) else {
+                throw Failure.invalid("Invalid keyboard shortcuts")
+            }
+        }
         if let value = json["preview_file_types"] {
             guard let types = value as? [String], types.allSatisfy({ PreviewType(rawValue: $0) != nil }) else {
                 throw Failure.invalid("Invalid preview file types.")
@@ -197,6 +202,10 @@ final class SettingsStore {
         settings = next
         errorMessage = nil
         guard !initializing, self === Self.shared else { return }
+        if previous.shortcuts != next.shortcuts, let menu = NSApp.mainMenu as? ShortcutMenu {
+            menu.apply(next.shortcuts)
+            TextCommandMenu.update(menu)
+        }
         if previous.pluginIconOrder != next.pluginIconOrder {
             var reordered = previous
             reordered.pluginIconOrder = next.pluginIconOrder

@@ -77,7 +77,7 @@ private final class QuickSettingsMenu: NSMenu, NSMenuDelegate {
 
 enum MainMenu {
     static func build(appName: String) -> NSMenu {
-        let mainMenu = NSMenu()
+        let mainMenu = ShortcutMenu()
 
         func tool(_ action: DataTool) -> NSMenuItem {
             let shortcut = action == .sql ? "f" : action == .drafts ? "p" : ""
@@ -284,7 +284,9 @@ enum MainMenu {
         for action in [DataTool.tree, .compact, .escape, .unescape] { json.addItem(tool(action)) }
         tools.addItem(withTitle: json.title, action: nil, keyEquivalent: "").submenu = json
         tools.addItem(tool(.log))
+        tools.addItem(item("Log Monitor Mode", #selector(MainWindowController.toggleLogMonitor(_:)), ""))
         tools.addItem(tool(.csv))
+        tools.addItem(item("Compare Folders…", #selector(MainWindowController.compareFolders(_:)), ""))
         tools.addItem(.separator())
         let codecs = NSMenu(title: "Conversions")
         for action in [DataTool.encode64, .decode64, .encodeURL, .decodeURL, .timestamp, .epoch] { codecs.addItem(tool(action)) }
@@ -319,14 +321,32 @@ enum MainMenu {
         // Help
         let helpItem = NSMenuItem()
         let helpMenu = NSMenu(title: "Help")
+        helpMenu.addItem(item("Getting Started", #selector(MainWindowController.gettingStarted(_:)), ""))
+        let samples = NSMenu(title: "Try Sample Files")
+        for name in ["server.log", "before.json", "after.json", "notes.md"] {
+            let entry = item(name, #selector(MainWindowController.openSample(_:)), "")
+            entry.representedObject = name
+            samples.addItem(entry)
+        }
+        helpMenu.addItem(withTitle: samples.title, action: nil, keyEquivalent: "").submenu = samples
+        helpMenu.addItem(.separator())
         helpMenu.addItem(item("Keyboard Shortcuts", #selector(MainWindowController.showCommandPalette(_:)), "?", [.command, .shift]))
         helpMenu.addItem(withTitle: "Plug-in Protocol", action: #selector(MainWindowController.openPluginProtocol(_:)), keyEquivalent: "")
         helpMenu.addItem(withTitle: "LightningText README", action: #selector(MainWindowController.openReadme(_:)), keyEquivalent: "")
+        helpMenu.addItem(.separator())
+        for (name, kind) in [("Report an Issue…", "bug"), ("Request a Feature…", "feature"),
+                             ("View Issues", "issues"), ("GitHub Repository", "repository")] {
+            let entry = item(name, #selector(MainWindowController.openProjectPage(_:)), "")
+            entry.representedObject = kind
+            helpMenu.addItem(entry)
+        }
         helpItem.submenu = helpMenu
         mainMenu.addItem(helpItem)
 
         Localizer.menu(mainMenu)
         toolsItem.identifier = TextCommandMenu.toolsID
+        let custom = SettingsStore.shared.settings.shortcuts
+        if !custom.isEmpty { mainMenu.apply(custom) }
         TextCommandMenu.update(mainMenu)
         return mainMenu
     }

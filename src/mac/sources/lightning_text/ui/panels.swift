@@ -547,6 +547,12 @@ final class OverlayPanelView: NSView {
         }
     }
 
+    func highlight(_ index: Int) {
+        guard items.indices.contains(index) else { return }
+        selected = index
+        revealSelection()
+    }
+
     private func moveSelection(_ delta: Int) {
         guard !items.isEmpty else { return }
         selected = (selected + delta + items.count) % items.count

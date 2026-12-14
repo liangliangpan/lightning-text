@@ -148,6 +148,36 @@ enum ToolTest {
             check(board.string(forType: .string) == csv, "recover table after conflict")
             stale.window?.close()
 
+            let left = dir.appendingPathComponent("A"), right = dir.appendingPathComponent("B")
+            for folder in [left,right] {
+                try FileManager.default.createDirectory(at: folder.appendingPathComponent("nested"), withIntermediateDirectories: true)
+                try Data("same".utf8).write(to: folder.appendingPathComponent("file"))
+                var data = Data(repeating: 97, count: 300000)
+                data.append(folder == left ? 65 : 66)
+                try data.write(to: folder.appendingPathComponent("nested/change"))
+            }
+            try Data().write(to: left.appendingPathComponent(".DS_Store"))
+            try Data().write(to: left.appendingPathComponent("single"))
+            try FileManager.default.createDirectory(at: right.appendingPathComponent("empty"), withIntermediateDirectories: false)
+            try FileManager.default.createSymbolicLink(at: left.appendingPathComponent("link"), withDestinationURL: left)
+            let entries = try FolderComparison.scan(left, right)
+            check(entries.map(\.state) == [.right, .same, .skipped, .changed, .left], "recursive byte comparison, empty dir and symlink")
+            c.compareFolders(nil)
+            guard let panel = c.dataWindows.values.first as? FolderWindow else { return 1 }
+            panel.setFolder(left, at: 0)
+            panel.setFolder(right, at: 1)
+            check(wait { panel.visible.count == 4 }, "folder differences by default")
+            if let i = panel.visible.firstIndex(where: { $0.state == .changed }) {
+                panel.inspect(i)
+                check(wait { c.diffWindows.values.first?.model?.changes.count == 1 }, "double click opens diff")
+                c.diffWindows.values.first?.close()
+            }
+            panel.scope.selectedSegment = 2
+            panel.refine()
+            check(panel.visible.map(\.path) == ["single"], "folder left only scope")
+            panel.swapSides()
+            check(wait { panel.visible.map(\.path) == ["empty/"] }, "swap folder operands")
+            panel.close()
             let url = dir.appendingPathComponent("local.log")
             try Data("info connected\nWARN slow\nerror 💡 failed\n".utf8).write(to: url)
             c.open(urls: [url])
@@ -179,6 +209,93 @@ enum ToolTest {
             check(board.string(forType: .string) == "WARN rotated", "copy matches")
             log.window?.close()
 
+            let monitorItem = NSMenuItem(title: "", action: #selector(MainWindowController.toggleLogMonitor(_:)), keyEquivalent: "")
+            check(c.validateMenuItem(monitorItem) && monitorItem.state == .off, "monitor defaults off")
+            c.toggleLogMonitor(nil)
+            guard let monitor = c.activeLogMonitor else { return 1 }
+            check(wait { monitor.rows.count == 1 } && c.validateMenuItem(monitorItem) && monitorItem.state == .on, "live monitor checked")
+            screenshot(monitor,"monitor")
+            if ProcessInfo.processInfo.environment["LT_STRESS_LOG"] == "1" {
+                let writer = try FileHandle(forWritingTo: url)
+                try writer.seekToEnd()
+                let chunk = Data(String(repeating: "INFO " + String(repeating: "x", count: 122) + "\n", count: 8192).utf8)
+                for step in 1...8 {
+                    for _ in 0..<16 { try writer.write(contentsOf: chunk) }
+                    let last = 1 + step * 131_072
+                    check(wait { monitor.rows.last?.number == last } && monitor.rows.count == 50_000 &&
+                          monitor.bytes == 6_350_000, "live append plateau \(step)")
+                    var usage = rusage()
+                    getrusage(RUSAGE_SELF, &usage)
+                    print("monitor \(step*16) MiB · \(monitor.rows.count) retained · \(monitor.bytes) bytes · peak \(usage.ru_maxrss)")
+                }
+                try writer.close()
+                try Data("WARN rotated\n".utf8).write(to: url, options: .atomic)
+                check(wait { monitor.rows.count == 1 }, "follow reset after load")
+            }
+            monitor.filter.stringValue = "warn"
+            monitor.rebuild()
+            check(wait { monitor.rows.count == 1 }, "monitor case insensitive")
+            monitor.sensitive.state = .on
+            monitor.rebuild()
+            monitor.accept(LogChunk(from: 2, total: 3, rows: [.init(number: 2, text: "warn 2"), .init(number: 3, text: "INFO")]), live: true)
+            check(wait { monitor.rows.map(\.number) == [2] }, "case sensitive filter includes incoming rows")
+            monitor.regex.state = .on
+            monitor.filter.stringValue = "WARN|INFO"
+            monitor.invert.state = .on
+            monitor.rebuild()
+            check(wait { monitor.rows.map(\.number) == [2] }, "regex exclude retained and incoming")
+            monitor.filter.stringValue = "["
+            monitor.rebuild()
+            check(monitor.monitoring && monitor.rows.count == 1, "invalid filter keeps monitor active")
+            monitor.filter.stringValue = ""
+            monitor.rebuild()
+            check(monitor.rows.count == 3 && monitor.rows.last?.text == "INFO", "clear filter without disk reread")
+            monitor.autoScroll.state = .off
+            let batch = (2...50_005).map { LogChunk.Row(number: $0, text: "row") }
+            monitor.accept(LogChunk(from: 2, total: 50_005, rows: batch), live: true)
+            check(monitor.rows.count == 50_000 && monitor.rows.first?.number == 6 && monitor.evicted == 5 &&
+                  monitor.autoScroll.state == .off, "rolling row limit and scroll pause")
+            monitor.latest()
+            check(monitor.autoScroll.state == .on, "latest resumes auto-scroll")
+            let long = String(repeating: "a", count: 128 * 1024)
+            monitor.accept(LogChunk(from: 1, total: 132, rows: (1...132).map { .init(number: $0, text: long) }), live: true)
+            check(monitor.bytes == 16 * 1024 * 1024 && monitor.rows.count == 128 && monitor.evicted == 4, "byte limit")
+            check(monitor.rowField.integerValue == 50_000 && monitor.sizeField.integerValue == 16, "visible defaults")
+            monitor.rowField.stringValue = "4"
+            monitor.sizeField.stringValue = "1"
+            monitor.applyLimits()
+            check(monitor.rows.count == 4 && monitor.rows.first?.number == 129, "lower row limit trims immediately")
+            monitor.rowField.stringValue = "100"
+            monitor.applyLimits()
+            monitor.accept(LogChunk(from: 133, total: 155, rows: (133...155).map { .init(number: $0, text: long) }), live: true)
+            check(monitor.rows.count == 8 && monitor.bytes == 1048576, "edited byte limit enforced")
+            monitor.sizeField.stringValue = "-1"
+            monitor.applyLimits()
+            check(monitor.sizeField.integerValue == 1, "reject invalid limit")
+            monitor.resetLimits()
+            check(monitor.rowField.integerValue == 50000 && monitor.sizeField.integerValue == 16, "reset limits")
+            monitor.clearRows()
+            check(monitor.rows.isEmpty && monitor.monitoring && monitor.bytes == 0, "clear leaves monitor running")
+            var reader = LogReader(filter: try LineFilter("", regex: false, invert: false))
+            reader.live = true
+            let block = Data(repeating: 65, count: 524288)
+            for _ in 0..<5 { _ = reader.append(block, reset: false) }
+            check(reader.append(Data("\nnext\n".utf8), reset: false).rows.map(\.text).last == "next", "bounded unterminated line")
+            c.toggleLogMonitor(nil)
+            check(c.activeLogMonitor == nil, "uncheck stops and closes")
+            let help = app.mainMenu?.items.last?.submenu
+            var external: [URL] = []
+            c.openExternalLink = { external.append($0) }
+            for item in help?.items ?? [] where item.action == #selector(MainWindowController.openProjectPage(_:)) {
+                c.openProjectPage(item)
+            }
+            check(external.count == 4 && external.allSatisfy { $0.host == "github.com" } &&
+                  external.filter { $0.path.hasSuffix("/issues/new") }.count == 2 &&
+                  !external.contains { $0.absoluteString.contains("local.log") }, "GitHub issue forms omit local data")
+            let samples = help?.item(withTitle: "Try Sample Files")?.submenu?.items ?? []
+            for item in samples { c.openSample(item) }
+            check(samples.count == 4 && c.activeDocument.syntax.name == "Markdown" && c.activeDocument.url == nil,
+                  "offline scratch samples")
             let draft = add("project alpha\nunique-context-1234")
             c.runTool(.drafts)
             c.overlayDidChangeQuery("unique-context-1234")

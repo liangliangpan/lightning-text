@@ -157,6 +157,7 @@ final class ProjectResultsView: NSScrollView, NSTableViewDataSource, NSTableView
         table.delegate = self
         table.target = self
         table.action = #selector(clicked)
+        table.doubleAction = #selector(openMatch)
         table.activate = { [weak self] row in self?.activate(row: row) }
         table.rowMenu = { [weak self] row in self?.menuForRow(row) }
         table.selectionHighlightStyle = .regular
@@ -181,7 +182,7 @@ final class ProjectResultsView: NSScrollView, NSTableViewDataSource, NSTableView
 
     func update(_ result: ProjectSearchResult) {
         hits = result.hits
-        canReplace = !result.limited
+        canReplace = !result.readOnly
         currentHit = nil
         groups.removeAll()
         collapsed.removeAll()
@@ -208,6 +209,11 @@ final class ProjectResultsView: NSScrollView, NSTableViewDataSource, NSTableView
         table.reloadData()
     }
 
+    @objc private func openMatch() {
+        let row = table.clickedRow
+        guard rows.indices.contains(row), case .hit = rows[row] else { return }
+        activate(row: row)
+    }
     @objc private func clicked() { activate(row: table.clickedRow) }
     func activate(row: Int) {
         guard rows.indices.contains(row) else { return }

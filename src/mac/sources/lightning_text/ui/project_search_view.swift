@@ -21,6 +21,9 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
     private let folderButton = FindButton()
     private let scope = NSTextField(labelWithString: "")
     let status = NSTextField(wrappingLabelWithString: "")
+    let largeFiles = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    let skipped = NSButton(title: "", target: nil, action: nil)
+    private let omissions = NSPopover()
     let results = ProjectResultsView()
     private(set) var result = ProjectSearchResult()
     private(set) var searching = false { didSet { updateSearchButton() } }
@@ -44,7 +47,7 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
     }
     private var signature: String {
         [query.stringValue, whereField.stringValue, includeField.stringValue, excludeField.stringValue,
-         String(describing: [options.regex, options.caseSensitive, options.wholeWord])].joined(separator: "\u{0}")
+         String(describing: [options.regex, options.caseSensitive, options.wholeWord, largeFiles.state == .on])].joined(separator: "\u{0}")
     }
     override var isFlipped: Bool { true }
 
@@ -59,6 +62,14 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
         addSubview(formScroll)
         addSubview(status)
         addSubview(results)
+        form.addSubview(largeFiles)
+        largeFiles.target = self
+        largeFiles.action = #selector(changeLargeFiles)
+        addSubview(skipped)
+        skipped.target = self
+        skipped.action = #selector(showOmissions)
+        skipped.isBordered = false
+        skipped.isHidden = true
         for view in [queryRow, replaceRow, whereField, includeField, excludeField, scope] as [NSView] {
             form.addSubview(view)
         }
@@ -120,6 +131,35 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
     required init?(coder: NSCoder) { fatalError() }
     deinit { task?.cancel() }
 
+    @objc private func changeLargeFiles() { invalidateResults() }
+
+    @objc private func showOmissions() {
+        guard !result.omissions.isEmpty else { return }
+        let content = NSViewController()
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 440, height: min(370, CGFloat(result.skipped) * 64 + 28)))
+        scroll.hasVerticalScroller = true
+        let list = NSTextView(frame: scroll.bounds)
+        list.isEditable = false
+        list.isVerticallyResizable = true
+        list.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        list.textContainerInset = NSSize(width: 12, height: 12)
+        list.autoresizingMask = .width
+        list.textContainer?.widthTracksTextView = true
+        let rows = NSMutableAttributedString()
+        for entry in result.omissions {
+            rows.append(NSAttributedString(string: entry.reason.title + "\n", attributes: [
+                .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.labelColor]))
+            rows.append(NSAttributedString(string: entry.url.path + "\n\n", attributes: [
+                .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor]))
+        }
+        list.textStorage?.setAttributedString(rows)
+        scroll.documentView = list
+        content.view = scroll
+        omissions.behavior = .transient
+        omissions.contentViewController = content
+        omissions.show(relativeTo: skipped.bounds, of: skipped, preferredEdge: .maxX)
+    }
+
     private func showMessage(_ message: String) {
         status.stringValue = message
         status.toolTip = message
@@ -137,6 +177,11 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
         for field in [scope, status] { field.font = theme.uiFontSmall }
         scope.textColor = theme.chromeColor("sidebarMutedForeground")
         status.textColor = theme.chromeColor("sidebarForeground")
+        largeFiles.title = T("Include large files (>16 MiB)", "搜索大文件（超过 16 MiB）")
+        largeFiles.font = theme.uiFontSmall
+        largeFiles.toolTip = T("Large disk matches are read-only. Open the file to replace.", "大文件磁盘匹配项只读，打开文件后可替换。")
+        skipped.font = theme.uiFontSmall
+        skipped.contentTintColor = theme.chromeColor("accent")
         queryRow.updateColors()
         replaceRow.updateColors()
         query.textView.placeholder = L("Find")
@@ -228,13 +273,16 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
                 y += fieldHeight + gap
             }
         }
+        largeFiles.frame = NSRect(x: 10, y: y, width: w - 2, height: line + 5)
+        y += line + 7
         scope.isHidden = small && root == nil
         if !scope.isHidden {
             scope.frame = NSRect(x: 10, y: y, width: w - 2, height: line + 2)
             y += line + 4
         }
+        let skipWidth = skipped.isHidden ? 0 : min(w * 0.48, ceil(skipped.fittingSize.width) + 7)
         let statusHeight = small ? line + 1 : min(2 * line + 5, ceil(status.cell?.cellSize(forBounds:
-            NSRect(x: 0, y: 0, width: w - 2, height: 100)).height ?? line) + 3)
+            NSRect(x: 0, y: 0, width: w - 2 - skipWidth, height: 100)).height ?? line) + 3)
         // Keep at least two matches visible on short windows. Only the form
         // scrolls when extra filters or multiline fields need more room.
         let top = min(y, max(0, bounds.height - statusHeight - 2 * (line + 7) - 6))
@@ -245,7 +293,8 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
             form.scrollToVisible(includeField.frame.union(excludeField.frame))
         }
         y = top
-        status.frame = NSRect(x: 10, y: y, width: w - 2, height: statusHeight)
+        status.frame = NSRect(x: 10, y: y, width: w - 2 - skipWidth, height: statusHeight)
+        skipped.frame = NSRect(x: status.frame.maxX, y: y, width: skipWidth, height: statusHeight)
         y += statusHeight + 3
         results.frame = NSRect(x: 5, y: y, width: max(1, bounds.width - 8), height: max(0, bounds.height - y))
     }
@@ -327,6 +376,9 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
         revision += 1
         searching = false
         searchedSignature = ""
+        omissions.close()
+        omissions.contentViewController = nil
+        skipped.isHidden = true
         result = ProjectSearchResult()
         results.update(result)
         replaceButton.isEnabled = false
@@ -362,11 +414,14 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
         let inputs = snapshots(scope), root = root, searchSignature = signature
         let excluded = PluginLibrary.shared.plugins.filter(\.enabled)
             .flatMap { $0.manifest.document?.extensions ?? [] }.map { "." + $0 }
+        let includeLarge = largeFiles.state == .on
+        let singleLine = !options.regex && !query.stringValue.contains(where: \.isNewline)
         searching = true
         showMessage(L("Searching…"))
         task = Task.detached(priority: .userInitiated) { [weak self] in
             let result = ProjectSearch.search(root: root, snapshots: inputs, expression: expression,
-                scope: scope, excludedSuffixes: excluded, cancelled: { Task.isCancelled })
+                scope: scope, excludedSuffixes: excluded, includeLarge: includeLarge, singleLine: singleLine,
+                cancelled: { Task.isCancelled })
             guard !Task.isCancelled else { return }
             await MainActor.run { [weak self] in
                 guard let self, self.revision == current else { return }
@@ -375,7 +430,7 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
                 self.searchedSignature = searchSignature
                 self.results.update(result)
                 self.updateResultStatus()
-                self.replaceButton.isEnabled = !result.hits.isEmpty && !result.limited
+                self.replaceButton.isEnabled = !result.hits.isEmpty && !result.readOnly
                 self.replaceButton.alphaValue = self.replaceButton.isEnabled ? 1 : 0.55
             }
         }
@@ -386,14 +441,17 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
         var text = T("\(n) \(n == 1 ? "match" : "matches") in \(files) \(files == 1 ? "file" : "files")",
                      "\(files) 个文件，\(n) 处匹配")
         if result.limited { text += T(" · Limit reached, narrow scope", " · 已达上限，请缩小范围") }
-        else if result.skipped > 0 { text += T(" · \(result.skipped) skipped", " · 跳过 \(result.skipped) 个") }
+        else if result.readOnly { text += T(" · Read-only", " · 只读") }
+        skipped.isHidden = result.skipped == 0
+        skipped.title = T("\(result.skipped) skipped ›", "跳过 \(result.skipped) 个 ›")
+        skipped.toolTip = T("Show skipped files and reasons", "查看跳过的文件和原因")
         showMessage(text)
         status.toolTip = text + T(" · \(result.scanned) files searched", " · 已搜索 \(result.scanned) 个文件")
     }
 
     @objc func replaceAll() { replace(nil, wholeFile: false) }
     private func replace(_ hit: ProjectSearchHit?, wholeFile: Bool) {
-        guard !searching, !result.limited, !result.hits.isEmpty, searchedSignature == signature else {
+        guard !searching, !result.readOnly, !result.hits.isEmpty, searchedSignature == signature else {
             showMessage(L("Run Find with the current query and scope before replacing."))
             return
         }
