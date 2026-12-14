@@ -6,11 +6,13 @@
 
 # LightningText 闪电文本
 
-**天生极速。** LightningText 是一款原生 macOS 文本编辑器，适合读代码、排查日志、调试接口和写技术文档。普通文本编辑使用 AppKit 和 Core Text，预览、图表和插件按需加载。界面可在简体中文与英文之间切换。
+LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS 文本编辑器。你可以从日志里找到请求 ID，在内置 HTTP 客户端重放请求，把两次响应粘贴到标签中做 JSON 对比，再将结果和截图写进 Markdown。预览、图表和插件按需加载。界面支持简体中文和英文。
 
-[下载 macOS 1.0](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) · [快速上手](#快速上手) · [插件协议](plugins/README.md) · [与 Sublime Text 的对比报告](report/sublime_text_comparison.md) · [GPLv3](LICENSE)
+[下载 macOS 1.0](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) · [自定义主题](#自定义主题) · [英文详细手册](GUIDE.md) · [插件协议](plugins/README.md) · [与 Sublime Text 的对比报告](report/sublime_text_comparison.md) · [GPLv3](LICENSE)
 
 ![LightningText 编辑 Swift 文件](screenshots/editor.png)
+
+本文介绍 `main` 分支。自定义主题和默认以预览模式打开文件等新功能请使用源码构建。
 
 ## 快速上手
 
@@ -43,6 +45,17 @@
 
 从 Sublime Lite 升级时，请先退出旧程序。首次运行会从 `~/.sublime-lite/` 补齐缺失的设置、会话与插件，保留旧文件和已有目标文件。应用标识为 `com.local.lightningtext`，文件关联需要重新设置。
 
+## 自定义主题
+
+1. 按 ⌘, 进入「设置 → 外观」，选择 Monokai、浅色或已有自定义主题，点击主题右侧的齿轮。
+2. 点击「复制为新主题」，输入不重复的名称。两个内置主题只读。打开自定义主题时，也可以直接改名和调整配色。
+3. 从右侧选择编辑区、查找、语法高亮、标签栏、小地图等分类。点色块选色，也可以输入 `#RRGGBB` 或带透明度的 `#RRGGBBAA`。用回转箭头恢复单项颜色。
+4. 查看左侧示例，点「保存并应用」切换主题，或点「取消」放弃本次编辑。各副本独立保存，旧版内置主题上的颜色设置会迁移到自定义副本。
+
+| 外观设置 | 主题配置器 |
+| --- | --- |
+| ![主题选择框和齿轮](screenshots/appearance.png) | ![在主题配置器中预览自定义配色](screenshots/theme-editor.png) |
+
 ## 编辑与导航
 
 | 快捷键或手势 | 功能 |
@@ -62,7 +75,7 @@
 
 将标签拖到目标标签上即可预览新顺序，松手确认，拖离标签栏再松手可取消。标签过多时，拖到标签栏两端停留可自动滚动。右键可复制路径、在 Finder 中显示、打开到右侧或批量关闭。未命名标签用首行前 15 个字符作为标题。点击行号旁的三角形可以折叠代码。设置中可调字体、行距、界面字号、透明度、颜色和缩进，主题变更即时生效。
 
-项目栏可展开目录，搜索支持按文件过滤。跨文件替换前请检查预览，结果被截断时不会直接替换。超大文件的正则搜索和大规模替换仍可能占用较多内存或主线程时间。
+项目栏可展开目录，搜索支持按文件过滤。文件夹搜索会跳过超过 16 MiB 的未打开文件，结果最多 10,000 条。查找大型日志时，先打开文件，再用文档查找或日志筛选。跨文件替换前请检查预览，结果被截断时不会直接替换。超大文件的正则搜索和大规模替换仍可能占用较多内存或主线程时间。
 
 ## 文件、草稿与工作区
 
@@ -82,7 +95,7 @@
 | 编辑 → 格式化 JSON（⌥⇧F） | 有选区时分别格式化，否则处理全文。保留重复键、顺序、数字精度与转义。任一选区无效时取消整批操作 |
 | 编辑 → 格式化 XML / SQL | XML 保留混合内容、CDATA 和 `xml:space`，不展开外部实体。SQL 按常见语句结构缩进，方言需复核 |
 | 工具 → JSON | 展开树形结构、查询 JSONPath、压缩、转义或反转义。例如 `$.items[0].name` 和 `$..id` |
-| 工具 → 筛选行与跟踪日志 | 文字或正则过滤，可反选。跟踪已保存且没有本地改动的 UTF-8 文件，支持追加、截断与轮转 |
+| 工具 → 筛选行与跟踪日志 | 文字或正则过滤，可反选。跟踪已保存且没有本地改动的 UTF-8 文件，支持追加、截断与轮转。匹配行会保留在内存中 |
 | 工具 → 编辑 CSV 表格 | 支持带引号的逗号与换行。TSV 用制表符。先应用到标签，再按 ⌘S 保存 |
 | 工具 → 转换 | 对选区或整篇文字执行 Base64、URL 和时间戳转换，⌘Z 一次撤销 |
 
@@ -149,14 +162,13 @@ API v4 的处理型插件（`kind: "text"`）可为命令声明 `contextMenu: tr
 | 100 MiB 日志，主进程第 5.5 秒常驻内存 / 峰值 | 166.2 / 191.4 MiB | 208.6 / 208.6 MiB |
 | 100 MiB 日志，空闲 CPU | 0.15% | 0.13% |
 
-输入和切换标签的耗时接近。LightningText 的中位数略低，Sublime Text 的 P95 略低，两者空闲 CPU 占用都很小。[同机对比报告](report/sublime_text_comparison.md) 有图表、波动范围和测试方法，也解释了换行设置对结果的影响。[英文版历史基准](README.md#performance) 保留了其他版本和硬件的测量结果。
+输入和切换标签的耗时接近。LightningText 的中位数略低，Sublime Text 的 P95 略低，两者空闲 CPU 占用都很小。[同机对比报告](report/sublime_text_comparison.md) 有图表、波动范围和测试方法，也解释了换行设置对结果的影响。[英文版历史基准](GUIDE.md#performance) 保留了其他版本和硬件的测量结果。
 
 在登录图形桌面的 Mac 上，从项目根目录运行以下命令。回归脚本为各组检查建立独立临时目录。
 
 ```sh
 ./src/build.sh release
 python3 src/mac/tools/regression.py
-build/mac/LightningText.app/Contents/MacOS/LightningText --textplugintest
 ```
 
 ## 许可证

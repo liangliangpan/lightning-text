@@ -73,8 +73,11 @@ final class SettingsStore {
         if let font = json["font_face"] as? String, NSFont(name: font, size: 12) == nil {
             throw Failure.invalid("Font is not installed: " + font)
         }
-        if let theme = json["color_scheme"] as? String, !["Monokai", "Light"].contains(theme) {
-            throw Failure.invalid("Theme must be Monokai or Light.")
+        guard let themes = CustomTheme.decode(json["custom_themes"] ?? [String: Any]()) else {
+            throw Failure.invalid("Invalid custom theme.")
+        }
+        if let theme = json["color_scheme"] as? String, !CustomTheme.builtIns.contains(theme), themes[theme] == nil {
+            throw Failure.invalid("Unknown theme.")
         }
         if let colors = json["editor_colors"] {
             guard let colors = colors as? [String: String] else { throw Failure.invalid("Expected a color dictionary: editor_colors") }
@@ -115,6 +118,7 @@ final class SettingsStore {
                 next.apply(base)
             }
             next.apply(json)
+            next.importLegacyColors()
             if json["opacity"] == nil, json["lightningtext_opacity"] == nil, let legacyOpacity {
                 next.opacity = legacyOpacity
             }
@@ -161,6 +165,7 @@ final class SettingsStore {
     func resetToDefaults() -> Bool {
         var next = EditorSettings.defaults
         next.language = settings.language
+        next.customThemes = settings.customThemes
         do {
             if let url, FileManager.default.fileExists(atPath: url.path) {
                 let data = try Data(contentsOf: url)

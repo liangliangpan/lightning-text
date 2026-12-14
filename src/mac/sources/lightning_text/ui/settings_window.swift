@@ -117,6 +117,15 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
         return row
     }
 
+    private var themeEditor: ThemeEditor?
+
+    @objc private func editTheme() {
+        guard let window, window.attachedSheet == nil else { return }
+        let editor = ThemeEditor(store: store)
+        themeEditor = editor
+        window.beginSheet(editor.window!) { [weak self] _ in self?.themeEditor = nil }
+    }
+
     private func rebuild() {
         guard !rebuilding else { return }
         rebuilding = true
@@ -141,12 +150,22 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
         font.widthAnchor.constraint(equalToConstant: 430).isActive = true
         register(font, "font_face")
 
+        let configure = button("", action: #selector(editTheme))
+        configure.toolTip = T("Customize theme…", "自定义主题…")
+        configure.setAccessibilityLabel(configure.toolTip)
+        configure.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: configure.toolTip)
+        configure.imagePosition = .imageOnly
+        controls["theme.configure"] = configure
+        let selector = popup("color_scheme", [], value: s.colorScheme)
+        selector.widthAnchor.constraint(equalToConstant: 236).isActive = true
+        let reset = button("Reset Colors", action: #selector(resetColors))
+        controls["theme.reset"] = reset
         let colors = stack([
             stack([color("foreground", title: "Foreground"), color("background", title: "Background")]),
             stack([color("selection", title: "Selection background"), color("selectionForeground", title: "Selection text")]),
             stack([color("caret", title: "Caret"), color("lineHighlight", title: "Current line")]),
             stack([color("gutterForeground", title: "Line numbers"), color("gutterBackground", title: "Gutter background")]),
-            stack([color("findHighlight", title: "Find highlight"), button("Reset Colors", action: #selector(resetColors))])
+            stack([color("findHighlight", title: "Find highlight"), reset])
         ], vertical: true, spacing: 5)
 
         preview = NSTextView()
@@ -168,10 +187,10 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
             stack([label("Font size", width: 130), number("font_size", value: Double(s.fontSize), min: 6, max: 72),
                    label("Line padding"), number("lightningtext_line_padding", value: Double(s.linePadding), min: 0, max: 24)]),
             hint("Extra space above and below each text line, in points."),
-            stack([label("Theme", width: 130), popup("color_scheme", [("Monokai", "Monokai (Dark)"), ("Light", "Light")], value: s.colorScheme)]),
+            stack([label("Theme", width: 130), selector, configure]),
             colors,
             stack([label("Transparency (%)", width: 150), number("opacity", value: Double(s.opacity), min: 0, max: 90)]),
-            hint("Text color applies to plain text; syntax highlighting keeps its own colors."),
+            hint(T("Use the gear to duplicate a built-in theme or edit a custom palette.", "点击齿轮可复制内置主题或编辑自定义配色。")),
             label("Live preview"), previewScroll
         ], vertical: true, spacing: 8)
         let choices: [(String, String, Bool)] = [
@@ -391,17 +410,30 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
         window?.contentView?.layer?.backgroundColor = Theme.shared.chromeColor("sheetBackground").cgColor
         message.stringValue = store.errorMessage.map(L) ?? L("Saved")
         message.textColor = store.errorMessage == nil ? .secondaryLabelColor : .systemRed
+        let editable = store.settings.customThemes[store.settings.colorScheme] != nil
+        controls["theme.reset"]?.isEnabled = editable
+        if let selector = controls["color_scheme"] as? NSPopUpButton {
+            let names = CustomTheme.builtIns + store.settings.customThemes.keys.sorted()
+            if names != selector.itemArray.compactMap({ $0.representedObject as? String }) {
+                selector.removeAllItems()
+                for id in names {
+                    selector.addItem(withTitle: id == "Monokai" ? L("Monokai (Dark)") : id == "Light" ? L("Light") : id)
+                    selector.lastItem?.representedObject = id
+                }
+            }
+        }
+        let json = store.settings.json
         for (key, control) in controls {
-            if let well = control as? NSColorWell { well.color = Theme.shared.color(String(key.dropFirst(6))) }
-            else if key.hasSuffix(".step"), let number = store.settings.json[String(key.dropLast(5))] as? NSNumber {
+            if let well = control as? NSColorWell { well.isEnabled = editable; well.color = Theme.shared.color(String(key.dropFirst(6))) }
+            else if key.hasSuffix(".step"), let number = json[String(key.dropLast(5))] as? NSNumber {
                 control.doubleValue = number.doubleValue
             } else if let popup = control as? NSPopUpButton {
-                popup.select(popup.itemArray.first { ($0.representedObject as? String) == store.settings.json[key] as? String })
-            } else if let toggle = control as? NSButton, let value = store.settings.json[key] as? Bool {
+                popup.select(popup.itemArray.first { ($0.representedObject as? String) == json[key] as? String })
+            } else if let toggle = control as? NSButton, let value = json[key] as? Bool {
                 toggle.state = value ? .on : .off
             } else if let field = control as? NSTextField, field.currentEditor() == nil {
                 if key == "rulers" { field.stringValue = store.settings.rulers.map(String.init).joined(separator: ", ") }
-                else if let value = store.settings.json[key] { field.stringValue = String(describing: value) }
+                else if let value = json[key] { field.stringValue = String(describing: value) }
             }
         }
         let sample = L("Live preview") + "\nHello 世界 · Aa Bb 0123456789\n{ \"editor\": \"LightningText\", \"ready\": true }"
@@ -468,7 +500,7 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
         // can write it back when focus leaves after a stepper click.
         if rawKey.hasSuffix(".step") { controls[key]?.abortEditing() }
         _ = store.update { settings in
-            if key.hasPrefix("color."), let color = value as? String { settings.colors[String(key.dropFirst(6))] = color }
+            if key.hasPrefix("color."), let color = value as? String { settings.customThemes[settings.colorScheme]?.colors[String(key.dropFirst(6))] = color }
             else {
                 if key == "color_scheme" { settings.colors.removeAll() }
                 settings.apply([key: value])
@@ -485,7 +517,7 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
         change(combo)
     }
     private func showError(_ text: String) { message.stringValue = L(text); message.textColor = .systemRed }
-    @objc private func resetColors() { store.mutate { $0.colors.removeAll() }; refresh() }
+    @objc private func resetColors() { store.mutate { $0.customThemes[$0.colorScheme]?.colors.removeAll() }; refresh() }
     @objc private func resetDefaults() {
         let alert = NSAlert()
         alert.messageText = L("Restore all settings to defaults?")

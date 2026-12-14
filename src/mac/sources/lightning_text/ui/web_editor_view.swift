@@ -318,7 +318,7 @@ final class WebEditorView: NSView {
                   "tabId": document.pluginTabID, "mode": buffer.isNew ? "new" : (buffer.isDirty ? "restore" : "open"),
                   "text": postmanSession ?? buffer.content, "postman": plugin.isPostman, "converter": plugin.isConverter,
                   "embeddedEditor": plugin.isDrawIO, "tool": plugin.manifest.isTool, "locale": Localizer.chinese ? "zh-Hans" : "en",
-                  "dark": SettingsStore.shared.settings.colorScheme != "Light"]
+                  "dark": SettingsStore.shared.settings.currentTheme.base != "Light"]
             if plugin.isConverter { options["selectedMode"] = ConverterMode.selected.rawValue }
             send(options)
         case "converterMode":

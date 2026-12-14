@@ -108,7 +108,8 @@ enum Localizer {
         Enter comma-separated column numbers from 1 to 1000.|请输入 1 到 1000 之间的列号，多个列号用逗号分隔。
         Invalid preferences JSON. The previous settings are still active.|配置 JSON 格式错误，已保留之前的有效设置。
         Language must be en or zh-Hans.|界面语言必须为 en 或 zh-Hans。
-        Theme must be Monokai or Light.|主题必须为 Monokai 或 Light。
+        Unknown theme.|找不到指定的主题。
+        Invalid custom theme.|自定义主题的名称、基础主题或颜色无效。
         Could not save settings.|无法保存设置。
         Move window|移动窗口
         File|文件

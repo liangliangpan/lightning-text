@@ -373,6 +373,11 @@ enum PluginV2Test {
             let action = #selector(MainWindowController.openPluginProtocol(_:))
             check(app.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).contains(where: { $0.action == action }) == true,
                   "protocol help menu")
+            SettingsStore.shared.mutate { $0.language = "en" }
+            controller.openPluginProtocol(nil)
+            check(controller.preview != nil && controller.activeDocument.url == HelpPage.protocolEnglish.url, "English protocol preview")
+            controller.closeTab()
+            SettingsStore.shared.mutate { $0.language = "zh-Hans" }
             controller.openPluginProtocol(nil)
             check(controller.preview != nil && controller.activeDocument.url?.lastPathComponent == "Plugin-Protocol.md", "help preview")
             let count = controller.tabs.count
@@ -381,7 +386,6 @@ enum PluginV2Test {
             capture(controller.window, "-protocol")
             controller.tabBarDidTogglePreview()
             controller.tabBar(didSelect: 0)
-            SettingsStore.shared.mutate { $0.language = "zh-Hans" }
             controller.openPreferences(nil)
             guard let dialog = controller.settingsWindow, let pages = dialog.controlsForTesting["pages"] as? NSSegmentedControl,
                   let link = dialog.controlsForTesting["plugin.protocol"] as? NSButton else { print("V2 FAIL settings link"); return 1 }

@@ -2,7 +2,7 @@ import AppKit
 
 extension EditorSettings {
     var windowAppearance: NSAppearance? {
-        NSAppearance(named: colorScheme == "Light" ? .aqua : .darkAqua)
+        NSAppearance(named: currentTheme.base == "Light" ? .aqua : .darkAqua)
     }
 }
 
@@ -31,7 +31,7 @@ final class Theme {
     private(set) var uiFontSmall: NSFont
     var uiLineHeight: CGFloat { ceil(uiFont.pointSize * 1.3) }
 
-    private init() {
+    init(preview: CustomTheme? = nil) {
         let settings = SettingsStore.shared.settings
         font = settings.font
         boldFont = font
@@ -39,10 +39,10 @@ final class Theme {
         boldItalicFont = font
         uiFont = .systemFont(ofSize: settings.uiFontSize)
         uiFontSmall = .systemFont(ofSize: settings.uiFontSize - 1)
-        rebuild()
+        rebuild(preview: preview)
     }
 
-    private func loadPalette() {
+    private static let palette: [String: [String: String]] = {
         var json: [String: Any] = [:]
         // In a packaged app the SwiftPM bundle lives under Contents/Resources.
         let bundle = Bundle.main.url(forResource: "LightningText_LightningText", withExtension: "bundle")
@@ -56,21 +56,33 @@ final class Theme {
                   let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             json = parsed
         }
-        if let e = json["editor"] as? [String: String] {
+        return json as? [String: [String: String]] ?? [:]
+    }()
+
+    // The upstream palette also contains legacy keys with no drawing code.
+    static let paletteKeys = Set(palette.values.flatMap { $0.keys })
+        .subtracting(["selectionBorder", "bracketForeground", "invalidForeground", "tabDivider",
+                      "tabCloseForeground", "statusBarDivider", "panelSelection", "sheetForeground",
+                      "panelButtonActiveBackground", "panelButtonHoverBackground"])
+        .union(["selectionForeground", "minimapBorder", "findCurrentForeground", "findCurrentBackground"])
+
+    private func loadPalette() {
+        if let e = Self.palette["editor"] {
             for (key, value) in e { editor[key] = NSColor(hexString: value) }
         }
-        if let c = json["chrome"] as? [String: String] {
+        if let c = Self.palette["chrome"] {
             for (key, value) in c { chrome[key] = NSColor(hexString: value) }
         }
         if editor.isEmpty { editor = Theme.fallbackEditor }
         if chrome.isEmpty { chrome = Theme.fallbackChrome }
     }
 
-    func rebuild() {
+    func rebuild(preview: CustomTheme? = nil) {
         editor.removeAll(); chrome.removeAll()
         loadPalette()
         let settings = SettingsStore.shared.settings
-        if settings.colorScheme == "Light" {
+        let active = preview ?? settings.currentTheme
+        if active.base == "Light" {
             for key in chrome.keys {
                 chrome[key] = NSColor(hexString: key.lowercased().contains("background") ? "#F3F4F6" :
                     (key.lowercased().contains("border") || key.lowercased().contains("divider") ? "#D1D5DB" : "#374151"))
@@ -96,25 +108,30 @@ final class Theme {
                 "diffAdded": "#15803D", "diffDeleted": "#B91C1C", "diffChanged": "#A16207"
             ] { editor[key] = NSColor(hexString: value) }
         }
-        editor["selectionForeground"] = editor["foreground"]
-        for (key, value) in settings.colors { editor[key] = NSColor(hexString: value) }
-        if let background = settings.colors["background"].flatMap(NSColor.init(hexString:)) {
-            if settings.colors["gutterBackground"] == nil { editor["gutterBackground"] = background }
+        for (key, value) in active.colors where editor[key] != nil || key == "selectionForeground" {
+            editor[key] = NSColor(hexString: value)
+        }
+        if active.colors["selectionForeground"] == nil { editor["selectionForeground"] = editor["foreground"] }
+        if let background = active.colors["background"].flatMap(NSColor.init(hexString:)) {
+            if active.colors["gutterBackground"] == nil { editor["gutterBackground"] = background }
             chrome["tabActiveBackground"] = background
             chrome["minimapBackground"] = background
         }
-        chrome["minimapBorder"] = chromeColor("minimapBackground").contrastingText.withAlphaComponent(0.24)
+        for (key, value) in active.colors where chrome[key] != nil {
+            chrome[key] = NSColor(hexString: value)
+        }
+        chrome["minimapBorder"] = active.colors["minimapBorder"].flatMap(NSColor.init(hexString:)) ?? chromeColor("minimapBackground").contrastingText.withAlphaComponent(0.24)
         // Resolve translucent custom highlights against the page, independently of selection.
         let highlight = color("findHighlight")
         let fill = color("background").blended(withFraction: highlight.alphaComponent,
                                                of: highlight.withAlphaComponent(1)) ?? highlight
         editor["findMatchBackground"] = fill
-        if settings.colors["findHighlight"] != nil {
+        if active.colors["findHighlight"] != nil && active.colors["findHighlightForeground"] == nil {
             editor["findHighlightForeground"] = fill.contrastingText
         }
-        editor["findCurrentBackground"] = chromeColor("accent")
-        editor["findCurrentForeground"] = chromeColor("accent").contrastingText
-        rebuildFonts()
+        editor["findCurrentBackground"] = active.colors["findCurrentBackground"].flatMap(NSColor.init(hexString:)) ?? chromeColor("accent")
+        editor["findCurrentForeground"] = active.colors["findCurrentForeground"].flatMap(NSColor.init(hexString:)) ?? color("findCurrentBackground").contrastingText
+        if preview == nil { rebuildFonts() }
     }
 
     func rebuildFonts() {
@@ -127,6 +144,10 @@ final class Theme {
         boldItalicFont = manager.convert(manager.convert(base, toHaveTrait: .boldFontMask), toHaveTrait: .italicFontMask)
         uiFont = .systemFont(ofSize: settings.uiFontSize)
         uiFontSmall = .systemFont(ofSize: settings.uiFontSize - 1)
+    }
+
+    func swatch(_ key: String) -> NSColor {
+        editor[key] ?? chromeColor(key)
     }
 
     func color(_ key: String) -> NSColor {
@@ -219,9 +240,10 @@ extension NSColor {
 
     var preferenceHex: String {
         let rgb = usingColorSpace(.sRGB) ?? self
-        return String(format: "#%02X%02X%02X%02X", Int((rgb.redComponent * 255).rounded()),
-                      Int((rgb.greenComponent * 255).rounded()), Int((rgb.blueComponent * 255).rounded()),
-                      Int((rgb.alphaComponent * 255).rounded()))
+        // The system picker can return wide-gamut colors outside the sRGB range.
+        func byte(_ value: CGFloat) -> Int { Int((min(1, max(0, value)) * 255).rounded()) }
+        return String(format: "#%02X%02X%02X%02X", byte(rgb.redComponent), byte(rgb.greenComponent),
+                      byte(rgb.blueComponent), byte(rgb.alphaComponent))
     }
 
     convenience init?(hexString: String) {

@@ -801,6 +801,7 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
         ctx.scaleBy(x: 1, y: -1)
 
         let ascent = ceil(font.ascender) + settings.linePadding
+        let hasSelectionInk = settings.currentTheme.colors["selectionForeground"] != nil
         for rowIndex in firstRow...lastRow {
             let row = visualRow(rowIndex)
             let columns = visibleColumns(row)
@@ -821,7 +822,7 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
                 }
             }
             drawRuns()
-            if settings.colors["selectionForeground"] != nil {
+            if hasSelectionInk {
                 let start = document.lineStart(row.line)
                 let rects = document.selections.items.compactMap { selection -> CGRect? in
                     let from = max(row.startColumn, selection.start - start)

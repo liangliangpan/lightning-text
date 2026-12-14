@@ -429,9 +429,23 @@ enum DocumentPreviewTest {
             check(follow(.chinese) && controller.tabs.count == count + 1, "reuse Chinese tab")
             check(follow(.protocolGuide) && rendered("document.querySelector('h1')?.textContent === 'LightningText 插件协议'"),
                   "README opens the bundled plug-in protocol")
+            check(followLink(#"a[href="README.en.md"]"#) { controller.activeDocument.url == HelpPage.protocolEnglish.url }
+                  && rendered("document.querySelector('h1')?.textContent === 'LightningText Plug-in Protocol'"),
+                  "switch from the legacy protocol location to English")
+            check(followLink(#"a[href="README.md"]"#) { controller.activeDocument.url == HelpPage.protocolGuide.url },
+                  "English protocol returns to the bundled Chinese guide")
+            controller.closeTab()
             controller.closeTab()
             app.sendAction(readme, to: controller, from: nil)
-            check(follow(.comparison) && rendered("""
+            check(follow(.protocolEnglish) && rendered("document.querySelector('h1')?.textContent === 'LightningText Plug-in Protocol'"),
+                  "README opens the English plug-in protocol offline")
+            controller.closeTab()
+            app.sendAction(readme, to: controller, from: nil)
+            check(follow(.guide) && rendered("document.querySelector('h1')?.textContent === 'LightningText User Guide'"),
+                  "README opens the detailed guide offline")
+            controller.closeTab()
+            app.sendAction(readme, to: controller, from: nil)
+            check(follow(.comparisonEnglish) && rendered("""
                 document.querySelector('h1')?.textContent.includes('Sublime Text') &&
                 document.images.length === 3 && Array.from(document.images).every(img => img.naturalWidth > 0)
                 """), "README opens the bundled comparison with all three offline charts")

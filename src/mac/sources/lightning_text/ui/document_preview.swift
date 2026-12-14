@@ -4,12 +4,20 @@ import AppKit
 enum HelpPage: String, CaseIterable {
     case readme = "README.md"
     case chinese = "readme_cn.md"
+    case guide = "GUIDE.md"
+    case comparisonEnglish = "report/sublime_text_comparison.en.md"
+    case protocolEnglish = "plugins/README.en.md"
     case protocolGuide = "plugins/README.md"
     case comparison = "report/sublime_text_comparison.md"
 
+    // Resolve links as if every guide were in its repository location,
+    // including the Chinese protocol stored at the bundle root.
+    var previewURL: URL? {
+        Bundle.main.resourceURL?.appendingPathComponent("help/" + rawValue)
+    }
+
     var url: URL? {
-        let path = self == .protocolGuide ? "Plugin-Protocol.md" : "help/" + rawValue
-        return Bundle.main.resourceURL?.appendingPathComponent(path)
+        self == .protocolGuide ? Bundle.main.resourceURL?.appendingPathComponent("Plugin-Protocol.md") : previewURL
     }
 
     static func matching(_ url: URL?) -> HelpPage? {
@@ -70,7 +78,7 @@ final class DocumentPreview {
             "source": source, "images": images, "error": L("Could not display the preview."),
             "markdown": document.richText != nil || (url.map(MarkdownAssets.isMarkdown) ?? (document.syntax.name == "Markdown"))
         ]
-        options["documentURL"] = url
+        options["documentURL"] = HelpPage.matching(url)?.previewURL ?? url
         return options
     }
 

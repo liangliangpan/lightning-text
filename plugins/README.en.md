@@ -1,0 +1,680 @@
+# LightningText Plug-in Protocol
+
+**API v4** · See [简体中文](README.md) for the Chinese edition. The bundled guide is available offline from Help → Plug-in Protocol and Settings → Plug-ins → View Plug-in Protocol. The host also runs v3 text commands and v1 or v2 document editors and tools.
+
+Distribute a plug-in as a ZIP. Choose its kind by how people will use it. Manage installation and grants in Settings → Plug-ins.
+
+| Task | `kind` | API | How it runs |
+| --- | --- | --- | --- |
+| Transform plain text in the current editor | `text` | 4 or 3 | Tools menu, shortcut or optional v4 context menu. No icon, tab, window or command palette entry. Skip to section 10. |
+| Build a dashboard or API client | `tool` | 2 | Open a tool tab to load local HTML, CSS and JavaScript on demand. |
+| Edit a custom document such as a mind map | `editor` | 2 | Create or open a document. The host handles saves and recovery. |
+
+The web SDK, logs and file APIs in sections 1–9 apply to plug-ins with a UI. Text commands use the synchronous JavaScript API in section 10.
+
+### SDK compatibility
+
+Web plug-ins use `window.LT`. Older bundles can keep using `window.SL`, an alias for the same SDK. The rename preserves versions, grants and message formats. The manifest `id` identifies a plug-in regardless of its ZIP filename.
+
+On first launch, LightningText imports missing preferences, sessions and plug-ins from `~/.sublime-lite/`. The former built-in IDs `org.sublimelite.mindmap` and `org.sublimelite.drawio` map to `org.lightningtext.mindmap` and `org.lightningtext.drawio`. Icon order, enabled state, settings and unsaved documents carry over. Keep third-party IDs unchanged. Older logs stay in place. New logs go to `~/.lightning-text/logs/plugins/`.
+
+Mind Map reads version 1 of both `sublime-lite.mindmap` and `lightning-text.mindmap`. New snapshots use the latter. Diagrams retain draw.io XML.
+
+## 1. Build a tool in five minutes
+
+Create a `TabInfo` directory with these three UTF-8 files. The tool displays the current tab and tab count, refreshing when the title or settings change.
+
+### manifest.json
+
+```json
+{
+  "apiVersion": 2,
+  "id": "org.example.tabinfo",
+  "version": "1.0.0",
+  "name": { "en": "Tab Info", "zh-Hans": "标签信息" },
+  "kind": "tool",
+  "entry": "index.html",
+  "icon": { "symbol": "list.bullet.rectangle" },
+  "permissions": [],
+  "settings": [
+    { "key": "prefix", "type": "string", "label": "Prefix", "labelZh": "前缀",
+      "default": "Current tab", "required": true },
+    { "key": "showCount", "type": "boolean", "label": "Show count",
+      "labelZh": "显示数量", "default": true }
+  ]
+}
+```
+
+### index.html
+
+```html
+<!doctype html>
+<meta charset="utf-8">
+<h2 id="title"></h2>
+<p id="count"></p>
+<script src="./app.js"></script>
+```
+
+### app.js
+
+```js
+const unsubscribe = []
+function render() {
+  const { tabs, activeTab } = LT.environment
+  document.querySelector('#title').textContent = LT.settings.prefix + ' · ' + activeTab.title
+  document.querySelector('#count').textContent = LT.settings.showCount ? String(tabs.length) : ''
+}
+
+LT.register({
+  open({ settings, environment, tabId, locale, dark }) {
+    document.documentElement.lang = locale
+    document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+    render()
+    for (const event of ['tabsChanged', 'activeTabChanged', 'activeTabTitleChanged', 'settingsChanged']) {
+      unsubscribe.push(LT.on(event, render))
+    }
+  },
+  dispose() { unsubscribe.forEach(stop => stop()) }
+})
+```
+
+### Package and install
+
+From the repository root run the command below, or zip the three files directly at the archive root.
+
+```sh
+python3 src/mac/tools/pack_plugin.py /path/to/TabInfo /tmp/TabInfo.ltplugin.zip
+```
+
+Choose Settings → Plug-ins → Install ZIP…, select the archive and click Open. Plug-ins without additional file, network or command access need no extra approval. Install trusted packages only. Plug-ins can read documents opened with them, project paths and tab titles, including the first line of a scratch tab.
+
+## 2. Manifest
+
+| Field | Contract |
+| --- | --- |
+| `apiVersion` | Integer 4 or 3 for `text`, 2 for `tool` and `editor`. Legacy v1 permissions must be empty. |
+| `id` | Lowercase reverse domain name with at least two components. Digits and hyphens are allowed. Maximum 100 characters. |
+| `version` | Three numeric parts such as `1.2.0`. Change it for each update. |
+| `name` | Localized name with required `en` and optional `zh-Hans`. |
+| `kind` | `text`, `tool` or `editor`. Tools omit `document` and do not participate in document saves or recovery. |
+| `icon` | Prefer an SF Symbol. A file such as `{"file":"icon.png"}` can be up to 255 × 255 pixels and 128 KiB. |
+| `entry` | Path relative to ZIP root. Use `.js` for text commands and `.html` for web views. |
+| `document` | Required for editors only. Declares UTF-8 documents and extensions. |
+| `permissions` | Text commands require exactly `["text.edit"]`. Web plug-ins can omit this field, supply an empty array or request `network`, `commands` or `filesystem.read` (section 9). |
+| `textCommands` | For `text` only. Declare 1–32 commands as described in section 10. |
+| `commands` | Up to 32 trusted programs or fixed actions for web plug-ins. Declare together with the `commands` permission. Invocation names must be unique. |
+| `settings` | Up to 64 entries. Defaults to an empty array. |
+| `defaultEnabled` | Built-ins default to off when omitted. User ZIPs start enabled. |
+| `defaultPinned` | Boolean for the initial built-in tab bar pin, default true. Saved choices take precedence, including legacy diagram preferences. User web plug-ins start pinned. Text commands cannot be pinned. |
+
+## 3. Settings and environment
+
+Before `open`, the host merges defaults with overrides into a read-only snapshot. It stores values locally by plug-in ID. Loaded plug-ins receive changes saved in Settings → Plug-ins → Configure…. Reset restores defaults and clears grants when you save.
+
+```json
+{
+  "settings": [
+    {"key":"endpoint", "label":"API URL", "labelZh":"服务地址", "type":"string", "required":true},
+    {"key":"pageSize", "type":"integer", "default":20, "min":1, "max":200},
+    {"key":"ratio", "type":"number", "default":1.5, "min":0.1},
+    {"key":"autoRefresh", "type":"boolean", "default":false},
+    {"key":"format", "type":"enum", "options":["table","json"], "default":"table"}
+  ]
+}
+```
+
+- Each `key` is unique within the plug-in. Start with a letter and use up to 64 letters, digits, underscores, periods or hyphens. `constructor` and `prototype` are reserved.
+- `label` and `labelZh` provide English and Chinese labels, falling back to the key. Supply `type` and match its JSON type in `default`. Numeric `min` and `max` are inclusive. Enum options must be distinct nonempty strings.
+- `required` defaults to false. Required strings need a non-whitespace character. Zero and false are valid. Fill missing required fields in Configure. Optional fields without defaults may be absent.
+- Plug-in JavaScript can read these ordinary local settings. Keep passwords and long-lived secrets out of settings, manifests and source.
+
+### Initial state and events
+
+The host calls `open({ mode, text, tool, locale, dark, settings, environment, tabId })` on each page creation or rebuild. The arguments remain snapshots. Read current state from `LT.settings`, `LT.environment` and `LT.tabId`.
+
+```json
+{
+  "tabs": [
+    {"id":"a1", "title":"notes.md"},
+    {"id":"b2", "title":"Tab Info"}
+  ],
+  "activeTab": {"id":"b2", "title":"Tab Info"},
+  "project": {"name":"demo", "path":"/Users/example/src/demo"}
+}
+```
+
+`tabs` follows tab bar order. Entries contain only a session ID and display title. Distinguish duplicate names by ID. Other documents’ paths and contents are omitted. `activeTab` tracks focus, including split panes. `tabId` always identifies the plug-in’s own tab.
+
+Every web plug-in sees `LT.environment.project`. It is `null` until a folder opens, then holds its `name` and absolute `path`. Without an explicit folder, the first successfully opened file supplies its parent directory. Tab changes, hiding the sidebar or adjusting search scope leave this root unchanged. Read the snapshot again from `LT.environment` when the project changes. Reading files requires a separate `filesystem.read` grant (section 9).
+
+| Event | Callback arguments (new, old) | Trigger |
+| --- | --- | --- |
+| `tabsChanged` | Tab arrays | Create, close, reorder or rename a tab |
+| `activeTabChanged` | Tab objects | Active ID changes, even with identical titles |
+| `activeTabTitleChanged` | Tab objects | Display title changes on switch, first-line edit or Save As |
+| `projectChanged` | Project objects or `null` | Path changes, even without a tab switch |
+| `settingsChanged` | Effective settings | Saved values change |
+
+```js
+const stop = LT.on('activeTabTitleChanged', (current, previous) => {
+  console.log(previous.title, current.title)
+})
+// Call stop() to unsubscribe.
+```
+
+Listeners live as long as the WebView. By default the most recently hidden web editor stays resident for 60 seconds, adjustable in Settings → Editing. Disposal ends subscriptions. Reopening supplies fresh state without polling or a persistent process.
+
+## 4. HTTP requests
+
+Declare `"permissions": ["network"]`. The single HTTP/HTTPS grant starts unchecked. Granting it allows any HTTP or HTTPS URL, including localhost and intranet addresses. Plug-ins can transmit data they receive. Prefer HTTPS to avoid exposing data in transit.
+
+```js
+async function refresh() {
+  const output = document.querySelector('#result')
+  try {
+    const response = await LT.http.get(LT.settings.endpoint, {
+      params: { page: 1 },
+      headers: { Accept: 'application/json' }
+    })
+    output.textContent = response.ok
+      ? JSON.stringify(response.data, null, 2)
+      : 'HTTP ' + response.status
+  } catch (error) {
+    output.textContent = error.message
+  }
+}
+```
+
+| Call | Behavior |
+| --- | --- |
+| `LT.http.get(url, options)` | GET with optional `params`, `headers` and `signal` |
+| `LT.http.post(url, data, options)` | JSON-encodes data with default Content-Type application/json |
+| `LT.http.request({url,method,params,headers,body,data,signal})` | GET, HEAD, POST, PUT, PATCH, DELETE or OPTIONS. A UTF-8 `body` string is used unless `data` takes precedence. |
+
+Results contain `status`, `ok`, lowercase `headers`, raw text `body` and `data` (parsed JSON or other UTF-8 text). Non-2xx responses resolve normally. Redirects are not followed automatically. Network errors, missing grants and cancellation reject the Promise.
+
+A separate host service performs requests. Pages cannot directly access other origins. The service has no shared browser session, persistent cookies or credential cache. Supply authorized headers as needed. Treat responses as data and display text via `textContent`.
+
+## 5. Local commands
+
+In v2, declare `"permissions": ["commands"]` and list programs or fixed actions in `commands`. Both forms can coexist. Each starts unchecked and is revocable in Settings → Plug-ins → Configure…. A `required: true` entry blocks launch until granted. Optional entries can stay unchecked.
+
+### 5.1 Per-program approval
+
+Merge the following fields into a tool manifest. Declare each program once. Invoke it by name and use `description` to explain its purpose.
+
+```json
+{
+  "permissions": ["commands"],
+  "commands": [
+    {"executable":"git", "description":"Read the current project history", "required":true}
+  ]
+}
+```
+
+**Only approve programs for trusted plug-ins.** The host runs the executable outside the sandbox as the current user. The plug-in can pass arbitrary arguments. The program can use files, environment variables, login credentials and the network, and launch other programs. The description does not restrict it. A Git grant includes writes. A program can use the network even without the HTTP grant. Approval applies to this plug-in across all projects.
+
+- `executable` is a filename of 1–80 characters beginning with an ASCII letter or digit, followed by letters, digits or `_ . + -`. Paths are invalid. Optional `description` takes 1–160 characters. Omit fixed-action fields `id`, `name`, `arguments`, `parameters` and `workingDirectory`.
+- Installation shows the resolved path. The host searches its `PATH`, `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` and `~/bin`. Users may select a matching filename. Interactive shell profiles are not loaded. Common shells, script interpreters and privilege escalation utilities cannot be selected directly.
+- Each invocation verifies the entry file’s resolved path, identity and SHA-256. Removal, replacement or change yields `CLI_CHANGED`. Review and grant the path again. Dependencies, interpreters and project configuration fall outside that check.
+- `LT.commands.run(executable, args, { stdin, signal })` accepts an optional array of up to 1,024 strings totaling at most 128 KiB in UTF-8. U+0000 is forbidden. The host passes arguments directly, preserving spaces, wildcards and `$HOME` literally. The current project root or system temporary directory becomes the working directory. Calls cannot override it or supply environment variables.
+- The result is `{ exitCode, stdout, stderr }` with UTF-8 output. A nonzero exit still resolves. Launch failure, missing permission or cancellation rejects the Promise. Start requests only while the page is visible.
+
+The Git history example below requires `<pre id="history"></pre>` in the HTML. It uses the project name and path to show the last 20 commits when a project opens or changes.
+
+```js
+const output = document.querySelector('#history')
+let request
+const stop = []
+async function refreshHistory() {
+  request?.abort()
+  if (LT.environment.activeTab.id !== LT.tabId) return
+  const project = LT.environment.project
+  if (!project) {
+    output.textContent = 'Open a project folder first'
+    return
+  }
+  output.textContent = project.name + ' · Loading…'
+  const current = request = new AbortController()
+  try {
+    const result = await LT.commands.run(
+      'git', ['log', '-n', '20', '--oneline'], {signal: current.signal}
+    )
+    if (!current.signal.aborted) {
+      output.textContent = project.path + '\n' + (result.exitCode === 0 ? result.stdout : result.stderr)
+    }
+  } catch (error) {
+    if (!current.signal.aborted) output.textContent = error.message
+  }
+}
+LT.register({
+  open() {
+    stop.push(LT.on('projectChanged', refreshHistory))
+    stop.push(LT.on('activeTabChanged', refreshHistory))
+    refreshHistory()
+  },
+  dispose() {
+    stop.forEach(off => off())
+    request?.abort()
+  }
+})
+```
+
+### 5.2 Fixed actions in the sandbox
+
+Existing declarations and grants keep working without gaining per-program access. Prefer a fixed action when the table below covers the task. Supply a unique `id`, descriptive `name`, executable and argument array. Invoke it by ID with a named parameter object as the second argument.
+
+```json
+{
+  "permissions": ["commands"],
+  "commands": [
+    {"id":"count","name":"Count lines","executable":"wc","arguments":["-l"]},
+    {"id":"git-log","name":"Recent commits","executable":"git","workingDirectory":"workspace",
+     "arguments":["log","--oneline","-n","${count}"],
+     "parameters":{"count":{"type":"integer","min":1,"max":100}},
+     "required":false}
+  ]
+}
+```
+
+```js
+const stats = await LT.commands.run('count', {}, { stdin: 'a\nb\n' })
+const history = await LT.commands.run('git-log', { count: 10 })
+if (history.exitCode === 0) console.log(history.stdout)
+else console.error(history.stderr)
+```
+
+Users approve actions individually. A `required: true` action must be granted to open the plug-in. The host and a separate sandboxed process both check arguments. They reject shell expressions, arbitrary paths, undeclared parameters and script interpreters. Unsupported actions are disabled with a risk explanation. No separate workspace grant is needed. The action process has no network entitlement.
+
+A placeholder occupies a whole argument. Variable parameters are integers with explicit inclusive bounds between 1 and 10,000. The supported operations follow.
+
+| Program | Allowed arguments |
+| --- | --- |
+| `wc` | `-c`、`-l`、`-w`、`-m` |
+| `sort` / `uniq` | Separate options. `sort` takes `-f -r -n -u`, `uniq` takes `-c -i -u -d` |
+| `head` / `tail` | Optional `-n` and line count |
+| `base64` | Encode, or decode with `-D`. Output is read as UTF-8 |
+| `uname` / `sw_vers` | `uname` accepts `-m -r -s`, `sw_vers` accepts `-productVersion` or `-buildVersion` |
+| `git status` | `--short`、`--porcelain`、`--branch`、`-s`、`-b` |
+| `git log` | Optional `--oneline`, then optional `-n` and count. Default 100 entries |
+| `git diff` | `--stat`、`--name-only`、`--cached`、`--shortstat` |
+
+Git runs at the project root and requires developer tools and a local `.git` directory. Repositories with unsupported features such as external filters or configuration includes are rejected. Other tools run in isolation with input via `stdin`. The default `workingDirectory` is `workspace` for Git and `isolated` otherwise.
+
+### 5.3 Limits and cancellation
+
+Each plug-in can run four HTTP requests and two commands concurrently. Both command forms share the two slots. Each call times out after 30 seconds. HTTP request and response bodies are each limited to 10 MiB. Command input is limited to 1 MiB and combined stdout and stderr to 10 MiB. Both APIs accept an `AbortController` signal. Hiding or closing the page, disabling the plug-in or revoking access cancels related requests. Change grants in Configure. Updating a ZIP with permissions requires approval again.
+
+Common errors include `PERMISSION_DENIED`, `INVALID_PARAMETER`, `NO_PROJECT`, `UNSUPPORTED_REPOSITORY`, `TOOL_UNAVAILABLE`, `CLI_CHANGED`, `NETWORK_ERROR`, `BUSY`, `RESPONSE_TOO_LARGE`, `CANCELLED` and `TIMEOUT`. Initialize the page before fetching data asynchronously.
+
+## 6. Document editors
+
+Set `kind` to `editor`. Declare up to 16 lowercase extensions without a leading dot. The longest suffix wins for ordinary formats. ZIPs cannot claim registered formats or reserved suffixes including txt, json, md, html, xml, drawio and drawio.xml. Files ending in .drawio or .drawio.xml always go to the bundled diagram editor, even when another compound suffix is longer.
+
+```json
+{
+  "document": {
+    "extensions": ["example", "example.json"],
+    "defaultExtension": "example",
+    "encoding": "utf-8"
+  }
+}
+```
+
+Add `<textarea id="content"></textarea>` to the page and load a local script.
+
+```js
+const field = document.getElementById('content')
+field.addEventListener('input', () => LT.changed())
+LT.register({
+  open({ mode, text }) { field.value = mode === 'new' ? '' : text },
+  snapshot({ reason }) { return field.value },
+  saved({ revision }) { field.dataset.savedRevision = String(revision) },
+  undo() { document.execCommand('undo') },
+  redo() { document.execCommand('redo') }
+})
+```
+
+- Register once per page. Callbacks may return Promises. `mode` is `new`, `open` or `restore`. `text` contains the complete UTF-8 document. Tools receive `tool: true`.
+- Call `LT.changed()` after edits, undo and redo. The host marks the tab dirty immediately and clears the mark when the snapshot matches the saved version. Tools have no document dirty state, saves or draft recovery.
+- Return the complete string from `snapshot({reason})`. Ordinary documents and snapshots are limited to 16 MiB encoded as UTF-8. See section 7.1 for diagrams. Reasons include `open`, `checkpoint`, `hide` and `save`. Preserve IME state on checkpoints and commit edits on save. Throw to prevent writing inconsistent content.
+- Optional callbacks include `undo`, `redo`, `copy`, `cut`, `paste`, `selectAll`, `findReplace`, `saved({revision})` and `dispose()`. Disposal delivery is best effort. Use snapshots for persistence.
+
+### 6.1 Automatic snapshots and recovery
+
+The SDK coalesces edits on the active tab for about one second after `LT.changed()` before requesting a `checkpoint`. The host caches snapshots in memory and batches session writes roughly every two seconds. Idle tabs have no periodic snapshots. Unchanged sessions skip disk writes.
+
+Tab switches may request `hide`. Changing split focus also collects pending edits from the old tab. Background tabs have no one-second timer. A background `LT.changed()` marks the tab dirty and schedules a catch-up on return. Save, close, eviction or quit can request an immediate snapshot. The host may checkpoint before reloading an external change.
+
+Plaintext drafts live in `entries[].draft` in `~/.lightning-text/session.json`. `pluginID` identifies the plug-in and `text` holds all content. On restart, `open({mode: "restore", text})` restores drafts, including unsaved new documents. Missing editors fall back to editable text. Web cursor position, zoom and undo history are not automatically restored. A crash or power loss can lose edits since the last disk write.
+
+### 6.2 Save sequence
+
+On ⌘S the host normally requests `snapshot({reason: "save"})`, resolves the destination, checks conflicts and writes the file. The SDK retries once if `LT.changed()` occurs during capture. Continued changes, failure, size overflow or timeout stop the save and retain unsaved edits. The host waits about three seconds at most.
+
+`save` requests complete content. Save As, close confirmation or session recovery at quit can request it even if the user later cancels. Keep snapshot generation free of file writes and remote commits. Hidden or evicted editors may use cached snapshots.
+
+The SDK calls optional `saved({revision})` after a successful disk write if the editor is still running at the same revision. Cancellation, failure and session-only writes skip it. Ordinary plug-ins use host menus and shortcuts without separate failure or cancellation callbacks. Section 7.1 covers the built-in diagram toolbar.
+
+## 7. Distribution and compatibility
+
+Official manifests live in `plugins/<name>/manifest.json`. The build packages their assets and index. Settings → Plug-ins lets users follow the default, enable or disable each built-in independently of pinning. Enabled web views load on demand.
+
+The bundled `plugins/mind_map` uses Mind Elixir 6.0.3 (MIT). It supports `.mindmap` and `.mindmap.json` with configurable root topic and starting zoom. Double-click to edit, Tab to add a child, Return to add a sibling and ⌘S to save. Limits are 10,000 nodes and depth 128. Embedded HTML, external links and images are unsupported.
+
+User packages live under `~/.lightning-text/plugins/<id>/<version>/` with metadata, grants and settings in `registry.json`. Close related tabs before updating or uninstalling. Uninstall preserves documents and local logs. ZIPs cannot override built-in IDs.
+
+Right-click a tab bar icon to disable it or view its configuration. Re-enable from Settings → Plug-ins. Hold for three seconds until highlighted, drag and release to save the order. Release outside the icon area to cancel. The order survives restarts. Find unpinned or overflow tools in **…**.
+
+ZIPs allow 2,048 entries, 32 MiB compressed and 32 MiB expanded, 16 MiB per file and 32 KiB for the manifest. Store and Deflate are supported. Use relative paths without parent traversal or symlinks. Bundle HTML, JS, CSS, fonts and images. Keep scripts in separate local files. The WebView blocks external and inline scripts and arbitrary local file access. Approved programs have independent capabilities as described in section 5.
+
+### 7.1 Built-in diagram editor
+
+`plugins/draw_io` is an enabled API v2 `editor` with ID `org.lightningtext.drawio` and empty `permissions`. The host handles document I/O, conflict checks and recovery. Drawing needs no directory, network or command access and no initial download.
+
+- Open Configure from Settings → Plug-ins or the icon menu. The `pageName` string sets the first page name for new diagrams. Empty uses the interface language default. Existing names stay intact.
+- UTF-8 `.drawio` and `.drawio.xml` are supported. The default is `.drawio`. Compressed pages and multiple pages can be read. Unedited XML stays intact. Edits produce expanded XML. Ordinary XML, invalid diagrams and diagrams opened while disabled appear as source.
+- Unpin to hide the shortcut while retaining associations. Disable to stop visual creation and opening until re-enabled. Legacy hidden buttons migrate to unpinned icons with order preserved. Old `draft.diagram` and new `pluginID` plus `text` drafts both recover as editable XML if the plug-in is missing.
+- The adapter uses `LT.register`. Canvas `autosave` caches XML and calls `LT.changed()` only for changes. Automatic checkpoints use this cache. Saving, hiding, quitting and external reloads commit pending node text. If the host already holds that revision, it can skip XML transfer.
+- Create a diagram, drop in a rectangle and double-click to label it. Click the eye to present unsaved content read-only on the same canvas. Zoom, fit and switch pages. Esc, the close button or the eye returns to editing. Presenting neither saves nor opens a split.
+
+Only this editor in the signed bundle gets the following exceptions. ZIPs cannot request them or gain them by reusing an ID.
+
+- `editor.html` can embed a fixed local `index.html` canvas. The host expands bundled DEFLATE resources on demand and injects the SDK only into the top page. Ordinary plug-ins cannot use iframes.
+- Expanded diagrams can exceed 16 MiB under the legacy diagram size policy, subject to available memory and save timeouts. ZIP, ordinary document and `LT.fs` limits stay unchanged.
+- `invokeAction(name)` forwards host editing actions. The toolbar calls `LT.requestSave()` to start normal saving without supplying a path or content. The call does not confirm success. Ordinary plug-ins, unready or inactive pages synchronously throw `PERMISSION_DENIED`. The host checks origin and active tab, ignoring hidden pages and requests during snapshot submission.
+- Only the active, ready diagram editor receives `togglePresentation`. The SDK invokes `togglePresentation(report)` on the adapter, which calls `report(true)` on opening the canvas and `report(false)` on closing. An internal `presentation` event carries the `visible` Boolean to the host. A timeout resets the button for a retry. Requests from other plug-ins are ignored. No public fields, permissions, SDK methods or error codes change for v1 or v2.
+
+### 7.2 Built-in Postman HTTP tool
+
+`org.lightningtext.postman` uses v2 with `kind: "tool"`, `entry: "index.html"`, `defaultEnabled: true`, `defaultPinned: false` and `permissions: ["network"]`. It declares no document, command or file access. Open **… → Postman** or Settings → Plug-ins → Postman → Open. Opening again in the same window selects its existing tab.
+
+1. Click the settings button next to the environment picker. Create Demo with `baseUrl` set to `https://postman-echo.com`, then save and use it.
+2. Choose GET and enter `{{baseUrl}}/get?name=LightningText`. Add tests for status 200 and `$.args.name` equal to `LightningText`. This uses a public endpoint. Omit secrets.
+3. Click Send or press ⌘Return. On first send, check HTTP/HTTPS in the native grant panel and save. This grant covers all HTTP/HTTPS addresses and can be revoked in Configure. Requests use `LT.http.request` (section 4) with section 5.3 limits.
+4. Name a request and select a collection when saving. Reopening uses the saved environment if none is selected. Switch environments to reuse parameters, body and tests.
+
+Explicitly saved collections and environments live in `~/.lightning-text/plugins/.postman.json` (4 MiB, mode 0600). This plaintext file can be read by same-account software and backups. Authentication values and private variables stay in the tab unless Remember is checked. Uncheck and save to remove them from disk. Keep secrets out of ordinary variables, URLs, bodies and custom fields. Reference private variables with `{{token}}`. Exports omit environments, authentication keys and scripts. Review addresses, parameters and bodies before sharing.
+
+Only this tool receives internal `workspace` methods in `open`. They load and save one fixed file, open network approval and write to the clipboard. They cannot read the clipboard or arbitrary paths. The host checks identity, page and active tab. Cancellation returns false. Cross-plug-in access yields `PERMISSION_DENIED`, conflicting updates `CONFLICT`, oversized data `REQUEST_TOO_LARGE` and corrupt storage or I/O errors `STORAGE_ERROR`. On hide, `session()` keeps an in-memory tab draft for WebKit recreation. Closing discards it. Public v1 and v2 behavior stays compatible.
+
+### 7.3 Built-in Time and Encoding tool
+
+`org.lightningtext.converter` uses v2 with `kind: "tool"`, `entry: "index.html"`, `defaultEnabled: true`, `defaultPinned: false` and `permissions: []`. It has no document type, configuration file, command, network or file grant. Open it from the tab bar overflow. Each window reuses one tab.
+
+- In Timestamp, `1700000000123` gives `2023-11-14T22:13:20.123Z`. Auto mode interprets integers with 11 or more digits as milliseconds. You can specify seconds, milliseconds or dates manually.
+- The default zone is Shanghai (`Asia/Shanghai`). Dates without zones use the selection. Unix timestamps, UTC dates and dates with `Z` or an offset retain their instant. Missing daylight-saving times raise an error. Ambiguous times use the earlier occurrence. Closing forgets the zone.
+- Type `hello` on the left in Base64 to get `aGVsbG8=` on the right, or paste on the right to decode. URL supports component and form modes. Hex accepts continuous or space-separated digits. Source text is limited to 1 MiB UTF-8 and encoded input to 4,194,304 UTF-16 units.
+- The first page is Timestamp. Selecting Base64 persists across tab switches, reopening and restarts. Only the last mode is saved locally. Inputs and outputs never enter preferences, history, logs or session drafts. Closing or eviction clears them. Only the explicit copy button writes to the clipboard.
+
+The host passes the following private options only to this tool’s `open(options)`. The public SDK, manifest, grants and other plug-ins are unchanged.
+
+- `selectedMode` defaults to `time` if missing or invalid. `rememberMode(mode)` accepts `time`, `base64`, `url` and `hex`. The host ignores invalid modes and other plug-ins’ events. There is no general preferences API.
+- `copyResult(text)` resolves to a success Boolean and cannot read the clipboard. The host checks built-in identity and active page. Cross-plug-in or inactive requests yield `PERMISSION_DENIED`. Non-string or over-16-MiB input yields `REQUEST_TOO_LARGE`.
+
+## 8. Debug logging
+
+Visible v2 tool and editor pages can ask the host to write local logs via `LT.log` without extra permissions or manifest changes. Check for `LT.log` on older hosts.
+
+```js
+async function reportLoad(nodeCount, elapsedMs) {
+  if (!LT.log) return
+  const saved = await LT.log.debug('Read complete', { nodeCount, elapsedMs })
+  if (!saved) return
+  if (elapsedMs > 1000) await LT.log.warn('Slow read', { elapsedMs })
+}
+```
+
+| Call | Use |
+| --- | --- |
+| `LT.log.debug(message, context?)` | Diagnostics, counts and durations |
+| `LT.log.info(message, context?)` | Initialization or completion |
+| `LT.log.warn(message, context?)` | Handled errors or fallback |
+| `LT.log.error(message, context?)` | Failure details or codes |
+
+- Pass a nonempty string `message` and optional JSON-compatible `context`. Include only essential fields. All four methods return `Promise<boolean>`. Success resolves true. Invalid input, an unavailable page, exceeded limits or a failed write resolve false. Avoid tying document saves to logging or repeatedly retrying.
+- The host uses the calling page’s ID and version. Tabs share `~/.lightning-text/logs/plugins/<id>/plugin.log` within a plug-in. The directory is created on first write. No path arguments or log reads are supported.
+- Right-click an icon and choose View Configuration → Show Logs to reveal the file in Finder, or open Configure in Settings → Plug-ins. Each UTF-8 JSON Lines record contains UTC time, level, version, message and optional context. Embedded newlines are escaped.
+- Each record including metadata and newline is limited to 16 KiB. Each plug-in can submit up to 100 per second. The host handles up to 128 outstanding records globally. Background serial writes use no HTTP or command slots.
+- Before an append would exceed 1 MiB, `plugin.1.log` moves to `plugin.2.log` and the current file to `plugin.1.log`. A fresh `plugin.log` starts. Each plug-in retains at most three files totaling about 3 MiB. You may remove old logs manually.
+
+Sample record
+
+```json
+{"time":"2026-01-01T12:00:00.000Z","level":"debug","version":"1.0.0","message":"Read complete","context":{"nodeCount":12,"elapsedMs":45}}
+```
+
+**Privacy.** The host records only explicit log calls. It does not capture the web console, documents, settings, requests or command output automatically. Local logs are plaintext without automatic redaction. Remove tokens, passwords, user content, full paths and service responses before logging.
+
+## 9. Read-only file access with `LT.fs`
+
+Tools and editors on v2 can request the permission below. It starts unchecked and older hosts cannot recognize it. Existing plug-ins that only use documents passed to `open` need no extra permission.
+
+```json
+{
+  "permissions": ["filesystem.read"]
+}
+```
+
+Check Read Project Files during installation or in Settings → Plug-ins → View Configuration. The plug-in can list, read and watch the current project, including unopened files. Opening one file can make its containing folder the root. Reads return disk content, excluding unsaved edits in other tabs. Grants follow the plug-in to new projects. ZIP upgrades require fresh approval.
+
+`LT.fs` cannot write, delete, rename or run programs. HTTP and commands have separate grants. **Approving both file reads and network access lets a plug-in transmit local data to external servers.** Trusted programs also have independent access (section 5).
+
+### 9.1 Directories and paths
+
+The default root corresponds to `LT.environment.project`. Use relative paths such as `data/report.json` or `.` for the root. Absolute paths, empty paths or components, embedded `.`, `..` and NUL are rejected. The host does not expand wildcards, environment variables or `~`. Access cannot traverse symlinks. Enumeration skips symlinks and special files.
+
+To read outside the project, call `pickDirectory()` after a user click. The host shows the plug-in name, ID and native folder chooser. Pass the entire read-only `{id, name}` result as `options.root` to other methods. A plug-in cannot authorize an absolute path itself. The chooser also works without a project.
+
+```js
+async function chooseFolder() {
+  const root = await LT.fs.pickDirectory()
+  const files = await LT.fs.list('.', { root, extensions: ['json'] })
+  const first = files[0]
+  if (first) return LT.fs.readJSON(first.path, { root })
+}
+```
+
+Each page can hold eight temporary directories. Closing or evicting the page, changing projects, disabling the plug-in or revoking access invalidates roots, cursors and subscriptions. Do not persist IDs for reuse on other pages. Read the new project from `projectChanged` and subscribe again.
+
+### 9.2 Reading and pagination
+
+Call these Promise-returning methods from a visible page. All except `unwatch` accept `{signal: controller.signal}` as the final options argument for cancellation via `AbortController`. Up to four background file requests per plug-in run independently of HTTP and command slots. Requests time out after 30 seconds, or five minutes for the folder chooser.
+
+| Method | Parameters and result |
+|---|---|
+| `LT.fs.pickDirectory(options?)` | Opens the chooser in the active tab and returns a temporary directory object |
+| `LT.fs.list(path?, options?)` | Page of entries, defaulting to root. The array’s `nextCursor` is `null` at the end |
+| `LT.fs.stat(path?, options?)` | Metadata for one file or directory, defaulting to root |
+| `LT.fs.readText(path, options?)` | UTF-8 string preserving original line endings |
+| `LT.fs.readJSON(path, options?)` | UTF-8 text with initial BOM skipped, parsed using `JSON.parse` |
+| `LT.fs.readBytes(path, options?)` | `Uint8Array` for binary data or arbitrary chunks |
+| `LT.fs.watch(path, callback, options?)` | Watches an existing file or directory and returns a page-local subscription ID |
+| `LT.fs.unwatch(id)` | Ends a subscription. Returns true on success, false for unknown or cancelled IDs |
+
+Entries from `stat` and `list` contain `{name, path, type, size, modifiedAt}`. Reuse the root-relative path in reads. Type is `file` or `directory`. Size is in bytes and excludes summed child sizes. Modification time is in Unix milliseconds.
+
+- `list` defaults to one level without dotfiles. Use `recursive: true` for up to 32 levels and `includeHidden: true` for dotfiles. A nonempty `extensions` filter returns only matching files. Supply up to 64 case-insensitive extensions without leading dots, each at most 64 UTF-8 bytes. Order depends on the filesystem. Files may change during scanning.
+- `limit` defaults to 500 and accepts 1–1,000. Each request examines at most 4,096 entries, so filtered pages can be empty. Check `nextCursor`. Continue with the same path and `root` plus `cursor`. Cursors preserve the original filters, work once and expire after 30 seconds idle. Each page can keep four unfinished scans.
+- All three reads accept byte `offset` and `length`, defaulting to zero through EOF. Each read is capped at 8 MiB. Reads beyond EOF return available bytes only. Use `readBytes` and a streaming `TextDecoder` when chunks may split UTF-8 characters. Each JSON slice must be complete.
+
+```js
+const header = await LT.fs.readBytes('data/sample.bin', { offset: 0, length: 64 })
+const details = await LT.fs.stat('data/sample.bin')
+```
+
+### 9.3 Aggregate multiple JSON files
+
+Add file permission to the section 1 manifest. Insert `<button id="refresh">Refresh</button><div id="chart"></div>` before the script in HTML and replace `app.js` with the following example. Open a project containing `data` with JSON files like `{"value":42}`. Reads happen on open or refresh only.
+
+```js
+const chart = document.querySelector('#chart')
+async function renderFiles() {
+  chart.replaceChildren()
+  let cursor
+  do {
+    const files = await LT.fs.list('data', {
+      recursive: true, extensions: ['json'], limit: 100, cursor
+    })
+    for (const file of files) {
+      const data = await LT.fs.readJSON(file.path)
+      const row = document.createElement('div')
+      const bar = document.createElement('meter')
+      bar.max = 100
+      bar.value = Number(data.value) || 0
+      row.append(bar, ' ' + file.path + ' · ' + bar.value)
+      chart.append(row)
+    }
+    cursor = files.nextCursor
+  } while (cursor)
+}
+function refresh() {
+  renderFiles().catch(error => { chart.textContent = error.message })
+}
+LT.register({
+  open() {
+    document.querySelector('#refresh').onclick = refresh
+    refresh()
+  }
+})
+```
+
+### 9.4 File notifications
+
+Each page can watch eight paths. Directories default to recursive. Set `recursive: false` for the directory and direct children only. The host coalesces macOS FSEvents without polling. Single-file watches detect atomic replacement. Inactive tabs pause watches and receive a `rescan` on return. Reread relevant data then. Changing project invalidates subscriptions.
+
+```js
+async function watchData(refresh) {
+  let timer
+  const id = await LT.fs.watch('data', event => {
+    if (event.type === 'rescan' || event.path.toLowerCase().endsWith('.json')) {
+      clearTimeout(timer)
+      timer = setTimeout(refresh, 150)
+    }
+  })
+  return () => {
+    clearTimeout(timer)
+    return LT.fs.unwatch(id)
+  }
+}
+```
+
+Events contain `{type, path}` with type `created`, `modified`, `removed` or `rescan` and a root-relative path. Reread data instead of reconstructing history from event order. Renames and atomic replacement may appear as modification or removal plus creation. Lost events or batches over 256 paths trigger `rescan`. End existing watches with `unwatch`.
+
+### 9.5 Errors
+
+Inspect `error.message` for these common failures.
+
+| Error | Meaning |
+|---|---|
+| `PERMISSION_DENIED` | Missing grant, expired root, unavailable page or refused access |
+| `NO_PROJECT` | No project or chosen folder |
+| `INVALID_PARAMETER`, `INVALID_CURSOR` | Invalid path, parameter or cursor |
+| `NOT_FOUND`, `NOT_FILE`, `NOT_DIRECTORY` | Missing path or wrong type |
+| `FILE_TOO_LARGE`, `TOO_DEEP` | Default remaining read exceeds the cap or traversal is too deep |
+| `INVALID_UTF8`, `INVALID_JSON` | Content cannot be decoded or parsed |
+| `READ_FAILED`, `WATCH_FAILED` | Read or subscription setup failed |
+| `BUSY` | Resource limit reached or chooser unavailable |
+| `CANCELLED`, `TIMEOUT` | User cancelled, operation interrupted or request expired |
+
+## 10. Text commands in API v4
+
+Users trigger commands in the plain-text editor via menus or shortcuts. The optional Markdown Polish package adds and removes quotes, wraps inline code and generates a table of contents from headings. Source is in `plugins/examples/markdown_polish/`. The 1.0 DMG includes `markdown_polish.zip`. You can also build it from the repository root.
+
+```sh
+python3 src/mac/tools/pack_plugin.py plugins/examples/markdown_polish "$TMPDIR/markdown_polish.zip"
+```
+
+In Settings → Plug-ins → Install ZIP, check each command’s read scope and grant access to read and modify current text. Approval covers this entire plug-in version, including all listed whole-document commands. Missing grants or required settings, disabling or uninstalling remove menu and shortcut access. Change the version and grant again when updating.
+
+Select two passages, right-click either and choose Markdown Polish → Add Quote. Both selections gain quote markers. You can also use Tools or ⌃⌘B. Undo both with ⌘Z. Select an old table of contents and choose Insert Table of Contents to replace it using document headings and the primary selection’s starting column. Configure depth in plug-in settings.
+
+**Compatibility.** v3 menus, shortcuts and selection APIs remain available. For v4 features raise `apiVersion` to 4 and increment `version`. Older hosts reject v4. v3 commands cannot declare `contextMenu`. Web plug-ins retain their SDK.
+
+### 10.1 Minimal example
+
+Put the two files at the ZIP root. `manifest.json` lists commands the host can display. `commands.js` provides handlers with matching names. Adapt the source and destination in the section 10 packaging command.
+
+```json
+{
+  "apiVersion": 4,
+  "kind": "text",
+  "id": "org.example.brackets",
+  "name": { "en": "Brackets", "zh-Hans": "括号" },
+  "version": "1.0.0",
+  "entry": "commands.js",
+  "permissions": ["text.edit"],
+  "textCommands": [
+    { "id": "wrap", "title": "Wrap in Brackets", "titleZh": "添加方括号",
+      "scope": "selection", "shortcut": "cmd+ctrl+b", "contextMenu": true },
+    { "id": "number", "title": "Number Document Lines", "titleZh": "全文添加行号",
+      "scope": "document", "contextMenu": true }
+  ]
+}
+```
+
+```js
+LT.register({
+  wrap(view) {
+    view.replaceSelections(text => "[" + text + "]");
+  },
+  number(view) {
+    const lines = view.text.split("\n");
+    const width = String(view.lineCount).length;
+    view.setText(lines.map((line, i) => {
+      if (!line && i === lines.length - 1) return "";
+      return String(i + 1).padStart(width) + "  " + line;
+    }).join("\n"));
+  }
+});
+```
+
+- `textCommands` declares 1–32 commands. Unique IDs start with an ASCII letter and contain up to 64 ASCII letters, digits, dots, underscores or hyphens. Avoid reserved `constructor`, `prototype` and `__proto__`. Supply `title` and optionally `titleZh`. Each needs 1–80 characters with non-whitespace content and no control characters.
+- `scope` defaults to `selection`. Each read or edit must be contiguous within one selection. Empty selections permit insertion only at the caret. `document` grants the whole current buffer. Commands read their own section 3 settings. Omit `icon`, `document`, `actions`, `commands` and `defaultPinned: true`. The sole permission is `text.edit`.
+- Optional v4 Boolean `contextMenu: true` exposes a command under the plug-in name in Tools and the plain-text context menu. False or omitted keeps Tools and optional shortcuts. Right-clicking inside any selection retains all selections and the primary index. Clicking outside moves the caret. Opening the menu reads no text, executes no plug-in and changes no grants. Previews, hex, rich text and web editors omit this entry.
+- An optional `shortcut` combines lowercase `cmd`, at least one of `ctrl`, `shift`, `alt` and one lowercase ASCII letter, separated by `+`. Do not repeat modifiers. Existing app menu shortcuts take precedence. The first duplicate in plug-in menu order wins. Other commands stay accessible from menus. System shortcuts may take priority.
+- The entry is a single UTF-8 `.js` file up to 256 KiB. Each invocation starts a fresh one-shot sandboxed JavaScriptCore process. Use `LT.register({ ... })` with synchronous handlers returning no value. There is no DOM, module loader, timer, network, file, clipboard, terminal, project path, other tab state or web SDK. Async functions are unsupported. Install only trusted packages.
+
+### 10.2 Current text API
+
+`view` snapshots the start of the command. Offsets are zero-based UTF-16 code units matching JavaScript `String.length`. Ranges include the start and exclude the end. The buffer uses LF. All edits use original coordinates. Reads exclude pending writes.
+
+| Member | Behavior |
+| --- | --- |
+| `view.size`, `view.syntax`, `view.settings` | Document length, syntax name and settings including defaults |
+| `view.selections` | Array of `start`, `end`, `anchor`, `head` and `text`. Backward selections have `anchor > head` |
+| `view.primaryIndex`, `view.primary` | Primary selection index and entry |
+| `view.text` | String for document commands and `null` for selection commands |
+| `view.scope` (v4) | Effective `"selection"` or `"document"` scope |
+| `view.lineCount`, `view.lineEnding`, `view.isUntitled` (v4) | Logical lines including a trailing empty line, save-time line ending (`"\n"`, `"\r\n"` or `"\r"`), and whether the document has no file path |
+| `s.startPosition`, `s.endPosition` (v4) | Ordered `{line, column}` endpoints for selection `s`, inclusive start and exclusive end |
+| `s.anchorPosition`, `s.headPosition`, `s.isEmpty` (v4) | Fixed and moving endpoints plus empty state. The anchor comes last in backward selections. Empty selections have matching positions and `s.text` equal to `""` |
+| `view.substr(start, end)` | Read a string within scope |
+| `view.replace(start, end, text)` | Replace a range with a string |
+| `view.insert(at, text)`, `view.erase(start, end)` | Insert a string or remove a range |
+| `view.replaceSelections((text, index) => string)` | Process every selection including empty carets. Return a string |
+| `view.replaceSelection(index, text)` (v4) | Replace one selection by zero-based index. Use `view.primaryIndex` for the primary. Empty selections insert at the caret |
+| `view.setText(text)` (v4) | Document scope only. Replace the entire buffer. Identical content skips the write. Use alone and save to disk explicitly |
+
+**Coordinates.** Lines and columns start at one. Columns count UTF-16 units with each tab counting once. Wrapping adds no logical lines. Select `ab\n中` backwards in `😀ab\n中x`. The ordered offsets are `start = 2`, `end = 6`. Start is line 1 column 3 and end is line 2 column 2. Here `anchor = 6` and `head = 2`. Slice by offset and describe locations with line and column.
+
+Document commands receive the full text and each selection’s text. Register this function with `scope: "document"` to wrap selected lines using indentation from the primary selection’s line while leaving surrounding content intact.
+
+```js
+function quoteBlock(view) {
+  const s = view.primary;
+  if (s.isEmpty || s.startPosition.column !== 1) return;
+  const indent = view.text.slice(s.start).match(/^[ \t]*/)[0];
+  const quoted = s.text.replace(/^(.+)$/gm, line =>
+    indent + "> " + (line.startsWith(indent) ? line.slice(indent.length) : line));
+  view.replaceSelection(view.primaryIndex, quoted);
+}
+```
+
+Mutating snapshot properties has no effect. Edits must have distinct starts, avoid overlap and preserve UTF-16 surrogate pairs. The host validates the batch, normalizes newlines, adjusts selections and creates one undo step. Empty batches create none.
+
+### 10.3 Limits and failures
+
+- Maximum 1,024 selections and 1,024 edits. Combined selected length in selection mode or document length in document mode is capped at 2,097,152 UTF-16 units. The same cap applies to total inserted content. JSON messages are limited to 10 MiB each way. Small selections still work in large files.
+- Calling `setText` from selection scope throws `Document scope required`. An invalid index throws `Invalid selection`. Uncaught exceptions cancel the batch. A changed entry script, missing registration, non-undefined return, malformed result, invalid range or conflicting edits reject all writes. Execution times out at about three seconds with separate host process termination protection. The status bar reports failures, timeouts and limits without executing plug-in output.
+- A window runs one text command at a time. Composition, non-text views or missing editor focus prevent invocation. Users can keep editing. The host drops stale results after changes to document, revision, selections, focus, syntax or grants. Revocation, disabling, updating and uninstalling refresh menus immediately.

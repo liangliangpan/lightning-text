@@ -2802,7 +2802,9 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         open(urls: [EditorSettings.preferencesURL])
     }
 
-    @objc func openPluginProtocol(_ sender: Any?) { openHelpPreview(.protocolGuide) }
+    @objc func openPluginProtocol(_ sender: Any?) {
+        openHelpPreview(Localizer.chinese ? .protocolGuide : .protocolEnglish)
+    }
 
     @objc func openReadme(_ sender: Any?) { openHelpPreview(.readme) }
 
@@ -2860,7 +2862,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             do {
                 addTab(document: try Document.load(url: url, renderMarkdown: false))
             } catch {
-                presentError(error, message: page == .protocolGuide ? L("Plug-in Protocol") : L("LightningText README"))
+                presentError(error, message: (page == .protocolGuide || page == .protocolEnglish) ? L("Plug-in Protocol") : L("LightningText README"))
                 return
             }
         }

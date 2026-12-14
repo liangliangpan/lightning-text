@@ -32,6 +32,7 @@ struct EditorSettings: Equatable {
     var highlightOccurrences: Bool = true
     var showIndentGuides: Bool = true
     var colorScheme: String = "Monokai"
+    var customThemes: [String: CustomTheme] = [:]
     var linePadding: CGFloat = 2
     var caretStyle: String = "bar"           // bar | block (unfocused block)
     var animationEnabled: Bool = true
@@ -87,6 +88,7 @@ struct EditorSettings: Equatable {
         if !jsonSpecifiesOpacity, let stored = UserDefaults.standard.object(forKey: "opacity") as? NSNumber {
             settings.opacity = stored.intValue
         }
+        settings.importLegacyColors()
         return settings
     }
 
@@ -136,6 +138,7 @@ struct EditorSettings: Equatable {
         }
         if let v = json["draw_indent_guides"] as? Bool { showIndentGuides = v }
         if let v = json["highlight_occurrences"] as? Bool { highlightOccurrences = v }
+        if let raw = json["custom_themes"], let themes = CustomTheme.decode(raw) { customThemes = themes }
         if let v = json["color_scheme"] as? String {
             colorScheme = (v as NSString).lastPathComponent.replacingOccurrences(of: ".sublime-color-scheme", with: "")
         }
@@ -168,7 +171,7 @@ struct EditorSettings: Equatable {
         rulers = Array(Set(rulers.filter { (1...1000).contains($0) })).sorted()
         if !["none", "selection", "all"].contains(drawWhiteSpace) { drawWhiteSpace = "none" }
         if !["en", "zh-Hans"].contains(language) { language = "en" }
-        if !["Monokai", "Light"].contains(colorScheme) { colorScheme = "Monokai" }
+        if !CustomTheme.builtIns.contains(colorScheme) && customThemes[colorScheme] == nil { colorScheme = "Monokai" }
         colors = colors.filter { Self.colorKeys.contains($0.key) && NSColor(hexString: $0.value) != nil }
     }
 
@@ -185,7 +188,8 @@ struct EditorSettings: Equatable {
          "lightningtext_show_sidebar": showSidebar, "lightningtext_sidebar_width": Double(sidebarWidth ?? 0),
          "draw_indent_guides": showIndentGuides,
          "highlight_occurrences": highlightOccurrences, "color_scheme": colorScheme,
-         "lightningtext_line_padding": Double(linePadding), "opacity": opacity, "editor_colors": colors]
+         "lightningtext_line_padding": Double(linePadding), "opacity": opacity, "editor_colors": colors,
+         "custom_themes": customThemes.mapValues { $0.json }]
     }
 
     static var preferencesURL: URL { AppPaths.current.preferences }

@@ -87,7 +87,9 @@ enum SettingsTest {
             check(loaded.settings.diagramKeepAliveSeconds == 120, "diagram retention survives restart")
             check(loaded.settings.fontSize == 21.5 && loaded.settings.language == "zh-Hans"
                     && loaded.settings.linePadding == 4 && loaded.settings.opacity == 40, "preferences survive new store")
-            check(loaded.settings.colors["selection"] == "#AABBCC80", "color and alpha persist")
+            check(loaded.settings.currentTheme.colors["selection"] == "#AABBCC80", "color and alpha persist")
+            check(loaded.settings.customThemes[loaded.settings.colorScheme] != nil && loaded.settings.colors.isEmpty,
+                  "legacy overrides become an independent theme")
             check(try SettingsStore.parse(Data(contentsOf: url))["custom_key"] as? Int == 17, "unknown advanced settings survive")
             try Data("{bad json".utf8).write(to: url)
             loaded.reloadIfChanged()
@@ -221,6 +223,70 @@ enum SettingsTest {
             check(Theme.shared.font.pointSize == 14 && SettingsStore.shared.settings.linePadding == 5,
                   "Reset Font Size restores 14 pt without changing custom padding")
             let foreground = dialog.controlsForTesting["color.foreground"] as! NSColorWell
+            check(!foreground.isEnabled && dialog.controlsForTesting["theme.configure"] != nil, "built-ins locked with configuration button")
+            let gear = dialog.controlsForTesting["theme.configure"] as! NSButton
+            gear.performClick(nil)
+            settle()
+            check(dialog.window?.attachedSheet != nil, "gear opens theme editor sheet")
+            if let sheet = dialog.window?.attachedSheet { dialog.window?.endSheet(sheet) }
+            settle()
+            let designer = ThemeEditor(store: .shared)
+            check(!designer.nameForTesting.isEditable, "built-in cannot be renamed")
+            designer.duplicate()
+            designer.nameForTesting.stringValue = "Light"
+            designer.save()
+            check(SettingsStore.shared.settings.customThemes.isEmpty, "reject built-in name")
+            designer.nameForTesting.stringValue = "Lagoon"
+            let hex = designer.fieldsForTesting["background"]!
+            hex.stringValue = "#XYZ"
+            designer.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: hex))
+            designer.save()
+            check(SettingsStore.shared.settings.customThemes.isEmpty, "invalid hex prevents saving")
+            hex.stringValue = "#132235"
+            designer.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: hex))
+            check(Theme.shared.color("background").preferenceHex != "#132235FF", "draft is isolated")
+            if let path = ProcessInfo.processInfo.environment["LT_SETTINGS_PREVIEW"], let sheet = designer.window {
+                sheet.makeFirstResponder(nil)
+                sheet.orderFront(nil)
+                settle()
+                sheet.contentView?.layoutSubtreeIfNeeded()
+                sheet.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    Preview.snapshot(window: sheet, to: path, suffix: "-theme")
+                }
+                sheet.orderOut(nil)
+            }
+            designer.save()
+            check(foreground.isEnabled && Theme.shared.color("background").preferenceHex == "#132235FF", "apply a cloned palette")
+            let cancelled = ThemeEditor(store: .shared)
+            cancelled.nameForTesting.stringValue = "Discard"
+            cancelled.cancelEdits()
+            check(SettingsStore.shared.settings.colorScheme == "Lagoon" && SettingsStore.shared.settings.customThemes.count == 1,
+                  "cancel preserves active theme")
+            let rename = ThemeEditor(store: .shared)
+            rename.nameForTesting.stringValue = "Harbor"
+            rename.save()
+            check(SettingsStore.shared.settings.colorScheme == "Harbor" && SettingsStore.shared.settings.customThemes["Lagoon"] == nil, "rename custom theme")
+            let copy = ThemeEditor(store: .shared)
+            copy.duplicate()
+            copy.save()
+            check(SettingsStore.shared.settings.customThemes.count == 2, "clone a custom theme")
+            let light = CustomTheme(base: "Light", colors: ["keyword": "#001122", "accent": "#446688",
+                                                               "sidebarBackground": "#887766", "findCurrentForeground": "#112233"])
+            let sample = Theme(preview: light)
+            check(sample.color("background").preferenceHex == "#FFFFFFFF" &&
+                  sample.color(for: .keyword).preferenceHex == "#001122FF" &&
+                  sample.chromeColor("sidebarBackground").preferenceHex == "#887766FF" &&
+                  sample.color("findCurrentBackground").preferenceHex == "#446688FF" &&
+                  sample.color("findCurrentForeground").preferenceHex == "#112233FF",
+                  "light copies inherit base colors and apply syntax, chrome and find overrides")
+            let customDisk = SettingsStore(url: folder.appendingPathComponent("themes.json"))
+            check(customDisk.update {
+                $0 = SettingsStore.shared.settings
+                $0.customThemes["Harbor"]?.colors["sidebarBackground"] = "#13579B80"
+            }, "persist custom themes")
+            let saved = SettingsStore(url: customDisk.url).settings
+            check(saved.customThemes["Harbor"]?.colors["sidebarBackground"] == "#13579B80" &&
+                  saved.currentTheme.colors["sidebarBackground"] == nil, "independent palettes survive restart")
             foreground.color = NSColor(hexString: "#123456")!; dialog.changeForTesting(foreground)
             check(Theme.shared.color("foreground").preferenceHex == "#123456FF", "color well updates theme")
             check((rich.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)?.preferenceHex == "#123456FF",

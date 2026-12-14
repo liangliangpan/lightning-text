@@ -41,6 +41,8 @@ enum Preview {
         snapshot(window: window, to: outputPath, suffix: "")
 
         controller.showFindPanelForPreview()
+        controller.findPanel?.searchField.stringValue = "documents"
+        controller.findPanelNext()
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         snapshot(window: window, to: outputPath, suffix: "-find")
 
@@ -56,6 +58,7 @@ enum Preview {
             snapshot(window: window, to: outputPath, suffix: "-light")
             SettingsStore.shared.mutate { $0 = settings }
         }
+        controller.escapePressed()
         controller.showCommandPalette(nil)
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         snapshot(window: window, to: outputPath, suffix: "-palette")
@@ -81,8 +84,19 @@ enum Preview {
     }
 
     static func snapshot(window: NSWindow, to path: String, suffix: String) {
-        guard let view = window.contentView, let rep = render(view) else { return }
-        guard let data = rep.representation(using: .png, properties: [:]) else { return }
+        guard let view = window.contentView else { return }
+        var data: Data?
+        window.effectiveAppearance.performAsCurrentDrawingAppearance {
+            guard let rep = render(view), let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
+            // Window backgrounds are outside the content view in AppKit.
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            NSColor.windowBackgroundColor.setFill()
+            NSRect(x: 0, y: 0, width: rep.pixelsWide, height: rep.pixelsHigh).fill(using: .destinationOver)
+            NSGraphicsContext.restoreGraphicsState()
+            data = rep.representation(using: .png, properties: [:])
+        }
+        guard let data else { return }
         let url = URL(fileURLWithPath: path + suffix + ".png")
         try? data.write(to: url)
         print("preview: \(url.path)")
@@ -123,10 +137,9 @@ enum Preview {
         let source = """
         import Foundation
 
-        /// A small, deliberately varied file so the preview exercises most
-        /// token roles: keywords, types, strings, numbers, comments.
+        /// Keep recently opened documents in memory for quick access.
         final class DocumentStore {
-            private var documents: [String: Document] = [:]
+            private var documents: [String: Document] = [:]\(wrapSample)
             let capacity: Int = 512
 
             func load(_ url: URL, completion: @escaping (Result<Document, Error>) -> Void) {
@@ -155,10 +168,9 @@ enum Preview {
 
         // Numbers, operators and a string with escapes.
         let ratio = 0.75 * 3.5e-2 + 42 - 0x1F
-        \(wrapSample)
         let greeting = "hello, \\"world\\""
         """
-        let url = previewDirectory().appendingPathComponent("preview-sample.swift")
+        let url = previewDirectory().appendingPathComponent("DocumentStore.swift")
         try? (source + "\n" + filler + "\n").write(to: url, atomically: true, encoding: .utf8)
         return url
     }
@@ -173,7 +185,7 @@ enum Preview {
             "threshold": null
         }
         """
-        let url = previewDirectory().appendingPathComponent("preview-sample.json")
+        let url = previewDirectory().appendingPathComponent("settings.json")
         try? source.write(to: url, atomically: true, encoding: .utf8)
         return url
     }
