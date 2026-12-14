@@ -9,8 +9,8 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
     let follow = NSButton(checkboxWithTitle: T("Follow", "跟踪"), target: nil, action: nil)
     private(set) var rows: [LogChunk.Row] = []
     let autoScroll = NSButton(checkboxWithTitle: T("Auto-scroll", "自动滚动"), target: nil, action: nil)
-    let rowField = NSTextField(string: "50000")
-    let sizeField = NSTextField(string: "16")
+    let rowField = NSTextField(string: String(LogTail.Limits.defaults.rows))
+    let sizeField = NSTextField(string: String(LogTail.Limits.defaults.bytes >> 20))
     // While filtering, retain the bounded, unfiltered window so changing a
     // query never seeks back through the file or interrupts live collection.
     private var retained: [LogChunk.Row] = []
@@ -20,29 +20,45 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
     private var revision = 0
     private var invalid = false
     private let limits = NSStackView()
-    private var rowLimit = 50_000
-    private var sizeLimit = 16
+    private let indicator = NSTextField(labelWithString: "")
+    private(set) var contextPopover: NSPopover?
+    private var contextTask: Task<Void, Never>?
+    private var readError: String?
+    private var rowLimit = LogTail.Limits.defaults.rows
+    private var sizeLimit = LogTail.Limits.defaults.bytes >> 20
+    private var tailLimits: LogTail.Limits { .init(rows: rowLimit, bytes: sizeLimit << 20) }
+    private(set) var initialRead = 0
+    private(set) var fileSize: UInt64 = 0
+    private(set) var stamp: DiskStamp?
+    let tailURL: URL?
     private(set) var bytes = 0
     private(set) var evicted = 0
     private var total = 0
     private var feed: LogFeed? { didSet { oldValue?.cancel() } }
     var monitoring: Bool { follow.state == .on && feed != nil }
-    func monitors(_ file: URL?) -> Bool { file != nil && file == url && monitoring }
+    func monitors(_ file: URL?) -> Bool { tailURL == nil && file != nil && file == url && monitoring }
     private var serial = 0
     private let queue = OperationQueue()
     private let snapshot: GapBuffer
     private let url: URL?
-    private weak var source: Document?
     private let clipboard: NSPasteboard
     var jump: ((Int) -> Void)?
     var followChanged: ((Bool) -> Void)?
 
-    init(doc: Document, clipboard: NSPasteboard, owner: NSWindow?, monitor: Bool = false) {
-        self.source = doc
+    convenience init(doc: Document, clipboard: NSPasteboard, owner: NSWindow?, monitor: Bool = false) {
+        self.init(source: doc, tail: nil, clipboard: clipboard, owner: owner, monitor: monitor)
+    }
+    convenience init(tail: URL, clipboard: NSPasteboard, owner: NSWindow?) {
+        self.init(source: nil, tail: tail, clipboard: clipboard, owner: owner, monitor: true)
+    }
+    private init(source doc: Document?, tail: URL?, clipboard: NSPasteboard, owner: NSWindow?, monitor: Bool) {
+        tailURL = tail
         self.clipboard = clipboard
-        snapshot = doc.buffer
-        url = doc.url
-        super.init(title: (monitor ? T("Log Monitor", "日志监控") : T("Filter Lines", "按行筛选")) + " — " + doc.tabTitle, table: table, owner: owner)
+        snapshot = doc?.buffer ?? GapBuffer()
+        url = tail ?? doc?.url
+        let name = tail != nil ? T("Monitor from End", "从尾部监控") :
+            (monitor ? T("Log Monitor", "日志监控") : T("Filter Lines", "按行筛选"))
+        super.init(title: name + " — " + (tail?.lastPathComponent ?? doc?.tabTitle ?? ""), table: table, owner: owner)
         filter.placeholderString = T("Filter lines…", "筛选行…")
         filter.delegate = self
         filter.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -50,8 +66,12 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
         regex.toolTip = T("Regular expression", "正则表达式")
         sensitive.toolTip = T("Match case", "区分大小写")
         filter.toolTip = T("Filter retained and incoming lines", "筛选保留的日志和新行")
-        follow.isEnabled = url != nil && !doc.isDirty && doc.encoding == .utf8
+        follow.isEnabled = tail != nil || (url != nil && doc?.isDirty == false && doc?.encoding == .utf8)
         follow.toolTip = T("Watch a saved UTF-8 file on disk", "跟踪磁盘上已保存的 UTF-8 文件")
+        if tail != nil {
+            follow.toolTip = T("Pause collection. Resume to read the latest rows again.", "取消跟踪可暂停接收，恢复时重新读取末尾记录。")
+            window?.representedURL = tail
+        }
         for control in [sensitive, regex, invert, follow] {
             control.target = self
             control.action = #selector(rebuild)
@@ -79,8 +99,8 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
         window?.minSize = NSSize(width: 776, height: 310)
         NotificationCenter.default.addObserver(self, selector: #selector(userScrolled),
                                                name: NSScrollView.didLiveScrollNotification, object: scroll)
-        column(table, "line", T("Line", "行"), 90)
-        column(table, "text", T("Content", "内容"), 710)
+        column(table, "line", tail == nil ? T("Line", "行") : T("Byte offset", "字节偏移"), tail == nil ? 90 : 140)
+        column(table, "text", T("Content", "内容"), tail == nil ? 710 : 650)
         table.allowsMultipleSelection = true
         table.dataSource = self
         table.delegate = self
@@ -93,6 +113,7 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
     }
     required init?(coder: NSCoder) { fatalError() }
     override func windowWillClose(_ notification: Notification) {
+        closeContext()
         queue.cancelAllOperations()
         serial += 1
         revision += 1
@@ -103,7 +124,7 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let r = rows[row]
-        if tableColumn?.identifier.rawValue == "line" { return label(table, "\(r.number)", secondary: true) }
+        if tableColumn?.identifier.rawValue == "line" { return label(table, tailURL == nil ? String(r.number) : String(r.offset), secondary: true) }
         return label(table, String(r.text.prefix(8192)))
     }
     private func configureLimits() {
@@ -129,6 +150,11 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
         reset.controlSize = .small
         reset.toolTip = T("50,000 rows or 16 MiB, whichever comes first", "默认 50,000 行或 16 MiB，先达到的限制生效")
         limits.spacing = 7
+        if tailURL != nil {
+            indicator.font = .systemFont(ofSize: 11, weight: .semibold)
+            limits.addArrangedSubview(indicator)
+            limits.setCustomSpacing(18, after: indicator)
+        }
         for view in [label(T("Keep last", "保留最近")), rowField, label(T("rows or", "行或")), sizeField, label("MiB"), reset,
                      NSView(), autoScroll] as [NSView] { limits.addArrangedSubview(view) }
         bar.addArrangedSubview(limits)
@@ -136,8 +162,8 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
     }
 
     @objc func resetLimits() {
-        rowField.stringValue = "50000"
-        sizeField.stringValue = "16"
+        rowField.integerValue = LogTail.Limits.defaults.rows
+        sizeField.integerValue = LogTail.Limits.defaults.bytes >> 20
         applyLimits()
     }
     @objc func applyLimits() {
@@ -150,7 +176,8 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
         }
         rowLimit = count
         sizeLimit = mib
-        if monitoring { refreshRows(live: true, reset: false) }
+        if tailURL != nil { feed?.updateLimits(tailLimits) }
+        if monitoring || tailURL != nil { refreshRows(live: true, reset: false) }
     }
     func controlTextDidEndEditing(_ obj: Notification) {
         if let field = obj.object as? NSTextField, field === rowField || field === sizeField { applyLimits() }
@@ -177,7 +204,11 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
         queue.cancelAllOperations()
         pendingFrom = nil
         filtering = false
-        if live && feed != nil {
+        if tailURL != nil && !live {
+            serial += 1
+            feed = nil
+        }
+        if (live && feed != nil) || (tailURL != nil && !live) {
             if rule == nil { retained = rows }
             rule = matcher.query.isEmpty ? nil : matcher
             rows = []
@@ -200,10 +231,18 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
         table.reloadData()
         status.stringValue = T("Filtering…", "正在筛选…")
         if live, let url {
-            feed = LogFeed(url: url) { [weak self] result in
+            if tailURL != nil {
+                status.stringValue = T("Reading from end…", "正在读取文件末尾…")
+                indicator.stringValue = T("●  Reading", "●  读取中")
+                indicator.textColor = .secondaryLabelColor
+            }
+            feed = LogFeed(url: url, tail: tailURL == nil ? nil : tailLimits) { [weak self] result in
                 guard let self, current == self.serial else { return }
                 do { self.accept(try result.get(), live: true) }
-                catch { self.status.stringValue = error.localizedDescription }
+                catch {
+                    self.readError = error.localizedDescription
+                    self.updateStatus(live: true)
+                }
             }
             return
         }
@@ -236,6 +275,7 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
         if !rows.isEmpty { table.scrollRowToVisible(rows.count - 1) }
     }
     @objc func clearRows() {
+        closeContext()
         revision += 1
         filtering = false
         pendingFrom = nil
@@ -244,15 +284,37 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
         bytes = 0
         evicted = 0
         table.reloadData()
-        updateStatus(live: monitoring)
+        updateStatus(live: monitoring || tailURL != nil)
     }
     private func updateStatus(live: Bool) {
+        if tailURL != nil {
+            if !monitoring {
+                indicator.stringValue = T("●  Paused", "●  已暂停")
+                indicator.textColor = .secondaryLabelColor
+            } else if readError != nil {
+                indicator.stringValue = T("●  Waiting", "●  等待中")
+                indicator.textColor = .systemOrange
+            } else {
+                indicator.stringValue = T("●  LIVE", "●  实时")
+                indicator.textColor = .systemGreen
+            }
+        }
         guard !invalid else { return }
+        if let readError, monitoring { status.stringValue = readError; return }
         let kept = rule == nil ? rows.count : retained.count
         let mode = live ? T("Following disk", "跟踪磁盘") : T("Tab snapshot", "标签快照")
         let count = live ? T("\(rows.count) matched  /  \(kept) retained  ·  \(total) read",
                              "匹配 \(rows.count)  /  保留 \(kept)  ·  已读 \(total) 行") : "\(rows.count) / \(total)"
-        status.stringValue = count + "   ·   " + mode + (filtering ? T("   ·   Filtering…", "   ·   筛选中…") : "")
+        if tailURL != nil {
+            let size = ByteCountFormatter.string(fromByteCount: Int64(clamping: fileSize), countStyle: .file)
+            let used = String(format: "%.2f MiB", Double(bytes) / 1048576)
+            status.stringValue = T("\(rows.count) matched / \(kept) retained  ·  \(used)  ·  File \(size)",
+                                   "匹配 \(rows.count) / 保留 \(kept) 行  ·  \(used)  ·  文件 \(size)")
+            status.stringValue += filtering ? T("  ·  Filtering…", "  ·  筛选中…") :
+                T("  ·  Double-click for context", "  ·  双击查看上下文")
+        } else {
+            status.stringValue = count + "   ·   " + mode + (filtering ? T("   ·   Filtering…", "   ·   筛选中…") : "")
+        }
         status.toolTip = live ? T("Last \(rowLimit) lines or \(sizeLimit) MiB before filtering. Long lines show the first 256 KiB.",
                                    "筛选前保留最近 \(rowLimit) 行或 \(sizeLimit) MiB，超长行只显示前 256 KiB。") : nil
     }
@@ -287,9 +349,16 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
         queue.addOperation(op)
     }
     func accept(_ chunk: LogChunk, live: Bool) {
+        readError = nil
+        if let stamp = chunk.stamp {
+            self.stamp = stamp
+            fileSize = chunk.fileSize
+            if chunk.initialRead > 0 || fileSize == 0 { initialRead = chunk.initialRead }
+        }
         total = chunk.total
         let reset = chunk.from == 1
         if reset {
+            closeContext()
             rows = []; retained = []; bytes = 0; evicted = 0
             if live {
                 revision += 1
@@ -352,9 +421,60 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
         if live && autoScroll.state == .on { latest() }
         updateStatus(live: live)
     }
-    @objc private func jumpToLine() {
-        guard rows.indices.contains(table.clickedRow) else { return }
-        jump?(rows[table.clickedRow].number)
+    private func closeContext() {
+        contextTask?.cancel()
+        contextTask = nil
+        contextPopover?.close()
+        contextPopover = nil
+    }
+
+    @objc private func jumpToLine() { inspect(table.clickedRow) }
+    func inspect(_ index: Int) {
+        guard rows.indices.contains(index) else { return }
+        let row = rows[index]
+        guard let url = tailURL, let stamp else { jump?(row.number); return }
+        closeContext()
+        autoScroll.state = .off
+        let anchor = table.rect(ofRow: index)
+        contextTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let result = Result { try LogTail.context(at: url, stamp: stamp, row: row) }
+            await MainActor.run { [weak self] in
+                guard !Task.isCancelled, let self, self.window?.isVisible == true else { return }
+                do { self.showContext(try result.get(), offset: row.offset, anchor: anchor) }
+                catch { self.status.stringValue = error.localizedDescription }
+            }
+        }
+    }
+    private func showContext(_ context: LogTail.Context, offset: UInt64, anchor: NSRect) {
+        let panel = NSPopover(), content = NSViewController()
+        let body = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 332))
+        let title = NSTextField(labelWithString: T("Log context  ·  Byte \(offset)", "日志上下文  ·  字节偏移 \(offset)"))
+        title.frame = NSRect(x: 14, y: 300, width: 612, height: 20)
+        title.font = .systemFont(ofSize: 12, weight: .semibold)
+        let box = NSScrollView(frame: NSRect(x: 0, y: 0, width: 640, height: 294))
+        box.hasVerticalScroller = true
+        let text = NSTextView(frame: box.bounds)
+        text.isEditable = false
+        text.isVerticallyResizable = true
+        text.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        text.autoresizingMask = .width
+        text.textContainer?.widthTracksTextView = true
+        text.textContainerInset = NSSize(width: 10, height: 12)
+        text.string = context.text
+        text.font = font
+        text.textColor = .labelColor
+        text.textStorage?.addAttribute(.backgroundColor, value: NSColor.controlAccentColor.withAlphaComponent(0.25),
+                                       range: context.highlight)
+        text.setSelectedRange(context.highlight)
+        box.documentView = text
+        body.addSubview(title)
+        body.addSubview(box)
+        content.view = body
+        panel.behavior = .transient
+        panel.contentViewController = content
+        contextPopover = panel
+        panel.show(relativeTo: anchor, of: table, preferredEdge: .maxY)
+        text.centerSelectionInVisibleArea(nil)
     }
     @objc func copyLines() {
         let selection = table.selectedRowIndexes

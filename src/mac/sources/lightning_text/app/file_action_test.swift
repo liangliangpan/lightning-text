@@ -164,6 +164,17 @@ enum FileActionTest {
             try check(["Rename", "Copy", "Paste", "Reveal in Finder", "Move to Trash…", "Show Git History"].allSatisfy {
                 fileMenu?.item(withTitle: $0) != nil
             }, "file menu")
+            guard let tailItem = fileMenu?.item(withTitle: "Monitor from End…") else {
+                throw FileActionError("missing tail command")
+            }
+            let originalTab = controller.activeDocument
+            fileMenu?.performActionForItem(at: fileMenu!.index(of: tailItem))
+            let tail = controller.dataWindows.values.compactMap { $0 as? LogWindow }.first
+            try check(tail?.tailURL == original && tail?.monitoring == true && controller.activeDocument === originalTab,
+                      "file context menu opens independent tail")
+            tail?.close()
+            controller.window?.makeKeyAndOrderFront(nil)
+            try check(folderMenu?.item(withTitle: "Monitor from End…") == nil, "tail action is only for files")
             try check(folderMenu?.item(withTitle: "New Folder…") != nil && folderMenu?.item(withTitle: "Show Git History")?.isEnabled == true,
                       "folder-specific menu")
             try check(list.menu(for: try event(root))?.item(withTitle: "Move to Trash…") == nil, "project root protected")

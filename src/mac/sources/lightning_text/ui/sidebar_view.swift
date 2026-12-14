@@ -342,6 +342,7 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
             add(.newFolder, T("New Folder…", "新建文件夹…"), "folder.badge.plus")
         } else {
             add(.open, L("Open"), "doc")
+            add(.monitorTail, T("Monitor from End…", "从尾部监控…"), "waveform.path.ecg")
         }
         add(.git, L("Show Git History"))
         menu.addItem(.separator())

@@ -19,6 +19,7 @@ enum Localizer {
         GitHub Repository|GitHub 项目主页
         Tools|工具
         Log Monitor Mode|日志监控模式
+        Monitor File from End…|从文件尾部开始监控…
         Compare Folders…|对比文件夹…
         Conversions|编解码与时间
         Format SQL|格式化 SQL

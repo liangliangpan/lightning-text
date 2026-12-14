@@ -20,7 +20,7 @@ Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch b
 
 ## Try it on a real request
 
-1. **Find the request ID.** Open a saved UTF-8 log and choose **Tools → Log Monitor Mode**. Filter by text, case or regex, exclude matches and pause auto-scroll. The monitor tracks appends, truncation and rotation. Its adjustable limits default to the latest 50,000 lines or 16 MiB of text before filtering, whichever comes first.
+1. **Find the request ID.** Choose **Tools → Monitor File from End…** for a large UTF-8 log or right-click a file in the sidebar and choose **Monitor from End…**. This reads the tail without opening the full file. Double-click a row for context at its byte offset. For a log already open in the editor, use **Tools → Log Monitor Mode**. Filter by text, case or regex, exclude matches and pause auto-scroll. The monitor tracks appends, truncation and rotation. Its adjustable limits default to the latest 50,000 lines or 16 MiB of text before filtering, whichever comes first.
 2. **Replay the request.** Open the bundled **Postman** tool from **…** on the tab bar. Import cURL, select an environment and press ⌘Return to send. Review the HTTP permission first. Authentication values you explicitly remember are stored in plain text.
 3. **Check what changed.** Copy each response into a separate tab. Right-click one tab to mark it as **Diff Source** and choose **JSON Diff Target** on the other. Reordering object keys produces no diff. Array order and numeric spelling still matter.
 4. **Write it up.** Paste screenshots into Markdown and save to place them in a nearby `assets/` folder. Use the eye icon for a full preview or press ⌘\ for a live split. Markdown and HTML previews can load remote resources automatically.

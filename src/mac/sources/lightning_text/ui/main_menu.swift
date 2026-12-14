@@ -285,6 +285,7 @@ enum MainMenu {
         tools.addItem(withTitle: json.title, action: nil, keyEquivalent: "").submenu = json
         tools.addItem(tool(.log))
         tools.addItem(item("Log Monitor Mode", #selector(MainWindowController.toggleLogMonitor(_:)), ""))
+        tools.addItem(item("Monitor File from End…", #selector(MainWindowController.monitorFileFromEnd(_:)), ""))
         tools.addItem(tool(.csv))
         tools.addItem(item("Compare Folders…", #selector(MainWindowController.compareFolders(_:)), ""))
         tools.addItem(.separator())

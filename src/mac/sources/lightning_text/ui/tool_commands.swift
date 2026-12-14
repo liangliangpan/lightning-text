@@ -1,5 +1,35 @@
 import AppKit
 
+enum LargeLogOpen {
+    case tail, normal, cancel
+
+    static func shouldOffer(_ url: URL, size: Int) -> Bool {
+        guard size > 512 * 1024 * 1024 else { return false }
+        let name = url.lastPathComponent.lowercased()
+        if name.hasSuffix(".log") { return true }
+        guard let split = name.range(of: ".log.", options: .backwards) else { return false }
+        let rotation = name[split.upperBound...]
+        return rotation.first?.isNumber == true && rotation.allSatisfy { $0.isNumber || ".-_".contains($0) }
+    }
+
+    static func prompt(_ url: URL, size: Int) -> Self {
+        let alert = NSAlert()
+        let length = ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
+        alert.messageText = T("Large log file", "大型日志文件")
+        alert.informativeText = url.lastPathComponent + "  ·  " + length + "\n\n" +
+            T("Monitor the latest lines without loading the entire log. Opening normally may use substantial memory.",
+              "从尾部监控只读取最近的记录。正常打开整个日志可能占用大量内存。")
+        alert.addButton(withTitle: T("Monitor from End", "从尾部监控"))
+        alert.addButton(withTitle: T("Open Normally", "正常打开"))
+        alert.addButton(withTitle: L("Cancel")).keyEquivalent = "\u{1b}"
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .tail
+        case .alertSecondButtonReturn: return .normal
+        default: return .cancel
+        }
+    }
+}
+
 private enum PreparedData {
     case tree(JSONNode)
     case csv(CSVTable)
@@ -38,6 +68,29 @@ extension MainWindowController {
         case .log: showLog(monitor: false)
         default: prepare(tool)
         }
+    }
+
+    @objc func monitorFileFromEnd(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.title = L("Monitor File from End…")
+        panel.prompt = T("Monitor", "监控")
+        panel.message = T("Choose a UTF-8 log. Only recent lines will be loaded.", "选择 UTF-8 日志，只读取末尾的记录。")
+        panel.allowsMultipleSelection = true
+        panel.directoryURL = projectRoot ?? activeDocument.url?.deletingLastPathComponent()
+        if panel.runModal() == .OK {
+            for url in panel.urls { monitorTail(url) }
+        }
+    }
+
+    @discardableResult
+    func monitorTail(_ url: URL) -> LogWindow {
+        if let existing = dataWindows.values.compactMap({ $0 as? LogWindow }).first(where: { $0.tailURL == url }) {
+            existing.window?.makeKeyAndOrderFront(nil)
+            return existing
+        }
+        let view = LogWindow(tail: url, clipboard: pasteboard, owner: window)
+        showDataWindow(view)
+        return view
     }
 
     var activeLogMonitor: LogWindow? {

@@ -101,8 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ sender: NSApplication, openFiles filenames: [String]) {
         let urls = filenames.map { URL(fileURLWithPath: $0) }
         if let controller = focusedEditor {
-            controller.open(urls: urls)
             controller.showWindow(nil)
+            controller.open(urls: urls)
         } else {
             pendingFiles.append(contentsOf: urls)
         }

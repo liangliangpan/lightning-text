@@ -554,8 +554,10 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         window?.makeFirstResponder(documentFocus)
     }
 
-    private func shouldLoadInBackground(_ url: URL, asHex: Bool, encoding: String.Encoding?) -> Bool {
-        guard ((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) >= 1_048_576 else { return false }
+    var chooseLargeLog: (URL, Int) -> LargeLogOpen = LargeLogOpen.prompt
+
+    private func shouldLoadInBackground(_ url: URL, asHex: Bool, encoding: String.Encoding?, size: Int? = nil) -> Bool {
+        guard (size ?? (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) >= 1_048_576 else { return false }
         return asHex || encoding != nil || PluginLibrary.shared.match(url) == nil
     }
 
@@ -653,7 +655,15 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
                 history.opened(activeDocument)
                 continue
             }
-            if shouldLoadInBackground(url, asHex: asHex, encoding: encoding) {
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            if !asHex && pendingOpens[url] == nil && LargeLogOpen.shouldOffer(url, size: size) {
+                switch chooseLargeLog(url, size) {
+                case .tail: monitorTail(url); continue
+                case .cancel: continue
+                case .normal: break
+                }
+            }
+            if shouldLoadInBackground(url, asHex: asHex, encoding: encoding, size: size) {
                 requestOpen(url, asHex: asHex, encoding: encoding, allowPreview: allowPreview)
                 continue
             }
@@ -2746,6 +2756,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         do {
             switch action {
             case .open: open(urls: [url])
+            case .monitorTail: monitorTail(url)
             case .git: showGitHistory(url)
             case .reveal: NSWorkspace.shared.activateFileViewerSelecting([url])
             case .copyPath:

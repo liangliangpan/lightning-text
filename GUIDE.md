@@ -450,6 +450,7 @@ native AppKit windows and run locally. They add no permanent tab-bar controls.
 | Tools ▸ JSON | Minify a JSON document, escape plain text as a JSON string or unescape a string. |
 | Tab context menu | Mark one tab as **Diff Source**. Choose **JSON Diff Target** on another to compare canonical views. Object key order is ignored. Array order and numeric spelling still matter. Both source tabs stay untouched. |
 | Tools ▸ Filter Lines & Follow Log | Filter the current snapshot by text or regular expression, invert the filter or copy matching lines. Double-click a line to jump to the source. **Follow** tracks a saved, unmodified UTF-8 file on disk, including appends, truncation and rotation. |
+| Tools ▸ Monitor File from End | Choose one or more UTF-8 logs. Each opens in a separate tail window without loading a document into the editor. |
 | Tools ▸ Log Monitor Mode | Open the live monitor on a saved UTF-8 file. The menu is off by default. Turn it off or close the monitor to stop. |
 | Tools ▸ Edit CSV Table | Edit fields, add columns and add or remove rows. Quoted fields can contain commas, quotes and newlines. Files with a `.tsv` extension use tabs. |
 | Tools ▸ Conversions | Convert UTF-8 text to or from Base64, percent-encode or decode a URL component, or convert between Unix timestamps and UTC. Timestamp units are inferred by magnitude. |
@@ -681,18 +682,33 @@ examples. Existing v1/v2 web plug-ins keep their original APIs.
 
 ## Log monitor controls
 
+**Monitor File from End…** also appears as **Monitor from End…** when you
+right-click a file in the Files sidebar. On a normal open, logs larger than
+512 MiB (including numeric and date rotations like `server.log.1` and
+`server.log.2026-12-14`) offer tail monitoring, opening normally, or cancel.
+An explicit Hex open bypasses this prompt. Opening normally reads the full file.
+
+Tail mode reads backward in blocks from the end, stopping at the row or byte
+budget. The initial byte budget includes line endings. Position is a zero-based
+byte offset, so there is no scan to count earlier lines. Double-click a row to
+pause scrolling and see nearby text in a read-only popover. Turn off Follow
+to freeze and filter the current view. Turn it back on to reload the latest
+rows using the current limits. File rotation starts at the new file’s tail.
+The file size and retained text size are shown separately.
+
 Follow retains the latest **50,000 lines or 16 MiB** of UTF-8 line text,
 whichever comes first. Set either value in the monitor and press Return or
 leave the field. Limits apply before filtering, in this window, and exclude
 the editor buffer and object overhead. Reset restores the defaults. Lowering a
 limit drops older lines immediately. Increasing it gives new lines more room.
-Each live line uses at most its first 256 KiB for display and matching.
+Each live record keeps at most 256 KiB of source bytes. A record longer
+than the entire initial tail window starts at its latest available fragment.
 
 Type to filter retained and incoming lines. **Aa** matches case, `.*` uses a
 regular expression and **Exclude** reverses the match. Clear the query to see all
 retained rows. **Clear** empties the list without changing the file. Scroll up
 to pause automatic scrolling while collection continues. Jump to the latest
-line to resume. Double-clicking a new line may reload the clean source tab.
+line to resume. When following an editor tab, double-clicking a new line may reload that clean source tab.
 
 ## Markdown, HTML and SVG preview
 
@@ -1295,6 +1311,7 @@ LT_BIN="build/mac/LightningText.app/Contents/MacOS/LightningText"
 "$LT_BIN" --textplugintest   # package and exercise Markdown Polish from the checkout
 "$LT_BIN" --selftest         # engine assertions
 "$LT_BIN" --basiceditingtest # Chinese/Unicode insertion, selection, deletion, clipboard and IME contracts
+"$LT_BIN" --tailtest         # independent log windows, offsets, limits and rotation
 "$LT_BIN" --tooltest         # data tools, tables, log rotation, archives and workspace switching
 "$LT_BIN" --stresstest       # paged edits, search, session recovery, interrupted saves and WebKit teardown
 "$LT_BIN" --performancetest  # large lines, bounded caches, folding, Unicode and randomized buffer edits

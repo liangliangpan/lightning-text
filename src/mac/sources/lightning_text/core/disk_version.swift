@@ -26,6 +26,8 @@ struct DiskStamp: Equatable {
         modifiedNanos = info.st_mtimespec.tv_nsec
     }
 
+    var isRegularFile: Bool { status == 0 }
+
     func sameFile(as other: DiskStamp?) -> Bool {
         status == 0 && other?.status == 0 && other?.device == device && other?.inode == inode
     }
