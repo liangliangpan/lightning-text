@@ -409,10 +409,9 @@ enum DocumentPreviewTest {
                     document.querySelector('h1')?.textContent === 'LightningText' &&
                     document.querySelector('a')?.getAttribute('href') === 'readme_cn.md' &&
                     document.querySelector('a')?.textContent === '简体中文' &&
-                    !!document.querySelector('table') && document.images.length > 1 &&
-                    Array.from(document.images).every(img => img.naturalWidth > 0) &&
+                    !!document.querySelector('table') && document.images.length === 0 &&
                     !!document.querySelector('a[href^="https:"]')
-                    """), "Help previews the packaged README with images and the language link")
+                    """), "Help previews the text-only README with tables and the language link")
             let originalPreview = controller.preview
             app.sendAction(readme, to: controller, from: nil)
             check(controller.tabs.count == count && controller.preview === originalPreview, "reuse English preview")
@@ -422,8 +421,15 @@ enum DocumentPreviewTest {
             }
             guard follow(.chinese) else { print("preview FAIL follow Chinese README"); return 1 }
             check(controller.activeDocument.url == chinese && controller.tabs.count == count + 1 &&
-                  rendered("document.querySelector('h1')?.textContent === 'LightningText 闪电文本' && document.querySelector('a')?.textContent === 'English' && document.images[1]?.naturalWidth > 0"),
+                  rendered("document.querySelector('h1')?.textContent === 'LightningText 闪电文本' && document.querySelector('a')?.textContent === 'English' && document.images.length === 0 && !!document.querySelector('table')"),
                   "Chinese preview renders offline")
+            check(follow(.comparison) && rendered("""
+                document.querySelector('h1')?.textContent.includes('Sublime Text') &&
+                document.images.length === 0 && document.querySelectorAll('table').length >= 3
+                """), "Chinese comparison retains benchmark tables without images")
+            controller.closeTab()
+            app.sendAction(readme, to: controller, from: nil)
+            _ = follow(.chinese)
             check(follow(.readme) && controller.tabs.count == count + 1 &&
                   rendered("document.querySelector('h1')?.textContent === 'LightningText'"), "return link reuses English tab")
             check(follow(.chinese) && controller.tabs.count == count + 1, "reuse Chinese tab")
@@ -441,14 +447,14 @@ enum DocumentPreviewTest {
                   "README opens the English plug-in protocol offline")
             controller.closeTab()
             app.sendAction(readme, to: controller, from: nil)
-            check(follow(.guide) && rendered("document.querySelector('h1')?.textContent === 'LightningText User Guide'"),
+            check(follow(.guide) && rendered("document.querySelector('h1')?.textContent === 'LightningText User Guide' && document.images.length === 0"),
                   "README opens the detailed guide offline")
             controller.closeTab()
             app.sendAction(readme, to: controller, from: nil)
             check(follow(.comparisonEnglish) && rendered("""
                 document.querySelector('h1')?.textContent.includes('Sublime Text') &&
-                document.images.length === 3 && Array.from(document.images).every(img => img.naturalWidth > 0)
-                """), "README opens the bundled comparison with all three offline charts")
+                document.images.length === 0 && document.querySelectorAll('table').length >= 3
+                """), "English comparison retains benchmark tables without images")
             controller.closeTab()
             app.sendAction(readme, to: controller, from: nil)
             controller.escapePressed()

@@ -60,7 +60,7 @@ final class GitHistoryPlugin {
 }
 
 extension MainWindowController {
-    func showGitHistory(_ url: URL) { gitHistory.open(url, host: self) }
+    @objc func showGitHistory(_ url: URL) { gitHistory.open(url, host: self) }
 
     @objc func canCommitGitFile(_ url: URL) -> NSNumber {
         let blocked = siblingEditors.flatMap { $0.tabs }.contains {

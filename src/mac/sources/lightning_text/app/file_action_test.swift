@@ -63,9 +63,16 @@ enum FileActionTest {
             }
             for (i, message) in ["Add retry metrics", "Handle the initial attempt", "Adjust backoff for slow connections"].enumerated() {
                 try sample(i + 1)
+                if i == 2 {
+                    try "let delay = 3\n".write(to: folder.appendingPathComponent("RetryPolicy.swift"),
+                                                 atomically: true, encoding: .utf8)
+                }
                 try git("add", ".")
                 try git("commit", "-qm", message)
             }
+            try "Notes".write(to: to.appendingPathComponent("Log.txt"), atomically: true, encoding: .utf8)
+            try git("add", ".")
+            try git("commit", "-qm", "Archive notes")
             try sample(5)
             controller.showWindow(nil)
             let reveal = "Reveal in Sidebar"
@@ -150,14 +157,53 @@ enum FileActionTest {
             try check(["Rename", "Copy", "Paste", "Reveal in Finder", "Move to Trash…", "Show Git History"].allSatisfy {
                 fileMenu?.item(withTitle: $0) != nil
             }, "file menu")
-            try check(folderMenu?.item(withTitle: "New Folder…") != nil && folderMenu?.item(withTitle: "Show Git History") == nil,
+            try check(folderMenu?.item(withTitle: "New Folder…") != nil && folderMenu?.item(withTitle: "Show Git History")?.isEnabled == true,
                       "folder-specific menu")
             try check(list.menu(for: try event(root))?.item(withTitle: "Move to Trash…") == nil, "project root protected")
+            func views(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(views) }
+            func folderPanel(_ url: URL) throws -> NSWindow {
+                guard let menu = list.menu(for: try event(url)), let command = menu.item(withTitle: "Show Git History"),
+                      command.isEnabled else { throw FileActionError("missing folder command") }
+                menu.performActionForItem(at: menu.index(of: command))
+                guard let window = controller.gitHistory.panels[url.standardizedFileURL]?.window else {
+                    throw FileActionError("missing folder panel")
+                }
+                return window
+            }
+            let rootPanel = try folderPanel(root)
+            let rootControls = views(rootPanel.contentView!)
+            try check(wait {
+                rootControls.compactMap { $0 as? NSTableView }.contains { $0.numberOfRows == 5 }
+            }, "project root includes all commits")
+            rootPanel.close()
+            let directoryPanel = try folderPanel(folder)
+            let folderControls = views(directoryPanel.contentView!)
+            guard let paths = folderControls.first(where: { $0.identifier?.rawValue == "git.changedFiles" }) as? NSTableView,
+                  let commits = folderControls.compactMap({ $0 as? NSTableView }).first(where: { $0 !== paths }),
+                  let openFile = folderControls.first(where: { $0.identifier?.rawValue == "git.openFile" }) as? NSButton
+            else { throw FileActionError("directory history controls") }
+            let diffs = folderControls.compactMap { $0 as? NSTextView }.filter { !$0.isEditable }
+            try check(wait { commits.numberOfRows == 4 && paths.numberOfRows == 1 &&
+                diffs.contains { $0.string.contains("+    let retryLimit = 5") } }, "scoped working tree")
+            try check(folderControls.first { $0.identifier?.rawValue == "git.commit" }?.isHidden == true,
+                      "no bulk commit in directory mode")
+            commits.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+            try check(wait { paths.numberOfRows == 2 && diffs.contains { $0.string.contains("+    let retryLimit = 3") } },
+                      "revision has two changed files, first selected")
+            if let path = ProcessInfo.processInfo.environment["LT_GIT_PREVIEW"] {
+                directoryPanel.contentView?.layoutSubtreeIfNeeded()
+                Preview.snapshot(window: directoryPanel, to: path, suffix: "-folder")
+            }
+            paths.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+            try check(wait { diffs.contains { $0.string.contains("+let delay = 3") } }, "switch per-file diff")
+            paths.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+            openFile.performClick(nil)
+            try check(controller.gitHistory.panels[original.standardizedFileURL] != nil, "drill into single-file panel")
+            directoryPanel.close()
             let idx = fileMenu!.indexOfItem(withTitle: "Show Git History")
             fileMenu?.performActionForItem(at: idx)
             guard let panel = controller.gitHistory.panels[original.standardizedFileURL]?.window,
                   let content = panel.contentView else { throw FileActionError("bundled panel") }
-            func views(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(views) }
             let controls = views(content)
             let table = controls.compactMap { $0 as? NSTableView }.first
             let code = controls.compactMap { $0 as? NSTextView }.first { !$0.isEditable && !$0.isHiddenOrHasHiddenAncestor }
@@ -202,6 +248,7 @@ enum FileActionTest {
                 let editor = controller.activeEditorForPreview.menu(for: click)
                 editor?.update()
                 let menus = [list.menu(for: click), list.menu(for: try event(original, open: true)),
+                             list.menu(for: try event(root)), list.menu(for: try event(folder)),
                              controller.tabBar(menuFor: 0), editor]
                 try check(menus.allSatisfy { menu in
                     guard let git = menu?.item(withTitle: "Show Git History") else { return false }

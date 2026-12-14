@@ -52,6 +52,12 @@ final class GitHistoryPanel: NSWindowController, NSWindowDelegate, NSTableViewDa
     private let filter = NSSearchField()
     private let table = NSTableView()
     private let list = NSScrollView()
+    private let files = NSTableView()
+    private let fileList = NSScrollView()
+    private let openFile = NSButton()
+    private var changes: [GitChange] = []
+    private var changingFiles = false
+    private var folder: Bool { file.hasDirectoryPath }
     private let code = NSTextView()
     private let content = NSScrollView()
     private let after = NSScrollView()
@@ -141,6 +147,29 @@ final class GitHistoryPanel: NSWindowController, NSWindowDelegate, NSTableViewDa
         message.delegate = self
         message.identifier = .init("git.message")
         commit.identifier = .init("git.commit")
+        if folder {
+            message.isHidden = true
+            commit.isHidden = true
+            button(openFile, t("File History…", "文件历史…"), "arrow.up.forward", #selector(openSelectedFile))
+            openFile.identifier = .init("git.openFile")
+            files.identifier = .init("git.changedFiles")
+            files.addTableColumn(NSTableColumn(identifier: .init("path")))
+            files.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+            files.headerView = nil
+            files.style = .inset
+            files.rowHeight = 22
+            files.delegate = self
+            files.dataSource = self
+            files.allowsEmptySelection = false
+            files.setAccessibilityLabel(t("Changed files", "变更文件"))
+            files.target = self
+            files.doubleAction = #selector(openSelectedFile)
+            fileList.documentView = files
+            fileList.hasVerticalScroller = true
+            fileList.autohidesScrollers = true
+            body.addSubview(fileList)
+            body.addSubview(openFile)
+        }
         filter.placeholderString = t("Filter by message, author or hash", "筛选提交说明、作者或哈希")
         filter.delegate = self
         mode.segmentCount = 3
@@ -149,7 +178,7 @@ final class GitHistoryPanel: NSWindowController, NSWindowDelegate, NSTableViewDa
         mode.setLabel(t("File", "文件"), forSegment: 2)
         mode.selectedSegment = 0
         mode.target = self
-        mode.action = #selector(showDetail)
+        mode.action = #selector(showPatch)
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
@@ -166,7 +195,7 @@ final class GitHistoryPanel: NSWindowController, NSWindowDelegate, NSTableViewDa
         table.delegate = self
         table.dataSource = self
         table.allowsEmptySelection = false
-        table.setAccessibilityLabel(t("File history", "文件历史"))
+        table.setAccessibilityLabel(folder ? t("Folder history", "文件夹历史") : t("File history", "文件历史"))
         list.documentView = table
         list.hasVerticalScroller = true
         list.autohidesScrollers = true
@@ -229,23 +258,30 @@ final class GitHistoryPanel: NSWindowController, NSWindowDelegate, NSTableViewDa
         place(refresh, w - 128, 14, 116, 34)
         place(rules[0], 0, 62, w, 1)
         place(filter, 10, 76, left - 20, 25)
-        place(list, 0, 113, left, h - 239)
-        place(more, 12, h - 120, left - 24, 32)
-        place(rules[1], left, 63, 1, h - 147)
+        let bottom = h - (folder ? 52 : 85)
+        place(list, 0, 113, left, bottom - 154)
+        place(more, 12, bottom - 35, left - 24, 32)
+        place(rules[1], left, 63, 1, bottom - 62)
         place(header, left + 15, 75, w - left - 154, 20)
         place(details, left + 15, 101, w - left - 205, 17)
         place(copy, w - 129, 68, 121, 31)
         place(mode, w - 185, 99, 174, 25)
         place(rules[2], left + 1, 132, w - left - 1, 1)
         let middle = floor((w + left) / 2)
-        let y: CGFloat = comparing ? 158 : 133
-        place(content, left + 1, y, (comparing ? middle : w) - left - 1, h - y - 85)
-        place(beforeLabel, left + 15, 138, middle - left - 24, 18)
-        place(afterLabel, middle + 15, 138, w - middle - 24, 18)
-        place(gutter, middle, 133, 1, h - 218)
-        place(after, middle + 1, y, w - middle - 1, h - y - 85)
-        place(rules[3], 0, h - 85, w, 1)
-        place(status, 15, h - 74, w - 30, 19)
+        let fileHeight: CGFloat = folder ? min(160, floor(h * 0.22), CGFloat(changes.count) * 24 + 14) : 0
+        if folder {
+            place(fileList, left + 1, 133, w - left - 1, fileHeight)
+            place(openFile, w - 176, bottom + 8, 165, 34)
+        }
+        let top = 133 + fileHeight
+        let y = top + (comparing ? 25 : 0)
+        place(content, left + 1, y, (comparing ? middle : w) - left - 1, bottom - y)
+        place(beforeLabel, left + 15, top + 5, middle - left - 24, 18)
+        place(afterLabel, middle + 15, top + 5, w - middle - 24, 18)
+        place(gutter, middle, top, 1, bottom - top)
+        place(after, middle + 1, y, w - middle - 1, bottom - y)
+        place(rules[3], 0, bottom, w, 1)
+        place(status, 15, bottom + (folder ? 16 : 11), w - (folder ? 200 : 30), 19)
         place(message, 15, h - 46, w - 184, 27)
         place(commit, w - 159, h - 50, 150, 34)
     }
@@ -262,11 +298,16 @@ final class GitHistoryPanel: NSWindowController, NSWindowDelegate, NSTableViewDa
         refresh.isEnabled = !busy
         more.isEnabled = !busy && rows.count >= limit
         filter.isEnabled = !busy && !rows.isEmpty
-        message.isEnabled = !busy && state?.changed == true
+        message.isEnabled = !folder && !busy && state?.changed == true
         commit.isEnabled = message.isEnabled && !message.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         copy.isEnabled = selected != nil
         mode.isEnabled = !busy && (selected != nil || state?.changed == true)
-        mode.setEnabled(selected != nil, forSegment: 2)
+        mode.setEnabled(selected != nil && (!folder || selectedChange?.status != "D"), forSegment: 2)
+        if folder {
+            files.isEnabled = !busy
+            mode.isEnabled = !busy && selectedChange != nil
+            openFile.isEnabled = !busy && selectedChange != nil && selectedChange?.status.contains("D") != true
+        }
         table.isEnabled = !busy
     }
 
@@ -291,11 +332,16 @@ final class GitHistoryPanel: NSWindowController, NSWindowDelegate, NSTableViewDa
                     self.state = state
                     self.rows = rows
                     self.loading = false
-                    self.location.stringValue = repo.directory.lastPathComponent + "  /  " + repo.path
+                    self.location.stringValue = repo.directory.lastPathComponent + (repo.path == "." ? "" : "  /  " + repo.path)
                     self.branch.stringValue = "⑂  " + state.branch
                     self.applyFilter(keep: hash)
-                    self.tell(notice ?? self.t("\(rows.count) commits loaded · Commits use saved content only.",
-                                               "已加载 \(rows.count) 条提交 · 仅提交已保存的内容。"))
+                    if self.folder {
+                        self.tell(self.t("\(rows.count) commits · Double-click a file for history and commits.",
+                                         "\(rows.count) 条提交 · 双击文件可查看历史或提交该文件。"))
+                    } else {
+                        self.tell(notice ?? self.t("\(rows.count) commits loaded · Commits use saved content only.",
+                                                   "已加载 \(rows.count) 条提交 · 仅提交已保存的内容。"))
+                    }
                 }
             } catch {
                 let reason = error.localizedDescription
@@ -305,6 +351,7 @@ final class GitHistoryPanel: NSWindowController, NSWindowDelegate, NSTableViewDa
                     self.repository = nil
                     self.rows = []
                     self.state = nil
+                    if self.folder { self.setChanges([]) }
                     self.visible = []
                     self.table.reloadData()
                     self.header.stringValue = self.t("History unavailable", "无法读取历史")
@@ -337,8 +384,23 @@ final class GitHistoryPanel: NSWindowController, NSWindowDelegate, NSTableViewDa
         showDetail()
     }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { state == nil ? 0 : visible.count + 1 }
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        if tableView === files { return changes.count }
+        return state == nil ? 0 : visible.count + 1
+    }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        if tableView === files {
+            guard changes.indices.contains(row) else { return nil }
+            let id = NSUserInterfaceItemIdentifier("change")
+            let cell = files.makeView(withIdentifier: id, owner: self) as? NSTextField ?? NSTextField(labelWithString: "")
+            cell.identifier = id
+            cell.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+            cell.lineBreakMode = .byTruncatingMiddle
+            let change = changes[row]
+            cell.stringValue = change.status.padding(toLength: 2, withPad: " ", startingAt: 0) + "   " + change.path
+            cell.toolTip = change.path
+            return cell
+        }
         let id = NSUserInterfaceItemIdentifier("revision")
         let cell = table.makeView(withIdentifier: id, owner: self) as? RevisionCell ?? RevisionCell()
         cell.identifier = id
@@ -363,7 +425,36 @@ final class GitHistoryPanel: NSWindowController, NSWindowDelegate, NSTableViewDa
         let i = table.selectedRow - 1
         return visible.indices.contains(i) ? visible[i] : nil
     }
-    func tableViewSelectionDidChange(_ notification: Notification) { showDetail() }
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        if notification.object as? NSTableView === files {
+            if !changingFiles { showPatch() }
+        } else { showDetail() }
+    }
+
+    private var selectedChange: GitChange? {
+        changes.indices.contains(files.selectedRow) ? changes[files.selectedRow] : nil
+    }
+
+    private func setChanges(_ paths: [GitChange]) {
+        changingFiles = true
+        changes = paths
+        files.reloadData()
+        if !paths.isEmpty {
+            files.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+            files.scrollRowToVisible(0)
+        }
+        changingFiles = false
+        controls()
+    }
+
+    @objc private func openSelectedFile() {
+        guard openFile.isEnabled, let change = selectedChange, let repo = repository else { return }
+        guard let url = repo.localFile(change) else {
+            tell(t("This file is no longer available locally.", "此文件在本地已不可用。"), error: true)
+            return
+        }
+        _ = host?.perform(NSSelectorFromString("showGitHistory:"), with: url)
+    }
 
     @objc private func copyHash() {
         guard let hash = selected?.hash else { return }
@@ -372,29 +463,71 @@ final class GitHistoryPanel: NSWindowController, NSWindowDelegate, NSTableViewDa
         tell(t("Copied commit hash", "已复制提交哈希"))
     }
 
-    @objc private func showDetail() {
+    private func showDetail() {
         guard let repo = repository, let state, !loading, !committing else { return }
-        controls()
-        request += 1
-        let token = request
-        guard let revision = selected else {
+        if let revision = selected {
+            header.stringValue = revision.subject
+            header.toolTip = revision.subject
+            details.stringValue = "\(revision.author)  ·  \(revision.time)  ·  \(revision.short)"
+            details.toolTip = revision.path
+        } else {
             if mode.selectedSegment == 2 { mode.selectedSegment = 0 }
             header.toolTip = file.path
             details.toolTip = state.head
             header.stringValue = t("Working tree", "工作区")
             details.stringValue = state.head.isEmpty ? t("Initial commit", "首次提交") : "HEAD  ·  \(state.head.prefix(9))"
+        }
+        guard folder else { showPatch(); return }
+        guard let revision = selected else {
+            setChanges(state.changes)
+            showPatch()
+            return
+        }
+        setChanges([])
+        request += 1
+        let token = request
+        display(t("Loading…", "正在加载…"), patch: false)
+        queue.cancelAllOperations()
+        queue.addOperation { [weak self] in
+            let result = Result { try repo.changedFiles(in: revision) }
+            DispatchQueue.main.async {
+                guard let self, !self.closed, token == self.request else { return }
+                switch result {
+                case .success(let paths):
+                    self.setChanges(paths)
+                    self.showPatch()
+                case .failure(let error): self.display(error.localizedDescription, patch: false)
+                }
+            }
+        }
+    }
+
+    @objc private func showPatch() {
+        guard let repo = repository, let state, !loading, !committing else { return }
+        let change = selectedChange, revision = selected
+        if revision == nil || change?.status == "D" {
+            if mode.selectedSegment == 2 { mode.selectedSegment = 0 }
+        }
+        controls()
+        request += 1
+        let token = request
+        if folder && change == nil {
+            display(t("No changes in this folder.", "当前文件夹没有改动。"), patch: false)
+            return
+        }
+        if !folder && revision == nil {
             display(state.patch, patch: !state.untracked)
             return
         }
-        header.stringValue = revision.subject
-        header.toolTip = revision.subject
-        details.stringValue = "\(revision.author)  ·  \(revision.time)  ·  \(revision.short)"
-        details.toolTip = revision.path
         let snapshot = mode.selectedSegment == 2
         display(t("Loading…", "正在加载…"), patch: false)
         queue.cancelAllOperations()
         queue.addOperation { [weak self] in
-            let result = Result { try repo.detail(revision, snapshot: snapshot) }
+            let result = Result { () -> String in
+                if let revision { return try repo.detail(revision, snapshot: snapshot, change: change) }
+                if let change { return try repo.workingPatch(change, head: state.head) }
+                return ""
+            }
             DispatchQueue.main.async {
                 guard let self, !self.closed, token == self.request else { return }
                 switch result {
@@ -447,7 +580,7 @@ final class GitHistoryPanel: NSWindowController, NSWindowDelegate, NSTableViewDa
     }
 
     @objc private func performCommit() {
-        guard let repo = repository, let state, commit.isEnabled else { return }
+        guard !folder, let repo = repository, let state, commit.isEnabled else { return }
         let check = NSSelectorFromString("canCommitGitFile:")
         guard let allowed = host?.perform(check, with: file)?.takeUnretainedValue() as? NSNumber, allowed.boolValue else {
             tell(t("Save this file in the editor first, then refresh.", "请先在编辑器中保存文件，再刷新。"), error: true)

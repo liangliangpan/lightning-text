@@ -67,13 +67,17 @@
 
 本机新开进程时，LightningText 更快显示正文，主进程常驻内存也更低。进入编辑后，输入和切换标签的差距只有几毫秒，波动区间重叠，无法据此判断哪款打字更流畅。
 
+<!-- online-only -->
 以下三张图使用同一次测试的数据（LightningText `54dc583` 与 Sublime Text Build 4215）。每组上方蓝条代表 LightningText，下方橙条代表 Sublime Text。横轴从零开始，条形越短，耗时或内存占用越少。
+<!-- /online-only -->
 
 ### 启动后多久能看到内容
 
 四轮中位数，括号为最快到最慢，单位为毫秒。数值越小，等待越短。
 
+<!-- online-only -->
 ![启动耗时对比。默认设置下显示 100 MiB 日志正文的中位数为 339 和 1,408 毫秒，统一关闭换行后为 383 和 1,120 毫秒。](charts/launch_time.svg)
+<!-- /online-only -->
 
 | 场景 | LightningText | Sublime Text | 中位数相差 |
 | --- | ---: | ---: | ---: |
@@ -89,7 +93,9 @@
 
 从发送按键算到测试窗口正文发生可见变化。每款应用、每项操作各测 56 次，单位为毫秒。**P95** 指约 95% 的操作能在这个时间内完成。
 
+<!-- online-only -->
 ![输入与切换标签耗时。LightningText 的中位数略低，Sublime Text 的 P95 略低。](charts/editing_latency.svg)
+<!-- /online-only -->
 
 | 操作 | LightningText 中位数 | Sublime Text 中位数 | LightningText P95 | Sublime Text P95 |
 | --- | ---: | ---: | ---: | ---: |
@@ -102,7 +108,9 @@ LightningText 的中位数较低，Sublime Text 的 P95 较低。抓取窗口、
 
 下表只统计主进程，不含插件宿主等辅助进程。内存单位为 MiB，约等于日常所说的 MB。常驻值取窗口出现后第 5.5 秒，峰值取观测期间的最高值。每格为四轮中位数及范围。
 
+<!-- online-only -->
 ![主进程内存对比。100 MiB 日志的常驻内存中位数为 166.2 和 208.6 MiB，峰值中位数为 191.4 和 208.6 MiB。](charts/resident_memory.svg)
+<!-- /online-only -->
 
 | 场景 | LightningText 常驻 | Sublime Text 常驻 | LightningText 峰值 | Sublime Text 峰值 |
 | --- | ---: | ---: | ---: | ---: |

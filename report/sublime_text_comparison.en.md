@@ -67,13 +67,17 @@ Sources include the [LightningText user guide](../GUIDE.md), [project search imp
 
 Starting a new process on this Mac, LightningText showed text sooner and the main process used less resident memory. During editing, typing and tab switching were only a few milliseconds apart. The ranges overlap, so these results cannot establish which editor feels smoother.
 
+<!-- online-only -->
 All three charts use the same test series (LightningText `54dc583` and Sublime Text Build 4215). In each pair the upper blue bar represents LightningText and the lower orange bar represents Sublime Text. Axes start at zero. Shorter bars mean less time or memory.
+<!-- /online-only -->
 
 ### Time to first content
 
 Times in milliseconds are medians of four runs. Parentheses show the fastest and slowest run.
 
+<!-- online-only -->
 ![Median time to first text in a 100 MiB log was 339 versus 1,408 ms at defaults and 383 versus 1,120 ms with wrapping off.](charts/launch_time_en.svg)
+<!-- /online-only -->
 
 | Scenario | LightningText | Sublime Text | Median gap |
 | --- | ---: | ---: | ---: |
@@ -89,7 +93,9 @@ The first four rows use defaults. LightningText disables wrapping by default and
 
 We measured from sending a key event until the document area visibly changed. Each action was measured 56 times per app. All values are in milliseconds. About 95% of actions finished within the **P95** time.
 
+<!-- online-only -->
 ![Typing and tab switching. LightningText had slightly lower medians and Sublime Text slightly lower P95 times.](charts/editing_latency_en.svg)
+<!-- /online-only -->
 
 | Action | LightningText median | Sublime Text median | LightningText P95 | Sublime Text P95 |
 | --- | ---: | ---: | ---: | ---: |
@@ -102,7 +108,9 @@ LightningText had lower medians and Sublime Text lower P95 values. Window captur
 
 Only the main process is included. Helper processes such as plug-in hosts are excluded. Memory is in MiB, close to decimal MB. We recorded resident memory 5.5 seconds after the first window appeared and the highest sample during observation. Each cell gives the median and range of four runs.
 
+<!-- online-only -->
 ![For a 100 MiB log, median RSS was 166.2 versus 208.6 MiB. Median peaks were 191.4 versus 208.6 MiB.](charts/resident_memory_en.svg)
+<!-- /online-only -->
 
 | Scenario | LightningText RSS | Sublime Text RSS | LightningText peak | Sublime Text peak |
 | --- | ---: | ---: | ---: | ---: |

@@ -296,8 +296,8 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
             add(.newFolder, T("New Folder…", "新建文件夹…"), "folder.badge.plus")
         } else {
             add(.open, L("Open"), "doc")
-            add(.git, L("Show Git History"), enabled: GitHistoryPlugin.enabled)
         }
+        add(.git, L("Show Git History"), enabled: GitHistoryPlugin.enabled)
         menu.addItem(.separator())
         if inTree && url != rootURL { add(.rename, T("Rename", "重命名"), "pencil") }
         add(.copy, L("Copy"), "doc.on.doc")

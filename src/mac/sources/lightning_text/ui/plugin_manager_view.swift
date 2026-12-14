@@ -75,8 +75,8 @@ final class PluginManagerView: NSStackView {
         addArrangedSubview(note)
         let git = toggle(T("Git History", "Git 历史"), id: "org.lightningtext.git-history",
                          on: GitHistoryPlugin.enabled, action: #selector(toggleGitHistory(_:)))
-        addArrangedSubview(row([git, label(T("Built-in · Right-click a file to view history or commit",
-                                              "内置 · 右键点击文件即可查看历史或提交"), secondary: true)]))
+        addArrangedSubview(row([git, label(T("Built-in · Right-click a file or folder to view history",
+                                              "内置 · 右键点击文件或文件夹查看历史"), secondary: true)]))
         let list = library.plugins
         addArrangedSubview(label(T("Installed (\(list.count))", "已安装（\(list.count)）")))
         for plugin in list {

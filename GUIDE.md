@@ -121,6 +121,12 @@ or Esc to cancel. Copy and paste use file URLs, including copies from Finder. A 
 numbered copy. Dropping onto another folder and moving to the Trash both require confirmation.
 Moving a folder updates its open files across windows. Save or close modified files before trashing them.
 
+Right-click any folder in **Files**, including the project root, and choose **Show Git History**.
+The left column shows the working tree and commits that affect that directory and its descendants.
+Select a revision, then a path on the right to review its patch or snapshot. Deleted files retain their
+diffs. Double-click an available local file or choose **File History** to review and commit it individually.
+Folder history is scoped to the current path, so it does not follow directory moves.
+
 Right-click a saved file or tab and choose **Show Git History**. The bundled panel uses the system Git
 and follows renames. Search loaded commits by message, author or hash. Load older commits in groups of 100.
 **Changes** shows a patch, **Split** aligns the two sides of small patches and **File** reads a revision.
@@ -698,7 +704,7 @@ profiles. Editing figures show the median and P95 of 56 actions per app.
 
 Typing and tab switching were close. LightningText had lower medians,
 Sublime Text had lower P95s, and both used little CPU while idle.
-The [charts, ranges and methodology](report/sublime_text_comparison.en.md) explain
+The [tables, ranges and methodology](report/sublime_text_comparison.en.md) explain
 the impact of wrapping and startup time. The historical results below use
 other hardware and measurement points.
 
@@ -1141,6 +1147,9 @@ preferences, flush system caches or stop an existing editor session.
 
 ## Screenshots
 
+[Browse the screenshot gallery on GitHub](https://github.com/liangliangpan/lightning-text/tree/main/screenshots).
+
+<!-- online-only -->
 | | |
 | --- | --- |
 | ![Appearance](screenshots/appearance.png) | ![Theme editor](screenshots/theme-editor.png) |
@@ -1148,6 +1157,7 @@ preferences, flush system caches or stop an existing editor session.
 | ![Find panel](screenshots/find-panel.png) | ![Command palette](screenshots/command-palette.png) |
 | ![Word wrap](screenshots/word-wrap.png) | ![Project sidebar](screenshots/sidebar.png) |
 | ![JSON tree](screenshots/json-tree.png) | ![CSV table](screenshots/csv-table.png) |
+<!-- /online-only -->
 
 ## Layout
 

@@ -32,6 +32,11 @@ import Foundation
         let repo = try GitHistory(file: file, chinese: false)
         let initial = try repo.checkout()
         try check(initial.untracked && initial.head.isEmpty, "untracked on unborn branch")
+        let project = try GitHistory(file: root, chinese: false)
+        let unborn = try project.checkout()
+        try check(project.isFolder && project.path == "." && unborn.head.isEmpty &&
+                  unborn.changes.map(\.path) == [file.lastPathComponent], "root before initial commit")
+        try rejected("never commit an entire folder") { _ = try project.commit("all", reviewed: unborn) }
         _ = try repo.commit("Initial notes", reviewed: initial)
         try check(try !repo.checkout().changed, "clean after initial commit")
         try "unrelated\n".write(to: other, atomically: true, encoding: .utf8)
@@ -64,6 +69,44 @@ import Foundation
         try rejected("partial staging") { _ = try renamed.commit("partial", reviewed: renamed.checkout()) }
         try check(try git("show", ":" + name) == "version 3\n", "partial stage preserved")
         try check(try git("log", "-1", "--format=%s") == "Move notes\n", "failed commits leave HEAD unchanged")
+        let sources = try GitHistory(file: moved.deletingLastPathComponent(), chinese: false)
+        let scoped = try sources.revisions(limit: 20)
+        try check(scoped.count == 1 && scoped.first?.subject == "Move notes", "folder history excludes sibling commits")
+        try check(try project.revisions(limit: 20).count == 4, "root has all commits")
+        let draft = try sources.checkout()
+        try check(draft.changes.count == 1 && draft.changes[0].status == "MM" &&
+                  draft.changes[0].path == name, "staged and unstaged changes in nested folder")
+        try check(try sources.workingPatch(draft.changes[0], head: draft.head).contains("+version 4"),
+                  "working tree change preview")
+        let nested = root.appendingPathComponent("Sources/[v1] 中文", isDirectory: true)
+        try manager.createDirectory(at: nested, withIntermediateDirectories: true)
+        let child = nested.appendingPathComponent("a b.txt")
+        try "new line\n".write(to: child, atomically: true, encoding: .utf8)
+        try "elsewhere\n".write(to: other, atomically: true, encoding: .utf8)
+        try check(try sources.checkout().changes.count == 2, "untracked descendant without sibling")
+        try git("add", "-A")
+        try git("commit", "-qm", "Mixed folders")
+        let latest = try sources.revisions(limit: 1)
+        let paths = try sources.changedFiles(in: latest[0])
+        try check(paths.count == 2 && paths.allSatisfy { $0.path.hasPrefix("Sources/") },
+                  "one history row per commit with only paths under folder")
+        let sub = try GitHistory(file: nested, chinese: false)
+        let one = try sub.changedFiles(in: latest[0])
+        try check(one.count == 1 && one[0].status == "A" && sub.localFile(one[0]) == child, "literal folder name")
+        try check(sub.localFile(GitChange(status: "M", path: other.lastPathComponent)) == nil,
+                  "cannot open a sibling through folder history")
+        try check(try sub.detail(latest[0], snapshot: true, change: one[0]) == "new line\n", "folder snapshot")
+        try check(try sub.detail(latest[0], snapshot: false, change: one[0]).contains("+new line"), "folder patch")
+        try manager.removeItem(at: child)
+        let deletion = try sub.checkout()
+        try check(deletion.changes.first?.status == " D" && sub.localFile(one[0]) == nil, "deleted path stays in diff only")
+        try check(try sub.workingPatch(deletion.changes[0], head: deletion.head).contains("-new line"), "deletion patch")
+        try git("add", "-A")
+        try git("commit", "-qm", "Remove nested file")
+        let deleted = try sub.revisions(limit: 20)
+        try check(deleted.count == 2 && deleted[0].subject == "Remove nested file" &&
+                  deleted[1].subject == "Mixed folders", "directory history after deletion")
+        try check(try sub.changedFiles(in: deleted[0]).first?.status == "D", "historical deletion")
         print("Git history: \(count) checks passed")
     }
 }

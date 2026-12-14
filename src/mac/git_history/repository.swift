@@ -15,18 +15,25 @@ struct Revision {
     var short: String { String(hash.prefix(9)) }
 }
 
+struct GitChange {
+    let status: String
+    let path: String
+}
+
 struct Checkout {
     let head: String
     let branch: String
     let status: String
     let patch: String
     let fingerprint: Data
+    var changes: [GitChange] = []
     var changed: Bool { !status.isEmpty }
     var untracked: Bool { status == "??" }
 }
 
 struct GitHistory {
     let file: URL
+    let isFolder: Bool
     let directory: URL
     let path: String
     let chinese: Bool
@@ -82,19 +89,20 @@ struct GitHistory {
 
     init(file: URL, chinese: Bool) throws {
         let pathURL = file.standardizedFileURL
-        let info = try pathURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-        guard info.isRegularFile == true, info.isSymbolicLink != true else {
-            throw GitProblem(chinese ? "请选择常规文件。" : "Select a regular file.")
+        let info = try pathURL.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey])
+        isFolder = info.isDirectory == true
+        guard isFolder || info.isRegularFile == true, info.isSymbolicLink != true else {
+            throw GitProblem(chinese ? "请选择文件或文件夹。" : "Select a regular file or folder.")
         }
-        let base = pathURL.deletingLastPathComponent()
+        let base = isFolder ? pathURL : pathURL.deletingLastPathComponent()
         let bytes = try Self.run(["rev-parse", "--show-toplevel"], at: base)
         let root = URL(fileURLWithPath: String(decoding: bytes.dropLast(), as: UTF8.self), isDirectory: true)
         let prefix = root.resolvingSymlinksInPath().pathComponents
         let components = pathURL.resolvingSymlinksInPath().pathComponents
-        guard components.starts(with: prefix), components.count > prefix.count else { throw GitProblem("Invalid worktree.") }
+        guard components.starts(with: prefix), isFolder || components.count > prefix.count else { throw GitProblem("Invalid worktree.") }
         self.file = pathURL
         self.directory = root
-        self.path = components.dropFirst(prefix.count).joined(separator: "/")
+        self.path = components == prefix ? "." : components.dropFirst(prefix.count).joined(separator: "/")
         self.chinese = chinese
     }
 
@@ -103,9 +111,12 @@ struct GitHistory {
     }
 
     func revisions(limit: Int) throws -> [Revision] {
-        let data = try Self.run(["log", "--follow", "--no-ext-diff", "--no-textconv",
-                                 "-n", String(limit), "--format=%H%x00%an%x00%aI%x00%s",
-                                 "--name-only", "-z", "--", path], at: directory)
+        // A directory can change many paths in a single commit. Read only the
+        // metadata here and fetch paths when the user selects a revision.
+        var args = ["log", "--no-ext-diff", "--no-textconv", "-n", String(limit),
+                    "--format=%H%x00%an%x00%aI%x00%s", "-z"]
+        args += isFolder ? ["--no-follow"] : ["--follow", "--name-only"]
+        let data = try Self.run(args + ["--", path], at: directory)
         let values = data.split(separator: 0, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
         var rows: [Revision] = []
         var i = 0
@@ -114,18 +125,47 @@ struct GitHistory {
             guard [40, 64].contains(hash.count), hash.allSatisfy(\.isHexDigit) else { i += 1; continue }
             let name = values[i + 4]
             rows.append(Revision(hash: hash, author: values[i + 1], time: values[i + 2], subject: values[i + 3],
-                                 path: name.hasPrefix("\n") ? String(name.dropFirst()) : name))
-            i += 5
+                                 path: isFolder ? path : (name.hasPrefix("\n") ? String(name.dropFirst()) : name)))
+            i += isFolder ? 4 : 5
         }
         return rows
     }
 
-    func detail(_ revision: Revision, snapshot: Bool) throws -> String {
-        let args = snapshot ? ["show", "--no-textconv", revision.hash + ":" + revision.path]
-            : ["show", "--no-ext-diff", "--no-textconv", "--format=", "--first-parent", revision.hash, "--", revision.path]
+    func changedFiles(in revision: Revision) throws -> [GitChange] {
+        let data = try Self.run(["show", "--no-ext-diff", "--no-textconv", "--format=", "--first-parent",
+                                 "--no-renames", "--name-status", "-z", revision.hash, "--", path], at: directory)
+        let fields = data.split(separator: 0)
+        return stride(from: 0, to: fields.count - fields.count % 2, by: 2).map {
+            GitChange(status: String(decoding: fields[$0], as: UTF8.self),
+                      path: String(decoding: fields[$0 + 1], as: UTF8.self))
+        }
+    }
+
+    func detail(_ revision: Revision, snapshot: Bool, change: GitChange? = nil) throws -> String {
+        let name = change?.path ?? revision.path
+        let args = snapshot ? ["show", "--no-textconv", revision.hash + ":" + name]
+            : ["show", "--no-ext-diff", "--no-textconv", "--format=", "--first-parent", "--no-renames", revision.hash, "--", name]
         let data = try Self.run(args, at: directory)
         if data.contains(0) { return t("Binary file", "二进制文件") }
         return String(decoding: data, as: UTF8.self)
+    }
+
+    func workingPatch(_ change: GitChange, head: String) throws -> String {
+        if change.status == "??" || head.isEmpty {
+            return t("Open File History to review this new file.", "打开文件历史可查看此新文件。")
+        }
+        return try output(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", head, "--", change.path])
+    }
+
+    func localFile(_ change: GitChange) -> URL? {
+        guard isFolder, path == "." || change.path.hasPrefix(path + "/") else { return nil }
+        // Keep the same spelling as the project and open tabs (e.g. /var).
+        let relative = path == "." ? change.path : String(change.path.dropFirst(path.count + 1))
+        let url = file.appendingPathComponent(relative, isDirectory: false)
+        guard url.resolvingSymlinksInPath().pathComponents.starts(with: file.resolvingSymlinksInPath().pathComponents),
+              let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              info.isRegularFile == true, info.isSymbolicLink != true else { return nil }
+        return url
     }
 
     private func fingerprint() throws -> Data {
@@ -139,6 +179,16 @@ struct GitHistory {
     func checkout() throws -> Checkout {
         let head = try output(["rev-parse", "--verify", "--quiet", "HEAD"], accepted: [0, 1]).trimmingCharacters(in: .newlines)
         let branch = try output(["symbolic-ref", "--quiet", "--short", "HEAD"], accepted: [0, 1]).trimmingCharacters(in: .newlines)
+        if isFolder {
+            let data = try Self.run(["status", "--porcelain=v1", "--no-renames", "--untracked-files=all",
+                                     "-z", "--", path], at: directory)
+            let changes = data.split(separator: 0).map {
+                GitChange(status: String(decoding: $0.prefix(2), as: UTF8.self),
+                          path: String(decoding: $0.dropFirst(3), as: UTF8.self))
+            }
+            return Checkout(head: head, branch: branch.isEmpty ? String(head.prefix(9)) : branch,
+                            status: changes.isEmpty ? "" : "folder", patch: "", fingerprint: Data(), changes: changes)
+        }
         let result = try output(["status", "--porcelain=v1", "--no-renames", "--ignored", "-z", "--", path])
         let code = String(result.prefix(2))
         let patch: String
@@ -165,6 +215,7 @@ struct GitHistory {
     }
 
     func commit(_ message: String, reviewed: Checkout) throws -> String {
+        guard !isFolder else { throw GitProblem(t("Choose a single file to commit.", "请选择单个文件提交。")) }
         let title = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, !title.contains("\0"), reviewed.changed else { throw GitProblem("Nothing to commit.") }
         let latest = try checkout()

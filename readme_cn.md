@@ -1,8 +1,10 @@
 [English](README.md)
 
+<!-- online-only -->
 <p align="center">
   <img src="screenshots/LightningText.png" width="112" alt="闪电文本图标">
 </p>
+<!-- /online-only -->
 
 # LightningText 闪电文本
 
@@ -10,7 +12,9 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 
 [下载 macOS 1.0](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) · [自定义主题](#自定义主题) · [英文详细手册](GUIDE.md) · [插件协议](plugins/README.md) · [与 Sublime Text 的对比报告](report/sublime_text_comparison.md) · [GPLv3](LICENSE)
 
+<!-- online-only -->
 ![LightningText 编辑 Swift 文件](screenshots/editor.png)
+<!-- /online-only -->
 
 本文介绍 `main` 分支。自定义主题、项目文件操作、Git 历史、多窗口和 SVG 文件关联等新功能请使用源码构建。
 
@@ -52,9 +56,11 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 3. 从右侧选择编辑区、查找、语法高亮、标签栏、小地图等分类。点色块选色，也可以输入 `#RRGGBB` 或带透明度的 `#RRGGBBAA`。用回转箭头恢复单项颜色。
 4. 查看左侧示例，点「保存并应用」切换主题，或点「取消」放弃本次编辑。各副本独立保存，旧版内置主题上的颜色设置会迁移到自定义副本。
 
+<!-- online-only -->
 | 外观设置 | 主题配置器 |
 | --- | --- |
 | ![主题选择框和齿轮](screenshots/appearance.png) | ![在主题配置器中预览自定义配色](screenshots/theme-editor.png) |
+<!-- /online-only -->
 
 ## 编辑与导航
 
@@ -83,9 +89,12 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 
 - 右键点击标签，在「在 Finder 中显示」下方选择「在侧边栏中显示」，会切换到「文件」，展开目录并滚动到选中的文件。项目树为空、标签未命名或文件不在树中时，此项置灰。
 - 右键点击侧栏文件或文件夹，可新建、重命名、复制、粘贴、复制路径或在 Finder 中显示。重命名后按回车生效，Esc 取消。拖到目标文件夹可移动。移动和移到废纸篓都需要确认。文件夹里有未保存的编辑时，需先保存或关闭对应标签才能删除。
+- 右键点击侧栏的项目根目录或子目录，选择「显示 Git 历史」。选中一次提交，右侧列出该目录下涉及的文件。单击查看差异，双击本地仍存在的文件进入单文件历史和提交面板。
 - 右键点击文件或标签，选择「显示 Git 历史」。可以按作者、提交说明或哈希筛选，查看单栏或左右分栏差异，读取历史版本并复制提交哈希。先保存文件，再刷新「工作区」，输入提交说明即可单独提交这个文件。其他已暂存文件保持原样。需要本机安装 Git，提交保留在本地。Git 历史默认启用，不显示标签栏图标。在「设置 → 插件」中停用后，右键菜单中的 Git 操作会置灰。
 
+<!-- online-only -->
 ![Git 历史面板左右对比重试次数的修改](screenshots/git-history.png)
+<!-- /online-only -->
 
 ## 文件、草稿与工作区
 
@@ -121,7 +130,7 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 
 每个标签独立记住编辑、全页预览或实时分栏状态，切换标签和重启应用后都会恢复。实时预览还会记住分隔线位置和源码是否折叠。切到其他标签时会释放预览视图，返回时按当前内容重新渲染。普通纯文本标签没有预览模式。
 
-**链接**　页内锚点可跳到对应标题。网页链接由默认浏览器打开，本地文件在 LightningText 打开，Markdown、HTML 和 SVG 会直接进入预览。选择「帮助 → README」，点击顶部的「简体中文」即可离线阅读中文版。
+**链接**　页内锚点可跳到对应标题。网页链接由默认浏览器打开，本地文件在 LightningText 打开，Markdown、HTML 和 SVG 会直接进入预览。选择「帮助 → README」，点击顶部的「简体中文」即可离线阅读文字和表格。界面截图和性能图表保留在 GitHub 网页版中。
 
 **预览资源**　Markdown 和 HTML 预览均可加载相对路径（包括上级目录）、绝对路径、符号链接和 HTTP/HTTPS 地址指向的图片、样式表与字体。**打开预览时可能自动向远程服务器发出请求。** 单个本地资源上限为 32 MiB。文档脚本和表单提交仍然禁用。
 
@@ -174,7 +183,7 @@ API v4 的处理型插件（`kind: "text"`）可为命令声明 `contextMenu: tr
 | 100 MiB 日志，主进程第 5.5 秒常驻内存 / 峰值 | 166.2 / 191.4 MiB | 208.6 / 208.6 MiB |
 | 100 MiB 日志，空闲 CPU | 0.15% | 0.13% |
 
-输入和切换标签的耗时接近。LightningText 的中位数略低，Sublime Text 的 P95 略低，两者空闲 CPU 占用都很小。[同机对比报告](report/sublime_text_comparison.md) 有图表、波动范围和测试方法，也解释了换行设置对结果的影响。[英文版历史基准](GUIDE.md#performance) 保留了其他版本和硬件的测量结果。
+输入和切换标签的耗时接近。LightningText 的中位数略低，Sublime Text 的 P95 略低，两者空闲 CPU 占用都很小。[同机对比报告](report/sublime_text_comparison.md) 列出实测数据、波动范围和测试方法，也解释了换行设置对结果的影响。[英文版历史基准](GUIDE.md#performance) 保留了其他版本和硬件的测量结果。
 
 在登录图形桌面的 Mac 上，从项目根目录运行以下命令。回归脚本为各组检查建立独立临时目录。
 

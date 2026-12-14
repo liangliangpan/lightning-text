@@ -32,18 +32,8 @@ fi
 cp "$BUILD_DIR/AppIcon.icns" "${OUT}/Contents/Resources/AppIcon.icns"
 cp "$ROOT/LICENSE" "$OUT/Contents/Resources/LICENSE"
 
-echo "==> packaging offline help"
-HELP="$OUT/Contents/Resources/help"
-mkdir -p "$HELP/plugins" "$HELP/screenshots" "$HELP/report/charts"
-cp "$ROOT/plugins/README.en.md" "$HELP/plugins/"
-cp "$ROOT/GUIDE.md" "$ROOT/README.md" "$ROOT/readme_cn.md" "$HELP/"
-cp "$ROOT/report/sublime_text_comparison.en.md" "$ROOT/report/sublime_text_comparison.md" "$HELP/report/"
-cp "$ROOT"/report/charts/*.svg "$HELP/report/charts/"
-cp "$ROOT/screenshots/LightningText.png" "$HELP/screenshots/"
-# Use smaller copies for the guide's inline screenshots and two-column gallery.
-sips -Z 1200 "$ROOT"/screenshots/{editor,appearance,theme-editor,git-history}.png --out "$HELP/screenshots/" >/dev/null
-sips -Z 560 "$ROOT"/screenshots/{command-palette,csv-table,find-panel,json-tree,selection,sidebar,word-wrap}.png \
-    --out "$HELP/screenshots/" >/dev/null
+echo "==> packaging text-only offline help"
+python3 tools/bundle_help.py "$ROOT" "$OUT/Contents/Resources/help"
 
 echo "==> building on-demand Git history plug-in"
 GIT_PANEL="$OUT/Contents/PlugIns/GitHistory.bundle"
