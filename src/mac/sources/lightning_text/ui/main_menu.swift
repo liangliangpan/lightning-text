@@ -5,6 +5,20 @@ extension NSApplication {
         (delegate as? AppDelegate)?.createEditor()
     }
 
+    @objc func switchTheme(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        SettingsStore.shared.mutate {
+            guard CustomTheme.builtIns.contains(name) || $0.customThemes[name] != nil else { return }
+            $0.colors.removeAll()
+            $0.colorScheme = name
+        }
+    }
+
+    @objc func togglePreviewType(_ sender: NSMenuItem) {
+        guard let type = sender.representedObject as? PreviewType else { return }
+        SettingsStore.shared.mutate { $0.previewTypes.formSymmetricDifference([type]) }
+    }
+
     @objc func showLightningTextAbout(_ sender: Any?) {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
@@ -19,7 +33,45 @@ extension NSApplication {
         credits.append(NSAttributedString(string: repository.absoluteString, attributes: [
             .link: repository, .font: NSFont.systemFont(ofSize: 11),
             .paragraphStyle: linkStyle, .foregroundColor: NSColor.linkColor]))
-        orderFrontStandardAboutPanel(options: [.applicationName: "LightningText", .credits: credits])
+        let release = AppVersion.current
+        orderFrontStandardAboutPanel(options: [.applicationName: "LightningText", .credits: credits,
+                                               .applicationVersion: release.version, .version: release.buildLabel])
+    }
+}
+
+// Populate on opening so renamed themes and external preference changes are reflected immediately.
+private final class QuickSettingsMenu: NSMenu, NSMenuDelegate {
+    let themes: Bool
+    init(themes: Bool) {
+        self.themes = themes
+        super.init(title: themes ? "Theme" : "Open in Preview")
+        delegate = self
+    }
+
+    required init(coder: NSCoder) { fatalError() }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        removeAllItems()
+        let settings = SettingsStore.shared.settings
+        if themes {
+            let custom = settings.customThemes.keys.sorted()
+            for name in CustomTheme.builtIns + custom {
+                if name == custom.first { addItem(.separator()) }
+                let title = name == "Monokai" ? L("Monokai (Dark)") : name == "Light" ? L("Light") : name
+                let item = addItem(withTitle: title, action: #selector(NSApplication.switchTheme(_:)), keyEquivalent: "")
+                item.target = NSApp
+                item.representedObject = name
+                item.state = name == settings.colorScheme ? .on : .off
+            }
+        } else {
+            for type in PreviewType.allCases {
+                let item = addItem(withTitle: type.title, action: #selector(NSApplication.togglePreviewType(_:)), keyEquivalent: "")
+                item.target = NSApp
+                item.representedObject = type
+                item.state = settings.previewTypes.contains(type) ? .on : .off
+                item.toolTip = L("Press Esc to edit. Markdown and HTML previews can load remote resources.")
+            }
+        }
     }
 }
 
@@ -39,8 +91,12 @@ enum MainMenu {
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About \(appName)", action: #selector(NSApplication.showLightningTextAbout(_:)), keyEquivalent: "").target = NSApp
+        appMenu.addItem(withTitle: "Check for Updates…", action: #selector(NSApplication.checkForLightningTextUpdates(_:)), keyEquivalent: "").target = NSApp
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Preferences…", action: #selector(MainWindowController.openPreferences(_:)), keyEquivalent: ",")
+        for submenu in [QuickSettingsMenu(themes: true), QuickSettingsMenu(themes: false)] {
+            appMenu.addItem(withTitle: submenu.title, action: nil, keyEquivalent: "").submenu = submenu
+        }
         appMenu.addItem(.separator())
         let servicesItem = appMenu.addItem(withTitle: "Services", action: nil, keyEquivalent: "")
         let servicesMenu = NSMenu()

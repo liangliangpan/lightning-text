@@ -567,9 +567,9 @@ enum DocumentPreviewTest {
                 let deadline = Date().addingTimeInterval(5)
                 while host.isOpeningFiles && Date() < deadline { spin(0.025) }
             }
-            let previous = SettingsStore.shared.settings.openInPreview
-            defer { SettingsStore.shared.mutate { $0.openInPreview = previous } }
-            SettingsStore.shared.mutate { $0.openInPreview = true }
+            let previous = SettingsStore.shared.settings.previewTypes
+            defer { SettingsStore.shared.mutate { $0.previewTypes = previous } }
+            SettingsStore.shared.mutate { $0.previewTypes = [.html] }
             win.open(urls: [site])
             check(win.isTextEditor && win.preview == nil, "existing source tabs ignore the new default")
             win.selectTab(at: 0)
@@ -594,6 +594,14 @@ enum DocumentPreviewTest {
             let fresh = MainWindowController(pasteboard: board)
             fresh.showWindow(nil)
             defer { fresh.window?.orderOut(nil) }
+            let mixed = MainWindowController(pasteboard: board)
+            mixed.open(urls: [site, note, svg])
+            check(mixed.tabs.map(\.previewMode) == [.full, nil, nil], "HTML only leaves Markdown and SVG in source mode")
+            SettingsStore.shared.mutate { $0.previewTypes = [.markdown, .svg] }
+            let other = MainWindowController(pasteboard: board)
+            other.open(urls: [note, svg, site])
+            check(other.tabs.map(\.previewMode) == [.full, .full, nil], "Markdown and SVG independently enabled")
+            SettingsStore.shared.mutate { $0.previewTypes = Set(PreviewType.allCases) }
             fresh.open(urls: [site, plain, note])
             check(fresh.tabs.map(\.previewMode) == [.full, nil, .full] &&
                   rendered("document.querySelector('h1')?.textContent === 'Note'", in: fresh),

@@ -54,6 +54,11 @@ final class SettingsStore {
                 throw Failure.invalid("Expected a finite number: " + key)
             }
         }
+        if let value = json["preview_file_types"] {
+            guard let types = value as? [String], types.allSatisfy({ PreviewType(rawValue: $0) != nil }) else {
+                throw Failure.invalid("Invalid preview file types.")
+            }
+        }
         if let value = json["plugin_icon_order"] {
             guard let ids = value as? [String], ids.allSatisfy({ !$0.isEmpty }), Set(ids).count == ids.count else {
                 throw Failure.invalid("Expected unique icon IDs: plugin_icon_order")
@@ -146,6 +151,7 @@ final class SettingsStore {
                 for key in EditorSettings.colorKeys + ["lightningtext_opacity", "lightningtext_minimap", "line_padding_top", "line_padding_bottom"] {
                     json.removeValue(forKey: key)
                 }
+                json.removeValue(forKey: "open_in_preview")
                 json.merge(next.json) { _, new in new }
                 let data = try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys])
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

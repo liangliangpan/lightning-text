@@ -55,6 +55,7 @@ enum Localizer {
         Interface font size|界面字号
         Font size|字号
         Line padding|上下行距
+        Check for Updates…|检查更新…
         Theme|主题
         Monokai (Dark)|Monokai（深色）
         Light|浅色
@@ -69,7 +70,8 @@ enum Localizer {
         Find highlight|查找高亮
         Live preview|实时预览
         Changes are saved automatically.|修改会自动保存。
-        Open Markdown, HTML and SVG files in preview by default|默认以预览模式打开 Markdown、HTML 和 SVG 文件
+        Open in Preview|默认以预览模式打开
+        Invalid preview file types.|预览文件类型无效。
         Press Esc to edit. Markdown and HTML previews can load remote resources.|按 Esc 返回编辑。Markdown 和 HTML 预览可能会加载网络资源。
         Text color applies to plain text; syntax highlighting keeps its own colors.|文字颜色用于普通文本；语法高亮保留各自的配色。
         Extra space above and below each text line, in points.|每行文字上下各增加的间距，单位为点。

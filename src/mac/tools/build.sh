@@ -59,6 +59,9 @@ mkdir -p "$DIAGRAM/Contents/MacOS" "$DIAGRAM/Contents/Resources"
 cp diagram/info.plist "$DIAGRAM/Contents/Info.plist"
 python3 tools/bundle_plugins.py "$ROOT/plugins" "$OUT/Contents/Resources"
 bash tools/build_plugin_services.sh "$OUT"
+tools/swift_tool.sh swiftc -swift-version 5 -Osize -target "$(uname -m)-apple-macosx13.0" \
+    updater/main.swift -o "$OUT/Contents/Helpers/LightningTextUpdate"
+codesign -f -s - "$OUT/Contents/Helpers/LightningTextUpdate"
 cp diagram/plugin_sdk.js "$DIAGRAM/Contents/Resources/"
 xcrun clang -fobjc-arc -Wall -Os -bundle -mmacosx-version-min=13.0 \
     -framework AppKit -framework WebKit -Wl,-dead_strip -Wl,-x \
@@ -77,7 +80,7 @@ cat > "${OUT}/Contents/Info.plist" <<PLIST
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleVersion</key><string>2</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSAppTransportSecurity</key>

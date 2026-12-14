@@ -28,6 +28,12 @@ SwiftPM and toolchain caches live in `.build/mac/`. Both configurations write
 the ad-hoc signed app to `build/mac/LightningText.app`. To install the
 release, run `./src/build.sh` and copy the resulting app to Applications.
 
+### Manual updates
+
+**About LightningText** lists the version and build. From 1.0 (Build 2), **LightningText → Check for Updates…** queries the latest stable GitHub release on demand. The updater never checks in the background. **Update and Restart** downloads the matching architecture, verifies the GitHub SHA-256, bundle identity, signature, system requirements and version, and saves recovery sessions before replacing the app. Run it from a writable location. A failed download or an unsaved recovery session leaves the original app in place. If Launch Services rejects the replacement, the helper attempts to restore and reopen the previous copy.
+
+For maintainers, increment `CFBundleVersion` in `src/mac/tools/build.sh` for each published build, including builds under the same version tag. Run `./src/build.sh release` and then `./src/mac/tools/package_dmg.sh`. Upload the resulting `LightningText-1.0-build<N>-macOS-arm64.dmg` unchanged to the stable `v1.0` release. The updater selects the highest build number for the current architecture. The original unnumbered 1.0 image is build 1. The SHA-256 is obtained from GitHub's release asset metadata. Ad hoc signatures do not authenticate the publisher independently of GitHub.
+
 ### Command line
 
 Add the optional `lt` launcher to a directory on your PATH. The launcher
@@ -659,9 +665,7 @@ examples. Existing v1/v2 web plug-ins keep their original APIs.
 
 ## Markdown, HTML and SVG preview
 
-To start new tabs in full preview, enable **Open Markdown, HTML and SVG files
-in preview by default** in **Settings → Editing** (`open_in_preview` in JSON).
-It is off by default. Existing tabs and restored sessions keep their own mode.
+Switch built-in and custom palettes from **LightningText → Theme**. Choose **LightningText → Open in Preview** to toggle Markdown, HTML or SVG independently. The settings key `preview_file_types` holds an array of `markdown`, `html` and `svg`. The default is empty. The legacy `open_in_preview` setting enables all three when true. Existing tabs and restored sessions keep their own mode.
 SVG files render as images, including when you edit their source in a split.
 
 Click the **eye** at the right end of the tab bar to preview the current

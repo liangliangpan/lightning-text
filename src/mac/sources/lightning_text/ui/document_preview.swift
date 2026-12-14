@@ -33,6 +33,27 @@ enum HelpPage: String, CaseIterable {
     }
 }
 
+enum PreviewType: String, CaseIterable {
+    case markdown, html, svg
+
+    var title: String {
+        switch self {
+        case .markdown: return "Markdown"
+        case .html: return "HTML"
+        case .svg: return "SVG"
+        }
+    }
+
+    init?(url: URL) {
+        if MarkdownAssets.isMarkdown(url) { self = .markdown; return }
+        switch url.pathExtension.lowercased() {
+        case "html", "htm", "xhtml", "shtml": self = .html
+        case "svg": self = .svg
+        default: return nil
+        }
+    }
+}
+
 /// The editor never links WebKit. Only opening a preview resolves the
 /// plug-in class, snapshots the buffer and creates a web view.
 final class DocumentPreview {
@@ -51,7 +72,7 @@ final class DocumentPreview {
         guard let url = document.url else {
             return document.richText != nil || ["Markdown", "HTML"].contains(document.syntax.name)
         }
-        return MarkdownAssets.isMarkdown(url) || ["html", "htm", "xhtml", "shtml", "svg"].contains(url.pathExtension.lowercased())
+        return PreviewType(url: url) != nil
     }
 
     private static func options(for document: Document) throws -> [String: Any] {

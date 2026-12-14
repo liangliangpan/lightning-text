@@ -201,12 +201,7 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
             ("Automatic indentation", "auto_indent", s.autoIndent), ("Close brackets automatically", "auto_close_brackets", s.autoCloseBrackets),
             ("Scroll past end", "scroll_past_end", s.scrollPastEnd)
         ]
-        var rows: [NSView] = [
-            stack([toggle("Open Markdown, HTML and SVG files in preview by default",
-                          key: "open_in_preview", value: s.openInPreview),
-                   hint("Press Esc to edit. Markdown and HTML previews can load remote resources.")],
-                  vertical: true, spacing: 4)
-        ]
+        var rows: [NSView] = []
         for i in stride(from: 0, to: choices.count, by: 2) {
             var pair: [NSView] = []
             for item in choices[i..<min(i + 2, choices.count)] {

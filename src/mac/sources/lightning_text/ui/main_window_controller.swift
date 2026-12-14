@@ -559,7 +559,9 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     private func newFileTab(_ document: Document, allowPreview: Bool) -> EditorTab {
         let tab = EditorTab(document: document, host: self)
-        if allowPreview && SettingsStore.shared.settings.openInPreview && DocumentPreview.available(for: document) {
+        if allowPreview, document.binary == nil, document.webDocument == nil,
+           let url = document.url, let type = PreviewType(url: url),
+           SettingsStore.shared.settings.previewTypes.contains(type) {
             tab.previewMode = .full
         }
         return tab

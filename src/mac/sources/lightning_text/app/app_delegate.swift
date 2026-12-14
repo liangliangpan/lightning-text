@@ -109,7 +109,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         sender.reply(toOpenOrPrint: .success)
     }
 
+    var pendingUpdate: PreparedUpdate?
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if let update = pendingUpdate {
+            pendingUpdate = nil
+            do {
+                guard !editors.contains(where: { $0.isOpeningFiles }) else { throw UpdateError.recovery }
+                for editor in editors where !editor.canLeaveTables() { return .terminateCancel }
+                for editor in editors {
+                    do { try editor.saveSession() } catch { throw UpdateError.recovery }
+                }
+                try update.launchHelper()
+                return .terminateNow
+            } catch {
+                sender.presentError(error)
+                return .terminateCancel
+            }
+        }
         for editor in editors {
             if Self.confirmQuit(editor) == .terminateCancel { return .terminateCancel }
         }

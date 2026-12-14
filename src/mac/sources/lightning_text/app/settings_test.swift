@@ -12,6 +12,11 @@ enum SettingsTest {
             if !condition { failures += 1; print("settings FAIL \(name)") }
         }
         func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.08)) }
+        func quickMenu(_ title: String) -> NSMenu? {
+            let menu = NSApp.mainMenu?.items.first?.submenu?.items.first { $0.identifier?.rawValue == title }?.submenu
+            if let menu { menu.delegate?.menuNeedsUpdate?(menu) }
+            return menu
+        }
         func verifyAbout(_ language: String) {
             let selector = #selector(NSApplication.showLightningTextAbout(_:))
             guard let item = NSApp.mainMenu?.items.first?.submenu?.items.first(where: { $0.action == selector }),
@@ -31,6 +36,8 @@ enum SettingsTest {
                 return
             }
             let content = text(view)
+            check(content.contains(AppVersion.current.version) && content.contains(AppVersion.current.buildLabel),
+                  "About displays the marketing version and build in " + language)
             check(content.contains("LightningText") && content.contains("天生极速。") == (language == "zh-Hans"),
                   "localized brand and slogan in " + language)
             func hasRepositoryLink(_ view: NSView) -> Bool {
@@ -68,13 +75,21 @@ enum SettingsTest {
             check(!rewritten.contains("sublimelite") && !SettingsStore(url: url).settings.showSidebar, "write current keys only")
             try Data("{ // comment\n \"custom_key\": 17, \"show_diagram_button\": false, \"font_size\": 12, \"lightningtext_line_padding\": 0, }".utf8).write(to: url)
             let migrated = SettingsStore(url: url, legacyOpacity: 35)
-            check(!migrated.settings.openInPreview, "older preferences keep source editing by default")
+            check(migrated.settings.previewTypes.isEmpty, "older preferences keep source editing by default")
+            let legacy = folder.appendingPathComponent("legacy-preview.json")
+            try Data(#"{"open_in_preview":true}"#.utf8).write(to: legacy)
+            let legacyStore = SettingsStore(url: legacy)
+            check(legacyStore.settings.previewTypes == Set(PreviewType.allCases), "legacy preview switch enables all formats")
+            legacyStore.mutate { $0.previewTypes.remove(.html) }
+            let updated = try String(contentsOf: legacy, encoding: .utf8)
+            check(SettingsStore(url: legacy).settings.previewTypes == [.markdown, .svg] &&
+                  !updated.contains("open_in_preview"), "migrate legacy preview switch")
             check(migrated.settings.diagramKeepAliveSeconds == 60, "existing preferences inherit one minute for diagrams")
             check(migrated.settings.uiFontSize == 13, "older preferences get the 13 pt interface default")
             check(migrated.settings.sidebarWidth == nil, "older preferences use automatic sidebar widths")
             check(migrated.settings.opacity == 35, "old menu transparency survives migration")
-            check(migrated.update { $0.tabSize = 2; $0.openInPreview = true }, "first settings write migrates transparency")
-            check(SettingsStore(url: url).settings.openInPreview, "preview preference survives restart")
+            check(migrated.update { $0.tabSize = 2; $0.previewTypes = [.svg] }, "first settings write migrates transparency")
+            check(SettingsStore(url: url).settings.previewTypes == [.svg], "preview preference survives restart")
             check(SettingsStore(url: url, legacyOpacity: 80).settings.opacity == 35, "JSON transparency overrides legacy value")
             let disk = SettingsStore(url: url)
             check(disk.settings.fontSize == 12 && disk.settings.linePadding == 0, "explicit JSONC typography survives unrelated changes")
@@ -110,7 +125,7 @@ enum SettingsTest {
             loaded.reloadIfChanged()
             check(loaded.settings.fontSize == 18 && loaded.errorMessage == nil, "corrected external JSON reloads")
             for json in ["{\"lightningtext_sidebar_width\":true}", "{\"lightningtext_sidebar_width\":\"abc\"}",
-                         "{\"open_in_preview\":1}",
+                         "{\"open_in_preview\":1}", #"{"preview_file_types":["json"]}"#,
                          "{\"font_size\":true}", "{\"word_wrap\":12}", "{\"language\":\"bad\"}",
                          "{\"plugin_icon_order\":[1]}", "{\"plugin_icon_order\":[\"a\",\"a\"]}", "{\"show_diagram_button\":0}",
                          "{\"diagram_keep_alive_seconds\":true}", "{\"diagram_keep_alive_seconds\":-1}",
@@ -277,6 +292,14 @@ enum SettingsTest {
             rename.nameForTesting.stringValue = "Harbor"
             rename.save()
             check(SettingsStore.shared.settings.colorScheme == "Harbor" && SettingsStore.shared.settings.customThemes["Lagoon"] == nil, "rename custom theme")
+            if let menu = quickMenu("Theme"), let item = menu.item(withTitle: "Harbor") {
+                check(item.state == .on && menu.item(withTitle: "Lagoon") == nil, "theme menu follows rename")
+                menu.performActionForItem(at: 1)
+                check(SettingsStore.shared.settings.colorScheme == "Light" && quickMenu("Theme")?.items[1].state == .on,
+                      "switch to built-in theme from menu")
+                menu.performActionForItem(at: menu.indexOfItem(withTitle: "Harbor"))
+                check(SettingsStore.shared.settings.colorScheme == "Harbor", "switch to custom theme from menu")
+            } else { check(false, "custom theme menu") }
             let copy = ThemeEditor(store: .shared)
             copy.duplicate()
             check(!copy.deleteButtonForTesting.isEnabled, "unsaved duplicate cannot delete its source")
@@ -405,11 +428,17 @@ enum SettingsTest {
                   "zero enables immediate release")
             step.integerValue = 60
             dialog.changeForTesting(step)
-            let preview = dialog.controlsForTesting["open_in_preview"] as! NSButton
-            check(preview.state == .off, "preview on open is opt-in")
-            preview.performClick(nil)
-            check(SettingsStore.shared.settings.openInPreview, "editing page enables preview on open")
-            preview.performClick(nil)
+            check(dialog.controlsForTesting["open_in_preview"] == nil, "no legacy preview checkbox")
+            if let menu = quickMenu("Open in Preview") {
+                check(menu.items.map(\.title) == ["Markdown", "HTML", "SVG"] &&
+                      menu.items.allSatisfy { $0.state == .off }, "preview menu opts in by format")
+                menu.performActionForItem(at: 2)
+                menu.performActionForItem(at: 0)
+                check(SettingsStore.shared.settings.previewTypes == [.svg, .markdown] &&
+                      quickMenu("Open in Preview")?.items.map(\.state) == [.on, .off, .on], "independent preview checkmarks")
+                menu.performActionForItem(at: 2)
+                menu.performActionForItem(at: 0)
+            } else { check(false, "preview menu") }
             let wrap = dialog.controlsForTesting["word_wrap"] as! NSButton
             wrap.performClick(nil)
             check(SettingsStore.shared.settings.wordWrap, "editing page checkbox changes editor setting")

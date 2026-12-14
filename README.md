@@ -44,6 +44,8 @@ open build/mac/LightningText.app
 
 The script assembles the editor, helpers, offline assets and bundled plug-ins. Open **Help → README** for offline documentation and benchmark charts. Screenshots stay in the [GitHub gallery](https://github.com/liangliangpan/lightning-text/tree/main/screenshots). The link at the bottom of **About LightningText** opens the project on GitHub. For debug builds, the `lt` launcher and migration from Sublime Lite, see the [user guide](GUIDE.md).
 
+In **About LightningText**, check the version and build number. From 1.0 (Build 2), choose **LightningText → Check for Updates…** to check GitHub manually. Only **Update and Restart** downloads and installs an offered build. There are no startup or scheduled update checks. If your copy lacks this menu, install a newer build manually when it is available.
+
 ## Custom themes
 
 Press **⌘,** to open Settings. In **Appearance**, click the gear beside **Theme**.
@@ -104,7 +106,7 @@ Beside line numbers, green bars mark additions, blue bars mark edits and red tri
 
 Folder search skips unopened files over 16 MiB and stops at 10,000 results. Open a large log directly to search it. Replace All is disabled for truncated results. Recovery data under `$HOME/.lightning-text/` can include unsaved text.
 
-Use the tab bar to create offline draw.io diagrams and mind maps. The **…** menu also offers timestamp and encoding conversions. In **Settings → Editing**, enable opening Markdown, HTML and SVG files in preview by default. Existing tabs and restored sessions retain their own modes. **Settings → File Associations** includes .svg in the Web development group. To change only SVG, use Finder’s **Get Info → Open with → Change All** on an SVG file.
+Use the tab bar to create offline draw.io diagrams and mind maps. The **…** menu also offers timestamp and encoding conversions. Choose **LightningText → Theme** to switch palettes. Under **LightningText → Open in Preview**, enable Markdown, HTML and SVG independently. Existing tabs and restored sessions retain their own modes. **Settings → File Associations** includes .svg in the Web development group. To change only SVG, use Finder’s **Get Info → Open with → Change All** on an SVG file.
 
 ## Performance
 
