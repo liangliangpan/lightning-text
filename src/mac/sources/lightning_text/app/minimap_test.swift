@@ -92,6 +92,23 @@ enum MinimapTest {
             pngPath = CommandLine.arguments[index + 1]
         }
 
+        // A divider almost identical to the editor background can be invisible.
+        for scheme in ["Light", "Monokai"] {
+            SettingsStore.shared.mutate { $0.colorScheme = scheme }
+            let empty = makeEditor("", syntax: nil)
+            defer { empty.window.orderOut(nil) }
+            guard let rep = render(empty.editor) else { return 1 }
+            let size = empty.editor.bounds.size
+            func brightness(_ x: CGFloat, _ y: CGFloat) -> CGFloat {
+                rep.colorAt(x: Int(x * CGFloat(rep.pixelsWide) / size.width),
+                            y: Int(y * CGFloat(rep.pixelsHigh) / size.height))?.brightnessComponent ?? 0
+            }
+            let background = brightness(size.width - 45, 12)
+            let edges = [brightness(size.width - 78, 12), brightness(size.width - 12, 12),
+                         brightness(size.width - 45, 2), brightness(size.width - 45, size.height - 3)]
+            check("visible minimap outline in " + scheme, edges.allSatisfy { abs($0 - background) > 0.10 })
+        }
+
         // Long document: the minimap scrolls with the viewport.
         let long = makeEditor(sampleSource(lines: 240), syntax: "Swift")
         check("sample document tokenizes", !long.document.tokens(forLine: 1).tokens.isEmpty)

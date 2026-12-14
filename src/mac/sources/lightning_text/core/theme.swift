@@ -103,6 +103,7 @@ final class Theme {
             chrome["tabActiveBackground"] = background
             chrome["minimapBackground"] = background
         }
+        chrome["minimapBorder"] = chromeColor("minimapBackground").contrastingText.withAlphaComponent(0.24)
         // Resolve translucent custom highlights against the page, independently of selection.
         let highlight = color("findHighlight")
         let fill = color("background").blended(withFraction: highlight.alphaComponent,

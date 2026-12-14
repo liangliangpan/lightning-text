@@ -20,6 +20,7 @@ struct EditorSettings: Equatable {
     var rulers: [Int] = []
     var scrollPastEnd: Bool = true
     var showMinimap: Bool = true
+    var openInPreview: Bool = false
     var showSidebar: Bool = false
     static let minSidebarWidth: CGFloat = 220
     /// A nil width uses the natural size of the current sidebar panel.
@@ -120,6 +121,7 @@ struct EditorSettings: Equatable {
         if let v = json["rulers"] as? [NSNumber] { rulers = v.map(\.intValue) }
         if let v = json["scroll_past_end"] as? Bool { scrollPastEnd = v }
         if let v = json["show_minimap"] as? Bool { showMinimap = v }
+        if let v = json["open_in_preview"] as? Bool { openInPreview = v }
         if let v = json["lightningtext_minimap"] as? Bool { showMinimap = v }
         if let v = json["lightningtext_show_sidebar"] as? Bool { showSidebar = v }
         if let v = json["lightningtext_sidebar_width"] as? NSNumber { sidebarWidth = CGFloat(v.doubleValue) }
@@ -177,6 +179,7 @@ struct EditorSettings: Equatable {
          "line_numbers": lineNumbers, "highlight_line": highlightLine, "draw_white_space": drawWhiteSpace,
          "auto_close_brackets": autoCloseBrackets, "auto_indent": autoIndent, "rulers": rulers,
          "scroll_past_end": scrollPastEnd, "show_minimap": showMinimap,
+         "open_in_preview": openInPreview,
          "diagram_keep_alive_seconds": diagramKeepAliveSeconds,
          "plugin_icon_order": pluginIconOrder,
          "lightningtext_show_sidebar": showSidebar, "lightningtext_sidebar_width": Double(sidebarWidth ?? 0),

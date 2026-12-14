@@ -68,7 +68,9 @@ enum Localizer {
         Gutter background|行号背景
         Find highlight|查找高亮
         Live preview|实时预览
-        Changes are saved automatically and apply to all open tabs.|修改会自动保存，并应用到所有打开的标签页。
+        Changes are saved automatically.|修改会自动保存。
+        Open Markdown, HTML and SVG files in preview by default|默认以预览模式打开 Markdown、HTML 和 SVG 文件
+        Press Esc to edit. Markdown and HTML previews can load remote resources.|按 Esc 返回编辑。Markdown 和 HTML 预览可能会加载网络资源。
         Text color applies to plain text; syntax highlighting keeps its own colors.|文字颜色用于普通文本；语法高亮保留各自的配色。
         Extra space above and below each text line, in points.|每行文字上下各增加的间距，单位为点。
         Hex uses a monospaced font to keep byte columns aligned.|Hex 使用等宽字体以保持字节列对齐。

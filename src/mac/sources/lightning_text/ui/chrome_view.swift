@@ -633,8 +633,9 @@ final class TabBarView: NSView, NSViewToolTipOwner {
 
     private func updateDragDestination() {
         defer { needsDisplay = true }
-        let dragArea = NSRect(x: leadingInset, y: viewport.minY - 16,
-                              width: max(0, windowDragView.frame.minX - leadingInset), height: viewport.height + 32)
+        // Allow the pointer to drift above the window during a horizontal drag.
+        let dragArea = NSRect(x: leadingInset, y: bounds.minY - tabHeight,
+                              width: max(0, windowDragView.frame.minX - leadingInset), height: bounds.height + tabHeight + 16)
         guard let point = dragPoint, dragArea.contains(point) else {
             dragDestination = nil
             return
@@ -693,7 +694,9 @@ final class TabBarView: NSView, NSViewToolTipOwner {
     }
 
     private func index(at point: NSPoint) -> Int? {
-        guard viewport.contains(point) else { return nil }
+        // The title bar has a small gap above the painted tabs. Extend their
+        // hit area through it, keeping the close buttons at their drawn size.
+        guard bounds.contains(point), point.x >= viewport.minX, point.x < viewport.maxX else { return nil }
         let x = point.x - viewport.minX + scrollOffset
         return tabRects.firstIndex { x >= $0.minX && x < $0.maxX }
     }

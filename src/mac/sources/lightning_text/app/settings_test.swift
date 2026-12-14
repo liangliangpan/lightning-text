@@ -58,11 +58,13 @@ enum SettingsTest {
             check(!rewritten.contains("sublimelite") && !SettingsStore(url: url).settings.showSidebar, "write current keys only")
             try Data("{ // comment\n \"custom_key\": 17, \"show_diagram_button\": false, \"font_size\": 12, \"lightningtext_line_padding\": 0, }".utf8).write(to: url)
             let migrated = SettingsStore(url: url, legacyOpacity: 35)
+            check(!migrated.settings.openInPreview, "older preferences keep source editing by default")
             check(migrated.settings.diagramKeepAliveSeconds == 60, "existing preferences inherit one minute for diagrams")
             check(migrated.settings.uiFontSize == 13, "older preferences get the 13 pt interface default")
             check(migrated.settings.sidebarWidth == nil, "older preferences use automatic sidebar widths")
             check(migrated.settings.opacity == 35, "old menu transparency survives migration")
-            check(migrated.update { $0.tabSize = 2 }, "first settings write migrates transparency")
+            check(migrated.update { $0.tabSize = 2; $0.openInPreview = true }, "first settings write migrates transparency")
+            check(SettingsStore(url: url).settings.openInPreview, "preview preference survives restart")
             check(SettingsStore(url: url, legacyOpacity: 80).settings.opacity == 35, "JSON transparency overrides legacy value")
             let disk = SettingsStore(url: url)
             check(disk.settings.fontSize == 12 && disk.settings.linePadding == 0, "explicit JSONC typography survives unrelated changes")
@@ -96,6 +98,7 @@ enum SettingsTest {
             loaded.reloadIfChanged()
             check(loaded.settings.fontSize == 18 && loaded.errorMessage == nil, "corrected external JSON reloads")
             for json in ["{\"lightningtext_sidebar_width\":true}", "{\"lightningtext_sidebar_width\":\"abc\"}",
+                         "{\"open_in_preview\":1}",
                          "{\"font_size\":true}", "{\"word_wrap\":12}", "{\"language\":\"bad\"}",
                          "{\"plugin_icon_order\":[1]}", "{\"plugin_icon_order\":[\"a\",\"a\"]}", "{\"show_diagram_button\":0}",
                          "{\"diagram_keep_alive_seconds\":true}", "{\"diagram_keep_alive_seconds\":-1}",
@@ -292,6 +295,11 @@ enum SettingsTest {
                   "zero enables immediate release")
             step.integerValue = 60
             dialog.changeForTesting(step)
+            let preview = dialog.controlsForTesting["open_in_preview"] as! NSButton
+            check(preview.state == .off, "preview on open is opt-in")
+            preview.performClick(nil)
+            check(SettingsStore.shared.settings.openInPreview, "editing page enables preview on open")
+            preview.performClick(nil)
             let wrap = dialog.controlsForTesting["word_wrap"] as! NSButton
             wrap.performClick(nil)
             check(SettingsStore.shared.settings.wordWrap, "editing page checkbox changes editor setting")

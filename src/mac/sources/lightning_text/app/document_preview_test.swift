@@ -543,11 +543,17 @@ enum DocumentPreviewTest {
                 let deadline = Date().addingTimeInterval(5)
                 while host.isOpeningFiles && Date() < deadline { spin(0.025) }
             }
+            let previous = SettingsStore.shared.settings.openInPreview
+            defer { SettingsStore.shared.mutate { $0.openInPreview = previous } }
+            SettingsStore.shared.mutate { $0.openInPreview = true }
+            win.open(urls: [site])
+            check(win.isTextEditor && win.preview == nil, "existing source tabs ignore the new default")
+            win.selectTab(at: 0)
             win.tabBarDidTogglePreview()
             win.open(urls: [large])
             finishOpening(win)
             guard win.activeDocument.url == large else { print("preview FAIL large file open"); return 1 }
-            win.tabBarDidTogglePreview()
+            check(win.preview != nil, "new background-loaded HTML opens in preview")
             try win.saveSession(to: session)
             try restored.installSession(EditorSession.read(from: session), switching: true)
             check(restored.isOpeningFiles && restored.preview == nil, "no preview for the temporary fallback tab")
@@ -555,6 +561,37 @@ enum DocumentPreviewTest {
             check(restored.activeDocument.url == large && restored.preview?.hasFocus == true &&
                   rendered("document.querySelector('h1')?.textContent === 'Large'", in: restored),
                   "restore an asynchronously opened preview and focus its web view")
+            restored.selectTab(at: 1)
+            check(restored.isTextEditor && restored.preview == nil, "saved source mode overrides preview default")
+
+            let svg = folder.appendingPathComponent("shape.SVG")
+            let drawing = #"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"><rect width="64" height="32"/></svg>"#
+            try drawing.write(to: svg, atomically: true, encoding: .utf8)
+            let fresh = MainWindowController(pasteboard: board)
+            fresh.showWindow(nil)
+            defer { fresh.window?.orderOut(nil) }
+            fresh.open(urls: [site, plain, note])
+            check(fresh.tabs.map(\.previewMode) == [.full, nil, .full] &&
+                  rendered("document.querySelector('h1')?.textContent === 'Note'", in: fresh),
+                  "batch open selects preview only for supported documents")
+            fresh.tabBarDidTogglePreview()
+            fresh.selectTab(at: 0)
+            check(rendered("document.querySelector('h1')?.textContent === 'Site'", in: fresh), "HTML defaults to preview")
+            fresh.selectTab(at: 2)
+            check(fresh.isTextEditor && fresh.preview == nil, "manual return to source sticks")
+            fresh.open(urls: [svg], asHex: true)
+            check(fresh.activeHex != nil && fresh.preview == nil, "explicit hex open takes precedence")
+            fresh.closeTab()
+            fresh.open(urls: [svg])
+            check(rendered("document.images[0]?.naturalWidth === 64 && !document.querySelector('svg')", in: fresh),
+                  "SVG opens as an isolated image")
+            fresh.toggleSplit(nil)
+            let vector = fresh.activeDocument
+            vector.selections.setPrimary(Selection(0, vector.length))
+            vector.insertPastedText(drawing.replacingOccurrences(of: "64", with: "80"))
+            fresh.activeEditorForPreview.afterEdit()
+            check(rendered("document.images[0]?.naturalWidth === 80", in: fresh) &&
+                  (try? String(contentsOf: svg, encoding: .utf8)) == drawing, "live SVG renders unsaved edits")
         } catch { print("preview FAIL \(error)"); return 1 }
         print("preview \(checks) checks, \(failures) failures")
         return failures == 0 ? 0 : 1

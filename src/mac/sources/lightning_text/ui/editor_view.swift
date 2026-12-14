@@ -1009,11 +1009,18 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
 
         theme.chromeColor("minimapBackground").setFill()
         NSRect(x: left, y: 0, width: width, height: bounds.height).fill()
-        theme.chromeColor("tabDivider").setFill()
-        NSRect(x: left, y: 0, width: 1, height: bounds.height).fill()
+        // Frame the map and its close button together, clear of the scrollbar tracks.
+        let frame = NSRect(x: left, y: 2, width: width - scrollbarThickness,
+                           height: bounds.height - (horizontalScrollbarVisible ? scrollbarThickness : 0) - 4)
+        guard frame.height > 1 else { return }
+        let outline = NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
+        theme.chromeColor("minimapBorder").setStroke()
+        outline.lineWidth = 1
+        outline.stroke()
 
         // Keep the fixed close button clear of both the map and the scrollbar.
         NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(roundedRect: frame.insetBy(dx: 1, dy: 1), xRadius: 4, yRadius: 4).addClip()
         NSBezierPath(rect: NSRect(x: left, y: minimapTop, width: width, height: minimapHeight)).addClip()
         defer { NSGraphicsContext.restoreGraphicsState() }
         let totalRows = rowCount
@@ -1021,7 +1028,7 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
         let contentHeight = CGFloat(totalRows) * minimapLineHeight
         let fits = contentHeight <= minimapHeight - 8
         let top = fits ? minimapTop : minimapIndicatorTop
-        let maxX = left + width - 6
+        let maxX = frame.maxX - 3
         let first = fits ? 0 : min(firstRow, max(0, totalRows - 1))
         var index = first
         while index < totalRows {
@@ -1058,7 +1065,7 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
         let visibleRows = max(1, Int(bounds.height / lineHeight))
         let rowFraction = totalRows > 0 ? CGFloat(visibleRows) / CGFloat(totalRows) : 1
         let indicatorHeight = fits ? minimapHeight : max(24, minimapHeight * min(1, rowFraction))
-        NSRect(x: left + 1, y: indicatorY, width: width - 2, height: indicatorHeight).fill()
+        NSRect(x: left + 1, y: indicatorY, width: frame.width - 2, height: indicatorHeight).fill()
     }
 
     // MARK: - Scrollbars
@@ -1599,7 +1606,9 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
     func occurrenceRanges(in range: Range<Int>) -> [Range<Int>] {
         guard highlightOccurrences, document.selections.count == 1 else { return [] }
         let selected = document.selections.primary
-        guard !selected.isEmpty, selected.length <= 512 else { return [] }
+        // A menu action can flush a redraw while an edit is replacing the selection.
+        guard selected.start >= 0, selected.end <= document.length,
+              !selected.isEmpty, selected.length <= 512 else { return [] }
         let needle = document.string(in: selected.start..<selected.end)
         guard !needle.contains("\n"), !needle.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
         let source = document.string(in: range) as NSString

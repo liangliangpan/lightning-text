@@ -45,7 +45,7 @@
             "<meta name=referrer content=no-referrer>"
             "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
             "style-src 'unsafe-inline' lightning-preview: https: http:; "
-            "img-src lightning-preview: data: https: http:; font-src lightning-preview: data: https: http:; "
+            "img-src lightning-preview: data: blob: https: http:; font-src lightning-preview: data: https: http:; "
             "base-uri 'none'; form-action 'none'\">"
             "<meta name=color-scheme content=\"light dark\"></head><body></body></html>";
         [self respond:task data:[shell dataUsingEncoding:NSUTF8StringEncoding] type:@"text/html"];
@@ -96,7 +96,7 @@
 
 @implementation LTDocumentPreview
 
-// The host loads this principal class through NSBundle only on an explicit click.
+// The host loads this principal class only when a preview becomes visible.
 + (instancetype)previewWithOptions:(NSDictionary *)options {
     LTPreviewFiles *files = [LTPreviewFiles new];
     // Use the document's full path so WebKit resolves ../, absolute paths
@@ -197,11 +197,14 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
     NSMutableDictionary *arguments = [@{@"source": self.source} mutableCopy];
     if (!self.installed) {
         NSString *marked = self.markdown ? [self resource:@"markdown.js"] : @"";
-        NSString *purify = [self resource:@"purify.js"];
+        BOOL svg = [self.files.documentURL.pathExtension.lowercaseString isEqualToString:@"svg"];
+        NSString *purify = svg ? @"" : [self resource:@"purify.js"];
         NSString *render = [self resource:@"render.js"];
         NSString *css = self.markdown ? [self resource:@"markdown.css"] : @"";
         if (!marked || !purify || !render || !css) { [self showError]; return; }
         arguments[@"stylesheet"] = self.markdown ? css : NSNull.null;
+        arguments[@"svg"] = @(svg);
+        if (svg) arguments[@"imageError"] = self.errorMessage;
         script = [@[marked, purify, @"globalThis.renderPreview = (source) => {\n", render,
                     @"}", script] componentsJoinedByString:@"\n;\n"];
     }

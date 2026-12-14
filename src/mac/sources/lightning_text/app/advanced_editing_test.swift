@@ -109,6 +109,8 @@ enum AdvancedEditingTest {
         repeats.selections.setPrimary(Selection(0, 4))
         let repeatView = controller.activeEditorForPreview
         check(repeatView.occurrenceRanges(in: 0..<repeats.length) == [5..<9], "Unicode occurrence highlighting")
+        repeats.selections.setPrimary(Selection(repeats.length + 1, repeats.length - 1))
+        check(repeatView.occurrenceRanges(in: 0..<repeats.length).isEmpty, "ignore stale selection during redraw")
         repeats.selections.setPrimary(.caret(0))
         check(repeatView.occurrenceRanges(in: 0..<repeats.length).isEmpty, "no occurrence highlight without selection")
         let guides = Document(string: "\t\tvalue")

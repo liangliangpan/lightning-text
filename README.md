@@ -12,7 +12,7 @@ LightningText is a native macOS editor for text, code and large files. Open a lo
 format a JSON response, compare two tabs or search an entire folder. Quit with
 unsaved tabs open and pick up where you left off.
 
-AppKit and Core Text handle everyday editing. Markdown and HTML previews,
+AppKit and Core Text handle everyday editing. Markdown, HTML and SVG previews,
 draw.io and mind maps use separate WebKit components that load on demand.
 The bundled editors work offline. The interface supports English and Simplified Chinese.
 
@@ -119,7 +119,7 @@ also removes it from the saved session.
 macOS file and directory events monitor every open file, including atomic
 replacements, deletions and recreations. The app also checks when it regains
 focus or wakes from sleep. Clean files in either visible pane reload in place,
-preserving selections, scrolling and Markdown or HTML preview. An orange dot
+preserving selections, scrolling and Markdown, HTML or SVG preview. An orange dot
 marks pending changes on a background tab. Select it to review the change.
 The editor waits for input composition to finish before reloading.
 
@@ -419,7 +419,7 @@ Use the **split icon** at the right edge of the tab bar, **View ▸ Split
 Editor** or **⌘\\**. The same action merges the panes without closing any
 tabs. Drag the divider to adjust the widths. Double-click it to reset them.
 
-- **Markdown and HTML** open with the source on the left and a live preview
+- **Markdown, HTML and SVG** open with the source on the left and a live preview
   on the right. The preview waits for a 220 ms pause in editing, or 600 ms
   for buffers longer than one million UTF-16 units. It reuses the same web
   view and renders the most recent revision. The eye expands it to a full
@@ -613,23 +613,28 @@ batch leaves the buffer untouched. No project paths, file, network or shell
 APIs are supplied. See [the protocol](plugins/README.md) for limits and
 examples. Existing v1/v2 web plug-ins keep their original APIs.
 
-## Markdown and HTML preview
+## Markdown, HTML and SVG preview
+
+To start new tabs in full preview, enable **Open Markdown, HTML and SVG files
+in preview by default** in **Settings → Editing** (`open_in_preview` in JSON).
+It is off by default. Existing tabs and restored sessions keep their own mode.
+SVG files render as images, including when you edit their source in a split.
 
 Click the **eye** at the right end of the tab bar to preview the current
-Markdown or HTML buffer, including edits and pasted images that have not been
+Markdown, HTML or SVG buffer, including edits and pasted images that have not been
 saved. Click again or press **Esc** to return to the editor. **⌘S** saves the
-source. Find returns to source editing. Each Markdown or HTML tab remembers
+source. Find returns to source editing. Each previewable tab remembers
 its editor, full preview or live preview mode across tab switches and app
 restarts. Switching away releases the preview view. Returning to the tab
 renders its current contents again. Plain text tabs have no preview mode.
 No preview files are written to the document folder.
 
 Links to headings scroll within the page. Web links open in your default
-browser. Local files open in LightningText, with linked Markdown and HTML
+browser. Local files open in LightningText, with linked Markdown, HTML and SVG
 documents shown in preview. **Help → README** opens the bundled guide.
 Click **简体中文** at the top to read it in Chinese, even offline.
 
-Both full and live previews load images, stylesheets and fonts from relative
+Markdown and HTML previews load images, stylesheets and fonts from relative
 paths (including parent folders), absolute paths, symlinks and HTTP or HTTPS
 URLs. **Opening a preview can contact remote servers automatically.** Each
 local resource is limited to 32 MiB. The preview uses an ephemeral WKWebView
@@ -1173,7 +1178,7 @@ src/
       app/                   app delegate, session handling and test harnesses
       resources/             editor and chrome palette
     diagram/                 WebKit bridge and LightningText SDK
-    preview/                 on-demand Markdown and HTML rendering
+    preview/                 on-demand Markdown, HTML and SVG rendering
     plugin_services/         HTTP and fixed-command XPC services
     tools/                   app assembly, lt, packaging and benchmarks
 plugins/                     draw.io, Mind Map, Postman, Time & Encoding and SDK guide

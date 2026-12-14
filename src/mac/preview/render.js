@@ -1,5 +1,19 @@
 // Called in WebKit's isolated client world. The source and CSS arrive as
 // function arguments, never interpolated into JavaScript or the shell.
+if (svg) {
+    // Keep the source in an image context, outside the page's DOM. Live
+    // preview also uses the current buffer, including unsaved changes.
+    const image = new Image();
+    const url = URL.createObjectURL(new Blob([source], {type: "image/svg+xml;charset=utf-8"}));
+    image.onload = image.onerror = () => URL.revokeObjectURL(url);
+    image.alt = imageError;
+    image.style.cssText = "max-width:100%;max-height:calc(100vh - 48px);object-fit:contain";
+    document.body.style.cssText = "margin:0;padding:24px;box-sizing:border-box;height:100vh;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;background:white;color:#333";
+    image.src = url;
+    document.body.replaceChildren(image);
+    return;
+}
+
 const markdown = stylesheet !== null;
 const html = markdown ? globalThis.marked.parse(source, {gfm: true}) : source;
 const clean = globalThis.DOMPurify.sanitize(html, {

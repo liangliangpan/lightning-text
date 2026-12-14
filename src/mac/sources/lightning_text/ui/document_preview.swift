@@ -39,11 +39,11 @@ final class DocumentPreview {
     }
 
     static func available(for document: Document) -> Bool {
-        guard document.binary == nil else { return false }
+        guard document.binary == nil, document.webDocument == nil else { return false }
         guard let url = document.url else {
             return document.richText != nil || ["Markdown", "HTML"].contains(document.syntax.name)
         }
-        return MarkdownAssets.isMarkdown(url) || ["html", "htm", "xhtml", "shtml"].contains(url.pathExtension.lowercased())
+        return MarkdownAssets.isMarkdown(url) || ["html", "htm", "xhtml", "shtml", "svg"].contains(url.pathExtension.lowercased())
     }
 
     private static func options(for document: Document) throws -> [String: Any] {

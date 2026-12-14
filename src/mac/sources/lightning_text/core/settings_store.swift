@@ -41,7 +41,7 @@ final class SettingsStore {
         }
         let json = EditorSettings.upgraded(raw)
         let booleans = ["translate_tabs_to_spaces", "word_wrap", "line_numbers", "highlight_line",
-                        "auto_close_brackets", "auto_indent", "scroll_past_end", "show_minimap",
+                        "auto_close_brackets", "auto_indent", "scroll_past_end", "show_minimap", "open_in_preview",
                         "lightningtext_minimap", "lightningtext_show_sidebar", "show_diagram_button", "draw_indent_guides", "highlight_occurrences"]
         for key in booleans where json[key] != nil {
             guard let value = json[key] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else {

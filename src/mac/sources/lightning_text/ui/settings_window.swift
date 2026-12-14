@@ -182,7 +182,12 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
             ("Automatic indentation", "auto_indent", s.autoIndent), ("Close brackets automatically", "auto_close_brackets", s.autoCloseBrackets),
             ("Scroll past end", "scroll_past_end", s.scrollPastEnd)
         ]
-        var rows: [NSView] = []
+        var rows: [NSView] = [
+            stack([toggle("Open Markdown, HTML and SVG files in preview by default",
+                          key: "open_in_preview", value: s.openInPreview),
+                   hint("Press Esc to edit. Markdown and HTML previews can load remote resources.")],
+                  vertical: true, spacing: 4)
+        ]
         for i in stride(from: 0, to: choices.count, by: 2) {
             var pair: [NSView] = []
             for item in choices[i..<min(i + 2, choices.count)] {
@@ -369,7 +374,7 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
     private func refreshPage() {
         let isAssociations = tabs.selectedTabViewItem?.identifier as? String == "File Associations"
         intro.stringValue = isAssociations ? L("File associations are managed by macOS. Restore Defaults only resets editor settings.") :
-            L("Changes are saved automatically and apply to all open tabs.")
+            L("Changes are saved automatically.")
         let isPlugins = tabs.selectedTabViewItem?.identifier as? String == "Plug-ins"
         if isPlugins {
             intro.stringValue = T("Pin a plug-in to open it from the tab bar. Its editor loads on demand.",

@@ -520,7 +520,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         insertTab(EditorTab(document: document, host: self), at: tabs.count, replacePlaceholder: false)
     }
 
-    func insertTab(_ tab: EditorTab, at index: Int, replacePlaceholder: Bool = true) {
+    func insertTab(_ tab: EditorTab, at index: Int, replacePlaceholder: Bool = true, restorePreview: Bool = true) {
         if !tabs.isEmpty { activeTab.scrollY = activeEditor.scrollY }
         if replacePlaceholder, tabs.count == 1, activeTab === placeholderTab,
            !activeDocument.isDirty, activeDocument.url == nil, activeDocument.length == 0, isTextEditor {
@@ -530,7 +530,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         focusRequest = nil
         activeIndex = min(max(index, 0), tabs.count)
         tabs.insert(tab, at: activeIndex)
-        installActiveEditor()
+        installActiveEditor(restorePreview: restorePreview)
         if isTextEditor { activeEditor.setScroll(y: tab.scrollY) }
         if let rich = activeRich { rich.scrollRangeToVisible(rich.selectedRange()) }
         refreshChrome()
@@ -543,7 +543,16 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         return asHex || encoding != nil || PluginLibrary.shared.match(url) == nil
     }
 
-    private func requestOpen(_ url: URL, asHex: Bool, encoding: String.Encoding?, focus: Bool = true) {
+    private func newFileTab(_ document: Document, allowPreview: Bool) -> EditorTab {
+        let tab = EditorTab(document: document, host: self)
+        if allowPreview && SettingsStore.shared.settings.openInPreview && DocumentPreview.available(for: document) {
+            tab.previewMode = .full
+        }
+        return tab
+    }
+
+    private func requestOpen(_ url: URL, asHex: Bool, encoding: String.Encoding?, focus: Bool = true,
+                             allowPreview: Bool = true) {
         if let ticket = pendingOpens[url] { focusRequest = ticket; return }
         let ticket = UUID()
         pendingOpens[url] = ticket
@@ -575,7 +584,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
                         self.refreshProjectFiles()
                     }
                     if saved == nil { self.history.opened(document) }
-                    let tab = try saved?.entry.makeTab(host: self, loaded: document) ?? EditorTab(document: document, host: self)
+                    let tab = try saved?.entry.makeTab(host: self, loaded: document)
+                        ?? self.newFileTab(document, allowPreview: allowPreview && saved == nil && hit == nil)
                     let position = min(saved?.index ?? self.tabs.count, self.tabs.count)
                     if activate || (self.tabs.count == 1 && self.activeTab === self.placeholderTab && !self.activeDocument.isDirty) {
                         let request = self.focusRequest
@@ -606,7 +616,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         updateStatusBar()
     }
 
-    func open(urls: [URL], asHex: Bool = false, encoding: String.Encoding? = nil) {
+    func open(urls: [URL], asHex: Bool = false, encoding: String.Encoding? = nil, allowPreview: Bool = true) {
         if !asHex, let directory = urls.first(where: { $0.hasDirectoryPath }) {
             projectRoot = directory
             sidebar.showFiles()
@@ -616,6 +626,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             layoutChrome()
             scheduleRecovery()
         }
+        // In a batch, remember each tab's mode but only render the final visible file.
+        var pendingPreview: EditorTab?
         for url in urls where !url.hasDirectoryPath {
             if let existing = tabs.firstIndex(where: { $0.document.url == url }) {
                 activate(index: existing)
@@ -624,7 +636,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
                 continue
             }
             if shouldLoadInBackground(url, asHex: asHex, encoding: encoding) {
-                requestOpen(url, asHex: asHex, encoding: encoding)
+                requestOpen(url, asHex: asHex, encoding: encoding, allowPreview: allowPreview)
                 continue
             }
             do {
@@ -634,10 +646,15 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
                     projectRoot = url.deletingLastPathComponent()
                     refreshProjectFiles()
                 }
-                insertTab(EditorTab(document: document, host: self), at: tabs.count)
+                let tab = newFileTab(document, allowPreview: allowPreview)
+                insertTab(tab, at: tabs.count, restorePreview: urls.count == 1)
+                if urls.count > 1 { pendingPreview = tab }
             } catch {
                 presentError(error, message: T("Could not open \(url.lastPathComponent)", "无法打开 \(url.lastPathComponent)"))
             }
+        }
+        if let pendingPreview, pendingPreview === activeTab, preview == nil, let mode = pendingPreview.previewMode {
+            showPreview(mode)
         }
     }
 
@@ -2313,7 +2330,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             activate(index: index)
         } else if let url = hit.source.url {
             guard FileManager.default.isReadableFile(atPath: url.path) else { return "File is no longer available. Run Find again." }
-            open(urls: [url])
+            open(urls: [url], allowPreview: false)
             if pendingOpens[url] != nil { searchAfterOpen[url] = hit; return nil }
             guard activeDocument.url == url else { return "Could not open the result." }
         } else { return "This unsaved tab was closed. Run Find again." }
