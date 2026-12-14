@@ -1460,6 +1460,13 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
         add("Delete Line", #selector(MainWindowController.deleteLine(_:)))
         add("Toggle Comment", #selector(MainWindowController.toggleComment(_:)))
         if let controller = host as? MainWindowController, controller.activeEditorForPreview === self {
+            if document.url != nil {
+                menu.addItem(.separator())
+                let item = menu.addItem(withTitle: L("Show Git History"),
+                                        action: #selector(MainWindowController.showCurrentGitHistory(_:)), keyEquivalent: "")
+                item.target = controller
+                item.isEnabled = GitHistoryPlugin.enabled
+            }
             TextCommandMenu.appendContextGroups(to: menu, target: controller)
         }
         menu.addItem(.separator())

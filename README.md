@@ -12,7 +12,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
 
-This page describes `main`. Build from source for the theme editor and the option to open documents in preview by default.
+This page describes `main`. Build from source for the theme editor, project file actions, Git History, multiple windows and SVG file associations.
 
 ## Try it on a real request
 
@@ -52,6 +52,16 @@ Copies are independent. Existing color overrides on a built-in theme migrate to 
 | --- | --- |
 | ![Theme selector and gear in Appearance](screenshots/appearance.png) | ![Editing a copy of Monokai with a live sample and hex color fields](screenshots/theme-editor.png) |
 
+## Project files and Git
+
+Open a folder with **⌘O**. Use **File → New Window** (⇧⌘N) to keep another project, its tabs and its drafts in a separate window.
+
+- Right-click a tab and choose **Reveal in Sidebar** below **Reveal in Finder**. The Files panel expands the folders and scrolls to the file. The command is disabled for tabs outside the current project tree.
+- Right-click an item in **Files** to create, rename, copy, paste or reveal it in Finder. Press Return to finish a rename or Esc to cancel. Drag onto a folder to move. Moves and transfers to the Trash ask for confirmation.
+- Right-click a file or its tab and choose **Show Git History**. Filter by author, message or hash, compare the two sides of a change or read an earlier version. Save edits, refresh **Working tree** and enter a message to commit just that file locally. Other staged files stay staged. Requires Git. The plug-in is enabled by default without a tab bar icon. Turn it off in **Settings → Plug-ins** to disable the Git menu commands.
+
+![Git History showing a change to the retry limit, with the previous and new lines side by side](screenshots/git-history.png)
+
 ## Everyday editing
 
 | Task | Shortcut or menu |
@@ -68,7 +78,7 @@ Copies are independent. Existing color overrides on a built-in theme migrate to 
 
 Folder search skips unopened files over 16 MiB and stops at 10,000 results. Open a large log directly to search it. Replace All is disabled for truncated results. Recovery data under `$HOME/.lightning-text/` can include unsaved text.
 
-Use the tab bar to create offline draw.io diagrams and mind maps. The **…** menu also offers timestamp and encoding conversions. In **Settings → Editing**, enable opening Markdown, HTML and SVG files in preview by default. Existing tabs and restored sessions retain their own modes.
+Use the tab bar to create offline draw.io diagrams and mind maps. The **…** menu also offers timestamp and encoding conversions. In **Settings → Editing**, enable opening Markdown, HTML and SVG files in preview by default. Existing tabs and restored sessions retain their own modes. **Settings → File Associations** includes .svg in the Web development group. To change only SVG, use Finder’s **Get Info → Open with → Change All** on an SVG file.
 
 ## Performance
 

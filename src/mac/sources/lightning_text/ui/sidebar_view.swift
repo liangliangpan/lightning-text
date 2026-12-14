@@ -1,6 +1,6 @@
 import AppKit
 
-final class SidebarList: NSView {
+final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
     enum Row {
         case header(String)
         case tab(index: Int, title: String, dirty: Bool, active: Bool)
@@ -24,7 +24,7 @@ final class SidebarList: NSView {
     private var items: [Item] = []
     private var expanded = Set<URL>()
     private var rootURL: URL?
-    private var selectedURL: URL?
+    private(set) var selectedURL: URL?
     var rowCount: Int { tabRows + items.count }
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize {
@@ -32,6 +32,7 @@ final class SidebarList: NSView {
     }
 
     func update(rows: [Row], tree: ProjectTree?, selected: URL?) {
+        if rows.count != self.rows.count { finishRename(save: false) }
         self.rows = rows
         selectedURL = selected
         if self.tree !== tree {
@@ -47,6 +48,7 @@ final class SidebarList: NSView {
 
     // Ordinary layout, tab changes and typing never walk the project tree.
     private func rebuildTree() {
+        finishRename(save: false)
         items.removeAll(keepingCapacity: true)
         func append(_ folder: ProjectTree.Folder) {
             items.append(.folder(folder))
@@ -59,6 +61,25 @@ final class SidebarList: NSView {
         invalidateIntrinsicContentSize()
         needsDisplay = true
         onResize?()
+    }
+
+    func expandToFile(_ index: Int) -> NSRect? {
+        guard let tree, tree.files.indices.contains(index) else { return nil }
+        let file = tree.files[index]
+        var parent = tree.root.url
+        var changed = expanded.insert(parent).inserted
+        for folder in file.directory.split(separator: "/") {
+            parent = parent.appendingPathComponent(String(folder), isDirectory: true)
+            if expanded.insert(parent).inserted { changed = true }
+        }
+        if changed { rebuildTree() }
+        guard let position = items.firstIndex(where: {
+            if case .file(let i) = $0 { return i == index }
+            return false
+        }) else { return nil }
+        selectedURL = file.url
+        needsDisplay = true
+        return rect(for: tabRows + position)
     }
 
     private func row(at index: Int) -> Row {
@@ -132,7 +153,13 @@ final class SidebarList: NSView {
                 label(dirty ? "\(title) •" : title, x: 27, font: theme.uiFont,
                       color: active ? theme.chromeColor("sidebarHeading") : regular)
             case .folder(let folder):
-                background()
+                background(active: contextURL == folder.url || dropIndex == index)
+                if dropIndex == index {
+                    theme.chromeColor("accent").setStroke()
+                    let outline = NSBezierPath(roundedRect: frame.insetBy(dx: 5, dy: 1), xRadius: 5, yRadius: 5)
+                    outline.lineWidth = 1.5
+                    outline.stroke()
+                }
                 let expanded = expanded.contains(folder.url)
                 let x = indent(folder.depth)
                 symbol(expanded ? "chevron.down" : "chevron.right", x: x + 15, size: 9, tint: muted)
@@ -142,7 +169,7 @@ final class SidebarList: NSView {
                       color: regular)
             case .file(let url, let title, let path):
                 let x = indent(path.split(separator: "/").count + 1)
-                let selected = url == selectedURL
+                let selected = url == (contextURL ?? selectedURL)
                 background(active: selected)
                 symbol("doc", x: x + 33, size: 12, tint: muted)
                 label(title, x: x + 46, font: theme.uiFont, color: selected ? theme.chromeColor("sidebarHeading") : regular)
@@ -150,33 +177,206 @@ final class SidebarList: NSView {
         }
     }
 
+    private func itemURL(_ index: Int) -> URL? {
+        guard index >= 0, index < rowCount else { return nil }
+        switch row(at: index) {
+        case .tab(let i, _, _, _) where openPaths.indices.contains(i): return openPaths[i]
+        case .file(let url, _, _): return url
+        case .folder(let folder): return folder.url
+        default: return nil
+        }
+    }
+
+    private var press: (url: URL, origin: NSPoint)?
+    private var dragging = false
+    private var dropIndex: Int?
+    private var renameField: NSTextField?
+    private var renameURL: URL?
+    private var contextURL: URL?
+    var onAction: ((SidebarAction, URL) -> Void)?
+    var fileClipboard = NSPasteboard.general
+    var openPaths: [URL?] = []
+    override var mouseDownCanMoveWindow: Bool { false }
+
     override func mouseDown(with event: NSEvent) {
-        guard let i = index(at: convert(event.locationInWindow, from: nil).y) else { return }
+        window?.makeFirstResponder(nil)
+        let point = convert(event.locationInWindow, from: nil)
+        guard let i = index(at: point.y) else { return }
+        if event.modifierFlags.contains(.control) {
+            if let m = menu(for: event) { NSMenu.popUpContextMenu(m, with: event, for: self) }
+            return
+        }
+        if event.clickCount == 1, let url = itemURL(i), let root = tree?.root.url,
+           url != root, SidebarFiles.includes(root, url) {
+            press = (url, point)
+            contextURL = url
+            needsDisplay = true
+            return
+        }
+        activate(i, clicks: event.clickCount)
+    }
+
+    private func activate(_ i: Int, clicks: Int) {
         switch row(at: i) {
         case .header:
-            if event.clickCount > 1 { return }
+            guard clicks == 1 else { return }
             tabsExpanded.toggle()
             invalidateIntrinsicContentSize()
             needsDisplay = true
             onResize?()
         case .folder(let folder):
-            if event.clickCount > 1 { return }
+            guard clicks == 1 else { return }
             if !expanded.insert(folder.url).inserted { expanded.remove(folder.url) }
             rebuildTree()
         case let selected: onSelect?(selected)
         }
     }
 
+    private func targetIndex(_ point: NSPoint, source: URL) -> Int? {
+        guard bounds.contains(point), let i = index(at: point.y), let target = itemURL(i),
+              target.hasDirectoryPath, target.path != source.deletingLastPathComponent().path,
+              !SidebarFiles.includes(source, target) else { return nil }
+        return i
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let press else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        guard dragging || hypot(p.x - press.origin.x, p.y - press.origin.y) >= 5 else { return }
+        dragging = true
+        autoscroll(with: event)
+        dropIndex = targetIndex(convert(event.locationInWindow, from: nil), source: press.url)
+        (dropIndex == nil ? NSCursor.operationNotAllowed : NSCursor.closedHand).set()
+        needsDisplay = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let press else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        let moved = dragging
+        self.press = nil
+        contextURL = nil
+        dragging = false
+        dropIndex = nil
+        NSCursor.arrow.set()
+        needsDisplay = true
+        if moved, let i = targetIndex(p, source: press.url), let folder = itemURL(i) {
+            onAction?(.move(folder), press.url)
+        } else if !moved, let i = index(at: p.y), itemURL(i) == press.url {
+            activate(i, clicks: 1)
+        }
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard let i = index(at: convert(event.locationInWindow, from: nil).y),
-              case .folder(let folder) = row(at: i) else { return nil }
+        guard let i = index(at: convert(event.locationInWindow, from: nil).y) else { return nil }
+        guard let url = itemURL(i) else { return nil }
+        contextURL = url
+        needsDisplay = true
         let menu = NSMenu()
-        let item = menu.addItem(withTitle: T("Find in Folder…", "在此文件夹中查找…"),
-                                action: #selector(findInFolder(_:)), keyEquivalent: "")
-        item.target = self
-        item.representedObject = folder.url
+        menu.delegate = self
+        menu.autoenablesItems = false
+        func add(_ action: SidebarAction, _ title: String, _ icon: String? = nil, enabled: Bool = true) {
+            let item = menu.addItem(withTitle: title, action: #selector(choose(_:)), keyEquivalent: "")
+            if let icon { item.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil) }
+            item.target = self
+            item.representedObject = (action, url)
+            item.tag = i
+            item.isEnabled = enabled
+        }
+        let folder = url.hasDirectoryPath
+        let inTree = tree.map { SidebarFiles.includes($0.root.url, url) } == true
+        if folder {
+            let item = menu.addItem(withTitle: T("Find in Folder…", "在此文件夹中查找…"),
+                                    action: #selector(findInFolder(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = url
+            item.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+            menu.addItem(.separator())
+            add(.newFile, T("New File…", "新建文件…"), "doc.badge.plus")
+            add(.newFolder, T("New Folder…", "新建文件夹…"), "folder.badge.plus")
+        } else {
+            add(.open, L("Open"), "doc")
+            add(.git, L("Show Git History"), enabled: GitHistoryPlugin.enabled)
+        }
+        menu.addItem(.separator())
+        if inTree && url != rootURL { add(.rename, T("Rename", "重命名"), "pencil") }
+        add(.copy, L("Copy"), "doc.on.doc")
+        add(.copyPath, L("Copy File Path"), "link")
+        if inTree {
+            add(.paste, L("Paste"), "doc.on.clipboard", enabled: fileClipboard.availableType(from: [.fileURL]) != nil)
+        }
+        menu.addItem(.separator())
+        add(.reveal, L("Reveal in Finder"), "folder")
+        if folder { add(.refresh, T("Refresh", "刷新"), "arrow.clockwise") }
+        if inTree && url != rootURL {
+            menu.addItem(.separator())
+            add(.trash, T("Move to Trash…", "移到废纸篓…"), "trash")
+        }
         return menu
     }
+
+    func menuDidClose(_ menu: NSMenu) {
+        contextURL = nil
+        needsDisplay = true
+    }
+
+    @objc private func choose(_ item: NSMenuItem) {
+        guard let (action, url) = item.representedObject as? (SidebarAction, URL) else { return }
+        if case .rename = action { beginRename(url, row: item.tag) }
+        else { onAction?(action, url) }
+    }
+
+    private func beginRename(_ url: URL, row i: Int) {
+        guard itemURL(i) == url, url != rootURL else { return }
+        finishRename(save: false)
+        let depth = url.pathComponents.count - (rootURL?.pathComponents.count ?? 0)
+        let left = i < tabRows ? 22 : min(CGFloat(depth) * 14, bounds.width * 0.44) + 42
+        var box = rect(for: i)
+        box.origin.x = left
+        box.size.width = max(48, bounds.width - left - 7)
+        let field = NSTextField(frame: box)
+        field.stringValue = url.lastPathComponent
+        field.font = Theme.shared.uiFont
+        field.delegate = self
+        field.setAccessibilityLabel(T("Rename", "重命名"))
+        renameField = field
+        renameURL = url
+        addSubview(field)
+        scrollToVisible(box)
+        field.selectText(nil)
+        if !url.hasDirectoryPath {
+            let stem = url.deletingPathExtension().lastPathComponent
+            field.currentEditor()?.selectedRange = NSRange(location: 0, length: stem.utf16.count)
+        }
+    }
+
+    private func finishRename(save: Bool) {
+        guard let field = renameField, let url = renameURL else { return }
+        let name = field.stringValue
+        renameField = nil
+        renameURL = nil
+        field.delegate = nil
+        field.removeFromSuperview()
+        if save && name != url.lastPathComponent { onAction?(.changeName(name), url) }
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        if command == #selector(NSResponder.cancelOperation(_:)) { finishRename(save: false); return true }
+        if command == #selector(NSResponder.insertNewline(_:)) { finishRename(save: true); return true }
+        return false
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) { finishRename(save: false) }
+
+    func filesChanged(from old: URL?, to next: URL?) {
+        if let old {
+            let affected = expanded.filter { SidebarFiles.includes(old, $0) }
+            expanded.subtract(affected)
+            if let next { expanded.formUnion(affected.map { SidebarFiles.relocated($0, from: old, to: next) }) }
+        }
+        if let next { expanded.insert(next.deletingLastPathComponent()) }
+    }
+
 
     @objc private func findInFolder(_ item: NSMenuItem) {
         if let url = item.representedObject as? URL { onSearch?(url) }
@@ -214,7 +414,7 @@ private final class SidebarDivider: NSView {
 
 final class SidebarView: NSView {
     private let scrollView = NSScrollView()
-    private let list = SidebarList()
+    let list = SidebarList()
     private let divider = SidebarDivider()
     private let filesButton = FindButton()
     let searchButton = FindButton()
@@ -280,6 +480,13 @@ final class SidebarView: NSView {
         onFiles?()
     }
 
+    func reveal(file index: Int) {
+        showFiles()
+        guard let row = list.expandToFile(index) else { return }
+        layoutSubtreeIfNeeded()
+        list.scrollToVisible(row)
+    }
+
     func show(_ search: ProjectSearchView) {
         if self.search == nil {
             self.search = search
@@ -317,6 +524,7 @@ final class SidebarView: NSView {
     }
 
     func reload(tabs: [EditorTab], activeIndex: Int, tree: ProjectTree?) {
+        list.openPaths = tabs.map { $0.document.url }
         var rows: [SidebarList.Row] = []
         if !tabs.isEmpty {
             rows.append(.header("Open Files"))

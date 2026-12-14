@@ -17,6 +17,8 @@ final class PluginManagerView: NSStackView {
         widthAnchor.constraint(equalToConstant: 586).isActive = true
         NotificationCenter.default.addObserver(self, selector: #selector(refresh),
                                                name: .pluginsChanged, object: library)
+        NotificationCenter.default.addObserver(self, selector: #selector(refresh),
+                                               name: GitHistoryPlugin.settingChanged, object: nil)
         refresh()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -49,6 +51,10 @@ final class PluginManagerView: NSStackView {
         control.isEnabled = !working
         return control
     }
+    @objc private func toggleGitHistory(_ sender: NSButton) {
+        GitHistoryPlugin.enabled = sender.state == .on
+    }
+
     @objc func refresh() {
         for view in arrangedSubviews { removeArrangedSubview(view); view.removeFromSuperview() }
         let title = label(T("Plug-ins", "插件"))
@@ -67,6 +73,10 @@ final class PluginManagerView: NSStackView {
         let note = label(T("Trust only known plug-ins. They see the project path, tab titles and documents you open with them.",
                            "仅安装可信插件。插件可获取项目路径和标签标题，并可读写用它打开的文档。"), secondary: true)
         addArrangedSubview(note)
+        let git = toggle(T("Git History", "Git 历史"), id: "org.lightningtext.git-history",
+                         on: GitHistoryPlugin.enabled, action: #selector(toggleGitHistory(_:)))
+        addArrangedSubview(row([git, label(T("Built-in · Right-click a file to view history or commit",
+                                              "内置 · 右键点击文件即可查看历史或提交"), secondary: true)]))
         let list = library.plugins
         addArrangedSubview(label(T("Installed (\(list.count))", "已安装（\(list.count)）")))
         for plugin in list {

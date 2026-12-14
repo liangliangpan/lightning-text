@@ -149,11 +149,14 @@ final class RootView: NSView {
 }
 
 final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate, NSWindowDelegate, NSMenuItemValidation {
+    weak var editorOwner: AppDelegate?
+    var siblingEditors: [MainWindowController] { editorOwner?.editors ?? [self] }
     private(set) var tabs: [EditorTab] = [] {
         didSet { watchesNeedSync = true }
     }
     private var watchesNeedSync = true
     private var fileMonitor: FileMonitor?
+    lazy var gitHistory = GitHistoryPlugin()
     private let loadQueue: OperationQueue = {
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
@@ -288,8 +291,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         rootView.controller = self
         rootView.wantsLayer = true
 
-        NSApp.mainMenu?.items.compactMap(\.submenu).first { Localizer.english($0.title) == "File" }?
-            .items.first { ($0.identifier?.rawValue ?? $0.title) == "Open Recent" }?.submenu?.delegate = self
+        bindRecentMenu()
         // On macOS 14+ a full redraw can extend beyond a view's bounds.
         // Keep editor and sidebar backgrounds from painting over the tab bar.
         editorArea.clipsToBounds = true
@@ -300,6 +302,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         rootView.addSubview(statusBar)
         rootView.addSubview(sidebar)
         sidebar.isHidden = true
+        sidebar.list.fileClipboard = pasteboard
+        sidebar.list.onAction = { [weak self] action, url in self?.sidebarAction(action, at: url) }
         sidebar.onSelectTab = { [weak self] index in self?.selectTab(at: index) }
         sidebar.onOpenFile = { [weak self] url in self?.open(urls: [url]) }
         sidebar.onSearch = { [weak self] folder in
@@ -362,8 +366,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         if interfaceLanguage != settings.language {
             interfaceLanguage = settings.language
             NSApp.mainMenu = MainMenu.build(appName: "LightningText")
-            NSApp.mainMenu?.items.compactMap(\.submenu).first { Localizer.english($0.title) == "File" }?
-                .items.first { $0.identifier?.rawValue == "Open Recent" }?.submenu?.delegate = self
+            ((NSApp.mainWindow?.windowController as? MainWindowController) ?? self).bindRecentMenu()
             if let overlayPanel { rebuildOverlayItems(query: overlayPanel.field.stringValue) }
         }
         if let window { Localizer.apply(to: window) }
@@ -813,6 +816,11 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         checkpointNow()
     }
 
+    func projectFileIndex(for document: Document) -> Int? {
+        guard let url = document.url else { return nil }
+        return projectTree?.fileIndex(for: url)
+    }
+
     func performTabAction(_ action: TabAction, on target: EditorTab? = nil) {
         let tab = target ?? activeTab
         guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
@@ -840,8 +848,15 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             guard let path = tab.document.url?.path else { return }
             pasteboard.clearContents()
             pasteboard.setString(path, forType: .string)
+        case .gitHistory:
+            if let url = tab.document.url { showGitHistory(url) }
         case .reveal:
             if let url = tab.document.url { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        case .revealSidebar:
+            guard let file = projectFileIndex(for: tab.document) else { return }
+            if index != activeIndex { activate(index: index) }
+            if !sidebarVisible { toggleSidebar() }
+            sidebar.reveal(file: file)
         case .close: closeTab(index: index)
         case .others: closeTabs(tabs.indices.filter { $0 != index })
         case .left: closeTabs(Array(0..<index))
@@ -1471,7 +1486,13 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         else { fileMonitor.setVisible(visibleFiles) }
     }
 
+    func bindRecentMenu() {
+        NSApp.mainMenu?.items.compactMap(\.submenu).first { Localizer.english($0.title) == "File" }?
+            .items.first { ($0.identifier?.rawValue ?? $0.title) == "Open Recent" }?.submenu?.delegate = self
+    }
+
     func windowDidBecomeKey(_ notification: Notification) {
+        editorOwner?.didFocus(self)
         checkVisibleFiles()
     }
 
@@ -2593,6 +2614,163 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         return matches.map(\.0)
     }
 
+    // MARK: - File operations from the project tree
+
+    private func confirmFileAction(_ url: URL, destination: URL?) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        let name = url.lastPathComponent
+        if let destination {
+            alert.messageText = T("Move “\(name)”?", "移动“\(name)”？")
+            alert.informativeText = T("Move to \(destination.path)", "移到 \(destination.path)")
+            alert.addButton(withTitle: T("Move", "移动"))
+        } else {
+            alert.messageText = T("Move “\(name)” to the Trash?", "将“\(name)”移到废纸篓？")
+            alert.informativeText = url.path + (url.hasDirectoryPath
+                ? T("\nAll contents will move with this folder.", "\n文件夹中的所有内容都会一起移到废纸篓。") : "")
+            alert.addButton(withTitle: T("Move to Trash", "移到废纸篓")).hasDestructiveAction = true
+        }
+        alert.addButton(withTitle: L("Cancel")).keyEquivalent = "\u{1b}"
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    func sidebarAction(_ action: SidebarAction, at url: URL) {
+        do {
+            switch action {
+            case .open: open(urls: [url])
+            case .git: showGitHistory(url)
+            case .reveal: NSWorkspace.shared.activateFileViewerSelecting([url])
+            case .copyPath:
+                pasteboard.clearContents()
+                pasteboard.setString(url.path, forType: .string)
+            case .copy:
+                pasteboard.clearContents()
+                pasteboard.writeObjects([url as NSURL])
+            case .refresh: refreshProjectFiles()
+            case .rename: return // Inline editing belongs to the list.
+            case .newFile, .newFolder:
+                let folder: Bool
+                if case .newFolder = action { folder = true } else { folder = false }
+                let alert = NSAlert()
+                alert.messageText = folder ? T("New Folder", "新建文件夹") : T("New File", "新建文件")
+                alert.informativeText = url.path
+                let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+                field.stringValue = folder ? T("New Folder", "新建文件夹") : "untitled.txt"
+                alert.accessoryView = field
+                alert.window.initialFirstResponder = field
+                alert.addButton(withTitle: T("Create", "创建"))
+                alert.addButton(withTitle: L("Cancel"))
+                guard alert.runModal() == .alertFirstButtonReturn, let root = projectRoot else { return }
+                try SidebarFiles.validate(url, root: root, allowRoot: true)
+                let next = try SidebarFiles.destination(field.stringValue, folder: url, directory: folder)
+                if folder { try FileManager.default.createDirectory(at: next, withIntermediateDirectories: false) }
+                else { try Data().write(to: next, options: .withoutOverwriting) }
+                sidebar.list.filesChanged(from: nil, to: next)
+                refreshProjectFiles()
+                if !folder { open(urls: [next]) }
+            case .paste:
+                guard let root = projectRoot,
+                      let sources = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+                      !sources.isEmpty else { return }
+                let folder = url.hasDirectoryPath ? url : url.deletingLastPathComponent()
+                toolStatus(T("Copying files…", "正在复制文件…"))
+                Task { [weak self] in
+                    do {
+                        let last = try await Task.detached(priority: .userInitiated) {
+                            try sources.map { try SidebarFiles.copy($0, into: folder, root: root) }.last
+                        }.value
+                        guard self?.projectRoot == root else { return }
+                        self?.sidebar.list.filesChanged(from: nil, to: last)
+                        self?.toolStatus(T("Copied \(sources.count) items", "已复制 \(sources.count) 项"))
+                    } catch { self?.presentError(error, message: T("Copy failed", "复制失败")) }
+                    if self?.projectRoot == root { self?.refreshProjectFiles() }
+                }
+            case .move, .trash, .changeName:
+                try changeSidebarItem(action, at: url, confirm: confirmFileAction)
+            }
+        } catch { presentError(error, message: T("Could not update this item", "无法更改此项目")) }
+    }
+
+    func changeSidebarItem(_ action: SidebarAction, at url: URL,
+                           trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) },
+                           confirm: (URL, URL?) -> Bool) throws {
+        guard let root = projectRoot else { return }
+        try SidebarFiles.validate(url, root: root)
+        let target: URL?
+        switch action {
+        case .move(let folder):
+            guard confirm(url, folder) else { return }
+            target = folder.appendingPathComponent(url.lastPathComponent, isDirectory: url.hasDirectoryPath)
+        case .trash:
+            guard confirm(url, nil) else { return }
+            target = nil
+        case .changeName(let name):
+            target = try SidebarFiles.destination(name, folder: url.deletingLastPathComponent(), directory: url.hasDirectoryPath)
+        default: return
+        }
+        guard projectRoot == root else { return }
+        let affected = siblingEditors.map { editor in
+            (editor, editor.tabs.indices.filter { i in
+                editor.tabs[i].document.url.map { SidebarFiles.includes(url, $0) } == true
+            })
+        }
+        for (editor, indices) in affected {
+            guard !editor.pendingOpens.keys.contains(where: { SidebarFiles.includes(url, $0) }),
+                  !editor.following.values.contains(where: { SidebarFiles.includes(url, $0) }) else {
+                throw FileActionError(T("Wait for loading or stop following the log first.", "请等待文件加载完成，或先停止跟踪日志。"))
+            }
+            if let target {
+                guard !editor.tabs.indices.contains(where: { i in
+                    !indices.contains(i) && editor.tabs[i].document.url.map { SidebarFiles.includes(target, $0) } == true
+                }) else { throw FileActionError(T("The destination is open in another tab.", "目标已在其他标签页中打开。")) }
+            } else {
+                guard editor.flushWebEditors(indices.map { editor.tabs[$0] }),
+                      indices.allSatisfy({ !editor.tabs[$0].document.needsRecovery }) else {
+                    throw FileActionError(T("Save or close unsaved tabs before moving this item to the Trash.",
+                                            "请先保存或关闭有未保存编辑的标签页，再移到废纸篓。"))
+                }
+            }
+        }
+        if let target { try SidebarFiles.move(url, to: target, root: root) }
+        else {
+            try SidebarFiles.validate(url, root: root)
+            try trash(url)
+        }
+        for (editor, indices) in affected {
+            editor.syncSidebarChange(url, to: target, affected: indices)
+        }
+    }
+
+    private func syncSidebarChange(_ url: URL, to target: URL?, affected: [Int]) {
+        if let root = projectRoot, SidebarFiles.includes(url, root) {
+            projectRoot = target.map { SidebarFiles.relocated(root, from: url, to: $0) }
+            if projectRoot == nil { scanTask?.cancel(); projectTree = nil; scanningProject = false }
+        }
+        if let target {
+            for tab in tabs + Array(modeTabs.values) {
+                let doc = tab.document
+                guard let path = doc.url, SidebarFiles.includes(url, path) else { continue }
+                doc.relocated(to: SidebarFiles.relocated(path, from: url, to: target))
+                if tabs.contains(where: { $0 === tab }) { history.opened(doc) }
+            }
+        } else {
+            closeTabs(affected)
+        }
+        gitHistory.dismiss(under: url)
+        history.removeReferences(under: url)
+        sidebar.list.filesChanged(from: url, to: target)
+        watchesNeedSync = true
+        if let root = projectRoot, SidebarFiles.includes(root, url) || target.map({ SidebarFiles.includes($0, root) }) == true {
+            projectSearch?.setFolder(projectRoot)
+            refreshProjectFiles()
+        } else if projectRoot == nil {
+            projectSearch?.setFolder(nil)
+        }
+        refreshChrome()
+        checkpointNow()
+    }
+
+
     private func refreshProjectFiles() {
         guard let root = projectRoot else { return }
         scanTask?.cancel()
@@ -2628,6 +2806,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         if item.action == #selector(runTextCommand(_:)) { return canRunTextCommand }
         let settings = SettingsStore.shared.settings
         switch item.action {
+        case #selector(showCurrentGitHistory(_:)):
+            return GitHistoryPlugin.enabled && activeDocument.url != nil
         case #selector(newDiagram(_:)):
             return PluginLibrary.shared.enabled(PluginLibrary.drawIOID) != nil
         case #selector(toggleSplit(_:)):
@@ -2984,10 +3164,35 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     // MARK: - Window delegate
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        // The only window must stay open if the user cancels termination.
-        // Let the same quit request as ⌘Q own the prompt and teardown.
-        NSApp.terminate(sender)
-        return false
+        guard let editorOwner, editorOwner.editors.count > 1 else {
+            NSApp.terminate(sender)
+            return false
+        }
+        guard canLeaveTables(), flushWebEditors(tabs) else { return false }
+        for tab in tabs where tab.document.needsRecovery {
+            guard confirmClose(document: tab.document) else { return false }
+        }
+        do { try recovery?.discard() }
+        catch {
+            presentError(error, message: T("Could not close this window", "无法关闭窗口"))
+            return false
+        }
+        recovery = nil
+        return true
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard notification.object as? NSWindow === window else { return }
+        cancelPendingOpens()
+        scanTask?.cancel()
+        searchTask?.cancel()
+        fileMonitor = nil
+        for panel in Array(diffWindows.values) { panel.close() }
+        for panel in Array(dataWindows.values) { panel.close() }
+        gitHistory.closePanels()
+        settingsWindow?.close()
+        for tab in tabs { tab.webEditor?.discardPage() }
+        editorOwner?.didClose(self)
     }
 
     func windowDidResize(_ notification: Notification) {

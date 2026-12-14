@@ -1,0 +1,298 @@
+import AppKit
+
+enum FileActionTest {
+    static func run() -> Int32 {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        app.mainMenu = MainMenu.build(appName: "LightningText")
+        SyntaxRegistry.register(DefaultSyntaxes.all)
+        let fm = FileManager.default
+        let board = NSPasteboard.withUniqueName()
+        let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let root = base.appendingPathComponent("Notebook", isDirectory: true)
+        let folder = root.appendingPathComponent("Sources", isDirectory: true)
+        let to = root.appendingPathComponent("Archive", isDirectory: true)
+        let original = folder.appendingPathComponent("Metrics.swift")
+        let controller = MainWindowController(pasteboard: board)
+        defer { board.releaseGlobally(); try? fm.removeItem(at: base) }
+        var passed = 0
+        func check(_ value: Bool, _ message: String) throws {
+            guard value else { throw FileActionError(message) }
+            passed += 1
+        }
+        func reject(_ message: String, _ body: () throws -> Void) throws {
+            do { try body() } catch { passed += 1; return }
+            throw FileActionError(message)
+        }
+        func wait(_ condition: () -> Bool) -> Bool {
+            let until = Date().addingTimeInterval(8)
+            while Date() < until {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.04))
+                if condition() { return true }
+            }
+            return false
+        }
+        func git(_ arguments: String...) throws {
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            task.arguments = ["-C", root.path, "-c", "user.name=Test Author", "-c",
+                              "user.email=example@example.invalid", "-c", "commit.gpgSign=false"] + arguments
+            task.standardOutput = FileHandle.nullDevice
+            try task.run()
+            task.waitUntilExit()
+            guard task.terminationStatus == 0 else { throw FileActionError("Git fixture failed") }
+        }
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try fm.createDirectory(at: to, withIntermediateDirectories: true)
+            try git("init", "-q")
+            func sample(_ limit: Int) throws {
+                let source = """
+                import Foundation
+
+                struct Metrics {
+                    let retryLimit = \(limit)
+                    let interval = 1.5
+
+                    func shouldRetry(_ attempt: Int) -> Bool {
+                        attempt < retryLimit
+                    }
+                }
+                """
+                try (source + "\n").write(to: original, atomically: true, encoding: .utf8)
+            }
+            for (i, message) in ["Add retry metrics", "Handle the initial attempt", "Adjust backoff for slow connections"].enumerated() {
+                try sample(i + 1)
+                try git("add", ".")
+                try git("commit", "-qm", message)
+            }
+            try sample(5)
+            controller.showWindow(nil)
+            let reveal = "Reveal in Sidebar"
+            let blank = controller.tabBar(menuFor: 0)
+            try check(blank?.item(withTitle: reveal)?.isEnabled == false, "empty sidebar disables reveal")
+            controller.open(urls: [root])
+            controller.open(urls: [original])
+            try check(wait { !controller.scanningProject }, "initial scan")
+            let list = controller.sidebarForPreview.listForTesting
+            func event(_ url: URL, _ type: NSEvent.EventType = .rightMouseDown, open: Bool = false) throws -> NSEvent {
+                controller.layoutChrome()
+                controller.window?.contentView?.layoutSubtreeIfNeeded()
+                let index = list.rowsForTesting.firstIndex {
+                    if open {
+                        if case .tab(let index, _, _, _) = $0 { return list.openPaths[index] == url }
+                        return false
+                    }
+                    switch $0 {
+                    case .file(let path, _, _): return path == url
+                    case .folder(let item): return item.url == url
+                    default: return false
+                    }
+                }
+                guard let index, let window = controller.window, let event = NSEvent.mouseEvent(
+                    with: type,
+                    location: list.convert(list.rowFrameForTesting(at: index).center, to: nil), modifierFlags: [],
+                    timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+                else { throw FileActionError("missing row " + url.lastPathComponent) }
+                return event
+            }
+            let sidebar = controller.sidebarForPreview
+            func revealFile() throws {
+                guard let menu = controller.tabBar(menuFor: 0), let item = menu.item(withTitle: reveal),
+                      item.isEnabled, menu.index(of: item) == menu.indexOfItem(withTitle: "Reveal in Finder") + 1
+                else { throw FileActionError("reveal command order or availability") }
+                menu.performActionForItem(at: menu.index(of: item))
+                try check(!sidebar.isHidden && !sidebar.showingSearch && list.selectedURL == original &&
+                          controller.activeDocument.url == original, "reveal activates target and shows Files")
+                _ = try event(original)
+            }
+            controller.newFile(nil)
+            controller.showFindInFiles(nil)
+            try check(sidebar.showingSearch, "search visible before reveal")
+            try revealFile()
+            func clickRow(_ url: URL) throws {
+                list.mouseDown(with: try event(url, .leftMouseDown))
+                list.mouseUp(with: try event(url, .leftMouseUp))
+            }
+            try clickRow(folder)
+            try clickRow(root)
+            controller.toggleSidebar()
+            try check(sidebar.isHidden, "sidebar hidden before reveal")
+            try revealFile()
+            try clickRow(folder)
+            let openMenu = list.menu(for: try event(original, open: true))
+            guard let rename = openMenu?.indexOfItem(withTitle: "Rename"), rename >= 0 else {
+                throw FileActionError("missing rename in open files")
+            }
+            openMenu?.performActionForItem(at: rename)
+            guard let field = list.subviews.compactMap({ $0 as? NSTextField }).first else {
+                throw FileActionError("missing inline editor")
+            }
+            field.stringValue = "cancel.swift"
+            _ = list.control(field, textView: NSTextView(), doCommandBy: #selector(NSResponder.cancelOperation(_:)))
+            try check(field.superview == nil && fm.fileExists(atPath: original.path), "Escape cancels inline rename")
+            list.mouseDown(with: try event(folder, .leftMouseDown))
+            list.mouseUp(with: try event(folder, .leftMouseUp))
+            let onAction = list.onAction
+            var drags = 0
+            list.onAction = { action, source in
+                if case .move(let dest) = action, source == original && dest == to { drags += 1 }
+            }
+            for target in [folder, to] {
+                list.mouseDown(with: try event(original, .leftMouseDown))
+                list.mouseDragged(with: try event(target, .leftMouseDragged))
+                list.mouseUp(with: try event(target, .leftMouseUp))
+            }
+            list.onAction = onAction
+            try check(drags == 1, "drop only into a different folder")
+            let fileMenu = list.menu(for: try event(original))
+            let folderMenu = list.menu(for: try event(to))
+            try check(["Rename", "Copy", "Paste", "Reveal in Finder", "Move to Trash…", "Show Git History"].allSatisfy {
+                fileMenu?.item(withTitle: $0) != nil
+            }, "file menu")
+            try check(folderMenu?.item(withTitle: "New Folder…") != nil && folderMenu?.item(withTitle: "Show Git History") == nil,
+                      "folder-specific menu")
+            try check(list.menu(for: try event(root))?.item(withTitle: "Move to Trash…") == nil, "project root protected")
+            let idx = fileMenu!.indexOfItem(withTitle: "Show Git History")
+            fileMenu?.performActionForItem(at: idx)
+            guard let panel = controller.gitHistory.panels[original.standardizedFileURL]?.window,
+                  let content = panel.contentView else { throw FileActionError("bundled panel") }
+            func views(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(views) }
+            let controls = views(content)
+            let table = controls.compactMap { $0 as? NSTableView }.first
+            let code = controls.compactMap { $0 as? NSTextView }.first { !$0.isEditable && !$0.isHiddenOrHasHiddenAncestor }
+            try check(wait { table?.numberOfRows == 4 && code?.string.contains("+    let retryLimit = 5") == true },
+                      "history rows and working changes")
+            if let path = ProcessInfo.processInfo.environment["LT_GIT_PREVIEW"] {
+                content.layoutSubtreeIfNeeded()
+                Preview.snapshot(window: panel, to: path, suffix: "")
+            }
+            table?.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+            try check(wait { code?.string.contains("+    let retryLimit = 3") == true }, "historical patch")
+            guard let mode = controls.compactMap({ $0 as? NSSegmentedControl }).first,
+                  let filter = controls.compactMap({ $0 as? NSSearchField }).first else { throw FileActionError("panel controls") }
+            mode.selectedSegment = 1
+            _ = mode.sendAction(mode.action, to: mode.target)
+            try check(wait {
+                let fields = controls.compactMap { $0 as? NSTextView }
+                return fields.contains { $0.string.contains("let retryLimit = 2") } &&
+                    fields.contains { $0.string.contains("let retryLimit = 3") }
+            }, "split diff compares parent with selected commit")
+            if let path = ProcessInfo.processInfo.environment["LT_GIT_PREVIEW"] {
+                content.layoutSubtreeIfNeeded()
+                Preview.snapshot(window: panel, to: path, suffix: "-split")
+            }
+            mode.selectedSegment = 2
+            _ = mode.sendAction(mode.action, to: mode.target)
+            try check(wait { code?.string.hasPrefix("import Foundation") == true }, "historical file")
+            filter.stringValue = "backoff"
+            filter.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: filter))
+            try check(table?.numberOfRows == 2, "filter by message")
+            controller.showGitHistory(original)
+            try check(controller.gitHistory.panels.count == 1, "reuse history panel")
+            let manager = PluginManagerView()
+            func gitSwitch() throws -> NSButton {
+                guard let toggle = views(manager).first(where: {
+                    $0.identifier?.rawValue == "org.lightningtext.git-history"
+                }) as? NSButton else { throw FileActionError("Git History switch missing") }
+                return toggle
+            }
+            func checkGitMenus(_ enabled: Bool) throws {
+                let click = try event(original)
+                let editor = controller.activeEditorForPreview.menu(for: click)
+                editor?.update()
+                let menus = [list.menu(for: click), list.menu(for: try event(original, open: true)),
+                             controller.tabBar(menuFor: 0), editor]
+                try check(menus.allSatisfy { menu in
+                    guard let git = menu?.item(withTitle: "Show Git History") else { return false }
+                    return git.isEnabled == enabled && git.image == nil
+                }, "Git entries stay visible without icons and follow the setting")
+            }
+            try check(try gitSwitch().state == .on && GitHistoryPlugin.enabled, "enabled by default")
+            try checkGitMenus(true)
+            let preference = "DisableBundledGitHistory"
+            let prior = UserDefaults.standard.object(forKey: preference)
+            defer { UserDefaults.standard.set(prior, forKey: preference) }
+            try gitSwitch().performClick(nil)
+            try check(!GitHistoryPlugin.enabled && controller.gitHistory.panels.isEmpty && !panel.isVisible,
+                      "disabling closes the panel")
+            try checkGitMenus(false)
+            controller.showGitHistory(original)
+            try check(controller.gitHistory.panels.isEmpty && !controller.canCommitGitFile(original).boolValue,
+                      "disabled plug-in rejects stale actions and commits")
+            try gitSwitch().performClick(nil)
+            try checkGitMenus(true)
+            controller.showGitHistory(original)
+            guard let reopened = controller.gitHistory.panels.values.first else { throw FileActionError("re-enable Git") }
+            reopened.close()
+            try check(controller.gitHistory.panels.isEmpty, "release closed panel")
+
+            controller.sidebarAction(.copy, at: original)
+            try check(board.availableType(from: [.fileURL]) != nil, "copy to isolated pasteboard")
+            controller.sidebarAction(.paste, at: folder)
+            let duplicate = folder.appendingPathComponent("Metrics copy.swift")
+            try check(wait { !controller.scanningProject && controller.projectFiles.contains { $0.url == duplicate } }, "paste a unique copy")
+            try check(try Data(contentsOf: duplicate) == Data(contentsOf: original), "copy bytes")
+            let doc = controller.activeDocument
+            // The editor context menu above places the caret at the click.
+            doc.selections.setPrimary(Selection.caret(0))
+            doc.insertPastedText("// Local edit\n")
+            try check(!controller.canCommitGitFile(original).boolValue, "block unsaved commit")
+            var confirmations = 0
+            func cancel(_ source: URL, _ destination: URL?) -> Bool { confirmations += 1; return false }
+            try controller.changeSidebarItem(.move(to), at: original, confirm: cancel)
+            try controller.changeSidebarItem(.trash, at: folder, confirm: cancel)
+            try check(confirmations == 2 && fm.fileExists(atPath: original.path), "cancel move and trash")
+            try reject("dirty folder deletion") {
+                try controller.changeSidebarItem(.trash, at: folder) { _, _ in true }
+            }
+            try reject("duplicate name") {
+                try controller.changeSidebarItem(.changeName(duplicate.lastPathComponent), at: original, confirm: cancel)
+            }
+            try reject("path escape") {
+                try controller.changeSidebarItem(.changeName("../Escaped"), at: original, confirm: cancel)
+            }
+            try reject("move inside self") {
+                try controller.changeSidebarItem(.move(folder), at: folder) { _, _ in true }
+            }
+            try controller.changeSidebarItem(.changeName("Revised"), at: folder, confirm: cancel)
+            let revised = root.appendingPathComponent("Revised", isDirectory: true)
+            let file = revised.appendingPathComponent("Metrics.swift")
+            try check(doc.url == file && doc.isDirty && confirmations == 2 && doc.externalChange(beforeSaving: true) == nil,
+                      "rename preserves dirty child without confirmation")
+            try controller.changeSidebarItem(.move(to), at: file) { source, dest in
+                confirmations += 1
+                return source == file && dest == to
+            }
+            let moved = to.appendingPathComponent("Metrics.swift")
+            try check(doc.url == moved && confirmations == 3 && !fm.fileExists(atPath: file.path), "confirmed move")
+            try doc.save(to: moved)
+            try check(try String(contentsOf: moved).hasPrefix("// Local edit") && !doc.isDirty, "save to new path")
+            try check(wait { !controller.scanningProject && controller.projectFiles.contains { $0.url == moved } }, "refresh tree")
+            let bin = base.appendingPathComponent("fixture-trash.swift")
+            try controller.changeSidebarItem(.trash, at: moved, trash: { try fm.moveItem(at: $0, to: bin) }) {
+                source, destination in source == moved && destination == nil
+            }
+            try check(wait { !controller.scanningProject && !controller.projectFiles.contains { $0.url == moved } } &&
+                      !controller.tabs.contains { $0.document.url == moved } && fm.fileExists(atPath: bin.path),
+                      "confirmed trash updates project and closes the clean tab")
+            let outside = base.appendingPathComponent("outside", isDirectory: true)
+            let link = root.appendingPathComponent("link", isDirectory: true)
+            try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+            try fm.createSymbolicLink(at: link, withDestinationURL: outside)
+            try reject("paste through symlink") { _ = try SidebarFiles.copy(bin, into: link, root: root) }
+            try reject("rename across symlink") {
+                try SidebarFiles.move(revised.appendingPathComponent(duplicate.lastPathComponent),
+                                      to: link.appendingPathComponent("x"), root: root)
+            }
+            controller.open(urls: [bin])
+            try check(controller.tabBar(menuFor: controller.tabs.firstIndex { $0.document.url == bin } ?? -1)?.item(withTitle: reveal)?.isEnabled == false,
+                      "file outside the current tree disables reveal")
+        } catch {
+            print("file actions FAIL after \(passed): \(error.localizedDescription)")
+            return 1
+        }
+        print("file actions: \(passed) passed")
+        return 0
+    }
+}

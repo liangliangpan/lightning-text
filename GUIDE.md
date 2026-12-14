@@ -71,8 +71,8 @@ tab. After a crash, edits made since the last completed snapshot can be lost.
 The undo history starts fresh after a restart.
 
 Recovery copies live in
-`~/.lightning-text/session.json`. The file
-is private to your user account and contains unencrypted draft contents.
+`~/.lightning-text/session.json` and `~/.lightning-text/windows/<UUID>.json` for additional windows.
+These files are private to your user account and contain unencrypted draft contents.
 Use **⌘S** to update the original document. Closing an individual modified
 tab with **⌘W** still offers Save, Cancel and Don't Save. Discarding a tab
 also removes it from the saved session.
@@ -104,9 +104,30 @@ button is pinned beside **+** by default. Pinned plug-ins follow the right
 scroll arrow when tabs overflow. Drag empty tab bar space to move the window or double-click
 to zoom and restore it.
 
+**File ▸ New Window** (⇧⌘N) opens an empty editor with its own tabs, project and recovery file.
+Closing one of several editor windows prompts for modified documents and removes that window’s recovery file.
+Quitting restores all windows left open on the next launch.
+
 The sidebar and minimap each have a **×** button in their top-right corner.
 Closing either immediately saves its visibility preference for the next launch.
 Reopen them with **View ▸ Show Side Bar / Show Minimap** or the settings dialog.
+
+Right-click a tab and choose **Reveal in Sidebar** directly below **Reveal in Finder**.
+LightningText selects that tab, opens **Files**, expands just its ancestor folders and scrolls to the file.
+An empty or still-loading project, untitled tab or file excluded from the tree disables this command.
+
+Right-click a folder in **Files** to create an item or search the folder. Rename in place with Return to accept
+or Esc to cancel. Copy and paste use file URLs, including copies from Finder. A name collision creates a
+numbered copy. Dropping onto another folder and moving to the Trash both require confirmation.
+Moving a folder updates its open files across windows. Save or close modified files before trashing them.
+
+Right-click a saved file or tab and choose **Show Git History**. The bundled panel uses the system Git
+and follows renames. Search loaded commits by message, author or hash. Load older commits in groups of 100.
+**Changes** shows a patch, **Split** aligns the two sides of small patches and **File** reads a revision.
+Select **Working tree** to inspect saved edits against HEAD. Save and refresh after editing.
+A confirmed **Commit file** runs locally and can invoke Git hooks. New files are staged first and
+may remain staged if the commit fails. Resolve conflicts and partially staged edits in Git before committing.
+Other staged paths are excluded. The panel limits Git output to 4 MiB. Git History is enabled by default and has no tab bar icon. Disabling it in **Settings ▸ Plug-ins** closes its panels and dims its context menu commands.
 
 **Settings (⌘,) ▸ File Associations ▸ Set as Default Text Editor** asks macOS
 to open these file types in LightningText when you double-click them in Finder.
@@ -117,7 +138,7 @@ to open these file types in LightningText when you double-click them in Finder.
 | Structured data | json, jsonl, ndjson, yaml, yml, xml |
 | Diagram | drawio (visual editor) |
 | Source code | java, py, sh, swift, c, h, cpp, cc, cxx, hpp |
-| Web development | js, mjs, jsx, tsx, css |
+| Web development | js, mjs, jsx, tsx, css, svg |
 
 The button changes system defaults only when you press it. macOS groups
 extensions by content type and may ask for confirmation for individual types.
@@ -1142,6 +1163,7 @@ src/
       app/                   app delegate, session handling and test harnesses
       resources/             editor and chrome palette
     diagram/                 WebKit bridge and LightningText SDK
+    git_history/             native Git History panel and repository operations
     preview/                 on-demand Markdown, HTML and SVG rendering
     plugin_services/         HTTP and fixed-command XPC services
     tools/                   app assembly, lt, packaging and benchmarks
@@ -1154,6 +1176,7 @@ screenshots/                 README images
 Run `python3 src/mac/tools/regression.py` after building to run the entire suite
 from a logged-in macOS desktop session. Each case gets a fresh temporary
 home, preferences and recovery directory. Some checks create temporary windows.
+The suite also compiles `src/mac/tools/git_history_test.swift` and tests commits in a temporary repository.
 To run an individual harness, use the matching command below.
 
 ```sh
@@ -1170,6 +1193,8 @@ LT_BIN="build/mac/LightningText.app/Contents/MacOS/LightningText"
 "$LT_BIN" --navigationtest   # same names, scrolling, case shortcuts and 8100 files
 "$LT_BIN" --tabtest          # dragging, menus, shortcuts, history and batch saves
 "$LT_BIN" --advancedtest     # folding, columns, guides and recursive search
+"$LT_BIN" --newwindowtest    # window creation, Finder events, independent drafts and recovery
+"$LT_BIN" --fileactiontest   # reveal, file operations, confirmations and Git panel
 "$LT_BIN" --sidebartest     # folders, scoped search, result groups, replacements, focus and resizing
 "$LT_BIN" --findtest         # regex, scope, shortcuts, history and cross-file replacement
 "$LT_BIN" --undotest         # cross-mode undo/redo, saved state, branches, menus and selection redo

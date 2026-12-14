@@ -178,6 +178,14 @@ final class RecoveryStore {
         RunLoop.main.add(timer, forMode: .common)
     }
 
+    func discard() throws {
+        timer?.invalidate()
+        timer = nil
+        try writer.sync {
+            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+        }
+    }
+
     func flush(_ session: EditorSession) throws {
         timer?.invalidate()
         timer = nil

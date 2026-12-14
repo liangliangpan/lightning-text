@@ -41,9 +41,17 @@ cp "$ROOT/report/sublime_text_comparison.en.md" "$ROOT/report/sublime_text_compa
 cp "$ROOT"/report/charts/*.svg "$HELP/report/charts/"
 cp "$ROOT/screenshots/LightningText.png" "$HELP/screenshots/"
 # Use smaller copies for the guide's inline screenshots and two-column gallery.
-sips -Z 1200 "$ROOT"/screenshots/{editor,appearance,theme-editor}.png --out "$HELP/screenshots/" >/dev/null
+sips -Z 1200 "$ROOT"/screenshots/{editor,appearance,theme-editor,git-history}.png --out "$HELP/screenshots/" >/dev/null
 sips -Z 560 "$ROOT"/screenshots/{command-palette,csv-table,find-panel,json-tree,selection,sidebar,word-wrap}.png \
     --out "$HELP/screenshots/" >/dev/null
+
+echo "==> building on-demand Git history plug-in"
+GIT_PANEL="$OUT/Contents/PlugIns/GitHistory.bundle"
+mkdir -p "$GIT_PANEL/Contents/MacOS"
+cp git_history/info.plist "$GIT_PANEL/Contents/Info.plist"
+tools/swift_tool.sh swiftc -swift-version 5 -target "$(uname -m)-apple-macosx13.0" -O -emit-library \
+    -module-name GitHistory git_history/*.swift -o "$GIT_PANEL/Contents/MacOS/GitHistory"
+codesign -f -s - "$GIT_PANEL"
 
 echo "==> building on-demand document preview"
 PREVIEW="$OUT/Contents/PlugIns/DocumentPreview.bundle"
@@ -155,6 +163,13 @@ cat > "${OUT}/Contents/Info.plist" <<PLIST
             <key>LSHandlerRank</key><string>Alternate</string>
             <key>LSItemContentTypes</key>
             <array><string>com.local.lightningtext.drawio</string></array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key><string>Scalable Vector Graphics</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array><string>public.svg-image</string></array>
         </dict>
         <dict>
             <key>CFBundleTypeName</key><string>Text File</string>

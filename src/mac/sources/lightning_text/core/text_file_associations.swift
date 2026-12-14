@@ -9,7 +9,7 @@ struct TextFileAssociations {
         ("Structured data", ["json", "jsonl", "ndjson", "yaml", "yml", "xml"]),
         ("Diagram", ["drawio"]),
         ("Source code", ["java", "py", "sh", "swift", "c", "h", "cpp", "cc", "cxx", "hpp"]),
-        ("Web development", ["js", "mjs", "jsx", "tsx", "css"])
+        ("Web development", ["js", "mjs", "jsx", "tsx", "css", "svg"])
     ]
     static let extensions = groups.flatMap(\.extensions)
 
@@ -32,9 +32,10 @@ struct TextFileAssociations {
         var types: [UTType] = []
         var suffixes: [UTType: [String]] = [:]
         for ext in Self.extensions {
-            // A diagram or dotfile must never claim a generic data or XML type.
+            // Only accept the specific SVG image type. Never claim all images or XML for SVG.
             guard let type = resolve(ext), type != .text, type != .sourceCode,
                   type != .plainText || ext == "txt",
+                  ext == "svg" ? type == .svg :
                   (ext == "drawio" || ext == "gitignore") ? type.preferredFilenameExtension == ext :
                     type.conforms(to: .text) || (type.isDynamic && type.preferredFilenameExtension == ext) else {
                 result.failed.append(ext)

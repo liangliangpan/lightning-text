@@ -9,7 +9,9 @@ enum TabAction: String {
     case reopenText = "Reopen as Text"
     case saveAs = "Save As…"
     case copyPath = "Copy File Path"
+    case gitHistory = "Show Git History"
     case reveal = "Reveal in Finder"
+    case revealSidebar = "Reveal in Sidebar"
     case close = "Close Tab"
     case others = "Close Other Tabs"
     case left = "Close Tabs to the Left"
@@ -48,6 +50,8 @@ extension MainWindowController: NSMenuDelegate {
         menu.addItem(.separator())
         add(.copyPath, enabled: tab.document.url != nil)
         add(.reveal, enabled: tab.document.url != nil)
+        add(.revealSidebar, enabled: projectFileIndex(for: tab.document) != nil)
+        if tab.document.url != nil { add(.gitHistory, enabled: GitHistoryPlugin.enabled) }
         menu.addItem(.separator())
         add(.close)
         add(.others, enabled: tabs.count > 1)

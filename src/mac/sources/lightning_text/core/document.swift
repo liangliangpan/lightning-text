@@ -509,6 +509,15 @@ final class Document {
         return data
     }
 
+    func relocated(to destination: URL) {
+        url = destination
+        syntax = SyntaxRegistry.syntax(forURL: destination)
+        if let version = diskVersion {
+            diskVersion = DiskVersion(restoredDigest: version.digest, targetPath: destination.resolvingSymlinksInPath().path)
+        }
+        handledDiskStamp = nil
+    }
+
     func externalChange(beforeSaving: Bool = false) -> DiskVersion.Change? {
         guard let url else { return nil }
         return diskVersion?.change(at: url.resolvingSymlinksInPath(), beforeSaving: beforeSaving)

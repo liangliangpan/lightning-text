@@ -412,6 +412,12 @@ The host passes the following private options only to this tool’s `open(option
 - `selectedMode` defaults to `time` if missing or invalid. `rememberMode(mode)` accepts `time`, `base64`, `url` and `hex`. The host ignores invalid modes and other plug-ins’ events. There is no general preferences API.
 - `copyResult(text)` resolves to a success Boolean and cannot read the clipboard. The host checks built-in identity and active page. Cross-plug-in or inactive requests yield `PERMISSION_DENIED`. Non-string or over-16-MiB input yields `REQUEST_TOO_LARGE`.
 
+### 7.4 Built-in Git History
+
+Right-click a saved file in a trusted Git repository and choose **Show Git History**. LightningText loads a native panel from its own app bundle on demand. Git History is enabled by default and has no tab bar icon. Disabling it in Settings → Plug-ins closes its panels and keeps the Git context menu commands visible but disabled. The panel uses the system Git to read history and commit one saved file locally after confirmation. Git may run configured repository hooks.
+
+This native integration adds no manifest fields, SDK calls, permissions or error codes. ZIP plug-ins cannot use its private host interface or run Git through the SDK.
+
 ## 8. Debug logging
 
 Visible v2 tool and editor pages can ask the host to write local logs via `LT.log` without extra permissions or manifest changes. Check for `LT.log` on older hosts.

@@ -81,8 +81,7 @@ enum ChromeTest {
             }
         }
 
-        /// A real mouse-down through `SidebarList.mouseDown`, the same path a
-        /// human click takes.
+        /// Send both phases so the list can distinguish a click from a drag.
         func clickRow(at index: Int, clicks: Int) {
             let frame = list.rowFrameForTesting(at: index)
             let inside = NSPoint(x: frame.minX + 40, y: frame.midY)
@@ -94,6 +93,7 @@ enum ChromeTest {
                 eventNumber: 0, clickCount: clicks, pressure: 1
             ) else { return }
             list.mouseDown(with: event)
+            list.mouseUp(with: event)
         }
 
         /// Rows are rebuilt after every open, so always resolve the index

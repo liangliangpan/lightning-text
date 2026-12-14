@@ -56,6 +56,20 @@ final class ProjectTree {
     let root: Folder
     let files: [ProjectFile]
 
+    // Use the scan's path order. Opening a tab menu never walks the disk or
+    // allocates an additional path index for a large project.
+    func fileIndex(for url: URL) -> Int? {
+        let path = url.path
+        var lower = 0, upper = files.count
+        while lower < upper {
+            let mid = lower + (upper - lower) / 2
+            let candidate = files[mid].url.path
+            if candidate == path { return mid }
+            if candidate < path { lower = mid + 1 } else { upper = mid }
+        }
+        return nil
+    }
+
     init(root url: URL, cancelled: () -> Bool) {
         let top = Folder(url: url, depth: 0)
         root = top

@@ -1,6 +1,8 @@
 import AppKit
 
 let arguments = CommandLine.arguments
+if arguments.contains("--newwindowtest") { exit(NewWindowTest.run()) }
+if arguments.contains("--fileactiontest") { exit(FileActionTest.run()) }
 if arguments.contains("--tooltest") { exit(ToolTest.run()) }
 if arguments.contains("--stresstest") { exit(StressTest.run()) }
 

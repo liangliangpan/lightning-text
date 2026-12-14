@@ -1,8 +1,24 @@
 import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var windowController: MainWindowController?
+    private(set) var editors: [MainWindowController] = []
+    private weak var lastEditor: MainWindowController?
     private var pendingFiles: [URL] = []
+    var primarySession = MainWindowController.sessionURL
+    private var otherSessions: URL {
+        primarySession.deletingLastPathComponent().appendingPathComponent("windows", isDirectory: true)
+    }
+    private var focusedEditor: MainWindowController? {
+        (NSApp.keyWindow?.windowController as? MainWindowController) ?? lastEditor ?? editors.last
+    }
+
+    func sessionFiles() -> [URL] {
+        let fm = FileManager.default
+        let others = (try? fm.contentsOfDirectory(at: otherSessions, includingPropertiesForKeys: nil))?
+            .filter { $0.pathExtension == "json" && UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil }
+            .sorted { $0.path < $1.path } ?? []
+        return others.isEmpty || fm.fileExists(atPath: primarySession.path) ? [primarySession] + others : others
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.build(appName: "LightningText")
@@ -10,24 +26,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         EditorSettings.writeDefaultFileIfNeeded()
         SettingsStore.shared.startWatching()
 
-        let controller = MainWindowController()
-        windowController = controller
-        controller.showWindow(nil)
+        for source in sessionFiles() {
+            guard createEditor(restoring: source) != nil else { return }
+        }
+        let paths = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
+        if !pendingFiles.isEmpty {
+            focusedEditor?.open(urls: pendingFiles)
+            pendingFiles.removeAll()
+        } else if !paths.isEmpty {
+            focusedEditor?.open(urls: paths.map {
+                URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath)
+            })
+        }
+    }
 
+    @discardableResult func createEditor(restoring source: URL? = nil) -> MainWindowController? {
+        let previous = focusedEditor?.window
+        let controller = MainWindowController()
+        controller.editorOwner = self
+        if let previous {
+            let origin = NSPoint(x: previous.frame.minX + 24, y: previous.frame.maxY - 24)
+            controller.window?.cascadeTopLeft(from: origin)
+        }
+        let recovery = source ?? (editors.isEmpty ? primarySession :
+            otherSessions.appendingPathComponent(UUID().uuidString + ".json"))
         let manager = FileManager.default
-        let source = MainWindowController.sessionURL
-        if manager.fileExists(atPath: source.path) {
+        if let source, manager.fileExists(atPath: source.path) {
             do {
                 try controller.restoreSession(from: source)
             } catch {
-                // Never replace the only copy of an unreadable draft.
                 let backup = source.deletingLastPathComponent().appendingPathComponent("unreadable-\(UUID().uuidString).json")
                 do { try manager.moveItem(at: source, to: backup) }
                 catch {
                     NSApp.presentError(error)
-                    self.windowController = nil
                     NSApp.terminate(nil)
-                    return
+                    return nil
                 }
                 let alert = NSAlert()
                 alert.messageText = L("Could not restore the last session.")
@@ -35,36 +68,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 alert.runModal()
             }
         }
-        controller.enableRecovery()
-        let paths = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
-        if !pendingFiles.isEmpty {
-            controller.open(urls: pendingFiles)
-            pendingFiles.removeAll()
-        } else if !paths.isEmpty {
-            controller.open(urls: paths.map {
-                URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath)
-            })
-        }
+        editors.append(controller)
+        controller.enableRecovery(at: recovery)
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
         controller.startWatchingFiles()
+        didFocus(controller)
+        return controller
+    }
+
+    func didFocus(_ controller: MainWindowController) {
+        lastEditor = controller
+        controller.bindRecentMenu()
+    }
+
+    func didClose(_ controller: MainWindowController) {
+        editors.removeAll { $0 === controller }
+        if lastEditor === controller { lastEditor = editors.last }
+        lastEditor?.bindRecentMenu()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
-        windowController?.checkExternalChanges()
+        focusedEditor?.checkExternalChanges()
     }
 
     func application(_ sender: NSApplication, openFiles filenames: [String]) {
         let urls = filenames.map { URL(fileURLWithPath: $0) }
-        if let windowController {
-            windowController.open(urls: urls)
+        if let controller = focusedEditor {
+            controller.open(urls: urls)
+            controller.showWindow(nil)
         } else {
-            // Finder can deliver openFiles before applicationDidFinishLaunching.
             pendingFiles.append(contentsOf: urls)
         }
         sender.reply(toOpenOrPrint: .success)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        Self.confirmQuit(windowController)
+        for editor in editors {
+            if Self.confirmQuit(editor) == .terminateCancel { return .terminateCancel }
+        }
+        return .terminateNow
     }
 
     static func confirmQuit(_ controller: MainWindowController?) -> NSApplication.TerminateReply {
@@ -82,7 +125,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
-    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }

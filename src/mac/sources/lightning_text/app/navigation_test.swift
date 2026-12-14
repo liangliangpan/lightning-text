@@ -140,11 +140,18 @@ enum NavigationTest {
             }
             project.selectTab(at: 0)
             let rect = list.rowFrameForTesting(at: list.rowCount - 1)
+            let endMenu = project.tabBar(menuFor: 1)
+            let command = endMenu?.indexOfItem(withTitle: "Reveal in Sidebar") ?? -1
+            if command >= 0 { endMenu?.performActionForItem(at: command) }
+            check(command >= 0 && list.visibleRect.contains(rect.center) &&
+                  list.selectedURL?.lastPathComponent == "doc8099.txt", "reveal scrolls to file 8100")
+            project.selectTab(at: 0)
             list.scrollToVisible(rect)
             if let click = NSEvent.mouseEvent(with: .leftMouseDown, location: list.convert(rect.center, to: nil),
                 modifierFlags: [], timestamp: 0, windowNumber: project.window!.windowNumber, context: nil,
                 eventNumber: 0, clickCount: 1, pressure: 1) {
                 list.mouseDown(with: click)
+                list.mouseUp(with: click)
                 check(project.activeDocument.displayName == "doc8099.txt", "click final sidebar file")
             }
         } catch {

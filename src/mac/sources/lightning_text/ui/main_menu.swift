@@ -1,6 +1,10 @@
 import AppKit
 
 extension NSApplication {
+    @objc func newLightningWindow(_ sender: Any?) {
+        (delegate as? AppDelegate)?.createEditor()
+    }
+
     @objc func showLightningTextAbout(_ sender: Any?) {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
@@ -49,6 +53,9 @@ enum MainMenu {
         let fileItem = NSMenuItem()
         let fileMenu = NSMenu(title: "File")
         fileMenu.addItem(item("New File", #selector(MainWindowController.newFile(_:)), "n"))
+        let newWindow = item("New Window", #selector(NSApplication.newLightningWindow(_:)), "N", [.command, .shift])
+        newWindow.target = NSApp
+        fileMenu.addItem(newWindow)
         fileMenu.addItem(item("New Diagram", #selector(MainWindowController.newDiagram(_:)), ""))
         fileMenu.addItem(item("Open…", #selector(MainWindowController.openDocument(_:)), "o"))
         fileMenu.addItem(item("Open in Hex…", #selector(MainWindowController.openHex(_:)), "o", [.command, .option]))

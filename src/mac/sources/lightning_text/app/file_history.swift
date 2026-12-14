@@ -44,5 +44,13 @@ struct FileHistory: Codable {
         if closed.count > Self.limit { closed.removeFirst() }
     }
 
+    mutating func removeReferences(under url: URL) {
+        recent.removeAll { SidebarFiles.includes(url, URL(fileURLWithPath: $0.path)) }
+        closed.removeAll { entry in
+            guard let path = entry.entry.path else { return false }
+            return SidebarFiles.includes(url, URL(fileURLWithPath: path))
+        }
+    }
+
     mutating func popClosed() -> Closed? { closed.popLast() }
 }

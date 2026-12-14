@@ -77,6 +77,7 @@ enum SidebarTest {
         func expand(_ name: String) {
             guard let click = event(for: name) else { check(false, "missing folder \(name)"); return }
             list.mouseDown(with: click)
+            list.mouseUp(with: click)
             layout()
         }
         func visible(_ file: String) -> Bool {

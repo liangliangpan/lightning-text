@@ -77,9 +77,9 @@ def main():
         shutil.copy2(mac / 'tools/benchmark_probe.swift', source / 'sources/lightning_text/app/benchmark_probe.swift')
         delegate = source / 'sources/lightning_text/app/app_delegate.swift'
         text = delegate.read_text()
-        marker = text.index('    func applicationDidBecomeActive(')
+        marker = text.index('    @discardableResult func createEditor(')
         insertion = text[:marker].rfind('    }')
-        text = text[:insertion] + '        BenchmarkProbe.finished(controller)\n' + text[insertion:]
+        text = text[:insertion] + '        if let controller = focusedEditor { BenchmarkProbe.finished(controller) }\n' + text[insertion:]
         delegate.write_text(text)
         build = [str(mac / 'tools/swift_tool.sh'), 'build', '--package-path', str(source), '-c', 'release']
         if '-debug-info-format' in subprocess.check_output(['swift', 'build', '--help'], text=True):
@@ -106,7 +106,7 @@ def main():
             prefs.mkdir(parents=True)
             (prefs / 'Preferences.json').write_text(json.dumps(dict(word_wrap=wrap, opacity=0, font_face='Menlo',
                 font_size=12, lightningtext_line_padding=0, show_minimap=True, lightningtext_show_sidebar=False)))
-            return dict(os.environ, CFFIXED_USER_HOME=str(home))
+            return dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=str(home))
 
         def timing(name, file=None, wrap=False, startup=False, edit=False):
             env = environment(name, wrap)

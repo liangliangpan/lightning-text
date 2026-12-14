@@ -127,6 +127,7 @@ enum Localizer {
         Hide Others|隐藏其他
         Show All|显示全部
         New File|新建文件
+        New Window|新建窗口
         New Diagram|新建流程图
         Untitled Diagram|未命名流程图
         Diagram|流程图
@@ -226,7 +227,9 @@ enum Localizer {
         Diff Source|设为对比源
         Diff Target|与对比源比较
         Copy File Path|复制文件路径
+        Show Git History|显示 Git 历史
         Reveal in Finder|在 Finder 中显示
+        Reveal in Sidebar|在侧边栏中显示
         Close Other Tabs|关闭其他标签
         Close Tabs to the Left|关闭左侧标签
         Close Tabs to the Right|关闭右侧标签

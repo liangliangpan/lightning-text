@@ -437,7 +437,7 @@ enum SettingsTest {
         // Exercise real controls and type resolution, never change Finder defaults.
         let app = URL(fileURLWithPath: "/Applications/Test Editor.app", isDirectory: true)
         let types = TextFileAssociations.extensions
-        let required = Set("txt json yaml java py swift c cpp js tsx jsonl log md css xml drawio gitignore sh".split(separator: " ").map(String.init))
+        let required = Set("txt json yaml java py swift c cpp js tsx jsonl log md css svg xml drawio gitignore sh".split(separator: " ").map(String.init))
         check(required.isSubset(of: Set(types)) && !types.contains("ts") && !types.contains("html"),
               "text associations cover requested formats without claiming video or HTML")
         var calls: [UTType] = []
@@ -469,6 +469,11 @@ enum SettingsTest {
               calls.contains { $0 == .shellScript }, "specific Git ignore and shell script types")
         check(calls.contains { $0.preferredFilenameExtension == "drawio" && $0 != .xml },
               "visual diagram association is independent of generic XML")
+        let declared = Bundle.main.object(forInfoDictionaryKey: "CFBundleDocumentTypes") as? [[String: Any]]
+        check(calls.contains(.svg) && !calls.contains(.image) && declared?.contains {
+            ($0["LSItemContentTypes"] as? [String]) == [UTType.svg.identifier] &&
+            $0["CFBundleTypeRole"] as? String == "Editor" && $0["LSHandlerRank"] as? String == "Alternate"
+        } == true, "SVG is a distinct, opt-in Finder editor association")
         check(Set(calls).count == calls.count && !calls.contains(.plainText) &&
               !calls.contains(.data) && !calls.contains(.text) && !calls.contains(.sourceCode),
               "skip existing handlers, aliases and broad types")
@@ -495,6 +500,8 @@ enum SettingsTest {
         check(dialog.associationResultForTesting?.stopped == true && calls.count == 1 && action.isEnabled,
               "Stop cancels the batch without issuing further requests")
         calls.removeAll()
+        dialog.associations.resolve = { $0 == "svg" ? .xml : .data }
+        check(run()?.failed.count == types.count && calls.isEmpty, "SVG must not take over generic XML")
         dialog.associations.resolve = { _ in .data }
         check(run()?.failed.count == types.count && calls.isEmpty, "never assign a non-text type")
     }
