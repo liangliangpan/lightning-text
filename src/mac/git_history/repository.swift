@@ -41,6 +41,7 @@ struct GitHistory {
 
     /// Do not invoke a shell, inherit a caller's index or let a filename act as a pathspec.
     static func run(_ args: [String], at dir: URL, accepted: Set<Int32> = [0]) throws -> Data {
+        try Task.checkCancellation()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         process.arguments = ["--no-pager", "--literal-pathspecs", "-c", "color.ui=false",
@@ -74,7 +75,7 @@ struct GitHistory {
         let bound = 4 * 1024 * 1024
         while let chunk = try pipe.fileHandleForReading.read(upToCount: 65536), !chunk.isEmpty {
             if data.count <= bound { data.append(chunk) }
-            if data.count > bound && process.isRunning { process.terminate() }
+            if (data.count > bound || Task.isCancelled) && process.isRunning { process.terminate() }
         }
         process.waitUntilExit()
         group.wait()
@@ -325,5 +326,96 @@ extension GitHistory {
         // No path arguments: commit the index, leaving unstaged edits alone.
         _ = try output(["commit", "-m", title])
         return try output(["rev-parse", "--short", "HEAD"]).trimmingCharacters(in: .newlines)
+    }
+}
+
+enum GitComparison: String { case working, staged, conflict }
+
+struct GitVersions {
+    var left = ""
+    var right = ""
+    var notice = ""
+    var mode = ""
+}
+
+extension GitHistory {
+    /// A path-limited porcelain v2 record provides both object IDs from the
+    /// same index read, including stages 2 and 3 for an unresolved merge.
+    func versions(_ name: String, _ group: GitComparison) throws -> GitVersions {
+        let data = try Self.run(["--no-optional-locks", "status", "--porcelain=v2", "--no-renames",
+                                 "--untracked-files=all", "-z", "--", name], at: directory)
+        let limit = 256 * 1024
+        let large = GitProblem(t("Large file · Text preview limited to 256 KiB per side.",
+                                 "大文件 · 文本预览每侧限 256 KiB。"))
+        let special = GitProblem(t("Links and submodules have no text preview.", "链接及子模块不提供文本预览。"))
+        func decode(_ bytes: Data) throws -> String {
+            guard bytes.count <= limit else { throw large }
+            guard !bytes.contains(0), let value = String(data: bytes, encoding: .utf8) else {
+                throw GitProblem(t("Binary or non-UTF-8 file", "二进制或非 UTF-8 文件"))
+            }
+            return value
+        }
+        func blob(_ mode: Substring, _ hash: Substring) throws -> String {
+            guard mode != "000000" else { return "" }
+            guard mode.hasPrefix("100"), [40, 64].contains(hash.count), hash.allSatisfy(\.isHexDigit) else { throw special }
+            let size = try output(["cat-file", "-s", String(hash)]).trimmingCharacters(in: .newlines)
+            guard let count = Int(size), count <= limit else { throw large }
+            return try decode(Self.run(["cat-file", "blob", String(hash)], at: directory))
+        }
+        func disk() throws -> String {
+            guard let url = localFile(.init(status: "", path: name)) else { throw special }
+            let file = try FileHandle(forReadingFrom: url)
+            defer { try? file.close() }
+            return try decode(file.read(upToCount: limit + 1) ?? Data())
+        }
+        for record in data.split(separator: 0) {
+            let line = String(decoding: record, as: UTF8.self)
+            if group == .working && line == "? " + name { return GitVersions(right: try disk()) }
+            let conflict = group == .conflict
+            guard line.hasPrefix(conflict ? "u " : "1 ") else { continue }
+            let n = conflict ? 10 : 8
+            let fields = line.split(separator: " ", maxSplits: n, omittingEmptySubsequences: false)
+            guard fields.count == n + 1, fields[n] == name else { continue }
+            let staged = group == .staged
+            if !conflict && (staged ? fields[1].first : fields[1].last) == "." { continue }
+            let a = staged ? 3 : 4
+            let b = a + 1
+            let offset = conflict ? 4 : 3
+            let old = try blob(fields[a], fields[a + offset])
+            let new = group == .working ? (fields[b] == "000000" ? "" : try disk())
+                                        : try blob(fields[b], fields[b + offset])
+            let mode = fields[a] == fields[b] ? "" : "\(fields[a]) → \(fields[b])"
+            return GitVersions(left: old, right: new, mode: mode)
+        }
+        return GitVersions(notice: t("No remaining changes in this group.", "此分组中已无更改。"))
+    }
+
+    /// Capture the worktree identity before asking the user. Never follow
+    /// links, discard an entire directory, or overwrite newer edits.
+    func discardStamp(_ entry: GitStatus.Entry) throws -> String {
+        let url = directory.appendingPathComponent(entry.path, isDirectory: false)
+        let parent = url.deletingLastPathComponent()
+        guard parent.resolvingSymlinksInPath().standardizedFileURL.path == parent.standardizedFileURL.path,
+              parent.pathComponents.starts(with: directory.pathComponents) else { throw GitProblem("Invalid path.") }
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        if entry.code == "D", attributes == nil { return "deleted" }
+        guard let attributes, attributes[.type] as? FileAttributeType == .typeRegular,
+              let modified = attributes[.modificationDate] as? Date,
+              let size = attributes[.size], let inode = attributes[.systemFileNumber] else {
+            throw GitProblem(t("Only regular files can be discarded.", "仅可放弃普通文件的更改。"))
+        }
+        return "\(inode)/\(size)/\(modified.timeIntervalSince1970)"
+    }
+
+    func discard(_ entry: GitStatus.Entry, stamp: String, reviewed: GitStatus) throws {
+        let current = try verifyIndex(reviewed)
+        guard current.unstaged.contains(entry), try discardStamp(entry) == stamp else {
+            throw GitProblem(t("The file changed. Review it again.", "文件已变化，请重新检查。"))
+        }
+        if entry.code == "U" {
+            try FileManager.default.trashItem(at: directory.appendingPathComponent(entry.path), resultingItemURL: nil)
+        } else {
+            _ = try output(["restore", "--worktree", "--", entry.path])
+        }
     }
 }

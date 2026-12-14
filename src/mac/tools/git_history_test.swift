@@ -38,6 +38,8 @@ import Foundation
         try check(beforeFirst.head == "(initial)" && beforeFirst.unstaged.first?.code == "U", "unborn branch lists new file")
         try project.setStaged(true, entries: beforeFirst.unstaged, reviewed: beforeFirst)
         let stagedFirst = try project.sourceControl()
+        let added = try project.versions(file.lastPathComponent, .staged)
+        try check(added.left.isEmpty && added.right == "let answer = 1\n", "unborn staged diff")
         try check(stagedFirst.staged.first?.path == file.lastPathComponent, "literal path staged on unborn branch")
         try project.setStaged(false, entries: stagedFirst.staged, reviewed: stagedFirst)
         try check(try project.sourceControl().unstaged == beforeFirst.unstaged, "unstage leaves new file on disk")
@@ -136,6 +138,19 @@ import Foundation
         try "latest".write(to: moved, atomically: true, encoding: .utf8)
         let partial = try sidebar.sourceControl()
         try check(partial.staged.count == 2 && partial.unstaged.count == 2, "partial paths in both groups")
+        let stagedDiff = try sidebar.versions(name, .staged)
+        let workingDiff = try sidebar.versions(name, .working)
+        try check(try stagedDiff.left == git("show", "HEAD:" + name) && stagedDiff.right == "working", "HEAD to index")
+        try check(workingDiff.left == "working" && workingDiff.right == "latest", "index to disk")
+        let missing = try sidebar.versions(other.lastPathComponent, .working)
+        try check(!missing.left.isEmpty && missing.right.isEmpty, "deleted worktree diff")
+        let edit = partial.unstaged.first { $0.path == name }!
+        let stamp = try sidebar.discardStamp(edit)
+        try "even newer".write(to: moved, atomically: true, encoding: .utf8)
+        try rejected("refuse to discard newer data") { try sidebar.discard(edit, stamp: stamp, reviewed: partial) }
+        try sidebar.discard(edit, stamp: sidebar.discardStamp(edit), reviewed: partial)
+        try check(try String(contentsOf: moved, encoding: .utf8) == "working", "restore index not HEAD")
+        try "latest".write(to: moved, atomically: true, encoding: .utf8)
         _ = try sidebar.commitStaged("Two selected files", reviewed: partial)
         try check(try git("show", "HEAD:" + name) == "working" && git("show", "HEAD:" + odd.lastPathComponent) == "new",
                   "commit includes only the reviewed staged versions")
@@ -145,6 +160,24 @@ import Foundation
         let batch = try sidebar.sourceControl()
         try sidebar.setStaged(false, entries: batch.staged, reviewed: batch)
         try check(try sidebar.sourceControl().unstaged == after.unstaged, "bulk unstage keeps working changes")
+        let extra = root.appendingPathComponent("extra")
+        try Data([0, 1]).write(to: extra)
+        try rejected("binary") { _ = try sidebar.versions("extra", .working) }
+        try Data(repeating: 32, count: 262145).write(to: extra)
+        try rejected("large") { _ = try sidebar.versions("extra", .working) }
+        try manager.removeItem(at: extra)
+        try manager.createSymbolicLink(at: extra, withDestinationURL: moved)
+        try rejected("symlink") { _ = try sidebar.versions("extra", .working) }
+        try manager.removeItem(at: extra)
+        try git("checkout", "-qb", "ours")
+        try git("commit", "-qam", "ours")
+        try git("checkout", "-qb", "theirs", "HEAD~")
+        try "incoming".write(to: moved, atomically: true, encoding: .utf8)
+        try git("commit", "-qam", "theirs")
+        try git("checkout", "-q", "ours")
+        try rejected("expected conflict") { try git("merge", "theirs") }
+        let merge = try sidebar.versions(name, .conflict)
+        try check(merge.left == "latest" && merge.right == "incoming", "ours vs theirs")
         print("Git history: \(count) checks passed")
     }
 }

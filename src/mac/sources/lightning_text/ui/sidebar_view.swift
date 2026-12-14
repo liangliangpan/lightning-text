@@ -554,7 +554,7 @@ final class SidebarView: NSView {
         if !tabs.isEmpty {
             rows.append(.header("Open Files"))
             for (index, tab) in tabs.enumerated() {
-                rows.append(.tab(index: index, title: tab.document.tabTitle, dirty: tab.document.isDirty, active: index == activeIndex))
+                rows.append(.tab(index: index, title: tab.title, dirty: tab.document.isDirty, active: index == activeIndex))
             }
         }
         list.update(rows: rows, tree: tree, selected: tabs.indices.contains(activeIndex) ? tabs[activeIndex].document.url : nil)

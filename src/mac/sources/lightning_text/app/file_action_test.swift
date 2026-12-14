@@ -297,7 +297,110 @@ enum FileActionTest {
             try check(refresh.isEnabled && !commit.isEnabled, "block staging a file with unsaved edits")
             controller.undo(nil)
             try check(!controller.activeDocument.isDirty && controller.activeDocument.lineText(0) == beforeEdit, "undo pending edit")
-            try action("stage", row: 1)
+            let initialTabs = controller.tabs.count
+            let originalDoc = controller.activeDocument
+            func select(_ row: Int, pin: Bool = false) {
+                changes.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                _ = changes.sendAction(pin ? changes.doubleAction : changes.action, to: changes.target)
+            }
+            func panes() -> [DiffTextView] {
+                views(window.contentView!).compactMap { $0 as? DiffTextView }
+            }
+            func tool(_ id: String) -> NSButton? {
+                views(window.contentView!).first { $0.identifier?.rawValue == "git.diff." + id } as? NSButton
+            }
+            func menu(_ row: Int) throws -> NSMenu {
+                let rect = changes.rect(ofRow: row)
+                let point = changes.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+                guard let event = NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [],
+                    timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1),
+                      let menu = changes.menu(for: event) else { throw FileActionError("change menu") }
+                return menu
+            }
+            let actions = try menu(1)
+            try check(["Open File", "Open Changes", "Stage Changes", "Discard Changes…", "Show Git History",
+                       "Reveal in Finder", "Copy File Path"].allSatisfy { actions.item(withTitle: $0)?.isEnabled == true },
+                      "working file menu")
+            var cancelled = false
+            let cancelDiscard = Timer(timeInterval: 0.05, repeats: true) { timer in
+                guard NSApp.modalWindow != nil else { return }
+                timer.invalidate()
+                cancelled = true
+                NSApp.stopModal(withCode: .alertFirstButtonReturn)
+            }
+            RunLoop.main.add(cancelDiscard, forMode: .modalPanel)
+            actions.performActionForItem(at: actions.indexOfItem(withTitle: "Discard Changes…"))
+            cancelDiscard.invalidate()
+            try check(try cancelled && String(contentsOf: original, encoding: .utf8).contains("retryLimit = 5"), "cancel discard")
+            try check(wait { refresh.isEnabled }, "ready after cancel")
+            select(1)
+            try check(wait { panes().count == 2 }, "single click shows side by side in main window")
+            try check(!controller.isTextEditor && controller.tabs.count == initialTabs + 1 &&
+                      panes()[0].string.contains("retryLimit = 3") && panes()[1].string.contains("retryLimit = 5") &&
+                      panes().allSatisfy { !$0.isEditable && $0.activeChange != nil }, "read-only working comparison")
+            try check(panes()[0].frame.width > 100 && panes()[1].frame.width > 100, "diff viewport has width")
+            tool("layout")?.performClick(nil)
+            try check(panes().count == 1 && panes()[0].string.contains("retryLimit = 3") &&
+                      panes()[0].string.contains("retryLimit = 5") && !panes()[0].inlineNumbers.isEmpty, "inline old and new")
+            tool("layout")?.performClick(nil)
+            try check(panes().count == 2, "restore split")
+            tool("stage")?.performClick(nil)
+            try check(wait { commit.isEnabled && panes().isEmpty && tool("stage")?.isEnabled == false },
+                      "toolbar stages and clears obsolete diff")
+            select(1)
+            try check(wait { panes().count == 2 && controller.tabs.last?.gitDiff?.group == "staged" },
+                      "staged preview replaces working preview")
+            try check(controller.tabs.count == initialTabs + 1 && panes()[0].string.contains("retryLimit = 3"), "reuse preview")
+            select(1, pin: true)
+            try check(controller.tabs.last?.gitDiff?.pinned == true, "double click pins diff")
+            let extra = root.appendingPathComponent("New.txt")
+            try "temporary\n".write(to: extra, atomically: true, encoding: .utf8)
+            refresh.performClick(nil)
+            try check(wait { refresh.isEnabled && changes.numberOfRows == 4 }, "new file alongside staging")
+            select(3)
+            select(1)
+            select(3)
+            try check(wait { panes().count == 2 && panes()[0].originalLines.isEmpty && panes()[1].string.hasPrefix("temporary") },
+                      "rapid selection keeps only latest result")
+            try check(controller.tabs.count == initialTabs + 2, "preserve pinned comparison")
+            let lines = (0..<150).map { "unchanged \($0)" }
+            let stagedText = lines.joined(separator: "\n")
+            try stagedText.write(to: extra, atomically: true, encoding: .utf8)
+            try git("add", "--", "New.txt")
+            var changedLines = lines
+            changedLines[45] = "first edit"
+            changedLines[130] = "second edit"
+            try changedLines.joined(separator: "\n").write(to: extra, atomically: true, encoding: .utf8)
+            refresh.performClick(nil)
+            try check(wait { refresh.isEnabled && changes.numberOfRows == 5 && panes().first?.activeChange?.lowerBound == 45 },
+                      "refresh partial diff from index and jump to first change")
+            try check(panes()[0].originalLines == lines && panes()[1].originalLines == changedLines,
+                      "working comparison excludes staged content")
+            tool("next")?.performClick(nil)
+            try check(panes().allSatisfy { $0.activeChange?.lowerBound == 130 }, "next difference")
+            tool("previous")?.performClick(nil)
+            try check(panes().allSatisfy { $0.activeChange?.lowerBound == 45 }, "previous difference")
+            panes()[0].enclosingScrollView?.contentView.scroll(to: NSPoint(x: 0, y: 200))
+            try check(wait { panes().allSatisfy { abs($0.visibleRect.minY - 200) < 1 } }, "vertical scroll synchronized")
+            tool("layout")?.performClick(nil)
+            tool("next")?.performClick(nil)
+            try check(panes().count == 1 && panes()[0].activeChange == 131..<133, "inline block navigation")
+            try git("reset", "-q", "--", "New.txt")
+            try Data(repeating: 65, count: 8193).write(to: extra)
+            refresh.performClick(nil)
+            try check(wait { refresh.isEnabled && panes().isEmpty && tool("layout")?.isEnabled == false &&
+                             views(window.contentView!).compactMap { $0 as? NSTextField }.contains { $0.stringValue.contains("8 KiB") } },
+                      "long line shows lightweight summary")
+            controller.closeTab()
+            try fm.removeItem(at: extra)
+            refresh.performClick(nil)
+            try check(wait { refresh.isEnabled && changes.numberOfRows == 2 && tool("file")?.isEnabled == true },
+                      "restore pinned preview")
+            tool("file")?.performClick(nil)
+            try check(controller.activeDocument === originalDoc && panes().isEmpty, "open existing original")
+            controller.closeTab(index: initialTabs)
+            try action("open", row: 1)
+            try check(controller.activeDocument === originalDoc && controller.tabs.count == initialTabs, "file icon opens original")
             try check(wait { commit.isEnabled }, "stage one file")
             try action("unstageAll", row: 0)
             try check(wait { refresh.isEnabled && !commit.isEnabled }, "unstage without discarding edits")

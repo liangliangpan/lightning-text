@@ -38,8 +38,11 @@ final class EditorTab {
     let webEditor: WebEditorView?
     let scrollView: NSScrollView?
     var formatting: StructuredFormat?
-    var surface: NSView { webEditor ?? scrollView ?? editor }
+    var gitDiff: GitDiffView?
+    var title: String { gitDiff?.tabTitle ?? document.tabTitle }
+    var surface: NSView { gitDiff ?? webEditor ?? scrollView ?? editor }
     var focus: NSView {
+        if let gitDiff { return gitDiff }
         if let webEditor { return webEditor.ready ? (webEditor.webView ?? webEditor) : webEditor }
         return richEditor ?? hexEditor ?? editor
     }
@@ -266,7 +269,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     private var collapsedPreview: DocumentPreview? { split?.sourceCollapsed == true ? split?.live : nil }
     private var documentFocus: NSView { preview?.view ?? collapsedPreview?.view ?? activeTab.focus }
     private var previewFocused: Bool {
-        preview != nil || collapsedPreview != nil || split?.live?.hasFocus == true || activeWebEditor?.presenting == true
+        activeTab.gitDiff != nil || preview != nil || collapsedPreview != nil || split?.live?.hasFocus == true || activeWebEditor?.presenting == true
     }
     var isTextEditor: Bool { !previewFocused && activeHex == nil && activeRich == nil && activeWebEditor == nil }
 
@@ -356,6 +359,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     @objc private func settingsDidChange() {
         let settings = SettingsStore.shared.settings
         lastHiddenWebEditor?.updateKeepAlive()
+        if !tabs.isEmpty { activeTab.gitDiff?.applySettings() }
         applyWindowOpacity()
         if sidebarVisible && !settings.showSidebar {
             if let responder = window?.firstResponder as? NSView, responder.isDescendant(of: sidebar) ||
@@ -671,6 +675,10 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     private func installActiveEditor(restorePreview: Bool = true) {
         defer { checkVisibleFiles() }
+        if activeTab.gitDiff != nil {
+            if split != nil { discardSplit() }
+            findPanel?.isHidden = true
+        }
         if preview?.document !== activeDocument || activeTab.previewMode != .full { preview = nil }
         if let split {
             if let peer = split.other {
@@ -972,12 +980,12 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         modeTabs = modeTabs.filter { retained.contains($0.key) }
         scheduleRecovery()
         tabBar.tabs = tabs.enumerated().map { index, tab in
-            TabBarView.Tab(title: tab.document.tabTitle,
+            TabBarView.Tab(title: tab.title,
                            isDirty: tab.document.isDirty,
                            isActive: index == activeIndex,
                            // Empty for untitled buffers: the tab shows no
                            // tooltip until the document has a path.
-                           tooltip: externalChangeTooltip(tab.document),
+                           tooltip: tab.gitDiff?.url.path ?? externalChangeTooltip(tab.document),
                            rightPane: paneMarker(for: tab),
                            changedOnDisk: tab.document.pendingDiskChange != nil)
         }
@@ -985,7 +993,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             window?.title = "\(url.lastPathComponent) — \(url.deletingLastPathComponent().lastPathComponent)"
             window?.representedURL = url
         } else {
-            window?.title = activeDocument.isDirty ? L("untitled — Edited") : L("untitled")
+            window?.title = activeTab.gitDiff?.tabTitle ?? (activeDocument.isDirty ? L("untitled — Edited") : L("untitled"))
             window?.representedURL = nil
         }
         updateStatusBar()
@@ -995,6 +1003,13 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     func updateStatusBar() {
         guard !tabs.isEmpty else { return }
+        if let diff = activeTab.gitDiff {
+            statusBar.leftText = "Git · " + T("Read-only", "只读") + " · " + diff.path
+            statusBar.compactText = diff.tabTitle
+            statusBar.toolTip = diff.url.path
+            statusBar.items = []
+            return
+        }
         if let url = pendingOpens.keys.first {
             statusBar.leftText = T("Opening \(url.lastPathComponent)…   Esc to cancel", "正在打开 \(url.lastPathComponent)…   Esc 取消")
             statusBar.compactText = statusBar.leftText
@@ -1231,6 +1246,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     }
 
     @objc func toggleHex(_ sender: Any?) {
+        guard activeTab.gitDiff == nil else { return }
         guard activeRich == nil, activeWebEditor == nil else { return }
         do {
             let document = activeDocument
@@ -1296,7 +1312,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     @discardableResult
     private func save(document: Document, forceDialog: Bool, checkpoint: Bool = true, flushed: Bool = false) -> Bool {
-        guard document.webDocument?.plugin.manifest.isTool != true else { return false }
+        guard document.webDocument?.plugin.manifest.isTool != true,
+              !tabs.contains(where: { $0.gitDiff != nil && $0.document === document }) else { return false }
         if !flushed, document.webDocument != nil, let tab = tabs.first(where: { $0.document === document }),
            !flushWebEditors([tab]) { return false }
         let destination: URL
@@ -2067,6 +2084,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     }
 
     private func showFindPanel(seedSelection: Bool = true) {
+        guard activeTab.gitDiff == nil else { return }
         guard activeWebEditor == nil else { return }
         endPreview()
         bindFindDocument()
@@ -2502,7 +2520,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         case .drafts:
             let drafts = tabs.enumerated().compactMap { i, tab -> (Int, Document, String)? in
                 guard tab.document.url == nil else { return nil }
-                return (i, tab.document, tab.document.tabTitle)
+                return (i, tab.document, tab.title)
             }
             items = drafts.compactMap { i, doc, title in
                 guard query.isEmpty || title.localizedCaseInsensitiveContains(query) else { return nil }
@@ -2815,6 +2833,14 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     /// Keep the check marks in the View menu in sync with the live settings.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(runTextCommand(_:)) { return canRunTextCommand }
+        if !tabs.isEmpty, activeTab.gitDiff != nil {
+            switch item.action {
+            case #selector(toggleSplit(_:)), #selector(toggleHex(_:)), #selector(showGotoLine(_:)),
+                 #selector(showFind(_:)), #selector(showReplacePanel(_:)), #selector(saveDocument(_:)), #selector(saveDocumentAs(_:)):
+                return false
+            default: break
+            }
+        }
         let settings = SettingsStore.shared.settings
         switch item.action {
         case #selector(showCurrentGitHistory(_:)):
@@ -2863,7 +2889,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
              #selector(findNextAction(_:)), #selector(findPreviousAction(_:)), #selector(findAllAction(_:)),
              #selector(replaceNextAction(_:)), #selector(replaceAllAction(_:)), #selector(useSelectionForFind(_:)),
              #selector(useSelectionForReplace(_:)), #selector(quickFind(_:)), #selector(quickFindPrevious(_:)):
-            return activeWebEditor == nil
+            return activeWebEditor == nil && activeTab.gitDiff == nil
         case #selector(performTool(_:)):
             guard let name = item.representedObject as? String, let tool = DataTool(rawValue: name) else { return false }
             return canRun(tool)
@@ -2911,13 +2937,46 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         updateGitSidebar()
     }
 
+    @objc func openGitFile(_ url: URL) {
+        let path = url.resolvingSymlinksInPath()
+        if let index = tabs.firstIndex(where: { $0.document.url?.resolvingSymlinksInPath() == path }) {
+            activate(index: index)
+        } else {
+            open(urls: [url], allowPreview: false)
+        }
+    }
+
+    @objc func openGitDiff(_ options: NSDictionary) {
+        guard let diff = GitDiffView(options: options, host: self) else { return }
+        if let i = tabs.firstIndex(where: { $0.gitDiff?.url == diff.url && $0.gitDiff?.group == diff.group }),
+           let current = tabs[i].gitDiff {
+            if diff.pinned { current.pinned = true }
+            if i == activeIndex { current.reload() }
+            activate(index: i)
+        } else if let i = tabs.firstIndex(where: { $0.gitDiff?.pinned == false }) {
+            tabs[i].gitDiff = diff
+            activate(index: i)
+        } else {
+            let tab = EditorTab(document: Document(string: ""), host: self)
+            tab.gitDiff = diff
+            insertTab(tab, at: tabs.count)
+        }
+    }
+
+    @objc func gitSidebarDidRefresh(_ view: NSView) {
+        if view === sidebar.gitView, !tabs.isEmpty { activeTab.gitDiff?.reload() }
+    }
+
     private func updateGitSidebar(refresh: Bool = true) {
-        guard sidebarVisible, sidebar.showingGit, let view = sidebar.gitView else { return }
+        guard sidebarVisible, sidebar.showingGit, let view = sidebar.gitView else {
+            if refresh, !tabs.isEmpty { activeTab.gitDiff?.reload() }
+            return
+        }
         let theme = Theme.shared
         var options: [String: Any] = ["chinese": Localizer.chinese, "refresh": refresh,
             "foreground": theme.chromeColor("sidebarForeground"), "muted": theme.chromeColor("sidebarMutedForeground"),
             "accent": theme.chromeColor("accent"), "size": theme.uiFont.pointSize]
-        options["root"] = projectRoot ?? activeDocument.url?.deletingLastPathComponent()
+        options["root"] = projectRoot ?? activeTab.gitDiff?.root ?? activeDocument.url?.deletingLastPathComponent()
         _ = view.perform(NSSelectorFromString("updateSourceControl:"), with: options)
     }
 
@@ -3262,6 +3321,7 @@ extension MainWindowController {
     }
 
     @objc func toggleSplit(_ sender: Any?) {
+        guard activeTab.gitDiff == nil else { return }
         if split != nil { mergePanes(); return }
         if overlayPanel != nil { hideOverlay() }
         if DocumentPreview.available(for: activeDocument) {
@@ -3304,7 +3364,7 @@ extension MainWindowController {
         return activeTab
     }
 
-    func canOpenOnRight(_ tab: EditorTab) -> Bool { tab !== leftTab }
+    func canOpenOnRight(_ tab: EditorTab) -> Bool { tab.gitDiff == nil && leftTab.gitDiff == nil && tab !== leftTab }
 
     private func openOnRight(_ tab: EditorTab?) {
         let left = leftTab

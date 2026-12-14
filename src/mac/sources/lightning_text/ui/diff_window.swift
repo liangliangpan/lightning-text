@@ -8,6 +8,7 @@ final class DiffTextView: NSTextView {
     var originalLines: [String] = []
     var lineIndices: [Int?] = []
     var rowOffsets: [Int] = []
+    var inlineNumbers: [String] = []
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
@@ -20,7 +21,7 @@ final class DiffTextView: NSTextView {
             switch kind {
             case .equal: color = nil
             case .changed: color = sourceSide ? .systemRed : .systemGreen
-            case .removed: color = sourceSide ? .systemRed : .secondaryLabelColor
+            case .removed: color = sourceSide || !inlineNumbers.isEmpty ? .systemRed : .secondaryLabelColor
             case .added: color = sourceSide ? .secondaryLabelColor : .systemGreen
             }
             let area = NSRect(x: visibleRect.minX, y: textContainerInset.height + CGFloat(row) * rowHeight,
@@ -73,7 +74,7 @@ final class DiffRuler: NSRulerView {
         let last = min(text.lineIndices.count, first + Int(ceil(bounds.height / text.rowHeight)) + 2)
         guard first < last else { return }
         for row in first..<last {
-            let label = text.lineIndices[row].map { String($0 + 1) } ?? "—"
+            let label = text.inlineNumbers.isEmpty ? (text.lineIndices[row].map { String($0 + 1) } ?? "—") : text.inlineNumbers[row]
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular),
                 .foregroundColor: Theme.shared.color("gutterForeground")
@@ -92,6 +93,11 @@ final class DiffSplitView: NSSplitView {
         super.resizeSubviews(withOldSize: oldSize)
         if subviews.count == 2 { setPosition((bounds.width - dividerThickness) * ratio, ofDividerAt: 0) }
     }
+}
+
+struct DiffHighlighting {
+    let left: [[Token]]
+    let right: [[Token]]
 }
 
 final class DiffPane {
@@ -151,14 +157,48 @@ final class DiffPane {
         ])
     }
 
-    func show(_ snapshot: DiffSnapshot, model: TabDiff, source: Bool) {
-        title.stringValue = (source ? "SOURCE  ·  " : "TARGET  ·  ") + snapshot.title
+    @discardableResult
+    func show(_ snapshot: DiffSnapshot, model: TabDiff, source: Bool, inline: Bool = false,
+              syntax: DiffHighlighting? = nil) -> [Range<Int>] {
+        title.stringValue = (syntax == nil ? (source ? "SOURCE  ·  " : "TARGET  ·  ") : "") + snapshot.title
         detail.stringValue = snapshot.detail
         detail.toolTip = snapshot.detail + "\n" + snapshot.mode
         text.activeChange = nil
-        text.originalLines = source ? model.left : model.right
-        text.lineIndices = model.rows.map { source ? $0.left : $0.right }
-        text.rowKinds = model.rows.map(\.kind)
+        text.inlineNumbers = []
+        ruler.ruleThickness = inline ? 96 : 58
+        var changes = model.changes
+        // Inline blocks show all old lines, then all new ones. Keep the
+        // original paired rows for intra-line ranges and syntax tokens.
+        var rows: [(TabDiff.Row, Bool)] = []
+        if inline {
+            changes = []
+            var cursor = 0
+            for block in model.changes {
+                for row in model.rows[cursor..<block.lowerBound] { rows.append((row, false)) }
+                let start = rows.count
+                for row in model.rows[block] where row.left != nil { rows.append((row, true)) }
+                for row in model.rows[block] where row.right != nil { rows.append((row, false)) }
+                changes.append(start..<rows.count)
+                cursor = block.upperBound
+            }
+            for row in model.rows[cursor...] { rows.append((row, false)) }
+            text.originalLines = []
+            text.rowKinds = []
+            for (row, old) in rows {
+                let unchanged = row.kind == .equal
+                let a = old || unchanged ? row.left.map { String($0 + 1) } ?? "" : ""
+                let b = old ? "" : row.right.map { String($0 + 1) } ?? ""
+                text.inlineNumbers.append(String(("     " + a).suffix(5)) + " " + ("     " + b).suffix(5) + " " +
+                    (unchanged ? "  " : old ? "−" : "+"))
+                text.originalLines.append(old ? model.left[row.left!] : model.right[row.right!])
+                text.rowKinds.append(unchanged ? .equal : old ? .removed : .added)
+            }
+            text.lineIndices = text.originalLines.indices.map { $0 }
+        } else {
+            text.originalLines = source ? model.left : model.right
+            text.lineIndices = model.rows.map { source ? $0.left : $0.right }
+            text.rowKinds = model.rows.map(\.kind)
+        }
         text.rowOffsets = []
         var string = ""
         var offset = 0
@@ -184,14 +224,24 @@ final class DiffPane {
         let content = NSMutableAttributedString(string: string, attributes: [
             .font: font, .foregroundColor: Theme.shared.color("foreground"), .paragraphStyle: paragraph
         ])
-        for (i, row) in model.rows.enumerated() where row.kind == .changed {
-            guard let l = row.left, let r = row.right else { continue }
+        for i in text.lineIndices.indices {
+            let (row, old) = inline ? rows[i] : (model.rows[i], source)
+            if let syntax, let line = old ? row.left : row.right {
+                let tokens = old ? syntax.left : syntax.right
+                if tokens.indices.contains(line) {
+                    for token in tokens[line] where token.role != .plain {
+                        content.addAttribute(.foregroundColor, value: Theme.shared.color(for: token.role),
+                            range: NSRange(location: text.rowOffsets[i] + token.start, length: token.end - token.start))
+                    }
+                }
+            }
+            guard row.kind == .changed, let l = row.left, let r = row.right else { continue }
             // Large single lines still get their full-line change background.
             if model.left[l].utf16.count + model.right[r].utf16.count > 20_000 { continue }
             let ranges = TabDiff.changedRanges(model.left[l], model.right[r])
-            let range = source ? ranges.0 : ranges.1
+            let range = old ? ranges.0 : ranges.1
             if range.length > 0 {
-                content.addAttribute(.backgroundColor, value: (source ? NSColor.systemRed : NSColor.systemGreen).withAlphaComponent(0.35),
+                content.addAttribute(.backgroundColor, value: (old ? NSColor.systemRed : NSColor.systemGreen).withAlphaComponent(0.35),
                     range: NSRange(location: text.rowOffsets[i] + range.location, length: range.length))
             }
         }
@@ -201,6 +251,7 @@ final class DiffPane {
         scroll.contentView.scroll(to: .zero)
         scroll.reflectScrolledClipView(scroll.contentView)
         ruler.needsDisplay = true
+        return changes
     }
 
     func applySettings() {

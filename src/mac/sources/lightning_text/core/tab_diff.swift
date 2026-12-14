@@ -13,9 +13,10 @@ struct TabDiff {
     let changes: [Range<Int>]
     let coarse: Bool
 
-    static func compare(_ source: String, _ target: String, cancelled: () -> Bool = { false }) -> TabDiff? {
-        let left = source.components(separatedBy: "\n")
-        let right = target.components(separatedBy: "\n")
+    static func compare(_ source: String, _ target: String, emptyFileHasNoLines: Bool = false,
+                        cancelled: () -> Bool = { false }) -> TabDiff? {
+        let left = emptyFileHasNoLines && source.isEmpty ? [] : source.components(separatedBy: "\n")
+        let right = emptyFileHasNoLines && target.isEmpty ? [] : target.components(separatedBy: "\n")
         enum Edit { case same(Int, Int), remove(Int), add(Int) }
         var edits: [Edit] = []
         var coarse = false

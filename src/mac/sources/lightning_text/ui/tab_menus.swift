@@ -33,6 +33,12 @@ extension MainWindowController: NSMenuDelegate {
             item.representedObject = (action, tab)
             item.isEnabled = enabled
         }
+        if tab.gitDiff != nil {
+            add(.close)
+            add(.others, enabled: tabs.count > 1)
+            add(.all)
+            return menu
+        }
         add(.diffSource)
         menu.items.last?.state = diffSource === tab.document ? .on : .off
         add(.diffTarget, enabled: canDiff(with: tab.document))

@@ -137,6 +137,20 @@ updates the list after an external Git operation.
   versions locally. Save the selected files in every editor window and resolve merge conflicts first.
   If the index or branch has changed, review the refreshed list. Repository hooks can run during a commit.
 
+Click a filename to preview its changes in the editor. A second file reuses the preview.
+Double-click to pin it. Click the file icon to open the original, or right-click for history,
+Finder and path actions. The diff toolbar navigates between changes, switches between aligned
+and inline views, and stages or unstages the entire file.
+
+**Changes** compares the index with the saved working file. **Staged Changes** compares HEAD
+with the index. **Merge Changes** compares ours and theirs. Open the working file to resolve
+conflicts and use Git to mark the resolution. **Discard Changes…** requires confirmation and
+restores the index version or moves an untracked file to the Trash. Save open edits first.
+
+Text comparison supports UTF-8 files up to 256 KiB and 3,000 lines per side, with up to
+8 KiB per line. Larger inputs and binary files show a notice. Return to a pinned comparison
+to reload it, or refresh the Git sidebar after making changes outside the app.
+
 ### Git history
 
 Right-click any folder in **Files**, including the project root, and choose **Show Git History**.

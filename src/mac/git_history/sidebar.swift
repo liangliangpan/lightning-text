@@ -49,10 +49,42 @@ private enum ChangeGroup: Int, CaseIterable {
     }
 }
 
+private final class ChangeTable: NSTableView {
+    var menuForRow: ((Int) -> NSMenu?)?
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let row = row(at: convert(event.locationInWindow, from: nil))
+        guard row >= 0, let menu = menuForRow?(row) else { return nil }
+        selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        return menu
+    }
+}
+
+// Only the immutable repository and file identity are read on the worker.
+// Commands return to the sidebar on the main thread to reuse its write queue.
+private final class DiffSource: NSObject {
+    let repo: GitHistory
+    let path: String
+    let group: GitComparison
+    var stage: (() -> Void)?
+    init(_ repo: GitHistory, _ path: String, _ group: GitComparison) {
+        self.repo = repo
+        self.path = path
+        self.group = group
+    }
+
+    @objc func readVersions() -> NSDictionary {
+        do {
+            let result = try repo.versions(path, group)
+            return ["left": result.left, "right": result.right, "notice": result.notice, "mode": result.mode]
+        } catch { return ["error": error.localizedDescription] }
+    }
+    @objc func toggleStaging() { stage?() }
+}
+
 private final class ChangeCell: NSTableCellView {
     let name = NSTextField(labelWithString: "")
     let badge = NSTextField(labelWithString: "")
-    let symbol = NSImageView()
+    let symbol = NSButton()
     let action = NSButton()
     let disclosure = NSButton()
     var header = false
@@ -65,7 +97,7 @@ private final class ChangeCell: NSTableCellView {
         badge.wantsLayer = true
         badge.layer?.cornerRadius = 8
         badge.layer?.masksToBounds = true
-        for button in [action, disclosure] {
+        for button in [action, disclosure, symbol] {
             button.isBordered = false
             button.imagePosition = .imageOnly
             button.title = ""
@@ -103,7 +135,7 @@ private final class GitSidebar: NSView, NSTableViewDelegate, NSTableViewDataSour
     private let input = NSScrollView()
     private let commit = NSButton()
     private let list = NSScrollView()
-    private let table = NSTableView()
+    private let table = ChangeTable()
     private let note = NSTextField(wrappingLabelWithString: "")
     private let queue = DispatchQueue(label: "LightningText.sourceControl", qos: .userInitiated)
     private var project: URL?
@@ -188,7 +220,9 @@ private final class GitSidebar: NSView, NSTableViewDelegate, NSTableViewDataSour
         table.delegate = self
         table.dataSource = self
         table.target = self
-        table.doubleAction = #selector(openChange)
+        table.action = #selector(previewChange)
+        table.doubleAction = #selector(pinChange)
+        table.menuForRow = { [weak self] in self?.changeMenu($0) }
         list.documentView = table
         list.drawsBackground = false
         list.hasVerticalScroller = true
@@ -366,6 +400,7 @@ private final class GitSidebar: NSView, NSTableViewDelegate, NSTableViewDataSour
                               self.t("This folder is not a Git repository.", "当前文件夹不是 Git 仓库。") : reason, error: true)
                 }
                 self.rebuild()
+                _ = self.host?.perform(NSSelectorFromString("gitSidebarDidRefresh:"), with: self)
             }
         }
     }
@@ -421,6 +456,11 @@ private final class GitSidebar: NSView, NSTableViewDelegate, NSTableViewDataSour
             cell.toolTip = change.path
             cell.symbol.image = NSImage(systemSymbolName: "doc.text", accessibilityDescription: nil)
             cell.symbol.contentTintColor = muted
+            cell.symbol.target = self
+            cell.symbol.tag = index
+            cell.symbol.identifier = .init("git.open")
+            cell.symbol.toolTip = t("Open File", "打开文件")
+            cell.symbol.action = #selector(openOriginal(_:))
             cell.badge.stringValue = change.code
             switch change.code {
             case "D", "!": cell.badge.textColor = .systemRed
@@ -438,6 +478,9 @@ private final class GitSidebar: NSView, NSTableViewDelegate, NSTableViewDataSour
             cell.symbol.image = NSImage(systemSymbolName: collapsed.contains(group) ? "chevron.right" : "chevron.down",
                                         accessibilityDescription: nil)
             cell.symbol.contentTintColor = ink
+            cell.symbol.target = self
+            cell.symbol.tag = group.rawValue
+            cell.symbol.action = #selector(fold(_:))
             cell.disclosure.target = self
             cell.disclosure.action = #selector(fold(_:))
             cell.disclosure.tag = group.rawValue
@@ -458,10 +501,108 @@ private final class GitSidebar: NSView, NSTableViewDelegate, NSTableViewDataSour
         rebuild()
     }
 
-    @objc private func openChange() {
-        guard let repo, rows.indices.contains(table.clickedRow), let change = rows[table.clickedRow].change else { return }
-        let url = repo.localFile(GitChange(status: change.code, path: change.path)) ?? repo.directory
-        _ = host?.perform(NSSelectorFromString("showGitHistory:"), with: url)
+    private var activeRow: Int { table.clickedRow >= 0 ? table.clickedRow : table.selectedRow }
+    @objc private func previewChange() { preview(activeRow, pin: false) }
+    @objc private func pinChange() { preview(activeRow, pin: true) }
+
+    private func preview(_ row: Int, pin: Bool) {
+        guard let repo, rows.indices.contains(row), let entry = rows[row].change else { return }
+        let group = rows[row].group
+        let kind: GitComparison = group == .staged ? .staged : group == .changes ? .working : .conflict
+        let provider = DiffSource(repo, entry.path, kind)
+        provider.stage = { [weak self] in
+            guard let self, !self.busy, self.repo?.directory == repo.directory,
+                  let current = group.entries(self.state).first(where: { $0.path == entry.path }) else {
+                self?.tell(repo.t("Refresh this repository first.", "请先刷新此仓库。"), error: true)
+                return
+            }
+            self.stage(group, current)
+        }
+        let options: [String: Any] = ["root": repo.directory, "path": entry.path, "pin": pin,
+                                      "group": kind.rawValue, "source": provider]
+        _ = host?.perform(NSSelectorFromString("openGitDiff:"), with: options)
+    }
+
+    @objc private func openOriginal(_ button: NSButton) { openFile(button.tag) }
+
+    private func openFile(_ row: Int) {
+        guard let repo, rows.indices.contains(row), let entry = rows[row].change else { return }
+        guard let url = repo.localFile(.init(status: entry.code, path: entry.path)) else {
+            tell(t("No regular file on disk.", "磁盘上没有此普通文件。"), error: true)
+            return
+        }
+        _ = host?.perform(NSSelectorFromString("openGitFile:"), with: url)
+    }
+
+    private func changeMenu(_ row: Int) -> NSMenu? {
+        guard let repo, rows.indices.contains(row), let entry = rows[row].change else { return nil }
+        let group = rows[row].group
+        let file = repo.localFile(.init(status: entry.code, path: entry.path))
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func add(_ id: String, _ title: String, _ enabled: Bool = true) {
+            let item = menu.addItem(withTitle: title, action: #selector(runChangeAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.identifier = .init(id)
+            item.representedObject = (repo.directory, group, entry)
+            item.isEnabled = enabled
+        }
+        add("open", t("Open File", "打开文件"), file != nil)
+        add("diff", t("Open Changes", "打开更改"))
+        menu.addItem(.separator())
+        if group != .conflicts {
+            add("stage", group == .staged ? t("Unstage Changes", "取消暂存") : t("Stage Changes", "暂存更改"), !busy)
+            add("discard", t("Discard Changes…", "放弃更改…"), !busy && group == .changes && (file != nil || entry.code == "D"))
+            menu.addItem(.separator())
+        }
+        add("history", t("Show Git History", "显示 Git 历史"), file != nil)
+        add("reveal", t("Reveal in Finder", "在访达中显示"), file != nil)
+        add("copy", t("Copy File Path", "复制文件路径"))
+        return menu
+    }
+
+    @objc private func runChangeAction(_ item: NSMenuItem) {
+        guard let (root, group, entry) = item.representedObject as? (URL, ChangeGroup, GitStatus.Entry),
+              let repo, repo.directory == root,
+              let row = rows.firstIndex(where: { $0.group == group && $0.change == entry }) else { return }
+        let file = repo.localFile(.init(status: entry.code, path: entry.path))
+        switch item.identifier?.rawValue {
+        case "open": openFile(row)
+        case "diff": preview(row, pin: false)
+        case "stage": stage(group, entry)
+        case "discard": if group == .changes { discard(entry, in: repo) }
+        case "history": if let file { _ = host?.perform(NSSelectorFromString("showGitHistory:"), with: file) }
+        case "reveal": if let file { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+        case "copy":
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(root.appendingPathComponent(entry.path).path, forType: .string)
+        default: break
+        }
+    }
+
+    private func discard(_ entry: GitStatus.Entry, in repo: GitHistory) {
+        guard !busy, !confirming, saved([entry], in: repo) else { return }
+        let reviewed = state
+        do {
+            let stamp = try repo.discardStamp(entry)
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            let trash = entry.code == "U"
+            alert.messageText = trash ? t("Move this file to Trash?", "将此文件移到废纸篓？") :
+                t("Discard unstaged changes?", "放弃未暂存的更改？")
+            alert.informativeText = entry.path + (trash ? "" : "\n\n" +
+                t("Restore the staged version. This cannot be undone.", "将恢复为暂存区版本。此操作无法撤销。"))
+            alert.addButton(withTitle: t("Cancel", "取消"))
+            alert.addButton(withTitle: trash ? t("Move to Trash", "移到废纸篓") : t("Discard", "放弃")).hasDestructiveAction = true
+            confirming = true
+            let answer = alert.runModal()
+            confirming = false
+            guard answer == .alertSecondButtonReturn, saved([entry], in: repo) else { return }
+            write {
+                try repo.discard(entry, stamp: stamp, reviewed: reviewed)
+                return nil
+            }
+        } catch { tell(error.localizedDescription, error: true) }
     }
 
     private func saved(_ entries: [GitStatus.Entry], in repo: GitHistory) -> Bool {
@@ -475,8 +616,13 @@ private final class GitSidebar: NSView, NSTableViewDelegate, NSTableViewDataSour
     }
 
     @objc private func stage(_ sender: NSButton) {
-        guard !busy, let repo, rows.indices.contains(sender.tag) else { return }
+        guard rows.indices.contains(sender.tag) else { return }
         let (group, change) = rows[sender.tag]
+        stage(group, change)
+    }
+
+    private func stage(_ group: ChangeGroup, _ change: GitStatus.Entry?) {
+        guard !busy, !confirming, let repo else { return }
         let entries = change.map { [$0] } ?? group.entries(state)
         let add = group == .changes
         guard group != .conflicts, !add || saved(entries, in: repo) else { return }
