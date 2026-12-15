@@ -16,7 +16,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
 <!-- /online-only -->
 
-Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 11**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
+Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 12**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
 
 ## Try it on a real request
 

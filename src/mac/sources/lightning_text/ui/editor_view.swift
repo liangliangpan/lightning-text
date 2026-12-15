@@ -359,9 +359,21 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
     private var minimapLineHeight: CGFloat { 2.6 }
     private var minimapCharWidth: CGFloat { 0.9 }
     private var minimapTop: CGFloat { 28 }
-    private var minimapHeight: CGFloat { max(0, bounds.height - minimapTop) }
-    private var minimapScale: CGFloat { minimapLineHeight / lineHeight }
-    private var minimapIndicatorTop: CGFloat { minimapTop + max(0, minimapHeight - bounds.height * minimapScale) / 2 }
+    private var minimapFrame: NSRect {
+        NSRect(x: minimapLeft, y: 2, width: minimapWidth - scrollbarThickness, height: verticalTrack.height - 4)
+    }
+
+    // Move the map only by the rows that don't fit. Pin the last page while
+    // scrolling past the end so the extra editor space never displaces text.
+    private func minimapRows(in frame: NSRect) -> Range<Int> {
+        let capacity = max(0, Int((frame.maxY - 1 - minimapTop) / minimapLineHeight))
+        let count = rowCount
+        guard count > capacity else { return 0..<count }
+        let travel = max(1, CGFloat(count) * lineHeight - bounds.height)
+        let progress = min(1, max(0, scrollY / travel))
+        let first = Int((CGFloat(count - capacity) * progress).rounded())
+        return first..<(first + capacity)
+    }
 
     var visibleLineCount: Int { max(1, Int(bounds.height / lineHeight)) }
 
@@ -1042,9 +1054,8 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
         theme.chromeColor("minimapBackground").setFill()
         NSRect(x: left, y: 0, width: width, height: bounds.height).fill()
         // Frame the map and its close button together, clear of the scrollbar tracks.
-        let frame = NSRect(x: left, y: 2, width: width - scrollbarThickness,
-                           height: bounds.height - (horizontalScrollbarVisible ? scrollbarThickness : 0) - 4)
-        guard frame.height > 1 else { return }
+        let frame = minimapFrame
+        guard frame.size.height > 1 else { return }
         let outline = NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
         theme.chromeColor("minimapBorder").setStroke()
         outline.lineWidth = 1
@@ -1053,19 +1064,13 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
         // Keep the fixed close button clear of both the map and the scrollbar.
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(roundedRect: frame.insetBy(dx: 1, dy: 1), xRadius: 4, yRadius: 4).addClip()
-        NSBezierPath(rect: NSRect(x: left, y: minimapTop, width: width, height: minimapHeight)).addClip()
+        let rows = minimapRows(in: frame)
+        NSBezierPath(rect: NSRect(x: left, y: minimapTop, width: width,
+                                  height: CGFloat(rows.count) * minimapLineHeight)).addClip()
         defer { NSGraphicsContext.restoreGraphicsState() }
-        let totalRows = rowCount
-        let firstRow = Int(scrollY / lineHeight)
-        let contentHeight = CGFloat(totalRows) * minimapLineHeight
-        let fits = contentHeight <= minimapHeight - 8
-        let top = fits ? minimapTop : minimapIndicatorTop
         let maxX = frame.maxX - 3
-        let first = fits ? 0 : min(firstRow, max(0, totalRows - 1))
-        var index = first
-        while index < totalRows {
-            let y = top + CGFloat(index - first) * minimapLineHeight
-            if y > bounds.height { break }
+        for index in rows {
+            let y = minimapTop + CGFloat(index - rows.lowerBound) * minimapLineHeight
             let row = visualRow(index)
             let tokens = document.tokens(forLine: row.line).tokens
             if tokens.isEmpty {
@@ -1089,14 +1094,11 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
                     NSRect(x: x, y: y, width: min(w, maxX - x), height: 1.4).fill()
                 }
             }
-            index += 1
         }
 
         theme.chromeColor("minimapViewport").setFill()
-        let indicatorY = fits ? minimapTop : minimapIndicatorTop
-        let visibleRows = max(1, Int(bounds.height / lineHeight))
-        let rowFraction = totalRows > 0 ? CGFloat(visibleRows) / CGFloat(totalRows) : 1
-        let indicatorHeight = fits ? minimapHeight : max(24, minimapHeight * min(1, rowFraction))
+        let indicatorY = minimapTop + (scrollY / lineHeight - CGFloat(rows.lowerBound)) * minimapLineHeight
+        let indicatorHeight = bounds.height / lineHeight * minimapLineHeight
         NSRect(x: left + 1, y: indicatorY, width: frame.width - 2, height: indicatorHeight).fill()
     }
 
@@ -1249,10 +1251,9 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
 
     private func scrollMinimap(to point: NSPoint) {
         guard point.y >= minimapTop else { return }
-        let fits = CGFloat(rowCount) * minimapLineHeight <= minimapHeight - 8
-        let line = fits ? Double((point.y - minimapTop) / minimapLineHeight) :
-            Double((point.y - minimapIndicatorTop) / minimapLineHeight) + Double(scrollY / lineHeight)
-        let target = max(0, CGFloat(line) * lineHeight - bounds.height * 0.45)
+        let rows = minimapRows(in: minimapFrame)
+        let row = CGFloat(rows.lowerBound) + (point.y - minimapTop) / minimapLineHeight
+        let target = max(0, row * lineHeight - bounds.height * 0.45)
         setScroll(y: target)
         needsDisplay = true
     }

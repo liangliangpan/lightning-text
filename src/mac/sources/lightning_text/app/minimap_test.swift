@@ -48,14 +48,15 @@ enum MinimapTest {
 
     /// Distinct quantized colors in the minimap body and the share of sampled
     /// pixels that are neither background nor the viewport overlay.
-    private static func analyze(_ rep: NSBitmapImageRep, editor: EditorView) -> (colors: Int, ink: Int, samples: Int) {
+    private static func analyze(_ rep: NSBitmapImageRep, editor: EditorView,
+                                band: Range<CGFloat>? = nil) -> (colors: Int, ink: Int, samples: Int) {
         let bounds = editor.bounds
         let scaleX = CGFloat(rep.pixelsWide) / bounds.width
         let scaleY = CGFloat(rep.pixelsHigh) / bounds.height
         var histogram: [Int: Int] = [:]
         var samples = 0
-        var y = CGFloat(31)
-        while y < bounds.height - 14 {
+        var y = band?.lowerBound ?? 31
+        while y < (band?.upperBound ?? bounds.height - 14) {
             var x = bounds.width - 74
             while x < bounds.width - 13 {
                 if let color = rep.colorAt(x: Int(x * scaleX), y: Int(y * scaleY)) {
@@ -110,33 +111,50 @@ enum MinimapTest {
         }
 
         // Long document: the minimap scrolls with the viewport.
-        let long = makeEditor(sampleSource(lines: 240), syntax: "Swift")
+        let long = makeEditor(sampleSource(lines: 720), syntax: "Swift")
+        func checkCoverage(_ rep: NSBitmapImageRep, at position: String) {
+            for band in [CGFloat(32)..<112, (long.editor.bounds.height - 96)..<(long.editor.bounds.height - 16)] {
+                let stats = analyze(rep, editor: long.editor, band: band)
+                check("minimap fills \(band) at \(position)", stats.ink > stats.samples / 200)
+            }
+        }
         check("sample document tokenizes", !long.document.tokens(forLine: 1).tokens.isEmpty)
         guard let longRep = render(long.editor) else {
             check("offscreen render", false)
             return 1
         }
         dump(longRep, pngPath)
+        checkCoverage(longRep, at: "start")
         let longStats = analyze(longRep, editor: long.editor)
         check("minimap paints syntax markup for a long document",
               longStats.colors >= 5 && longStats.ink > longStats.samples / 200,
               "colors=\(longStats.colors) ink=\(longStats.ink)/\(longStats.samples)")
 
         // Scrolling through the minimap keeps content visible.
-        let point = NSPoint(x: long.editor.bounds.width - 40, y: 420)
+        let point = NSPoint(x: long.editor.bounds.width - 40, y: 158) // Row 50, above the midpoint.
         if let event = NSEvent.mouseEvent(with: .leftMouseDown, location: long.editor.convert(point, to: nil),
             modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: long.window.windowNumber,
             context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
             long.editor.mouseDown(with: event)
         }
-        check("clicking the minimap scrolls the document", long.editor.scrollY > 0, "scrollY=\(long.editor.scrollY)")
+        let targetY = 50 * long.editor.lineHeightForPreview
+        check("clicking the upper minimap reveals row 50",
+              long.editor.scrollY > 0 && abs(long.editor.scrollY + long.editor.bounds.midY - targetY) < long.editor.bounds.height / 4)
+        long.editor.setScroll(y: 340 * long.editor.lineHeightForPreview)
         if let scrolledRep = render(long.editor) {
+            checkCoverage(scrolledRep, at: "middle")
             let scrolled = analyze(scrolledRep, editor: long.editor)
             check("minimap still paints markup after scrolling",
                   scrolled.colors >= 5 && scrolled.ink > scrolled.samples / 200,
                   "colors=\(scrolled.colors) ink=\(scrolled.ink)/\(scrolled.samples)")
         } else {
             check("offscreen render after scrolling", false)
+        }
+        long.editor.setScroll(y: .greatestFiniteMagnitude)
+        if let bottomRep = render(long.editor) {
+            checkCoverage(bottomRep, at: "end")
+        } else {
+            check("offscreen render at end", false)
         }
         long.window.orderOut(nil)
 
@@ -177,8 +195,12 @@ enum MinimapTest {
 
         // Wrapped document: rows come from the wrap map.
         SettingsStore.shared.mutate { $0.wordWrap = true }
-        let wrapped = makeEditor(sampleSource(lines: 240), syntax: "Swift")
+        let wrapped = makeEditor(Array(repeating: String(repeating: "let value = 42; ", count: 18),
+                                      count: 120).joined(separator: "\n"), syntax: "Swift")
         if let wrappedRep = render(wrapped.editor) {
+            let top = analyze(wrappedRep, editor: wrapped.editor, band: 32..<112)
+            check("wrapped rows overflow the strip and start at the top",
+                  wrapped.editor.rowCount > 240 && top.ink > top.samples / 200)
             let stats = analyze(wrappedRep, editor: wrapped.editor)
             check("minimap paints markup for a wrapped document",
                   stats.colors >= 5 && stats.ink > stats.samples / 200,
