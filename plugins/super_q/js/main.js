@@ -4,8 +4,8 @@
   const $=id=>document.getElementById(id);
   const G=SM.G={state:'boot',level:0,score:0,coins:0,lives:3,time:400,hi:0,camMode:0,
     timer:0,clearCam:null,musicSpd:1,hurried:false,checkpoint:0,unlocked:0,finished:new Set()};
-  const IDLE={left:false,right:false,jump:false,run:false,down:false,jumpPressed:false,firePressed:false};
-  const inp=SM.input={...IDLE};
+  const IDLE={up:false,left:false,right:false,jump:false,run:false,down:false,jumpPressed:false,firePressed:false};
+  const inp=SM.input={...IDLE}, held=new Map();
   const titleOf=i=>SM.levelNames[i].slice(6)+'　'+SM.routes[i][0];
   let L,camX=8,camY=6.3,save,entry,returnState='title',last=0;
   const storage='sm3d_v2';
@@ -61,7 +61,7 @@
   function state(s){
     if(host && ['dying','gameover','paused','title','intro'].includes(s) && G.state!=='boot')remember();
     G.state=s;
-    if(s!=='play') Object.assign(inp,IDLE);
+    if(s!=='play') clearInput();
     document.body.dataset.state=s;
     wake();
     overlay();hud();
@@ -129,10 +129,18 @@
     const p=E.p;
     let tip='';
     if(G.state==='play'&&!b?.hp){
-      const gate=L.portals.find(a=>Math.abs(p.x-a.x)<1.55 && Math.abs(p.y-a.y)<1);
-      if(gate)tip=gate.kind==='in'?'↓ 进入密室':gate.kind==='skip'?'↓ 跳关至 '+titleOf(gate.to):'↓ 返回主路';
-      else if(E.inRoom()) tip='密室　·　沿金币向右找到出口';
+      const gate=E.portalAt();
+      if(p.transit)tip='';
+      else if(p.climb||gate?.vine)tip='↑ 攀爬　↓ 下滑　← → 离开';
+      else if(gate?.side)tip='按住 → 进入横管';
+      else if(gate)tip=gate.kind==='in'?'↓ 进入密室':gate.kind==='skip'?'↓ 跳关至 '+titleOf(gate.to):'↓ 返回主路';
+      else if(p.onGround && L.portals.some(a=>!a.side&&!a.vine&&Math.abs(p.x-a.x)<1.4&&Math.abs(p.y-a.y)<0.03))tip='移到管口中心';
+      else if(E.inRoom()) tip=L.cloud?'云顶花园 · 沿浮台收集金币，右侧返回':'密室　·　沿金币向右找到出口';
       else tip=L.intro.find(h=>p.x>=h.x-1.6 && p.x<h.x+5.6)?.text||'';
+    }
+    if(G.state==='play' && b?.hp){
+      const node=E.liveSwitch(b);
+      tip=node?'踩核心或跳碰青色晶体　'+(node.x>p.x?'→':'←')+'  '+b.circuit+'/'+b.nodes.length:'跳踩发光核心 · 首轮攻击后晶体亮起';
     }
     text('tip',tip);
     const ratio=E.inRoom()?L.portals[0].x:p.x;
@@ -148,7 +156,7 @@
       h='<div class="cover"><div class="wordmark">8 个世界 <b>32 关</b></div>'+
         '<h1>超级<span>小Q</span></h1><div class="strap">越过浮岛，潜入深海，点亮八座星炉。</div>'+
         '<div class="actions">'+primary(G.unlocked?'继续　'+titleOf(G.unlocked):'开始冒险　▶')+levels+'</div>'+
-        '<div class="shortcuts"><kbd>←</kbd><kbd>→</kbd> 移动　<kbd>空格</kbd> 跳跃　<kbd>Shift</kbd> 奔跑 / 火球　<kbd>↓</kbd> 钻管</div></div>';
+        '<div class="shortcuts"><kbd>←</kbd><kbd>→</kbd> 移动　<kbd>空格</kbd> 跳跃　<kbd>Shift</kbd> 奔跑 / 火球　<kbd>↓</kbd> 下蹲 / 钻管　<kbd>↑</kbd> 攀爬</div></div>';
     } else if(s==='map'){
       h='<div class="atlas"><header><strong>选择关卡</strong><span>已通过 '+G.finished.size+' / 32</span>'+button('back','返回　×')+'</header><div class="grid">';
       for(let w=0;w<8;w++){
@@ -179,11 +187,24 @@
     if(btn.dataset.level!==undefined)G.start(Number(btn.dataset.level));
     else actions[btn.dataset.do]?.();
   });
-  const keys={ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',ArrowUp:'jump',
-    KeyW:'jump',Space:'jump',KeyK:'jump',ShiftLeft:'run',ShiftRight:'run',KeyX:'run',KeyJ:'run',ArrowDown:'down',KeyS:'down'};
-  function down(k) {
-    if(!inp[k]) {if(k==='jump')inp.jumpPressed=true;if(k==='run')inp.firePressed=true;}
-    inp[k]=true;
+  const keys={ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',ArrowUp:'up',
+    KeyW:'up',Space:'jump',KeyK:'jump',ShiftLeft:'run',ShiftRight:'run',KeyX:'run',KeyJ:'run',ArrowDown:'down',KeyS:'down'};
+  function clearInput(){held.clear();Object.assign(inp,IDLE);}
+  function down(k,id) {
+    const actions=k==='up'&&!E.p.climb&&!E.portalAt()?.vine ? ['up','jump'] : [k];
+    held.set(id,actions);
+    for(const action of actions){
+      if(!inp[action]){
+        if(action==='jump')inp.jumpPressed=true;
+        if(action==='run')inp.firePressed=true;
+      }
+      inp[action]=true;
+    }
+  }
+  function release(id){
+    const actions=held.get(id);
+    if(!held.delete(id))return;
+    for(const action of actions)inp[action]=[...held.values()].some(keys=>keys.includes(action));
   }
   window.addEventListener('keydown',e=>{
     if(e.ctrlKey||e.metaKey||e.altKey)return;
@@ -195,7 +216,7 @@
       if(!e.repeat)confirm();e.preventDefault();return;
     }
     const k=keys[e.code];
-    if(k){e.preventDefault();if(['play','intro'].includes(G.state))down(k);return;}
+    if(k){e.preventDefault();if(e.repeat)return;if(['play','intro'].includes(G.state))down(k,e.code);return;}
     if(e.repeat)return;
     if(e.code==='KeyP'||e.code==='Escape')pause();
     if(e.code==='KeyL')map();
@@ -203,9 +224,9 @@
     if(e.code==='KeyC')cam();
     if(e.code==='KeyR')restart();
   });
-  window.addEventListener('keyup',e=>{const k=keys[e.code];if(k)inp[k]=false;});
+  window.addEventListener('keyup',e=>release(e.code));
   function suspend(){
-    Object.assign(inp,IDLE);
+    clearInput();
     if(G.state==='play')pause();
     else if(host)remember();
   }
@@ -216,8 +237,8 @@
   }
   for(const el of document.querySelectorAll('#touch button')){
     const k=el.dataset.k;
-    el.addEventListener('pointerdown',e=>{e.preventDefault();el.setPointerCapture(e.pointerId);down(k);});
-    for(const type of ['pointerup','pointercancel','lostpointercapture'])el.addEventListener(type,()=>inp[k]=false);
+    el.addEventListener('pointerdown',e=>{e.preventDefault();el.setPointerCapture(e.pointerId);down(k,e.pointerId);});
+    for(const type of ['pointerup','pointercancel','lostpointercapture'])el.addEventListener(type,e=>release(e.pointerId));
   }
   function aim(){
     const p=E.p;
@@ -295,7 +316,7 @@
   }
   G.tick=function(dt){
     if(idle()&&!W.resizePending)return;
-    W.resizePending=false;advance(dt,inp);camera(dt);W.update(dt,camX,E.p.y);W.render();hud();
+    W.resizePending=false;if(dt>0)advance(dt,inp);camera(dt);W.update(dt,camX,E.p.y);W.render();hud();
   };
   function boot(){
     if(G.state!=='boot')return;

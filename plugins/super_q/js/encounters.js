@@ -1,22 +1,49 @@
 // Pipe transitions, hazards and the eight core guardians.
 (function(){
   const {E,W,M,audio:A} = window.SM;
+  E.portalAt=()=>{
+    const p=E.p;
+    if(!p.onGround||p.transit)return;
+    return W.level.portals.find(a=>Math.abs(a.x-p.x-(a.side?p.w/2:0))<(a.side?0.04:0.78)&&Math.abs(a.y-p.y)<0.03);
+  };
   E.travel = function(dt, input) {
     const p=E.p, L=W.level;
-    if (!input.down) p.portalLock=false;
-    if (input.down && p.onGround && !p.portalLock && !p.transit) {
-      const portal=L.portals.find(a=>Math.abs(a.x-p.x)<0.78 && Math.abs(a.y-p.y)<0.03);
-      if(portal){
-        p.transit={portal,t:0}; p.portalLock=true;
-        p.vx=p.vy=p.jumpBuf=0; p.riding=null; A.sfx.pipe();
+    const gate=E.portalAt();
+    if(!gate&&!p.transit)p.portalLock=false;
+    if(gate?.vine && input.up && !p.portalLock)p.climb=gate;
+    if(p.climb){
+      const vine=p.climb;
+      if(input.left||input.right||input.jumpPressed){
+        p.climb=null; p.vy=input.jumpPressed?12:0;p.jumpBuf=0;
+        p.onGround=false; p.coyote=0;
+      }else{
+        p.x=vine.x;p.vx=p.vy=p.coyote=p.jumpBuf=0;p.onGround=false;
+        p.y=Math.max(L.G,p.y+dt*(input.down?-6:input.up?5:0));
+        p.mesh.visible=true;p.mesh.rotation.y=Math.PI;
+        p.mesh.position.set(p.x,p.y,0);
+        const {arms,legs}=p.mesh.userData;
+        for(let i=0;i<2;i++){
+          const stride=Math.sin(p.y*6+i*Math.PI);
+          arms[i].rotation.x=-2.2+stride*0.75;legs[i].rotation.x=-0.35-stride*0.55;
+        }
+        if(p.y>=vine.y+7.2){
+          p.climb=null;p.transit={portal:vine,t:0};p.portalLock=true;A.sfx.bell();
+        }else if(input.down&&p.y<=L.G){p.climb=null;p.onGround=true;}
+        return true;
       }
+    }
+    p.entering=gate?.side && input.right ? p.entering+dt:0;
+    if(gate&&!gate.vine&&!p.portalLock&&(gate.side?p.entering>0.18:input.down)){
+      p.transit={portal:gate,t:0};p.portalLock=true;
+      p.vx=p.vy=p.jumpBuf=0;p.riding=null;A.sfx.pipe();
     }
     if (!p.transit) return false;
     const route=p.transit, a=route.portal;
     route.t+=dt;
     const f=Math.min(1,route.t/0.55);
     if (f<0.5) {
-      p.mesh.position.set(a.x,a.y-f*3.7,0);
+      if(a.side)p.mesh.position.set(a.x-p.w/2+f*3,a.y,0);
+      else p.mesh.position.set(a.x,a.vine?p.y+f*4:a.y-f*3.7,0);
     } else {
       if (!route.moved) {
         if(a.kind==='skip') { SM.G.warpTo(a.to); return true; }
@@ -40,17 +67,17 @@
     const mesh=M.drone('guard',a.rank);
     W.lg.add(mesh);
     E.boss={...a,mesh,x:a.right-3,y:W.level.G,w:1.95,h:1.85,dir:-1,phase:'rest',
-      count:0,remaining:1.1,shield:0,max:a.hp,attack:'', flash:0};
+      count:0,remaining:1.1,shield:0,max:a.hp,attack:'', flash:0,circuit:0};
     A.sfx.alarm(); SM.G.playMusic();
   }
   function removeBolts() {
     for (const o of E.bolts) W.release(o.mesh);
     E.bolts.length=0;
   }
-  E.hitBoss=function(){
+  E.hitBoss=function(shutdown=false){
     const b=E.boss;
-    if(!b?.hp || b.shield>0) return;
-    b.hp--; b.shield=1.35; b.flash=0.24;
+    if(!b?.hp || (b.shield>0&&!shutdown))return;
+    b.hp=shutdown?0:b.hp-1; b.shield=1.35; b.flash=0.24;
     A.sfx.clang(); W.spark(b.x,b.y+1.5,0xffcd54,14,5);
     SM.G.addScore(b.hp?500:3000);
     W.popup(b.x,b.y+2.3,b.hp?'500':'3000');
@@ -98,9 +125,14 @@
     m.userData.body.scale.y=warn?0.88+Math.sin(E.clock*32)*0.05:1;
     m.userData.glow.emissive.set(warn?0xff3b05:0x19e9ff);
     m.userData.main.emissive.set(b.flash?0xfff4aa:warn?0x852312:0);
+    const node=E.liveSwitch(b);
+    if(node && Math.abs(p.x-node.x)<0.77 && p.y+p.h>=node.y-0.4 && p.y<node.y+0.4){
+      A.sfx.bell();W.spark(node.x,node.y,0x76ffdd,14,4);
+      if(++b.circuit===b.nodes.length){E.hitBoss(true);return;}
+    }
     if (W.overlap(p,b)) {
       if(p.star>0 || (p.vy<=0 && p.wasY>b.y+b.h-0.34)){
-        E.hitBoss(); p.vy=p.holding?17:13; p.boost=0.25; p.y=b.y+b.h;
+        E.hitBoss(); p.cut=false; p.vy=p.holding?17:13; p.boost=0.25; p.y=b.y+b.h;
         p.coyote=0; p.onGround=false; p.vx=p.x>b.x?3:-3;
       } else if (b.flash<=0) E.hurt();
     }
@@ -114,6 +146,9 @@
     }
   }
 
+  // Crystals activate after the first telegraph. Late guardians require a return trip.
+  E.liveSwitch=b=>b?.hp && (b.count>1||b.count===1&&b.phase!=='warn') ? b.nodes[b.circuit] : null;
+  E.rotorAngle=r=>E.clock*r.speed;
   E.encounters=function(dt){
     const p=E.p, L=W.level, G=SM.G;
     if(E.inRoom()) return;
@@ -125,6 +160,19 @@
       v.warning=cycle>v.period-0.78;
       v.height=cycle<1.03 ? 2.22*Math.min(1,cycle*6,(1.03-cycle)*6) : 0;
       if(v.height>0 && Math.abs(p.x-v.x)<0.57 && p.y<v.y+v.height && p.y+p.h>v.y) E.hurt();
+    }
+    for(const r of L.rotors){
+      if(Math.abs(r.x-p.x)>4)continue;
+      const angle=E.rotorAngle(r);
+      for(let k=0;k<=r.length;k++){
+        const x=r.x+Math.cos(angle)*k*0.52,y=r.y+Math.sin(angle)*k*0.52;
+        if(Math.abs(x-p.x)<0.48&&p.y<y+0.19&&p.y+p.h>y-0.19){E.hurt();break;}
+      }
+    }
+    for(const fork of L.forks){
+      if(p.x<fork.x||p.x>=fork.x+0.5||(p.y>L.G+3.5)===fork.upper)continue;
+      p.x=fork.x-10.5;p.y=L.G;p.vx=p.vy=p.jumpBuf=0;p.riding=null;p.onGround=true;
+      p.mesh.position.set(p.x,p.y,0);G.focus();A.sfx.pipe();W.spark(p.x,p.y+1,0xffac44,10,3);
     }
     if(L.arena && !E.boss && p.x>=L.arena.left) startGuard(L.arena);
     if(E.boss?.hp) guardStep(E.boss,dt);

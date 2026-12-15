@@ -103,7 +103,12 @@
       m.position.set(c + 0.5, ty + 0.5, 0); m.castShadow = m.receiveShadow = true; g.add(m);
       t.mesh = m; t.by = ty + 0.5;
     }
-    for (const p of L.pipes) { const m = M.pipe(p.h); m.position.set(p.x + 1, L.G, 0); g.add(m); }
+    for (const p of L.pipes) {
+      const m=M.pipe(p.h);
+      if(p.side){ m.rotation.z=Math.PI/2; m.position.set(p.x+p.h,L.G+1,0); }
+      else m.position.set(p.x+1,L.G,0);
+      g.add(m);
+    }
 
     // 旗杆与城堡
     const pole = (W.pole = M.flagpole(7.5)); pole.position.set(L.flagX + 0.5, L.G + 1, 0); g.add(pole);
@@ -120,6 +125,16 @@
     for (let r = y0; r <= y1; r++) for (let c = x0; c <= x1; c++) if (W.solidAt(c, r)) return true;
     return false;
   }
+  W.canStand = e => !hits(e.x,e.y,e.w,1.62);
+  W.reveal = (e,dy) => {
+    const top=e.y+e.h;
+    for(const secret of W.level.hidden){
+      if(secret.found||Math.abs(e.x-secret.x-0.5)>=0.5+e.w/2||top>secret.y||top+dy<secret.y)continue;
+      secret.found=true;
+      const m=M.add(W.lg,M.G.box,T.mat.question,secret.x+0.5,secret.y+0.5,0);
+      W.level.set(secret.x,secret.y,{type:'q',mesh:m,by:m.position.y,content:secret.content});
+    }
+  };
   W.moveX = function (e, dx) {
     if (!dx) return false;
     const nx = e.x + dx;

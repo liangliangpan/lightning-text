@@ -3,7 +3,7 @@
   const SM = (window.SM = window.SM || {}), W = SM.W, M = SM.M, A = SM.audio;
   const E = (SM.E = {});
   const enemies = [], items = [], balls = [], plats = [];
-  const GRAV_UP = 32, GRAV_DOWN = 44, JUMP_V = 16.85, WALK = 4.65, RUN = 7.45;
+  const GRAV_UP = 32, GRAV_DOWN = 44, JUMP_V = 16.85, WALK = 5.3, RUN = 8.65;
   const tmpC = new THREE.Color();
   let p;
 
@@ -13,7 +13,9 @@
     W.scene.add(p.mesh); E.setPower(0);
   };
   E.setPower = function (n) {
-    p.power = n; p.h = n > 0 ? 1.62 : 0.9;
+    p.power=n;
+    p.duck=!!n && (p.duck || !W.canStand(p));
+    p.h=n&&!p.duck?1.62:0.9;
     const m = p.mesh.userData.mats;
     if (n === 2) { m.hat.color.set(0xffffff); m.suit.color.set(0xfa7327); } else { m.hat.color.set(0xfa7327); m.suit.color.set(0x136b7e); }
   };
@@ -24,7 +26,8 @@
   E.resetPlayer = function (x, y) {
     p.x = x; p.y = y; p.vx = p.vy = 0; p.dir = 1; p.onGround = false; p.state = 'play'; p.invuln = 0; p.star = 0;
     p.squash = 0; p.phase = 0; p.t = 0; p.done = false; p.combo = 0; p.jumpBuf = 0; p.coyote = 0;
-    Object.assign(p,{swim:0, fireCd:0, transit:null, portalLock:false, boost:0, riding:null, groundY:y, wasY:y});
+    Object.assign(p,{swim:0, duck:false, climb:null, entering:0, cut:false, skid:false, sprint:0, fireCd:0, transit:null, portalLock:false, boost:0, riding:null, groundY:y, wasY:y});
+    p.h=p.power?1.62:0.9;
     p.mesh.position.set(x,y,0);
     p.mesh.userData.body.scale.setScalar(p.h/1.1);
     p.mesh.visible = true; p.mesh.rotation.set(0, 0.8, 0); setStar(false);
@@ -35,7 +38,8 @@
     for (const d of L.items) E.spawnItem(d);
     for (const d of L.plats) {
       const mesh = M.platform(d.w,d.mode); W.scene.add(mesh); mesh.position.set(d.x+d.w/2,d.y,0);
-      plats.push({...d, x0:d.x, y0:d.y, dx:0, dy:0, t:0, drop:0, mesh});
+      if(d.mode==='wheel')mesh.position.x+=d.range;
+      plats.push({...d,x:d.x+(d.mode==='wheel'?d.range:0), x0:d.x, y0:d.y, dx:0, dy:0, t:0, drop:0, mesh});
     }
     E.resetPlayer(L.startX, L.G);
     E.clock=0; E.boss=null; E.bolts=[];
@@ -48,6 +52,11 @@
     const k = d.kind, mesh = k === 'koopa' ? M.koopa() : k === 'goomba' ? M.goomba() : M.drone(k);
     W.scene.add(mesh);
     const e = { kind: k, home:d.x, base:d.y, range:d.range || 2, x: d.x, y: d.y, vx: 0, vy: 0, w: 0.72, h: 0.8, dir: -1, state: 'walk', t: 0, active: false, mesh, speed: k === 'koopa' ? 1.0 : 1.25, anim: Math.random() * 6 };
+    if(k==='tosser'){
+      e.orb=M.fireball(); e.orb.visible=false;
+      e.aim=0; e.spent=false; W.lg.add(e.orb);
+    }
+    if(k==='sprout')mesh.visible=false;
     mesh.position.set(e.x, e.y, 0); enemies.push(e);
     return e;
   }
@@ -77,7 +86,7 @@
   };
   E.bumpAbove = function (c, ty) {
     for (const e of enemies) {
-      if (e.state === 'dead' || e.state === 'squash') continue;
+      if (!e.mesh.visible || e.state === 'dead' || e.state === 'squash') continue;
       if (Math.abs(e.x - (c + 0.5)) < 0.8 && Math.abs(e.y - (ty + 1)) < 0.2) { A.sfx.kick(); killEnemy(e, 100); }
     }
     for (const it of items) if (it.state === 'move' && it.kind !== 'coin' && Math.abs(it.x - (c + 0.5)) < 0.8 && Math.abs(it.y - (ty + 1)) < 0.2) it.vy = 8;
@@ -112,13 +121,43 @@
   }
 
   function updateEnemy(e, dt) {
+    if(e.orb)e.orb.visible=false;
     if (e.state === 'dead') { e.t += dt; e.vy -= 36 * dt; e.y += e.vy * dt; e.mesh.position.y = e.y; e.mesh.rotation.x += dt * 9; return e.y > -6; }
     if (e.state === 'squash') { e.t += dt; e.mesh.userData.body.scale.y = 0.22; return e.t < 0.45; }
-    if (E.inRoom() || E.boss || (Math.abs(e.x-p.x)>20 && e.state!=='shellMove')) return true;
+    if (E.inRoom() || E.boss?.hp || (Math.abs(e.x-p.x)>20 && e.state!=='shellMove')) return true;
     if (!e.active) { if (e.x < p.x + 12) e.active = true; else return true; }
     e.t += dt;
     const air = ['ray','jelly','fly'].includes(e.kind);
-    if (air) {
+    if(e.kind==='sprout'){
+      // Don't emerge under a player already standing on the rim.
+      if(!e.mesh.visible&&Math.abs(p.x-e.x)<1.4)e.t=0;
+      const phase=e.t%3.7;
+      e.mesh.visible=phase>=0.68&&phase<2.72;
+      if(!e.mesh.visible)return true;
+      e.y=e.base-0.78+1.35*Math.min(1,(phase-0.68)*3,(2.72-phase)*3);
+      e.dir=Math.sign(p.x-e.x);
+    }else if(e.kind==='tosser'){
+      const phase=e.t%3.35;
+      e.dir=Math.sign(p.x-e.x);
+      e.mesh.userData.main.emissive.set(phase>=0.45&&phase<1.15?0xf75d15:0);
+      if(phase<1.15){
+        e.aim=THREE.MathUtils.clamp(p.x-e.x,-8,8);e.spent=false;
+        if(phase>=0.45){e.orb.visible=true;e.orb.position.set(e.x,1+e.y,0);}
+      }else if(!e.spent){
+        const t=phase-1.15;
+        const orb={x:e.x+e.aim*t,y:e.y+0.8+t*(7.5-8.3*t),w:0.32,h:0.32};
+        e.orb.position.set(orb.x,orb.y+0.16,0);e.orb.visible=true;
+        if(W.overlap(p,orb)){hurt();e.spent=true;}
+        if(t>=1.6||W.tileAt(Math.floor(orb.x),Math.floor(orb.y)))e.spent=true;
+        if(e.spent)e.orb.visible=false;
+      }
+    }else if(e.kind==='seeker'){
+      const dx=THREE.MathUtils.clamp(p.x-e.home,-e.range,e.range)+e.home-e.x;
+      const dy=THREE.MathUtils.clamp(p.y+0.26,e.base-1.6,e.base+1.4)-e.y;
+      W.moveX(e,THREE.MathUtils.clamp(dx,-2.25*dt,2.25*dt));
+      W.moveY(e,THREE.MathUtils.clamp(dy,-1.6*dt,1.6*dt));
+      e.dir=Math.sign(p.x-e.x);
+    }else if (air) {
       const jelly = e.kind==='jelly';
       e.x = e.home + (jelly ? 0 : Math.sin(e.t*1.45)*e.range);
       e.y = e.base + Math.sin(e.t*(jelly ? 1.65 : 2.35)) * (jelly ? e.range : 0.72);
@@ -150,14 +189,16 @@
     }
     e.mesh.position.set(e.x, e.y, 0);
     if (e.state === 'shellMove') {
-      for (const o of enemies) { if (o !== e && o.state !== 'dead' && o.state !== 'squash' && W.overlap(e, o)) { A.sfx.kick(); killEnemy(o, 500); } }
+      for (const o of enemies) { if (o !== e && o.mesh.visible && o.state !== 'dead' && o.state !== 'squash' && W.overlap(e, o)) { A.sfx.kick(); killEnemy(o, 500); } }
     }
     if (p.state === 'play' && W.overlap(p, e)) {
       if (p.star > 0) { A.sfx.kick(); killEnemy(e, 200); }
       else if (e.state === 'shell') { e.state = 'shellMove'; e.dir = p.x < e.x ? 1 : -1; A.sfx.kick(); p.invuln = Math.max(p.invuln, 0.12); }
-      else if (e.kind !== 'jelly' && p.vy < 0 && p.wasY >= e.y + e.h - 0.24) {
+      else if (e.kind !== 'jelly' && e.kind !== 'sprout' && p.vy < 0 && p.wasY >= e.y + e.h - 0.24) {
         A.sfx.stomp(); p.vy = p.holding ? 16.5 : 11.5; p.onGround = false; p.coyote = 0; p.riding = null; p.boost=0.12;
-        const sc = 100 * Math.pow(2, Math.min(p.combo, 4)); p.combo++; SM.G.addScore(sc); W.popup(e.x, e.y + 1.2, String(sc));
+        const sc=100*2**Math.min(p.combo,4); p.cut=false;p.combo++;
+        if(p.combo===6){SM.G.addLife(); A.sfx.oneup();W.popup(e.x,e.y+1.2,'1UP','#94ff74');}
+        else{SM.G.addScore(sc);W.popup(e.x,e.y+1.2,String(sc));}
         if (e.kind === 'koopa') { e.state = 'shell'; e.h = 0.55; } else { e.state = 'squash'; e.t = 0; }
       } else hurt();
     }
@@ -176,7 +217,7 @@
     else if (W.moveY(b, b.vy * dt)) { if (b.vy < 0) b.vy = 7.5; else dead = true; }
     if (b.y < -3 || b.t > 2.2) dead = true;
     if (!dead) for (const e of enemies) {
-      if (e.state === 'dead' || e.state === 'squash') continue;
+      if (!e.mesh.visible || e.state === 'dead' || e.state === 'squash') continue;
       if (W.overlap(b, e)) { A.sfx.kick(); killEnemy(e, 200); dead = true; break; }
     }
     if (!dead && E.boss && E.boss.hp>0 && W.overlap(b,E.boss)) { E.hitBoss(); dead=true; }
@@ -233,11 +274,15 @@
         ud.legs[i].rotation.x = Math.cos(p.animT+i*Math.PI)*0.65;
       }
     }
-    ud.body.rotation.x=E.swimming()?0.44:0;
+    ud.body.rotation.x=E.swimming()?0.44:p.skid?0.28:Math.min(0.13,sp*0.016);
     let sy = 1;
     if (p.squash > 0) { p.squash -= dt; sy = 1 - Math.sin((p.squash / 0.14) * Math.PI) * 0.18; }
     else if (!p.onGround) sy = 1 + Math.max(-0.08, Math.min(0.12, p.vy * 0.008));
-    const base = p.h / 1.1, sxz = base / Math.sqrt(sy);
+    if(p.duck){
+      for(const leg of ud.legs)leg.rotation.x=-1.1;
+      ud.body.rotation.x=0.14;
+    }
+    const base = p.h / 1.1, sxz = (p.duck?1.26:base) / Math.sqrt(sy);
     ud.body.scale.set(sxz, base * sy, sxz);
     p.mesh.rotation.y += (p.dir * 0.8 - p.mesh.rotation.y) * Math.min(1, dt * 14);
     p.mesh.position.set(p.x, p.y, 0);
@@ -251,37 +296,53 @@
     if (p.invuln > 0) p.invuln -= dt;
     if (p.star > 0) { p.star -= dt; if (p.star <= 0) { setStar(false); A.music(SM.G.themeMusic(), SM.G.musicSpeed()); } }
     p.fireCd -= dt;
+    if(p.climb)return;
     const water=E.swimming(), ice=W.level.theme==='snow' && !E.inRoom();
     p.wasY=p.y; p.holding=inp.jump;
+    if(p.power){
+      p.duck=!!((!water && inp.down && p.onGround) || !W.canStand(p));
+      p.h=p.duck?0.9:1.62;
+    }
     const dir=Number(!!inp.right)-Number(!!inp.left);
-    const max=(inp.run ? RUN : WALK)*(p.star>0?1.14:1)*(water?0.7:1);
-    const reversing=dir*p.vx<0;
+    // Build speed on the ground. In flight preserve the takeoff speed,
+    // but do not grant a full sprint to a jump from rest.
+    if(p.onGround && inp.run && dir && dir*p.vx>=0)p.sprint=0.13;
+    else p.sprint=Math.max(0,p.sprint-dt);
+    const reversing=dir*p.vx<0, factor=p.star>0?1.14:1;
+    const max=p.duck?2.8:water?(inp.run?5.2:3.35):p.onGround?(p.sprint?RUN:WALK)*factor:
+      Math.max(WALK*factor,dir*p.vx);
+    const accel=water?16:p.onGround?(reversing?31:!dir?18:p.sprint?15.6:13)*(ice?0.56:1):
+      !dir?1.5:reversing?18:11.8;
+    const skid=!water && p.onGround && reversing && Math.abs(p.vx)>3;
+    if(skid&&!p.skid)W.dust(p.x,p.y);
+    p.skid=skid;
     if (dir) p.dir=dir;
-    // Ground braking is stronger than air control. Preserve momentum briefly
-    // across takeoff. A fast approach adds height to the jump.
-    const accel=water?16:p.onGround?(reversing?49:dir?32:35)*(ice?0.54:1):dir?(reversing?26:18):4.2;
     p.vx += THREE.MathUtils.clamp(dir*max-p.vx,-accel*dt,accel*dt);
     p.jumpBuf=inp.jumpPressed?0.14:Math.max(0,p.jumpBuf-dt);
     p.coyote=p.onGround?0.105:Math.max(0,p.coyote-dt);
     p.boost=Math.max(0,p.boost-dt);
+    const flow=water&&W.level.flows.find(a=>p.x>=a.x&&p.x<a.x+a.w);
     if (water) {
       p.swim=Math.max(0,p.swim-dt);
       if (p.jumpBuf>0 && p.swim===0) {
         p.vy=5.8; p.swim=0.18; p.jumpBuf=0; p.onGround=false;
         A.sfx.swim(); W.spark(p.x,p.y+0.4,0x8df5ff,3,1.2);
       }
-      p.vy=Math.max(inp.down?-5.5:-2.3, p.vy-(inp.down?23:9.6)*dt);
+      const sink=flow?flow.sink:0;
+      p.vy=Math.max(inp.down?-5.5:-2.3-sink*0.5,p.vy-((inp.down?23:9.6)+sink)*dt);
     } else {
       if (p.jumpBuf>0 && p.coyote>0) {
-        p.vy=JUMP_V+Math.max(0,Math.abs(p.vx)-WALK)*0.38;
+        p.cut=false; p.vy=JUMP_V+Math.max(0,Math.abs(p.vx)-WALK)*0.38;
         p.onGround=false; p.coyote=0; p.jumpBuf=0; p.riding=null; A.sfx.jump(p.power>0);
       }
-      p.vy=Math.max(-24,p.vy-(p.vy>0?(inp.jump||p.boost?GRAV_UP:GRAV_UP+39):GRAV_DOWN)*dt);
+      if(!inp.jump && p.vy>0 && !p.boost)p.cut=true;
+      p.vy=Math.max(-24,p.vy-(p.vy>0?(p.cut&&!p.boost?GRAV_UP+63:GRAV_UP):GRAV_DOWN)*dt);
     }
     if (inp.firePressed && p.power === 2 && p.fireCd <= 0 && balls.length < 2) { shoot(); p.fireCd = 0.28; }
 
     const py = p.y, wasGround = p.onGround;
-    if (W.moveX(p, p.vx * dt)) p.vx = 0;
+    if (W.moveX(p,(p.vx+(flow?flow.vx:0))*dt))p.vx=0;
+    if(p.vy>0)W.reveal(p,p.vy*dt);
     const hy = W.moveY(p, p.vy * dt);
     p.onGround = false;
     if (hy) {
@@ -322,16 +383,21 @@
   E.hurt=hurt;
 
   E.step = function (dt, inp) {
-    if (p.state==='play' && E.travel(dt,inp)) return;
+    if (p.state==='play' && E.travel(dt,inp) && !p.climb) return;
     E.clock+=dt;
     for (const f of plats) {
-      const oldX=f.x,oldY=f.y;
+      const oldX=f.x; let oldY=f.y;
       f.t+=dt;
       if(f.mode==='slide') f.x=f.x0+Math.sin(f.t*f.speed)*f.range;
+      if(f.mode==='wheel'){
+        f.x=f.x0+Math.cos(f.t*f.speed)*f.range;
+        f.y=f.y0+Math.sin(f.t*f.speed)*f.range;
+      }
       if(f.mode==='lift') f.y=f.y0+Math.sin(f.t*f.speed)*f.range;
       if(f.drop) {
         f.drop+=dt;
-        if(f.drop>2.6) { f.drop=0; f.y=f.y0; }
+        // Respawn must not sweep through the pit.
+        if(f.drop>2.6) { f.drop=0; oldY=f.y=f.y0; }
         else f.y=f.y0-16*Math.max(0,f.drop-0.55)**2;
         f.mesh.rotation.z=f.drop?Math.sin(f.drop*46)*0.045:0;
         f.mesh.visible=f.y>0;

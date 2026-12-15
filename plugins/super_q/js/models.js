@@ -64,7 +64,7 @@
   M.drone = function(kind, rank=0) {
     const g=new THREE.Group(), b=new THREE.Group(); g.add(b);
     const palette=[0xff743d,0x61bfdb,0x93cf60,0xffb742,0xca7dff,0x6cead9,0xff85ac,0xff4339];
-    const color={hopper:0xef5c36,fly:0x7460ef,jelly:0xff5286,ray:0x32afcc,
+    const color={seeker:0xde69cf,tosser:0x3389c7,sprout:0xfd482c,hopper:0xef5c36,fly:0x7460ef,jelly:0xff5286,ray:0x32afcc,
                  shell:0x50bb7c,walker:0xb46431,guard:palette[rank]};
     const main=std(color[kind]), ink=std(0x21213b), brass=std(0xffbe49), white=std(0xfff5d4),
       glow=std(0x82fffa,{emissive:0x21bfd9,emissiveIntensity:0.85});
@@ -74,9 +74,9 @@
     add(soft,G.sphere,ink,0,0.44,0.236,0.407,0.21,0.198);
     for(const s of [-1,1]){
       add(soft,G.sphere,kind==='guard'?glow:white,0.15*s,0.46,0.42,0.06,0.093,0.03);
-      if (['walker','shell','hopper','guard'].includes(kind))
+      if (['walker','shell','hopper','guard','tosser'].includes(kind))
         feet.push(add(soft,G.sphere,ink,s*0.208,0.08,0.04,0.16,0.091,0.2));
-      if (kind==='ray'||kind==='fly')
+      if (kind==='ray'||kind==='fly'||kind==='seeker')
         fins.push(add(b,G.sphere,kind==='ray'?main:white,s*0.435,0.52,0,0.28,0.07,0.18));
       if (kind==='hopper'||kind==='guard')
         add(b,G.cone,brass,s*0.27,0.76,0,0.09,0.32,0.09).rotation.z=-s*0.55;
@@ -85,6 +85,15 @@
         fins.push(add(b,G.cyl,main,s*0.22,0.1,0,0.057,0.41,0.057));
       }
     }
+    if(kind==='sprout'){
+      for(let j=-1;j<=1;j++)add(b,G.cone,white,j*0.22,0.8,0,0.115,0.36,0.115).rotation.z=-j*0.36;
+      add(b,G.cyl,std(0x2bb370),0,-0.23,0,0.106,0.85,0.106);
+    }
+    if(kind==='tosser'){
+      add(b,G.box,brass,0,0.75,0,0.62,0.12,0.28);
+      for(const d of [-1,1])add(b,G.sphere,ink,d*0.45,0.43,0,0.158);
+    }
+    if(kind==='seeker')add(b,G.torus,glow,0,0.66,0,0.45,0.45,0.23).rotation.x=1.57;
     if(kind==='guard'||kind==='shell') {
       add(b,G.torus,brass,0,0.24,0,0.446,0.418,0.55).rotation.x=Math.PI/2;
       if(kind==='guard') {

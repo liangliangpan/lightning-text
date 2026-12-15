@@ -16,7 +16,7 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 ![LightningText 编辑 Swift 文件](screenshots/editor.png)
 <!-- /online-only -->
 
-按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 **1.0 构建号 15**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
+按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 **1.0 构建号 16**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
 
 ## 快速上手
 
@@ -221,7 +221,7 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 
 ### 内置工具
 
-- **超级小Q** 默认停用。在「设置 → 插件」中启用后，从标签栏「…」进入游戏。8 个区域共 32 关，离线运行。方向键移动，空格跳跃或上浮，Shift 奔跑或发射火球，↓ 钻管或下潜，P 暂停，L 选关。切走标签时自动暂停，已解锁的关卡保存在本机。
+- **超级小Q** 默认停用。在「设置 → 插件」中启用后，从标签栏「…」进入游戏。8 个区域共 32 关，离线运行。用 ← → 移动，空格跳跃或上浮，Shift 奔跑或发射火球，↓ 下蹲、钻管或下潜。贴住横管按住 →，或在藤蔓下按住 ↑，可以进入奖励房间。对战守卫时可跳踩核心、发射火球，或依次触碰亮起的晶体。P 暂停，L 选关。切走标签时自动暂停，已解锁的关卡保存在本机。
 - **Postman** 默认启用，图标默认隐藏。支持粘贴 cURL、保存请求集合、环境变量、认证、参数、请求头、请求体和响应检查。⌘Return 发送，Esc 取消。首次发送需要授予 HTTP/HTTPS 权限。勾选「记住」的认证值或私密变量明文写入 `~/.lightning-text/plugins/.postman.json`，普通变量、URL 和请求体也按输入内容保存。详见[客户端说明](plugins/postman/README.md)。
 - **时间与编码转换** 默认启用，图标默认隐藏。首次打开显示时间戳，之后会记住上次选中的时间戳、Base64、URL 或十六进制页面，切换标签、关闭重开和重启应用后均有效。支持秒和毫秒时间戳、ISO 8601、时区转换、Base64URL 等。「时区」默认选中上海（`Asia/Shanghai`）。未指定时区的日期按所选时区解析。时间戳和带明确偏移的日期只转换显示。关闭后不保留输入、结果和时区选择。
 

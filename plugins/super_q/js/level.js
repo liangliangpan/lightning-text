@@ -17,9 +17,9 @@
   LB.prototype.q = function (x, h, content) { this.set(x, G + h, { type: 'q', content: content || 'coin' }); };
   LB.prototype.hard = function (x, h) { this.set(x, G + h, { type: 'hard' }); };
   LB.prototype.row = function (type, x0, x1, h, content) { for (let x = x0; x <= x1; x++) this[type](x, h, content); };
-  LB.prototype.pipe = function (x, h) {
+  LB.prototype.pipe = function (x, h, side=false) {
     for (let i = 0; i < h; i++) { this.set(x, G + i, { type: 'pipe' }); this.set(x + 1, G + i, { type: 'pipe' }); }
-    this.pipes.push({ x, h });
+    this.pipes.push({ x, h, side });
   };
   LB.prototype.coin = function (x, h) { this.items.push({ kind: 'coin', x: x + 0.5, y: G + h }); };
   LB.prototype.coinRow = function (x0, x1, h) { for (let x = x0; x <= x1; x++) this.coin(x, h); };
@@ -40,58 +40,58 @@
   // The two digits address a course, never a random seed.
   SM.regions = ['晨风原野','珊瑚海岸','浮空群岛','赤铜矿脉','落日港湾','霜星高地','雷鸣天际','余烬王国'];
   const routes = [
-    ['风车小径','over', 'OPUG|ASB'],
-    ['灯火矿道','under','BOC|TPSG'],
-    ['棉花云梯','sky',  'AGUC|TOSA'],
-    ['炉心门廊','keep', 'GPT|CGB'],
+    ['风车小径','over', 'OPUG|ASO'],
+    ['灯火矿道','under','BNOC|TPSG'],
+    ['棉花云梯','sky',  'ACUG|TBWA'],
+    ['炉心门廊','keep', 'GBT|CVP'],
 
-    ['潮汐阶地','shore','OPBH|GUST'],
-    ['浅海花园','sea',  'abuc|daeb'],
-    ['礁石栈道','shore','PBAC|SHTG'],
-    ['涨潮闸门','keep', 'SVC|POTG'],
+    ['潮汐阶地','shore','OPHB|GUWT'],
+    ['浅海花园','sea',  'abuc|dweb'],
+    ['礁石栈道','shore','PWAQ|CSHT'],
+    ['涨潮闸门','keep', 'SVC|PZTG'],
 
-    ['信风航站','sky',  'MCUA|KGBT'],
-    ['萤石回廊','under','HOTP|GCBH'],
-    ['薄云踏板','sky',  'FAKT|MCUSG'],
-    ['空中熔炉','keep', 'CTVB|KHS'],
+    ['信风航站','sky',  'MCRA|KWIT'],
+    ['萤石回廊','under','HNTP|GCYBQ'],
+    ['薄云踏板','sky',  'FAKW|MCRSI'],
+    ['空中熔炉','keep', 'WTVB|ZKHS'],
 
-    ['铜轨隧道','under','BGDC|HTUPK'],
-    ['支流迷宫','sea',  'ecua|dfbec'],
-    ['断桥快车','over', 'TSHK|BFDCM'],
-    ['焰轮工坊','keep', 'VBGL|TSDV'],
+    ['铜轨隧道','under','NGDC|QTYDK'],
+    ['支流迷宫','sea',  'ecuw|afbec'],
+    ['断桥快车','over', 'TDHK|BQDCM'],
+    ['焰轮工坊','keep', 'VZGL|TXDV'],
 
-    ['落日飞渡','shore','AFPHU|KMDB'],
-    ['沉船航道','sea',  'cfeub|gahdf'],
-    ['塔顶来信','dusk', 'HMDJT|PUSKF'],
-    ['晚钟堡垒','keep', 'GVLD|BHVCJ'],
+    ['落日飞渡','shore','AWQHU|KMDI'],
+    ['沉船航道','sea',  'cfwub|gahdf'],
+    ['塔顶来信','dusk', 'IMDJT|PRSKF'],
+    ['晚钟堡垒','keep', 'GZXD|QHVCJ'],
 
-    ['星霜雪坡','snow', 'BASPU|HTKDF'],
-    ['极夜洋流','sea',  'dhgfc|beuah'],
-    ['水晶天井','under','CMHTD|FUKJS'],
-    ['冰火之门','keep', 'TCJV|KDLVH'],
+    ['星霜雪坡','snow', 'BASPU|IHKDF'],
+    ['极夜洋流','sea',  'dhgfw|beuah'],
+    ['水晶天井','under','CNHTD|FYKJS'],
+    ['冰火之门','keep', 'TCJZ|KXLVH'],
 
-    ['天际浮标','sky',  'KDMFU|CJHTK'],
-    ['回声钟楼','dusk', 'JHSTC|BUDKMH'],
-    ['雷云接力','storm','FJUCK|MDJFST'],
-    ['脉冲要塞','keep', 'LVJD|FCKVB'],
+    ['天际浮标','sky',  'KDMFR|CJWIK'],
+    ['回声钟楼','dusk', 'JHSQC|BRDKMH'],
+    ['雷云接力','storm','FJRWK|MDIFST'],
+    ['脉冲要塞','keep', 'LZXD|FCKVB'],
 
-    ['逆流海沟','sea',  'ghfue|cdhfgb'],
-    ['悬日天梯','storm','KTHMF|DJUCJK'],
-    ['最后一班车','dusk','FJDUHK|MCJSTF'],
-    ['星核王庭','keep', 'JVKLD|FCVLJH'],
+    ['逆流海沟','sea',  'ghwue|cdhfgb'],
+    ['悬日天梯','storm','KTHMF|DJRCJK'],
+    ['最后一班车','dusk','IQDUHK|MCJSTF'],
+    ['星核王庭','keep', 'XZKLD|FCVXJH'],
   ];
   SM.levelNames = routes.map((_,i) => 'WORLD ' + (1 + (i >> 2)) + '-' + (1 + i % 4));
   SM.routes = routes;
-  const spans = { D:22, C:18, F:21, J:22, L:20, S:20, K:21, G:16, V:18, P:19, a:16, u:16 };
+  const spans = { W:22, D:22, C:18, F:21, J:22, L:20, S:20, K:21, G:16, V:18, P:19, a:16, u:16 };
   const span = ch => ch === '|' ? 13 : (spans[ch] || 18);
 
   function course(index) {
     const [name, theme, route] = routes[index], region = index >> 2;
     const sea = theme === 'sea', keep = theme === 'keep';
     const end = 16 + [...route].reduce((x,ch) => x + span(ch), 0);
-    const goal = end + (keep ? 26 : 11), room = goal + 33;
-    const b = new LB(route.includes('U') || route.includes('u') ? room + 29 : goal + 17, theme);
-    Object.assign(b, {index, region, name, goal, mainEnd:goal + 17, room:0, portals:[], vents:[], checkpoints:[], intro:[]});
+    const goal = end + (keep ? 26 : 16), room = goal + 33;
+    const b = new LB(/[UuYR]/.test(route) ? room + 29 : goal + 17, theme);
+    Object.assign(b, {index, region, name, goal, mainEnd:goal + 17, room:0, portals:[], hidden:[],rotors:[],forks:[],flows:[], vents:[], checkpoints:[], intro:[]});
     b.ground(0, b.mainEnd - 1);
     if (theme === 'under') b.ceil(0, goal-7, 10);
     if (sea) b.ceil(0, goal-6, 10);
@@ -116,13 +116,39 @@
     const checkpoint = d => b.checkpoints.push(x+d+0.5);
     const npc = region > 1 ? 'hopper' : 'goomba';
     const gap = region < 2 ? 2 : region < 5 ? 3 : 4;
+    // Openings teach a move on safe ground before the first gap.
+    const lead=6+index%4;
     if (sea) {
-      coins(4,4,2); block(10,4,'power'); hint(3,'点按跳跃上浮 · 按住 ↓ 下潜');
+      coins(3,3,2);block(9,4,'power');
+      stack(12,2,1+region%3);coins(12,2,3+region%3);
+      if(region>2)stack(6,2,region%2+2,8-region%2);
+      hint(3,'点按跳跃上浮 · 按住 ↓ 下潜');
+    } else if(keep) {
+      block(lead-2,3,'power');stack(11,2,1+region%3);
+      if(region)arch(9,6,2+region%3);else coins(10,4,2);
+      if(region>=3)stack(4,2,2,6);
+      hint(3,'避开熔岩 · 对战前有复活灯');
+    } else if(index===0){
+      b.brick(7,3);block(8,3,'power');b.brick(9,3);coins(11,3,1);
+      hint(3,'按住跳得更高 · 从下方顶亮金色方块');
     } else {
-      b.brick(7,3); block(8,3,'power'); b.brick(9,3); coins(11,3,1);
-      if (index === 0) hint(3,'按住跳得更高 · 从下方顶亮金色方块');
-      if (theme === 'snow') hint(3,'雪地会滑 · 反向按键刹车');
-      if (keep) hint(3,'避开熔岩 · 抵达守卫前会点亮复活灯');
+      block(lead,3,'power');
+      switch(theme){
+        case 'under':
+          b.row('brick',lead+1,lead+3,3);stack(12,2,2+region%2);coins(10,4,4);
+          b.hidden.push({x:4,y:G+3,content:'coin'});break;
+        case 'shore':
+          b.stairs(10,3,1);arch(9,6,4);hint(3,'海边的轮台会沿圆轨移动');break;
+        case 'sky':case 'storm':
+          pad(10,1.7,3,'lift',0.96,1.35);coins(10,3,3);
+          if(theme==='storm')stack(14,2,3);
+          hint(3,'紫色升降台 · 等它接近再起跳');break;
+        case 'snow':
+          b.row('hard',10,13,2);coins(10,4,0);hint(3,'雪地会滑 · 反向按键刹车');break;
+        case 'dusk':
+          pipe(10,2+index%2);arch(9,6,4);break;
+        default:stack(10,2,1);stack(13,2,2);arch(10,5,3);
+      }
     }
     x=16;
     for (const ch of route) {
@@ -134,6 +160,10 @@
           block(10,7,'1up'); coins(13,3,2); break;
         case 'P':
           pipe(2,2); pipe(9,region<2?2:3); pipe(15,region<2?3:4);
+          if(region){
+            b.enemies.push({kind:'sprout',x:x+10,y:G+(region<2?2:3)});
+            hint(x+4,'尖刺不能踩 · 等它缩回管口');
+          }
           arch(4,4,3); if (region) mob(7,'koopa'); if (region>=3) mob(13); break;
         case 'B':
           mob(4,'koopa'); mob(10); if (region) mob(13); coins(6,3,1);
@@ -156,8 +186,13 @@
           hole(4,13); pad(5,1,3,'fall'); pad(10,2,2,'fall'); pad(14,1,2,'fall');
           arch(7,7,2); hint(x,'橙色踏板会掉落 · 持续向前跳'); break;
         case 'M':
-          pad(4,0.42,2,'spring'); stack(9,3,5); coins(9,3,6); arch(5,5,6);
+          pad(4,0.42,2,'spring'); stack(9,3,5); coins(10,2,6); arch(5,5,6);
           b.stairs(x+12,3,-1); hint(x,'青色弹板自动弹起 · 在空中控制方向'); break;
+        case 'W':
+          hole(5,12);
+          pad(6,2.3,3,'wheel',1.55,1.28+region*0.05);
+          pad(12,2.3,3,'wheel',1.55,-1.28-region*0.05);
+          arch(7,8,3);hint(x,'跟着轮台移动 · 在高点跳向对岸');break;
         case 'D':
           hole(4,14); pad(5,1.7,3,'lift',1.25,1.4); pad(10,2.2,3,'lift',1.25,-1.55);
           pad(15,1,2,'slide',0.8,1.7); coins(8,6,4); break;
@@ -170,12 +205,40 @@
         case 'H':
           mob(5,'hopper'); stack(9,2,2); block(10,5,'power'); mob(14,'hopper');
           arch(6,5,3); break;
+        case 'Z':
+          b.rotors.push({x:x+9,y:G+1.05,length:region>=4?5:4,speed:(index%3?-1:1)*(1.55+region*0.12)});
+          stack(4,2,1);stack(13,2,1);arch(6,7,4);
+          hint(x,'旋转火轮 · 从高处起跳');break;
+        case 'X': {
+          const upper=(region+b.forks.length)%2===1;
+          b.row('hard',x+4,x+13,3);
+          b.forks.push({x:x+11,upper});
+          hint(x,'选择绿灯通道 · 红灯会送回岔路');break;
+        }
         case 'V':
           hazard(5); stack(8,2,2); hazard(13); coins(7,4,4);
           hint(x,'地面闪光后会喷火 · 看准间隔'); break;
         case 'L':
           hole(4,12); pad(5,1,3,'lift',0.8,1.8); stack(10,2,3,-1); hazard(11);
           pad(14,1,2,'fall'); coins(9,4,4); break;
+        case 'Q':
+          stack(5,2,1);stack(11,2,1);mob(11,'tosser',1);
+          arch(5,6,3);hint(x+1,'投手亮起时 · 改变方向避开落点');break;
+        case 'I':
+          stack(4,3,2);stack(11,3,3);mob(8,'seeker',2,4);
+          coins(4,3,3);coins(11,3,4);hint(x+1,'粉色飞行器会追踪 · 从上方踩下');break;
+        case 'N':
+          stack(5,7,1,1);coins(5,7,0);coins(7,3,3);
+          b.hidden.push({x:x+14,y:G+3,content:'1up'});
+          hint(x+2,'大形态按住 ↓ 钻过矮洞 · 寻找闪光的暗砖'); break;
+        case 'Y':
+          b.pipe(x+7,2,true);b.room=room;
+          b.portals.push({kind:'in',side:true,x:x+7,y:G,to:room+3});
+          coins(3,3,1);coins(10,4,1);hint(x+2,'贴近横管 · 按住 → 进入');break;
+        case 'R':
+          b.cloud=true; b.room=room;
+          b.portals.push({kind:'in',vine:true,x:x+6,y:G,to:room+3});
+          coins(10,4,1);hint(x+2,'在藤蔓下按住 ↑ 攀爬 · 左右离开');break;
         case 'U': case 'u': {
           const h = sea ? 2 : 3;
           pipe(5,h); coins(5,2,h+2); b.room = room;
@@ -184,6 +247,10 @@
           hint(x+2,'站上金环水管 · 按 ↓ 进入密室'); break;
         }
         // Coral gates leave at least four units of vertical clearance.
+        case 'w':
+          b.flows.push({x:x+4,w:9,vx:region%2?1.35:-1.65,sink:region<3?2:3.2});
+          stack(8,2,2);arch(5,8,4);
+          hint(x,'气泡标出暗流 · 连续点跳抵抗下沉');break;
         case 'a':
           stack(6,3,3); arch(4,7,4); mob(12,'ray',2,2); break;
         case 'b':
@@ -208,8 +275,24 @@
       x += span(ch);
     }
     if (b.room) {
-      b.ground(room,room+28); b.ceil(room,room+28,10);
-      if (index%3===0){
+      b.ground(room,room+28);
+      if(!b.cloud)b.ceil(room,room+28,10);
+      if (b.cloud) {
+        const stairs=region%2===0?[[4,1],[8,3],[12,5],[16,3]]:[[4,2],[8,4],[12,5],[16,2]];
+        for(const [d,h] of stairs){
+          b.row('hard',room+d,room+d+2,h);b.coinRow(room+d,room+d+2,h+1);
+        }
+        b.q(room+13,9,'1up'); b.coinRow(room+7,room+16,0);
+      } else if(b.portals[0].side){
+        b.row('hard',room+6,room+10,1);
+        b.coinRow(room+5,room+11,0);b.coinArc(room+6,7,3);
+        b.row('brick',room+13,room+16,4);
+        b.q(room+14,4,'1up');b.coinRow(room+13,room+16,5);
+      } else if (sea && region>=3) {
+        b.stairs(room+5,3,1);b.coinArc(room+5,7,4);
+        b.row('hard',room+11,room+14,2);b.q(room+12,6,'1up');
+        b.coinRow(room+10,room+17,0);b.coinRow(room+12,room+15,3);
+      } else if (index%3===0){
         b.stairs(room+5,4,1); b.coinArc(room+6,8,5);
         b.row('brick',room+11,room+15,3); b.q(room+13,3,'1up'); b.coinRow(room+10,room+18,1);
       } else if(index%3===1) {
@@ -217,13 +300,13 @@
         b.coinArc(room+6,10,4); b.coinRow(room+4,room+17,1);
         b.q(room+10,4,'1up'); b.q(room+11,4,'power');
       } else {
-        b.coinArc(room+3,6,2); b.coinArc(room+12,6,2);
+        b.coinArc(room+3,6,2); b.coinArc(room+13,6,2);
         b.stairs(room+7,4,1); b.stairs(room+11,4,-1);
         b.q(room+10,7,'1up'); b.coinRow(room+8,room+13,5);
       }
       b.pipe(room+19,2);
       const entrance = b.portals[0];
-      b.portals.push({x:room+20,y:G+2,to:entrance.x+3,kind:'out'});
+      b.portals.push({x:room+20,y:G+2,to:entrance.x+(entrance.side?3.5:3),kind:'out'});
       // An optional second exit at the far end of selected vaults.
       if ([2,9,18,24].includes(index)) {
         b.pipe(room+25,3);
@@ -233,9 +316,22 @@
     if (keep) {
       checkpoint(2); block(4,3,'power');
       b.arena = {left:x+7, right:goal-2, hp:2+Math.floor(region/2), rank:region};
-      hint(x+3,'跳踩发光核心 · 留意冲刺预警');
+      b.arena.nodes=[{x:goal-4,y:G+3.2+(region%3)*0.42}];
+      if(region>=4)b.arena.nodes.push({x:x+9,y:G+4});
+      hint(x+3,'踩核心或触碰点亮的晶体');
     } else if (!sea) {
-      b.stairs(end+1,5,1); b.coinArc(end+4,5,6);
+      // Each finish gives a safe low route or a takeoff for a high flag.
+      switch((index+region)%6){
+        case 0:b.stairs(end+3,5,1);arch(7,6,6);break;
+        case 1:pipe(3,2);pipe(8,4);arch(6,6,5);break;
+        case 2:stack(2,3,2);pad(7,3.5,4,'lift',1.3,1.4);coins(7,4,6);break;
+        case 3:pad(5,0.42,2,'spring');stack(10,2,4);arch(7,6,5);break;
+        case 4:stack(3,2,1);stack(6,2,3);stack(9,2,5);coins(9,3,6);break;
+        case 5:b.row('brick',end+3,end+6,2);pad(9,4,3,'slide',1.2,1.3);arch(6,6,5);break;
+      }
+    } else {
+      stack(5,2,2+region%3);arch(4,6,5);
+      hint(x+8,'沿金币向上游 · 触碰旗杆');
     }
     b.flag(goal); b.castle(goal+5);
     return b;

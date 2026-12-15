@@ -121,16 +121,82 @@
       });
       batch.receiveShadow=geo===box&&!glow;g.add(batch);
     }
+    const wheels=L.plats.filter(a=>a.mode==='wheel').map(a=>{
+      const rim=new THREE.Group();g.add(rim);
+      rim.position.set(a.x+a.w/2,a.y,-0.84);
+      const silver=solid(0x78badb),brass=solid(0xfba549);
+      add(rim,torus,silver,0,0,0,a.range,a.range,0.58);
+      for(let j=0;j<4;j++)add(rim,box,silver,0,0,0,a.range*2,0.13,0.14).rotation.z=j*Math.PI/4;
+      add(rim,cyl,brass,0,0,0.18,0.28,0.29,0.28).rotation.x=Math.PI/2;
+      add(rim,sphere,brass,a.range,0,0.16,0.2);
+      return {rim,a};
+    });
+    const beams=L.rotors.map(r=>{
+      const beam=new THREE.Group();g.add(beam);beam.position.set(r.x,r.y,0);
+      add(beam,cyl,solid(0x4d405e),0,0,-0.34,0.44,0.46,0.44).rotation.x=Math.PI/2;
+      add(beam,box,solid(0xed661e),0.26*r.length,0,0,0.52*r.length,0.09,0.09);
+      for(let k=0;k<=r.length;k++){
+        add(beam,sphere,light(0xff411a),k*0.52,0,0,0.244);
+        add(beam,sphere,light(0xffe686),k*0.52,0,0.15,0.14);
+      }
+      return beam;
+    });
+    const switches=(L.arena?.nodes||[]).map(node=>{
+      const ring=add(g,torus,light(0xffc05b),node.x,node.y,-0.15,0.61);
+      const crystal=add(g,box,light(0x5c5b80),node.x,node.y,0,0.54,0.54,0.54);
+      return {node,ring,crystal};
+    });
+    for(const a of L.forks)for(const high of [false,true]){
+      const pass=high===a.upper,y=L.G+(high?5.3:1.3),x=a.x;
+      for(const dx of [-3,0]){
+        const color=light(pass?0x58ffd4:0xff7957);
+        add(g,torus,color,x+dx,y,-0.45,0.68);
+        for(const s of [-1,1])
+          add(g,box,color,x+dx,y+(pass?s*0.14:0),-0.41,pass?0.46:0.88,0.11,0.12).rotation.z=-s*0.78;
+      }
+    }
+    const currents=L.flows.map(a=>{
+      const bubbles=new THREE.Group();g.add(bubbles);
+      const foam=light(0x8ee1fc);
+      for(let k=0;k<18;k++){
+        const droplet=add(bubbles,torus,foam,a.x+random()*a.w,L.G+random()*9,-1.1,0.07+random()*0.085);
+        droplet.userData.start=droplet.position.clone();
+      }
+      for(let j=0;j<3;j++)for(const s of [-1,1]){
+        add(g,box,foam,a.x+1+j*3,L.G+6+s*0.19,-1,0.62,0.085,0.09).rotation.z=-s*Math.sign(a.vx)*0.72;
+      }
+      return bubbles;
+    });
     const lamps=L.checkpoints.map(x=>{
       add(g,cyl,solid(0x1a516d),x,3,-0.72,0.065,2,0.065);
       add(g,torus,solid(0xffd44b),x,4.14,-0.72,0.41);
       return add(g,box,light(0xe4f6ff),x,4.14,-0.72,0.4,0.4,0.4);
     });
+    if(L.cloud){
+      for(let x=L.room;x<L.w;x+=4){
+        const cloud=M.cloud();cloud.position.set(x,2.9+random()*2,-5);
+        cloud.scale.setScalar(1.4);g.add(cloud);
+      }
+    }
+    const glints=L.hidden.map(a=>add(g,box,light(0xffe59c),a.x+0.5,a.y+0.44,0,0.12,0.12,0.12));
     const markers=L.portals.map(a=>{
-      const color=light(a.kind==='skip'?0xfb89ff:0xffd348), tip=new THREE.Group();g.add(tip);
-      add(g,torus,color,a.x,a.y-0.19,0,0.96,0.96,0.66).rotation.x=Math.PI/2;
+      const color=light(a.kind==='skip'?0xfb89ff:0xffd348),tip=new THREE.Group();g.add(tip);
+      if(a.vine){
+        const leaf=solid(0x66cb3e);
+        add(g,cyl,solid(0x187446),a.x,a.y+3.8,-0.28,0.095,7.6,0.095);
+        for(let i=0;i<13;i++){
+          const sign=i%2?1:-1;
+          add(g,sphere,leaf,a.x+sign*0.28,a.y+0.34+i*0.57,-0.16,0.38,0.14,0.2).rotation.z=sign*0.55;
+        }
+        add(g,torus,color,a.x,a.y+7.55,0,0.42);
+        tip.rotation.z=Math.PI;
+      }else if(a.side){
+        add(g,cyl,solid(0x177142),a.x+1.98,a.y+1,0,0.90,0.04,0.90).rotation.z=Math.PI/2;
+        add(g,torus,color,a.x+0.2,a.y+1,0,0.97,0.97,0.58).rotation.y=Math.PI/2;
+        tip.rotation.z=Math.PI/2;
+      }else add(g,torus,color,a.x,a.y-0.19,0,0.96,0.96,0.66).rotation.x=Math.PI/2;
       for(const s of [-1,1])add(tip,box,color,s*0.16,0,0,0.43,0.12,0.12).rotation.z=s*0.56;
-      tip.position.set(a.x,a.y+1,0.4);return tip;
+      tip.position.set(a.x-(a.side?0.86:0),a.y+1,0.4);return tip;
     });
     const vents=L.vents.map(v=>{
       const grate=add(g,cyl,light(0x422941),v.x,v.y+0.03,0,0.46,0.08,0.46);
@@ -148,6 +214,23 @@
     return t=>{
       const {E,G}=SM, p=E.p, b=E.boss;
       const home=W.cover.visible;
+      for(const {rim,a} of wheels)rim.rotation.z=E.clock*a.speed;
+      beams.forEach((o,i)=>o.rotation.z=E.rotorAngle(L.rotors[i]));
+      for(const {node,ring,crystal} of switches){
+        ring.visible=crystal.visible=!b||b.hp>0;
+        const active=E.liveSwitch(b)===node;
+        ring.material.color.set(active?0xffffff:0x826576);
+        crystal.material.color.set(active?0x49ffe1:0x665778);
+        crystal.rotation.set(0,E.clock*1.7,Math.PI/4);
+      }
+      currents.forEach((group,i)=>{
+        const a=L.flows[i];
+        for(const bubble of group.children){
+          const v=bubble.userData.start;
+          bubble.position.x=a.x+((v.x-a.x+E.clock*a.vx)%a.w+a.w)%a.w;
+          bubble.position.y=L.G+((v.y-L.G-E.clock*a.sink)%9+9)%9;
+        }
+      });
       for(const block of introBlocks)block.visible=!home;
       if(home) {
         const hero=W.cover.children[0];
@@ -160,7 +243,14 @@
         o.material.color.set(o.position.x<=G.checkpoint?0x3affbc:0xe4f6ff);
         o.rotation.set(0,t*1.8,Math.PI/4);
       });
-      markers.forEach((o,i)=>o.position.y=L.portals[i].y+0.91+Math.sin(5*t)*0.16);
+      glints.forEach((o,i)=>{
+        o.visible=!L.hidden[i].found&&Math.sin(t*3)>0.65;o.rotation.z=t*2;
+      });
+      markers.forEach((o,i)=>{
+        const a=L.portals[i],pulse=Math.sin(5*t)*0.16;
+        if(a.side)o.position.x=a.x-0.86+pulse;
+        else o.position.y=a.y+(a.vine?2.1:0.91)+pulse;
+      });
       for(const {v,grate,fire} of vents){
         fire.visible=v.height>0;
         fire.scale.y=v.height||0.001;

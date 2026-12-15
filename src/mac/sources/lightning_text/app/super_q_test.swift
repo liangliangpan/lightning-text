@@ -95,10 +95,65 @@ enum SuperQTest {
         controller.newPlugin(id)
         guard wait({ controller.activeWebEditor?.ready == true }) else { return 1 }
         test("return SM.G.unlocked===5 && SM.audio.muted && SM.G.hi===250", "restore after reopening")
+        // Optional full campaign. The recording contains only counts and button
+        // masks. Keep input, timers and collisions live, sampling one draw per
+        // simulated second so WebKit can replay an entire course in one call.
+        if let file = ProcessInfo.processInfo.environment["LT_GAME_REPLAY"] {
+            guard let data = fm.contents(atPath: file),
+                  let courses = try? JSONDecoder().decode([[[Int]]].self, from: data),
+                  courses.count == 32 else { print("superq FAIL invalid recording"); return 1 }
+            for (level, events) in courses.enumerated() {
+                let result = js("""
+                    (()=>{
+                      const {W,G,input}=SM, draw=W.render;
+                      const keys=['ArrowRight','ArrowLeft','ShiftLeft','Space','ArrowDown'];
+                      const press=(code,on)=>window.dispatchEvent(new KeyboardEvent(on?'keydown':'keyup',{code}));
+                      const confirm=()=>{press('Enter',true);press('Enter',false)};
+                      let frame=0;
+                      W.render=()=>{if(++frame%60===0)draw()};
+                      try {
+                        if(\(level)===0){
+                          document.querySelector('[data-do=map]').click();
+                          document.querySelector('[data-level]').click();
+                        } else confirm();
+                        G.tick(1.1);
+                        for(const [count,mask] of \(events)){
+                          for(let i=0;i<count;i++){
+                            if(mask&32 && input.jump)press('Space',false);
+                            keys.forEach((code,k)=>{
+                              const on=!!(mask&(1<<k));
+                              if(on!==input[['right','left','run','jump','down'][k]])press(code,on);
+                            });
+                            G.tick(1/60);
+                          }
+                        }
+                        for(let i=0;i<520 && ['clear','tally'].includes(G.state);i++)G.tick(1/60);
+                        if(G.level!==\(level) || G.state!=='cleared' || !G.finished.has(G.level))
+                          return [G.level,G.state,SM.E.p.x,SM.E.p.y].join(' ');
+                        if(G.level===31)confirm();
+                        return G.state;
+                      } finally { W.render=draw; draw(); }
+                    })()
+                    """)
+                guard result == (level == 31 ? "win" : "cleared") else {
+                    print("superq FAIL replay", level, result)
+                    return 1
+                }
+            }
+            test("return SM.G.state==='win' && SM.G.finished.size===32 && !SM.W.renderer.getContext().isContextLost()", "all 32 flags")
+            capture("win")
+        }
         if ProcessInfo.processInfo.environment["LT_GAME_PREVIEW"] != nil {
-            for level in [5, 8, 31] {
+            let scenes = [(2, "plats.find(p=>p.mode==='wheel').x-3"), (3, "arena.left+2"),
+                          (5, "flows[0].x-4"), (8, "portals[0].x-4"), (9, "portals[0].x-4"),
+                          (31, "rotors[0].x-6")]
+            for (level, target) in scenes {
                 js("SM.G.warpTo(\(level)); if(document.hidden) SM.G.tick(1.1)")
-                if wait({ js("SM.G.state") == "play" }) { capture("level-\(level)") }
+                guard wait({ js("SM.G.state") == "play" }) else { return 1 }
+                capture("level-\(level)")
+                js("SM.E.p.x=SM.W.level.\(target); SM.G.focus(); SM.G.tick(0.02)")
+                if level == 3 { js("SM.G.tick(2.1)") }
+                capture("detail-\(level)")
             }
         }
         controller.closeTab()
