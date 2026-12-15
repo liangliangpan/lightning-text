@@ -644,6 +644,18 @@ Both `.mindmap` and `.mindmap.json` open as editable
 maps when the plug-in is enabled. Files are versioned UTF-8 JSON.
 A saved map can be reopened as text from its tab menu.
 
+Select a parent and click **−** to fold the branch. The arrow shows the
+number of direct children. Click it to reveal one level, or ⌘-click to
+expand all descendants. Use the blue **+** to add a child.
+
+Choose **Export** in the top right to save a PNG, SVG, single-page PDF or
+Markdown outline. **Copy as image** puts a 2× PNG on the clipboard, falling
+back to 1× for larger maps. Exports include offscreen and folded branches
+without changing the editor. The PNG preview shows the output size at
+1×–4× with optional margins and a theme, white or transparent background.
+PNG output is limited to 16,384 pixels per side and 33,554,432 pixels in
+total. For maps over 14,400 points on either side of a PDF, use SVG.
+
 Use **Install ZIP…** to add a trusted editor, tool or [text command](#text-command-plug-ins). Local
 document plug-ins without additional file, network or command access need no approval.
 Review the single HTTP/HTTPS permission (any address, including internal
@@ -1384,6 +1396,7 @@ LT_BIN="build/mac/LightningText.app/Contents/MacOS/LightningText"
 "$LT_BIN" --jsontest         # JSON and XML menus, selections, undo and large input
 "$LT_BIN" --imagetest        # image paste, undo, Markdown, assets and reopen
 "$LT_BIN" --previewtest      # packaged help, links, local and HTTP resources, editor restoration
+"$LT_BIN" --mapexporttest    # map exports, clipboard, zoom, folded branches and permissions
 "$LT_BIN" --plugintest       # packaged app, migration, line numbers, install, tool, mind map, saving and recovery
 "$LT_BIN" --pluginv2test     # settings, grants, project & tab events, HTTP, trusted CLI, fixed actions and protocol preview
 "$LT_BIN" --postmantest      # local HTTP fixture, requests, profiles, secrets, import/export and response checks

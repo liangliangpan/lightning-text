@@ -28,6 +28,7 @@ if arguments.contains("--postmantest") {
     exit(PostmanTest.run())
 }
 
+if arguments.contains("--mapexporttest") { exit(MapExportTest.run()) }
 if arguments.contains("--convertertest") {
     exit(ConverterTest.run())
 }

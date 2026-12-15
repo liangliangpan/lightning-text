@@ -1,6 +1,8 @@
 import MindElixir from './vendor/MindElixir.js'
 import {zh_CN, en} from './vendor/i18n.js'
 import {installLayouts, setLayoutStyle} from './layout.js'
+import {initWithFolding} from './fold.js'
+import {installExport} from './export.js'
 
 let view, unsubscribe, removeChildButton, removeLayouts, composing = false, editingID
 const button = id => document.getElementById(id)
@@ -76,7 +78,10 @@ function installChildButton(map, cn) {
     const scale = map.scaleVal
     const x = left ? rect.left - 6 : rect.right + 6
     add.style.left = ((x - canvas.left) / scale) + 'px'
-    add.style.top = ((rect.top - canvas.top - 3) / scale) + 'px'
+    // Keep the fixed-size add button clear of the branch toggle at small zooms.
+    const y = topic.nextElementSibling?.classList.contains('me-epd')
+      ? Math.min(rect.top - 3, rect.top + rect.height / 2 - 14 - 9 * scale) : rect.top - 3
+    add.style.top = ((y - canvas.top) / scale) + 'px'
     add.style.transform = 'translate(-50%, -50%) scale(' + (1 / scale) + ')'
   }
   function update() {
@@ -133,7 +138,7 @@ function historyChanged() {
 }
 
 const editor = {
-  async open({mode,text,locale,dark,settings = {}}) {
+  async open({mode,text,locale,dark,settings = {},exportMap}) {
     const cn = locale?.startsWith('zh')
     document.documentElement.classList.toggle('dark', dark)
     setupToolbar(cn)
@@ -148,14 +153,14 @@ const editor = {
       contextMenu: {locale: cn ? zh_CN : en}, newTopicName: cn ? '新主题' : 'New topic'
     })
     setLayoutStyle(view, data)
-    const error = await view.init(data)
-    if (error) throw error
+    await initWithFolding(view, data, cn, () => composing)
     if (settings.zoom && settings.zoom !== 100) view.scale(settings.zoom / 100)
     view.bus.addListener('operation', op => {
       if (op.name === 'beginEdit') editingID = op.target.id
     })
     unsubscribe = view.historyStack.subscribe(historyChanged)
     removeLayouts = installLayouts(view, cn, () => composing)
+    installExport(view, cn, commitLabel, exportMap)
     removeChildButton = installChildButton(view, cn)
     view.selectNode(view.findEle(view.nodeData.id))
     view.container.focus()

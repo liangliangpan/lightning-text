@@ -362,6 +362,10 @@ Official manifests live in `plugins/<name>/manifest.json`. The build packages th
 
 The bundled `plugins/mind_map` uses Mind Elixir 6.0.3 (MIT). It supports `.mindmap` and `.mindmap.json` with configurable root topic and starting zoom. Double-click to edit, Tab to add a child, Return to add a sibling and ⌘S to save. Limits are 10,000 nodes and depth 128. Embedded HTML, external links and images are unsupported.
 
+Built-in Mind Map 1.4.0 (API v2) offers PNG, SVG, single-page PDF, Markdown outlines and **Copy as image**. Create a map, press Tab to add a topic, then choose **Export → PNG image** to preview the dimensions and choose a destination in the system panel. Exports include collapsed branches and preserve the document and its undo history.
+
+Only the built-in map receives `exportMap(format, content)` in `open`. The host requires the active map tab. Pass text for `md` and `svg`, SVG for native `pdf` rendering, or Base64 PNG for `png` and `copy`. The content limit is 32 MiB. The promise resolves to true on success or false on cancellation. Rejections include `PERMISSION_DENIED`, `INVALID_REQUEST`, `REQUEST_TOO_LARGE`, `DOCUMENT_CONFLICT` (open file), `INVALID_CONTENT` (decoding or rendering), `WRITE_FAILED` and `COPY_FAILED`. The plug-in cannot supply a destination path. The manifest retains `permissions: []`. Third-party SDK permissions and the version 1 document format are unchanged.
+
 User packages live under `~/.lightning-text/plugins/<id>/<version>/` with metadata, grants and settings in `registry.json`. Close related tabs before updating or uninstalling. Uninstall preserves documents and local logs. ZIPs cannot override built-in IDs.
 
 Right-click a tab bar icon to disable it or view its configuration. Re-enable from Settings → Plug-ins. Hold for three seconds until highlighted, drag and release to save the order. Release outside the icon area to cancel. The order survives restarts. Find unpinned or overflow tools in **…**.

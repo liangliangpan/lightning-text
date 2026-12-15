@@ -20,11 +20,59 @@
 @property(nonatomic, weak) id<LTDiagramHost> host;
 @end
 
+// Render a single page offscreen at the map's intrinsic size. This view has
+// no editor bridge, file access or scripts, and only loads a data image.
+@interface LTMapPDF : WKWebView <WKNavigationDelegate>
+@property(nonatomic, copy) void (^completion)(NSData *);
+@end
+
+@implementation LTMapPDF
+- (void)finish:(NSData *)data {
+    if (!self.completion) return;
+    void (^callback)(NSData *) = self.completion;
+    self.completion = nil;
+    callback(data);
+}
+- (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation {
+    [web evaluateJavaScript:@"[document.images[0].naturalWidth,document.images[0].naturalHeight]"
+        completionHandler:^(NSArray *size, NSError *error) {
+        if (error || size.count != 2) { [self finish:nil]; return; }
+        CGFloat width = [size[0] doubleValue], height = [size[1] doubleValue];
+        if (width < 1 || height < 1 || MAX(width,height) > 14400) { [self finish:nil]; return; }
+        self.frame = NSMakeRect(0, 0, width, height);
+        WKPDFConfiguration *config = [WKPDFConfiguration new];
+        config.rect = self.bounds;
+        [self createPDFWithConfiguration:config completionHandler:^(NSData *pdf, NSError *err) {
+            [self finish:err ? nil : pdf];
+        }];
+    }];
+}
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)web { [self finish:nil]; }
+- (void)webView:(WKWebView *)web didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error { [self finish:nil]; }
+@end
+
 @interface LTDiagramWebView : WKWebView
+@property(nonatomic) LTMapPDF *pdf;
 - (void)diagramCommand:(NSDictionary *)command;
 @end
 
 @implementation LTDiagramWebView
+- (void)renderMapPDF:(NSString *)svg reply:(void (^)(NSData *))reply {
+    WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+    config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+    config.defaultWebpagePreferences.allowsContentJavaScript = NO;
+    LTMapPDF *pdf = [[LTMapPDF alloc] initWithFrame:NSMakeRect(0, 0, 1, 1) configuration:config];
+    self.pdf = pdf;
+    pdf.navigationDelegate = pdf;
+    __weak LTDiagramWebView *owner = self;
+    pdf.completion = ^(NSData *data) { owner.pdf = nil; reply(data); };
+    NSString *base64 = [[svg dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
+    [pdf loadHTMLString:[NSString stringWithFormat:
+        @"<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'\">"
+        "<body style='margin:0'><img style='display:block' src='data:image/svg+xml;base64,%@'>", base64] baseURL:nil];
+    __weak LTMapPDF *pending = pdf;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [pending finish:nil]; });
+}
 - (void)diagramCommand:(NSDictionary *)command {
     [self callAsyncJavaScript:@"dispatchDiagram(command)" arguments:@{@"command":command}
                       inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];

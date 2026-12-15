@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 // Only a built-in tool identifier is persisted, never the text being converted.
 enum ConverterMode: String {
@@ -29,6 +30,10 @@ final class WebEditorView: NSView {
     private var eviction: Timer?
     private var hiddenAt: Date?
     private var pendingFlush: String?
+    private var exportingMap = false
+    #if DEBUG || LIGHTNINGTEXT_TESTS
+    var mapExportDestination: ((String) -> URL?)?
+    #endif
     // Transient request drafts never enter document recovery or the registry.
     private var postmanSession: String?
     private var revision = 0
@@ -261,11 +266,77 @@ final class WebEditorView: NSView {
         }
     }
 
+    private func exportMap(_ request: [String: Any], reply: @escaping (Any?, String?) -> Void) {
+        guard let window, window.attachedSheet == nil, !exportingMap,
+              let format = request["format"] as? String, ["md", "svg", "png", "pdf", "copy"].contains(format),
+              let content = request["content"] as? String, !content.isEmpty else {
+            reply(nil, "INVALID_REQUEST"); return
+        }
+        guard content.utf8.count <= 32 * 1024 * 1024 else { reply(nil, "REQUEST_TOO_LARGE"); return }
+        let png: Data?
+        if format == "copy" || format == "png" {
+            guard let bytes = Data(base64Encoded: content),
+                  bytes.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else { reply(nil, "INVALID_CONTENT"); return }
+            if format == "copy" {
+                guard let board = host?.pasteboard else { reply(nil, "PERMISSION_DENIED"); return }
+                board.clearContents()
+                if board.setData(bytes, forType: .png) { reply("true", nil) }
+                else { reply(nil, "COPY_FAILED") }
+                return
+            }
+            png = bytes
+        } else { png = nil }
+        exportingMap = true
+        let finish: (String?, String?) -> Void = { [weak self] result, error in
+            self?.exportingMap = false
+            reply(result, error)
+        }
+        let save: (URL?) -> Void = { [weak self] url in
+            guard let url else { finish("false", nil); return }
+            guard let self, let host = self.host, host.activeWebEditor === self,
+                  !host.tabs.contains(where: { $0.document.url?.standardizedFileURL == url.standardizedFileURL }) else {
+                finish(nil, "DOCUMENT_CONFLICT"); return
+            }
+            let write: (Data?) -> Void = { data in
+                guard let data, !data.isEmpty else { finish(nil, "INVALID_CONTENT"); return }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let ok = (try? data.write(to: url, options: .atomic)) != nil
+                    DispatchQueue.main.async { finish(ok ? "true" : nil, ok ? nil : "WRITE_FAILED") }
+                }
+            }
+            if format == "pdf" {
+                let selector = NSSelectorFromString("renderMapPDF:reply:")
+                guard let view = self.webView, view.responds(to: selector) else { write(nil); return }
+                let block: @convention(block) (NSData?) -> Void = { write($0 as Data?) }
+                _ = view.perform(selector, with: content, with: block)
+            } else {
+                write(png ?? Data(content.utf8))
+            }
+        }
+        var name = document.url?.deletingPathExtension().lastPathComponent ?? L("untitled")
+        if name.lowercased().hasSuffix(".mindmap") { name.removeLast(8) }
+        name += "." + format
+        #if DEBUG || LIGHTNINGTEXT_TESTS
+        if let mapExportDestination { save(mapExportDestination(name)); return }
+        #endif
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = name
+        panel.directoryURL = document.url?.deletingLastPathComponent()
+        if let type = UTType(filenameExtension: format) { panel.allowedContentTypes = [type] }
+        panel.beginSheetModal(for: window) { save($0 == .OK ? panel.url : nil) }
+    }
+
     @objc(pluginView:request:reply:)
     func pluginView(_ view: NSView, request: [String: Any], reply: @escaping (Any?, String?) -> Void) {
         guard view === webView, window != nil, environment != nil, let plugin = registered, plugin.canOpen,
               plugin.manifest.apiVersion == 2 else { reply(nil, "PERMISSION_DENIED"); return }
         let op = request["op"] as? String
+        if op == "mapExport" {
+            guard plugin.isBuiltIn, plugin.id == PluginLibrary.mapID, ready,
+                  let host, host.activeWebEditor === self else { reply(nil, "PERMISSION_DENIED"); return }
+            exportMap(request, reply: reply)
+            return
+        }
         if op == "copyResult" || (op == "postman" && request["action"] as? String == "copy") {
             guard (op == "copyResult" ? plugin.isConverter : plugin.isPostman),
                   let host, host.activeWebEditor === self else { reply(nil, "PERMISSION_DENIED"); return }
@@ -320,6 +391,7 @@ final class WebEditorView: NSView {
                   "embeddedEditor": plugin.isDrawIO, "tool": plugin.manifest.isTool, "locale": Localizer.chinese ? "zh-Hans" : "en",
                   "dark": SettingsStore.shared.settings.currentTheme.base != "Light"]
             if plugin.isConverter { options["selectedMode"] = ConverterMode.selected.rawValue }
+            if plugin.isBuiltIn && plugin.id == PluginLibrary.mapID { options["mindMap"] = true }
             send(options)
         case "converterMode":
             guard ready, buffer.plugin.isConverter, let value = event["mode"] as? String,

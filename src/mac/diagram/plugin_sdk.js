@@ -222,6 +222,9 @@
           command.copyResult = text => request({op: 'copyResult', text})
           command.rememberMode = mode => post({event: 'converterMode', mode})
         }
+        if (command.mindMap) {
+          command.exportMap = (format, content) => request({op: 'mapExport', format, content})
+        }
         await api.open(command)
         const text = tool ? '' : await snapshot('open')
         active = true

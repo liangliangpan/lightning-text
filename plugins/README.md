@@ -362,6 +362,10 @@ LT.register({
 
 内置脑图位于 `plugins/mind_map`，使用 Mind Elixir 6.0.3（MIT）。支持 `.mindmap`、`.mindmap.json`。可配置新建中心主题与初始缩放。「重做」右侧可切换五种布局，选择随文件保存。双击节点编辑，Tab 添加子节点，回车添加同级节点，⌘S 保存。节点最多 10000 个、深度最多 128，不支持内嵌 HTML、外链或图片。
 
+内置脑图 1.4.0（API v2）在「导出」中提供 PNG、SVG、单页 PDF、Markdown 大纲和「复制为图片」。例如新建脑图、按 Tab 添加节点，再选「导出 → PNG 图片」，可预览尺寸并在系统面板选择位置。导出包含折叠分支，不改变源文件及撤销记录。
+
+仅内置脑图的 `open` 收到 `exportMap(format, content)`。宿主只接受当前窗口活动脑图发出的请求。格式为 `md`、`svg`、`pdf`、`png` 或 `copy`。前两项传 UTF-8 文本，PDF 传 SVG 供宿主渲染，后两项传 Base64 PNG。内容上限 32 MiB。成功返回 true，取消返回 false。权限不符、参数错误、超限、目标文件已打开、渲染失败、写入失败或剪贴板失败分别拒绝请求并报告 `PERMISSION_DENIED`、`INVALID_REQUEST`、`REQUEST_TOO_LARGE`、`DOCUMENT_CONFLICT`、`INVALID_CONTENT`、`WRITE_FAILED` 或 `COPY_FAILED`。插件不能指定路径。清单仍为 `permissions: []`，不增加第三方 SDK 权限，也不改变脑图版本或旧文件读取方式。
+
 用户插件位于 `~/.lightning-text/plugins/<id>/<version>/`，元数据、授权和配置保存在 `registry.json`。更新和卸载前关闭对应标签。卸载保留用户文档和本地日志。插件不可覆盖内置 ID。
 
 右键点击标签栏的插件图标，选择「禁用」即可移除图标，选择「查看配置」可进入该插件的设置页。可在「设置 → 插件」重新启用。按住图标 3 秒，看到高亮后再拖动，松手保存位置。拖出图标区域松手可取消。重启后恢复排列，未固定或空间不足的插件在「…」中。

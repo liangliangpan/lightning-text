@@ -31,6 +31,39 @@
     #layouts button[aria-checked=true]::after { content:"✓"; margin-left:auto; font-weight:600 }
     #layouts button:focus-visible { outline:2px solid var(--brand); outline-offset:-2px }
     #layouts svg { width:40px; height:26px }
+    #export { display:flex; gap:5px; align-items:center; color:var(--brand); font-weight:500 }
+    #export[hidden] { display:none }
+    #export svg { width:16px }
+    dialog { border:1px solid var(--edge); border-radius:12px; padding:18px; color:var(--ink);
+      background:var(--surface); box-shadow:0 10px 36px #10182a33; user-select:none }
+    dialog::backdrop { background:#12172836 }
+    #formats { position:fixed; margin:0 7px 0 auto; top:38px; padding:5px; width:200px; max-height:calc(100vh - 60px) }
+    #formats::backdrop { background:transparent }
+    #formats button { width:100%; text-align:left; padding:8px; display:flex; align-items:center; gap:10px }
+    #formats b { font-size:10px; width:34px; padding:4px 0; text-align:center; border-radius:5px;
+      color:var(--brand); background:color-mix(in srgb, var(--brand) 11%, transparent) }
+    #formats hr { border:0; border-top:1px solid var(--edge); margin:4px }
+    #notice { position:fixed; bottom:18px; align-self:center; max-width:85%; z-index:200; pointer-events:none;
+      padding:8px 14px; background:var(--ink); color:var(--surface); border-radius:9px }
+    #notice:empty { display:none }
+    #png { width:min(340px, 100vw - 58px); font-size:13px; overflow:auto }
+    #png h2 { font-size:16px; margin:0 0 12px }
+    #png-preview { border-radius:7px; overflow:hidden; height:clamp(80px,25vh,190px);
+      background:repeating-conic-gradient(#cbd0da 0 25%, #eef0f4 0 50%) 0/18px 18px }
+    #png-preview svg { display:block; width:100%; height:100% }
+    #png p { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:13px 0 }
+    #scales { display:flex; padding:3px; background:var(--edge); border-radius:8px }
+    #scales label { position:relative; cursor:pointer }
+    #scales span { display:block; text-align:center; padding:4px 0; width:min(12vw,50px); border-radius:5px }
+    #scales input { position:absolute; opacity:0 }
+    #scales input:checked + span { background:var(--surface); color:var(--brand); font-weight:600; box-shadow:0 1px 3px #06102220 }
+    #scales input:focus-visible + span { outline:2px solid var(--brand) }
+    #png select { font:inherit; width:min(49vw,206px) }
+    #size { font-variant-numeric:tabular-nums; color:var(--brand) }
+    #size.invalid { color:#e05948 }
+    #png footer { display:flex; justify-content:flex-end; gap:8px; border-top:1px solid var(--edge); padding-top:13px }
+    #png button { background:var(--edge); padding:6px 16px }
+    #png-confirm { background:#1469c7 !important; color:white }
     @media (max-width:570px) { #layout span { display:none } nav { gap:1px; padding-inline:5px } nav button { padding-inline:5px } }
     #map { flex:1; min-height:0; width:100%; overflow:hidden }
     #map .map-container { background-image:none }
@@ -50,6 +83,30 @@
     #map [data-layout=compact] .me-root .me-tpc { font-size:20px; padding:7px 16px }
     #map [data-layout=compact] .me-main>.me-wrapper>.me-parent>.me-tpc { padding:4px 12px }
     #map [data-layout=compact] .me-main>.me-wrapper>.me-parent { margin:4px }
+    #map .me-epd { position:absolute; z-index:11; display:flex; align-items:center; justify-content:center;
+      gap:4px; box-sizing:border-box; width:auto; min-width:18px; height:18px; padding:0 6px;
+      background:var(--surface); color:color-mix(in srgb,var(--ink) 75%,var(--surface)); border-radius:12px;
+      border:1px solid color-mix(in srgb,var(--ink) 28%,var(--surface)); box-shadow:0 1px 3px #1826351a;
+      font:600 11px/1 -apple-system,sans-serif; cursor:pointer; opacity:1; pointer-events:auto; user-select:none }
+    #map .me-epd::before { content:""; width:5px; height:5px; border:solid currentColor;
+      border-width:1.6px 1.6px 0 0; transform:rotate(45deg) }
+    #map .me-epd::after { content:attr(data-count) }
+    #map .me-epd.minus { opacity:0; padding:0; width:18px; transition:none }
+    #map .me-epd.minus::before { width:8px; height:2px; border:none; border-radius:2px;
+      background:currentColor; transform:none }
+    #map .me-epd.minus::after { display:none }
+    #map .me-tpc.selected + .me-epd, #map :is(.me-parent,.me-root):hover>.me-epd { opacity:1 }
+    #map .me-epd:hover { color:var(--ink); border-color:currentColor }
+    #map .me-root>.me-epd { top:calc(50% - 9px); right:-10px }
+    #map .me-root>.me-epd:not(.minus), #map .rhs .me-epd:not(.minus) { right:auto; left:calc(100% + 3px) }
+    #map [data-layout=left] .me-root>.me-epd { right:auto; left:-10px }
+    #map [data-layout=left] .me-root>.me-epd:not(.minus), #map .lhs .me-epd:not(.minus) {
+      left:auto; right:calc(100% + 3px) }
+    #map :is(.lhs,[data-layout=left] .me-root) .me-epd:not(.minus)::before { transform:rotate(-135deg) }
+    #map .down .me-epd { top:calc(100% - 8px); left:50%; right:auto; transform:translateX(-50%) }
+    #map .down .me-epd:not(.minus) { top:calc(100% + 3px) }
+    #map .down .me-epd:not(.minus)::before { transform:translateY(-1px) rotate(135deg) }
+    #map .down .me-parent:has(>.me-epd:not(.minus)) { margin-bottom:24px }
     #add-child { position:absolute; z-index:12; width:26px; height:26px; padding:0; border-radius:50%;
       pointer-events:auto; cursor:pointer; background:none; color:white; transform-origin:center }
     #add-child::before { content:""; position:absolute; inset:4px; border-radius:50%; background:#2373dd;
@@ -68,9 +125,25 @@
     <button id="undo" disabled></button><button id="redo" disabled></button>
     <button id="layout" aria-haspopup="menu" aria-controls="layouts" aria-expanded="false"></button>
     <button id="smaller">−</button><button id="center"></button><button id="larger">＋</button>
+    <i></i><button id="export" aria-haspopup="dialog" hidden>
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true">
+        <path d="M10 12V2m-4 4 4-4 4 4M5 9H3v8h14V9h-2"/>
+      </svg><span></span></button>
   </nav>
   <div id="layouts" role="menu" hidden></div>
   <div id="map"></div>
+  <dialog id="formats"></dialog>
+  <dialog id="png" aria-labelledby="png-title">
+    <form method="dialog">
+      <h2 id="png-title"></h2>
+      <div id="png-preview" aria-hidden="true"></div>
+      <p><span id="scale-label"></span><span id="scales" role="radiogroup" aria-labelledby="scale-label"></span></p>
+      <p><label for="background"></label><select id="background"></select></p>
+      <p><label><input type="checkbox" id="margin" checked><span></span></label><output id="size"></output></p>
+      <footer><button type="button" id="png-cancel"></button><button value="export" id="png-confirm"></button></footer>
+    </form>
+  </dialog>
+  <output id="notice" role="status"></output>
   <script type="module" src="./app.js"></script>
 </body>
 </html>
