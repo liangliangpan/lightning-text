@@ -1,0 +1,112 @@
+#if DEBUG || LIGHTNINGTEXT_TESTS
+import AppKit
+
+enum SuperQTest {
+    static func run() -> Int32 {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        app.mainMenu = MainMenu.build(appName: "LightningText")
+        SyntaxRegistry.register(DefaultSyntaxes.all)
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let lib = PluginLibrary(directory: root.appendingPathComponent("plugins"))
+        PluginLibrary.shared = lib
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally(); try? fm.removeItem(at: root) }
+        let controller = MainWindowController(pasteboard: board)
+        controller.showWindow(nil)
+        let id = PluginLibrary.superQID
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: GameProgress.key)
+        defer { defaults.set(previous, forKey: GameProgress.key) }
+        defaults.removeObject(forKey: GameProgress.key)
+        var checks = 0, failures = 0
+        func check(_ ok: Bool, _ label: String) {
+            checks += 1
+            if !ok { failures += 1; print("superq FAIL", label) }
+        }
+        func spin(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+        func wait(_ condition: () -> Bool) -> Bool {
+            let end = Date().addingTimeInterval(5)
+            while Date() < end { if condition() { return true }; spin(0.025) }
+            return condition()
+        }
+        @discardableResult func js(_ code: String) -> String {
+            guard let view = controller.activeWebEditor?.webView else { return "no page" }
+            var answer: String?
+            let block: @convention(block) (AnyObject?, NSError?) -> Void = { value, error in
+                answer = value as? String ?? error?.localizedDescription ?? "nil"
+            }
+            _ = view.perform(NSSelectorFromString("evaluateJavaScript:completionHandler:"), with: code, with: block)
+            _ = wait { answer != nil }
+            return answer ?? "timeout"
+        }
+        func test(_ code: String, _ label: String) {
+            let result = js("String((()=>{\(code)})())")
+            check(result == "true", label + " · " + result)
+        }
+        func capture(_ suffix: String) {
+            if let path = ProcessInfo.processInfo.environment["LT_GAME_PREVIEW"], let window = controller.window {
+                spin(0.25)
+                Preview.snapshot(window: window, to: path, suffix: "-" + suffix)
+            }
+        }
+        guard let game = lib.plugins.first(where: { $0.id == id }) else { print("superq FAIL missing"); return 1 }
+        check(game.title == "超级小Q" && Set(game.manifest.name.values) == ["超级小Q"], "localized title")
+        check(game.isSuperQ && !game.pinned && !game.enabled && game.manifest.defaultEnabled == false &&
+              game.manifest.isTool && game.manifest.permissions == [], "default off and no grants")
+        controller.newPlugin(id)
+        check(controller.tabs.count == 1 && NSClassFromString("LTDiagramEditor") == nil, "disabled does not load WebKit")
+        do { try lib.update(id) { $0.enabled = true } } catch { print(error); return 1 }
+        check(PluginLibrary(directory: lib.directory).enabled(id) != nil, "opt-in survives launch")
+        controller.window?.setContentSize(NSSize(width: 1050, height: 680))
+        controller.newPlugin(id)
+        controller.newPlugin(id)
+        guard wait({ controller.activeWebEditor?.ready == true }) else {
+            print("superq FAIL loading", js("document.body.innerText.slice(0,100)")); return 1
+        }
+        check(controller.tabs.count == 2, "one game tab per window")
+        check(wait { js("String(window.SM?.W.renderer?.info.render.calls>0)") == "true" },
+              "renders a WebGL frame · " + js("String([document.hidden,SM.W.time,SM.W.renderer.info.render.calls,SM.G.state,document.body.innerText.slice(0,70)])"))
+        test("return SM.G.state==='title' && SM.levels.length===32 && SM.G.debug===undefined", "32 levels, no test controls")
+        // WebKit suspends animation frames for occluded accessory windows.
+        // Drive the same tick API used by the game loop when the display is asleep.
+        js("window.advanceHidden = dt => {if(document.hidden) SM.G.tick(dt)}")
+        test("return document.title==='超级小Q' && document.querySelector('h1').textContent===document.title", "matching page title")
+        capture("title")
+        test("document.querySelector('[data-do=map]').click(); return document.querySelectorAll('[data-level]:disabled').length===31", "map locks")
+        capture("map")
+        js("document.querySelector('[data-level]').click();advanceHidden(1.1)")
+        guard wait({ js("SM.G.state") == "play" }) else { print("superq FAIL cannot play", js("SM.G.state")); return 1 }
+        test("return !SM.W.renderer.getContext().isContextLost() && SM.W.renderer.info.render.triangles>100", "gameplay renderer")
+        capture("play")
+        js("window.dispatchEvent(new KeyboardEvent('keydown',{code:'ArrowRight'}));advanceHidden(0.35)")
+        check(wait { js("String(SM.E.p.x>4.3)") == "true" }, "directional input")
+        js("window.dispatchEvent(new KeyboardEvent('keyup',{code:'ArrowRight'}));document.getElementById('bMute').click()")
+        controller.selectTab(at: 0)
+        spin(0.3)
+        controller.selectTab(at: 1)
+        check(wait { js("SM.G.state") == "paused" }, "pause on tab switch")
+        GameProgress.save(["done": [33], "open": 32, "muted": false, "hi": 1234])
+        check(GameProgress.current["open"] as? Int == 0, "reject invalid progress")
+        js("SM.G.addScore(250); SM.G.warpTo(5)")
+        check(wait { GameProgress.current["open"] as? Int == 5 }, "write progress")
+        controller.closeTab()
+        controller.newPlugin(id)
+        guard wait({ controller.activeWebEditor?.ready == true }) else { return 1 }
+        test("return SM.G.unlocked===5 && SM.audio.muted && SM.G.hi===250", "restore after reopening")
+        if ProcessInfo.processInfo.environment["LT_GAME_PREVIEW"] != nil {
+            for level in [5, 8, 31] {
+                js("SM.G.warpTo(\(level)); if(document.hidden) SM.G.tick(1.1)")
+                if wait({ js("SM.G.state") == "play" }) { capture("level-\(level)") }
+            }
+        }
+        controller.closeTab()
+        do { try lib.update(id) { $0.enabledOverride = nil } } catch { return 1 }
+        controller.newPlugin(id)
+        check(controller.tabs.count == 1 && PluginLibrary(directory: lib.directory).enabled(id) == nil, "restore default off")
+        print("superq \(checks) checks, \(failures) failures")
+        return failures == 0 ? 0 : 1
+    }
+}
+#endif

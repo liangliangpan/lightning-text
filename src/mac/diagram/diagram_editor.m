@@ -17,6 +17,7 @@
 @property(nonatomic, copy) NSString *entry;
 @property(nonatomic) BOOL navigated;
 @property(nonatomic) BOOL embeddedEditor;
+@property(nonatomic) BOOL compressedScripts;
 @property(nonatomic, weak) id<LTDiagramHost> host;
 @end
 
@@ -90,6 +91,7 @@
     config.preferences.javaScriptCanOpenWindowsAutomatically = NO;
     if (!handler.root || !handler.entry) return nil;
     handler.embeddedEditor = [options[@"embeddedEditor"] boolValue];
+    handler.compressedScripts = [options[@"compressedScripts"] boolValue];
     handler.hashes = options[@"hashes"];
     [config.userContentController addScriptMessageHandlerWithReply:handler
         contentWorld:WKContentWorld.pageWorld name:@"pluginAPI"];
@@ -168,6 +170,9 @@
         if (self.embeddedEditor && ![name isEqual:self.entry] && ![name isEqual:@"adapter.js"]) {
             NSString *stream = [@"vendor/" stringByAppendingString:[name stringByAppendingPathExtension:@"deflate"]];
             NSData *bytes = [self pluginAsset:stream];
+            data = [bytes decompressedDataUsingAlgorithm:NSDataCompressionAlgorithmZlib error:NULL];
+        } else if (self.compressedScripts && [name.pathExtension isEqual:@"js"]) {
+            NSData *bytes = [self pluginAsset:[name stringByAppendingPathExtension:@"deflate"]];
             data = [bytes decompressedDataUsingAlgorithm:NSDataCompressionAlgorithmZlib error:NULL];
         } else {
             data = [self pluginAsset:name];

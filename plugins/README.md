@@ -422,6 +422,12 @@ SDK 只给该内置工具的 `open` 传入内部 `workspace` 方法。它支持�
 
 这项集成不增加公开的清单字段、SDK 方法、权限或错误码。ZIP 插件无法使用其私有宿主接口，也不能通过 SDK 执行 Git。
 
+### 7.5 内置工具「超级小Q」
+
+`org.lightningtext.superq` 是离线 API v2 工具，清单使用 `kind: "tool"`、`entry: "index.html"`、`defaultEnabled: false`、`defaultPinned: false` 和 `permissions: []`。在「设置 → 插件」显式启用后，从标签栏「…」打开。跟随默认或停用都会关闭入口。只有打开工具时才加载压缩脚本和 WebGL 场景。
+
+宿主仅向此内置工具的 `open` 提供 `progress` 和 `saveProgress({open, done, hi, muted})`。关卡编号从 0 到 31，`open` 是最远解锁关，`done` 是已通关编号数组，`hi` 是非负 32 位有符号整数最高分，`muted` 是静音布尔值。记录保存在本机，重复写入时合并已通关关卡并保留最高分和最远进度。隐藏标签时 SDK 调用本工具的 `suspend()` 暂停游戏。其他插件的同名事件和无效进度被忽略。没有新增公开清单字段、权限、错误码或 ZIP 插件接口。
+
 ## 8. 插件调试日志
 
 API v2 的工具和编辑器均可通过 `LT.log` 请求宿主写本地日志，无需新增权限或修改清单。在插件页面可见时调用。兼容较早的宿主时，可先检查 `LT.log` 是否存在。

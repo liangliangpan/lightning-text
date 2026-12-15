@@ -1,0 +1,12 @@
+{
+  "id": "org.lightningtext.superq",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "name": {"en": "超级小Q", "zh-Hans": "超级小Q"},
+  "kind": "tool",
+  "entry": "index.html",
+  "icon": {"symbol": "gamecontroller"},
+  "defaultEnabled": false,
+  "defaultPinned": false,
+  "permissions": []
+}

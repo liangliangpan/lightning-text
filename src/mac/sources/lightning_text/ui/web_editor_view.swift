@@ -11,6 +11,27 @@ enum ConverterMode: String {
     }
 }
 
+// Only the bundled game can exchange this fixed set of local preferences.
+// Its WebKit data store stays ephemeral, like every other tool.
+enum GameProgress {
+    static let key = "superQ.progress"
+    static var current: [String: Any] {
+        UserDefaults.standard.dictionary(forKey: key) ?? ["open": 0, "done": [Int](), "muted": false, "hi": 0]
+    }
+
+    static func save(_ value: Any?) {
+        guard let data = value as? [String: Any], let level = data["open"] as? Int,
+              (0..<32).contains(level), let done = data["done"] as? [Int], done.count <= 32,
+              done.allSatisfy({ (0...level).contains($0) }), let muted = data["muted"] as? Bool,
+              let score = data["hi"] as? Int, (0...Int(Int32.max)).contains(score) else { return }
+        let previous = current
+        let highest = max(level, previous["open"] as? Int ?? 0)
+        let records = Set(done + (previous["done"] as? [Int] ?? [])).sorted()
+        UserDefaults.standard.set(["open": highest, "done": records, "muted": muted,
+                                   "hi": max(score, previous["hi"] as? Int ?? 0)], forKey: key)
+    }
+}
+
 /// A restored background tab owns just this container and its snapshot. Resolve
 /// the plug-in only once AppKit actually puts the tab in a window.
 final class WebEditorView: NSView {
@@ -126,7 +147,7 @@ final class WebEditorView: NSView {
         let plugin = buffer.plugin
         guard let root = try? PluginLibrary.shared.verifiedFolder(plugin) else { failed(); return }
         var options: [String: Any] = ["pluginRoot": root.path, "entry": plugin.manifest.entry,
-                                      "embeddedEditor": plugin.isDrawIO]
+                                      "embeddedEditor": plugin.isDrawIO, "compressedScripts": plugin.isSuperQ]
         if plugin.manifest.needsApproval && !plugin.isBuiltIn {
             guard let hashes = plugin.hashes, !hashes.isEmpty else { failed(); return }
             options["hashes"] = hashes
@@ -390,9 +411,13 @@ final class WebEditorView: NSView {
                   "text": postmanSession ?? buffer.content, "postman": plugin.isPostman, "converter": plugin.isConverter,
                   "embeddedEditor": plugin.isDrawIO, "tool": plugin.manifest.isTool, "locale": Localizer.chinese ? "zh-Hans" : "en",
                   "dark": SettingsStore.shared.settings.currentTheme.base != "Light"]
+            if plugin.isSuperQ { options["progress"] = GameProgress.current }
             if plugin.isConverter { options["selectedMode"] = ConverterMode.selected.rawValue }
             if plugin.isBuiltIn && plugin.id == PluginLibrary.mapID { options["mindMap"] = true }
             send(options)
+        case "islandProgress":
+            guard ready, buffer.plugin.isSuperQ else { return }
+            GameProgress.save(event["progress"])
         case "converterMode":
             guard ready, buffer.plugin.isConverter, let value = event["mode"] as? String,
                   let mode = ConverterMode(rawValue: value) else { return }

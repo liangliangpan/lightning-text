@@ -2,7 +2,7 @@
 (() => {
   'use strict'
   const post = message => window.webkit.messageHandlers.diagram.postMessage(message)
-  let api, revision = 0, checkpoint, active = false, tool = false, embedded = false, postman = false
+  let islands = false, api, revision = 0, checkpoint, active = false, tool = false, embedded = false, postman = false
   let queue = Promise.resolve()
   const enqueue = work => { queue = queue.then(work).catch(() => post({event: 'error'})) }
   async function snapshot(reason) {
@@ -218,6 +218,10 @@
         if (postman) {
           command.workspace = (action, options = {}) => request({...options, op: 'postman', action})
         }
+        islands = !!command.progress
+        if (islands) {
+          command.saveProgress = progress => post({event: 'islandProgress', progress})
+        }
         if (command.converter) {
           command.copyResult = text => request({op: 'copyResult', text})
           command.rememberMode = mode => post({event: 'converterMode', mode})
@@ -280,6 +284,7 @@
       }
       case 'flush':
         try {
+          if (command.reason === 'hide' && tool && islands) api.suspend?.()
           // An async snapshot may finish after another input. A label commit
           // can also emit changed(), so allow one retry for a stable revision.
           for (let attempt = 0; attempt < 2; attempt++) {

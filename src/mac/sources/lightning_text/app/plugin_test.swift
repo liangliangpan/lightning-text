@@ -108,7 +108,7 @@ enum PluginTest {
             try JSONEncoder().encode(registrations).write(to: registry)
             try upgrade.prepare()
             let upgraded = PluginLibrary(directory: upgrade.plugins)
-            check(!upgraded.indexError && upgraded.plugins.count == 4 && upgraded.plugins.allSatisfy { $0.isBuiltIn && !$0.pinned }
+            check(!upgraded.indexError && upgraded.plugins.count == 5 && upgraded.enabled(PluginLibrary.superQID) == nil && upgraded.plugins.allSatisfy { $0.isBuiltIn && !$0.pinned }
                   && upgraded.enabled(PluginLibrary.converterID) != nil
                   && upgraded.enabled(PluginLibrary.postmanID)?.networkAllowed == false,
                   "previous registry retains official plug-in choices")

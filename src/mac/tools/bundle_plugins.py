@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
+import zlib
 
 source, resources = map(Path, sys.argv[1:])
 target = resources / "Plugins"
@@ -17,6 +18,12 @@ for manifest in sorted(source.glob("*/manifest.json")):
     if manifest.parent.is_symlink() or any(f.is_symlink() for f in manifest.parent.rglob("*")):
         raise SystemExit("Links are not supported inside plug-ins")
     shutil.copytree(manifest.parent, target / plugin_id, ignore=shutil.ignore_patterns(".*"))
+    # Keep the game sources readable in Git. The signed tool loads these
+    # raw DEFLATE streams through the existing offline URL scheme.
+    if plugin_id == "org.lightningtext.superq":
+        for script in (target / plugin_id / "js").glob("*.js"):
+            script.with_suffix(".js.deflate").write_bytes(zlib.compress(script.read_bytes(), 9)[2:-4])
+            script.unlink()
     manifests.append(data)
 (target / "index.json").write_text(json.dumps(manifests, separators=(",", ":")), encoding="utf-8")
 shutil.copyfile(source / "README.md", resources / "Plugin-Protocol.md")

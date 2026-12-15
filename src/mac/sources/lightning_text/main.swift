@@ -29,6 +29,7 @@ if arguments.contains("--postmantest") {
 }
 
 if arguments.contains("--mapexporttest") { exit(MapExportTest.run()) }
+if arguments.contains("--superqtest") { exit(SuperQTest.run()) }
 if arguments.contains("--convertertest") {
     exit(ConverterTest.run())
 }

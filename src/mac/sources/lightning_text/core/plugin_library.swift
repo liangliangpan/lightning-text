@@ -87,6 +87,7 @@ struct InstalledPlugin: Codable {
     var isBuiltIn: Bool { builtIn == true }
     var isDrawIO: Bool { isBuiltIn && id == PluginLibrary.drawIOID }
     var isPostman: Bool { isBuiltIn && id == PluginLibrary.postmanID }
+    var isSuperQ: Bool { isBuiltIn && id == PluginLibrary.superQID }
     var isConverter: Bool { isBuiltIn && id == PluginLibrary.converterID }
     func acceptsSnapshot(_ text: String) -> Bool { isDrawIO || text.utf8.count <= PluginArchive.fileLimit }
     var enabled: Bool {
@@ -115,6 +116,7 @@ final class PluginLibrary {
     static let drawIOID = "org.lightningtext.drawio"
     static let mapID = "org.lightningtext.mindmap"
     static let postmanID = "org.lightningtext.postman"
+    static let superQID = "org.lightningtext.superq"
     static let converterID = "org.lightningtext.converter"
 
     static func canonicalID(_ id: String) -> String {

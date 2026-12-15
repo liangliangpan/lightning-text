@@ -422,6 +422,12 @@ Right-click a saved file or folder in a trusted Git repository and choose **Show
 
 This native integration adds no manifest fields, SDK calls, permissions or error codes. ZIP plug-ins cannot use its private host interface or run Git through the SDK.
 
+### 7.5 Built-in 超级小Q
+
+`org.lightningtext.superq` is an offline API v2 tool with `kind: "tool"`, `entry: "index.html"`, `defaultEnabled: false`, `defaultPinned: false` and `permissions: []`. Enable it under **Settings → Plug-ins** and open it from **…** on the tab bar. Restoring the default hides it again. The compressed scripts and WebGL scene load only when the tool opens.
+
+Only this bundled tool receives `progress` and `saveProgress({open, done, hi, muted})` in `open`. Course indices range from 0 to 31. The host merges completed indices (`done`), keeps the highest unlock (`open`) and score (`hi`, a nonnegative signed 32-bit integer), and stores the mute flag (`muted`) locally. The SDK calls this tool’s `suspend()` when its tab hides. The host ignores invalid progress and events from other plug-ins. Public manifest fields, permissions, error codes and ZIP plug-in APIs remain unchanged.
+
 ## 8. Debug logging
 
 Visible v2 tool and editor pages can ask the host to write local logs via `LT.log` without extra permissions or manifest changes. Check for `LT.log` on older hosts.
