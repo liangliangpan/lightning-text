@@ -127,6 +127,7 @@ private final class ChangeCell: NSTableCellView {
 /// Loaded from the signed Git bundle only when the user opens the third tab.
 private final class GitSidebar: NSView, NSTableViewDelegate, NSTableViewDataSource, NSTextViewDelegate {
     private weak var host: NSObject?
+    private var hasSSH = false
     private let branch = NSButton()
     private let pull = NSButton(), push = NSButton(), fetch = NSButton()
     private let commitBar = NSView(), divider = NSBox(), commitMenu = NSButton()
@@ -259,6 +260,7 @@ private final class GitSidebar: NSView, NSTableViewDelegate, NSTableViewDataSour
 
     @objc(updateSourceControl:) func update(_ options: NSDictionary) {
         let root = options["root"] as? URL
+        hasSSH = options["hasSSH"] as? Bool ?? false
         let changed = root != project
         let language = options["chinese"] as? Bool ?? false
         let translate = language != chinese
@@ -357,8 +359,9 @@ private final class GitSidebar: NSView, NSTableViewDelegate, NSTableViewDataSour
         history.isEnabled = !busy && repo != nil
         repository.isEnabled = !writing
         message.isEditable = !writing
-        repository.title = repo.map { "  " + $0.directory.lastPathComponent + "  ▾" }
-            ?? t("  Choose Repository…", "  选择仓库…")
+        let prefix = hasSSH ? t("Local · ", "本地 · ") : ""
+        repository.title = "  " + prefix + (repo.map { $0.directory.lastPathComponent + "  ▾" }
+            ?? t("Choose Repository…", "选择仓库…"))
         repository.toolTip = repo?.directory.path ?? source?.path ?? repository.title
     }
 

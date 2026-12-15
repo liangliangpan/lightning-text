@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Run all packaged checks on a logged-in Mac, with a fresh profile per check."""
+"""Smoke-test the shipping app, then run the suite in an isolated instrumented Release."""
+import sys
+import shutil
 import os
 from pathlib import Path
 import re
@@ -7,12 +9,7 @@ import subprocess
 import tempfile
 
 
-def main():
-    mac = Path(__file__).resolve().parent.parent
-    repo = mac.parents[1]
-    binary = repo / 'build/mac/LightningText.app/Contents/MacOS/LightningText'
-    if not binary.exists():
-        raise SystemExit('Run ./src/build.sh first.')
+def run_suite(mac, binary):
     source = (mac / 'sources/lightning_text/main.swift').read_text()
     cases = [[flag] for flag in re.findall(r'arguments\.contains\("(--\w+test)"\)', source)]
     if not cases:
@@ -53,6 +50,49 @@ def main():
                 print(name, output.split('\n')[-1][:160], flush=True)
     print(f'{len(cases)-len(failures)}/{len(cases)} passed', ', '.join(failures))
     return int(bool(failures))
+
+
+def smoke(app):
+    binary = app / 'Contents/MacOS/LightningText'
+    subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True)
+    with tempfile.TemporaryDirectory(prefix='lt-smoke-') as home:
+        env = dict(os.environ, HOME=home, CFFIXED_USER_HOME=home, TMPDIR=home, LT_BENCH_VERIFY='1')
+        sample = Path(home) / 'unicode.txt'
+        original = ('LightningText 文字 字\n' * 80).encode()
+        sample.write_bytes(original)
+        result = subprocess.run([str(binary), '--bench', str(sample)], env=env, capture_output=True,
+                                timeout=45, text=True, check=True)
+        if 'roundtrip and plug-ins verified' not in result.stdout or sample.read_bytes() != original:
+            raise RuntimeError('Release save/reopen or plug-in check failed')
+        subprocess.run([str(binary), '--preview', str(Path(home) / 'window')], env=env, timeout=30, check=True)
+        for suffix in ('', '-find', '-palette'):
+            if (Path(home) / ('window' + suffix + '.png')).stat().st_size < 1024:
+                raise RuntimeError('Release preview failed')
+    print('Shipping app verified: launch, edit, save, reopen, plug-ins, find and palette', flush=True)
+
+
+def main():
+    mac = Path(__file__).resolve().parent.parent
+    app = mac.parents[1] / 'build/mac/LightningText.app'
+    if not app.exists():
+        raise SystemExit('Run ./src/build.sh release first.')
+    smoke(app)
+    if sys.argv[1:] == ['--smoke']:
+        return 0
+    if len(sys.argv) != 1:
+        raise SystemExit('Usage: regression.py [--smoke]')
+    # Match production optimization and resources without installing test code.
+    with tempfile.TemporaryDirectory(prefix='lt-regression-') as work:
+        test_app = Path(work) / 'LightningText.app'
+        shutil.copytree(app, test_app, symlinks=True)
+        build = [str(mac / 'tools/swift_tool.sh'), 'build', '--package-path', str(mac),
+                 '--scratch-path', str(Path(work) / 'scratch'), '-c', 'release', '-Xswiftc', '-DLIGHTNINGTEXT_TESTS']
+        subprocess.run(build, check=True)
+        folder = subprocess.check_output(build + ['--show-bin-path'], text=True).strip()
+        binary = test_app / 'Contents/MacOS/LightningText'
+        shutil.copy2(Path(folder) / 'LightningText', binary)
+        subprocess.run(['codesign', '-f', '-s', '-', str(test_app)], check=True)
+        return run_suite(mac, binary)
 
 
 if __name__ == '__main__':

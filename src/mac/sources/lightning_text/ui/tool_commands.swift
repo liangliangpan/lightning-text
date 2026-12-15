@@ -254,6 +254,7 @@ extension MainWindowController {
     }
 
     func canLeaveTables() -> Bool {
+        guard checkRemoteSaves(tabs.map { $0.document }) else { return false }
         if let upload {
             let alert = NSAlert()
             alert.messageText = T("Folder upload in progress", "正在上传文件夹")

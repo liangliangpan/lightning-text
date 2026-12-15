@@ -321,7 +321,7 @@ extension SFTP {
             return try read(handle, offset: 0, count: Int(size))
         }
     }
-    func save(_ bytes: Data, to url: URL, expecting digest: SHA256.Digest) throws {
+    func save(_ bytes: Data, to url: URL, expecting digest: Data) throws {
         guard bytes.count <= Self.editLimit else { throw Self.tooLarge }
         guard atomicRename else {
             throw FileActionError(T("This server does not support atomic replacement. Use Save As for a local copy.",
@@ -355,7 +355,7 @@ extension SFTP {
                 }
                 return hash.finalize()
             }
-            guard current == digest, try info(url.path) == attrs else { throw Self.changed }
+            guard Data(current) == digest, try info(url.path) == attrs else { throw Self.changed }
             try call(.extended) { $0.string("posix-rename@openssh.com"); $0.string(tmp.path); $0.string(url.path) }
         } catch {
             if usable {
@@ -409,7 +409,7 @@ final class SSHSession {
 struct RemoteFile {
     let profile: SSHProfile
     var url: URL
-    var digest: SHA256.Digest
+    var digest: Data
     var title: String { url.lastPathComponent + " — SSH · " + profile.label }
     var location: String { profile.label + ":" + url.path }
 }

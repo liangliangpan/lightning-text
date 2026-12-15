@@ -422,10 +422,17 @@ enum DocumentPreviewTest {
             }
             defer { if let legacy { try? manager.removeItem(at: legacy) } }
             guard let url = HelpPage.readme.url, let chinese = HelpPage.chinese.url else { return 1 }
-            let threeImages = """
-                document.images.length === 3 && Array.from(document.images).every(img =>
-                    img.complete && img.naturalWidth > 0 && img.naturalHeight > 0)
+            func charts(_ suffix: String) -> String {
                 """
+                (() => {
+                  const images = Array.from(document.images)
+                  const names = ['search_memory', 'launch_time', 'editing_latency', 'resident_memory']
+                  return images.length === names.length && names.every(name =>
+                    images.some(img => img.complete && img.naturalWidth > 0 && img.naturalHeight > 0 &&
+                      img.src.includes(name + '\(suffix).svg')))
+                })()
+                """
+            }
             let originalGuide = try String(contentsOf: url, encoding: .utf8)
             let project = controller.projectRoot
             app.sendAction(readme, to: controller, from: nil)
@@ -451,8 +458,8 @@ enum DocumentPreviewTest {
                   "Chinese preview renders offline")
             check(follow(.comparison) && rendered("""
                 document.querySelector('h1')?.textContent.includes('Sublime Text') &&
-                \(threeImages) && document.querySelectorAll('table').length >= 3
-                """), "Chinese comparison shows all three offline charts and benchmark tables")
+                \(charts("")) && document.querySelectorAll('table').length >= 3
+                """), "Chinese comparison shows all four offline charts and benchmark tables")
             controller.closeTab()
             app.sendAction(readme, to: controller, from: nil)
             _ = follow(.chinese)
@@ -479,8 +486,8 @@ enum DocumentPreviewTest {
             app.sendAction(readme, to: controller, from: nil)
             check(follow(.comparisonEnglish) && rendered("""
                 document.querySelector('h1')?.textContent.includes('Sublime Text') &&
-                \(threeImages) && document.querySelectorAll('table').length >= 3
-                """), "English comparison shows all three offline charts and benchmark tables")
+                \(charts("_en")) && document.querySelectorAll('table').length >= 3
+                """), "English comparison shows all four offline charts and benchmark tables")
             controller.closeTab()
             app.sendAction(readme, to: controller, from: nil)
             controller.escapePressed()

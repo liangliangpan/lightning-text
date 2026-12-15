@@ -32,6 +32,19 @@ struct EditorSettings: Equatable {
     static let minSidebarWidth: CGFloat = 220
     /// A nil width uses the natural size of the current sidebar panel.
     var sidebarWidth: CGFloat?
+    var sidebarWidths: [String: Double] = [:]
+    mutating func setSidebarWidth(_ width: CGFloat?, root: URL?) {
+        sidebarWidth = width
+        guard let path = root?.path else { return }
+        if width != nil, sidebarWidths[path] == nil, sidebarWidths.count >= 64, let evicted = sidebarWidths.keys.first {
+            sidebarWidths.removeValue(forKey: evicted)
+        }
+        sidebarWidths[path] = width.map { Double($0) }
+    }
+    func preferredWidth(for root: URL?) -> CGFloat? {
+        if let path = root?.path, let value = sidebarWidths[path] { return CGFloat(value) }
+        return sidebarWidth
+    }
     static let diagramKeepAliveRange = 0...3600
     var diagramKeepAliveSeconds = 60
     var showDiagramButton = true // Legacy default until DrawIO has a registry entry.
@@ -140,6 +153,9 @@ struct EditorSettings: Equatable {
         }
         if let v = json["lightningtext_minimap"] as? Bool { showMinimap = v }
         if let v = json["lightningtext_show_sidebar"] as? Bool { showSidebar = v }
+        if let widths = json["lightningtext_project_widths"] as? [String: Double] {
+            sidebarWidths = Dictionary(uniqueKeysWithValues: widths.lazy.filter { $0.value.isFinite && $0.value >= Double(Self.minSidebarWidth) }.prefix(64).map { ($0.key, $0.value) })
+        }
         if let v = json["lightningtext_sidebar_width"] as? NSNumber { sidebarWidth = CGFloat(v.doubleValue) }
         if let value = json["show_diagram_button"] as? Bool { showDiagramButton = value }
         if let order = json["plugin_icon_order"] as? [String] {
@@ -202,6 +218,7 @@ struct EditorSettings: Equatable {
          "preview_file_types": previewTypes.map(\.rawValue).sorted(),
          "diagram_keep_alive_seconds": diagramKeepAliveSeconds,
          "plugin_icon_order": pluginIconOrder,
+         "lightningtext_project_widths": sidebarWidths,
          "lightningtext_show_sidebar": showSidebar, "lightningtext_sidebar_width": Double(sidebarWidth ?? 0),
          "draw_indent_guides": showIndentGuides,
          "highlight_occurrences": highlightOccurrences, "color_scheme": colorScheme,

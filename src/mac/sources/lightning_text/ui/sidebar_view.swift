@@ -228,7 +228,8 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
                 let x = indent(folder.depth)
                 symbol(expanded ? "chevron.down" : "chevron.right", x: x + 15, size: 9, tint: muted)
                 let server = remote != nil && folder.depth == 0
-                let name = server ? (remote?.title ?? "") : folder.url.lastPathComponent
+                let prefix = ssh != nil && folder.depth == 0 ? T("Local · ", "本地 · ") : ""
+                let name = server ? (remote?.title ?? "") : prefix + folder.url.lastPathComponent
                 let loading = remote?.loading.contains(folder.url) == true
                 symbol(server ? "network" : (expanded ? "folder.fill" : "folder"), x: x + 33, size: 13,
                        tint: server ? theme.chromeColor("accent") : muted)
@@ -653,8 +654,14 @@ final class SidebarView: NSView {
         var rows: [SidebarList.Row] = []
         if !tabs.isEmpty {
             rows.append(.header("Open Files"))
+            var seen = Set<String>(), duplicates = Set<String>()
+            for tab in tabs where !seen.insert(tab.title).inserted { duplicates.insert(tab.title) }
             for (index, tab) in tabs.enumerated() {
-                rows.append(.tab(index: index, title: tab.title, dirty: tab.document.isDirty, active: index == activeIndex))
+                var title = tab.title
+                if duplicates.contains(title), let url = list.openPaths[index] {
+                    title += "  ·  " + url.deletingLastPathComponent().lastPathComponent
+                }
+                rows.append(.tab(index: index, title: title, dirty: tab.document.isDirty, active: index == activeIndex))
             }
         }
         list.update(rows: rows, tree: tree, selected: tabs.indices.contains(activeIndex) ? list.openPaths[activeIndex] : nil)

@@ -305,6 +305,18 @@ enum Bench {
         print(String(format: "bench: first layout %.0f ms", (laidOut - loaded) * 1000))
         print(String(format: "bench: tokenize all %.0f ms", (tokenized - laidOut) * 1000))
         print(String(format: "bench: 200 edits   %.2f ms/keystroke", (typed - typingStart) * 1000 / 200))
+        if ProcessInfo.processInfo.environment["LT_BENCH_VERIFY"] == "1" {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+            defer { try? FileManager.default.removeItem(at: file) }
+            do {
+                try document.save(to: file)
+                let copy = try Document.load(url: file)
+                guard copy.buffer.units == document.buffer.units,
+                      controller.gitHistory.makeSidebar(host: controller) != nil,
+                      PluginLibrary.shared.enabled(PluginLibrary.drawIOID) != nil else { exit(1) }
+                print("bench: roundtrip and plug-ins verified")
+            } catch { print(error); exit(1) }
+        }
         _ = controller
     }
 }

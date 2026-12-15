@@ -200,6 +200,10 @@ enum SidebarTest {
             view.regexButton.performClick(nil)
             check(!view.options.regex, "toggle regex off")
             view.query.stringValue = "user"
+            check(view.replaceButton.isHidden && view.whereField.isHidden && view.largeFiles.isHidden, "compact search defaults")
+            snapshot("default")
+            view.toggleReplacement()
+            check(!view.replaceButton.isHidden && view.whereField.isHidden, "replacement opens independently")
             view.replacement.stringValue = "account"
             view.caseButton.isOn = false
             view.regexButton.isOn = false
@@ -273,6 +277,11 @@ enum SidebarTest {
             let preferences = temp.appendingPathComponent("Preferences.json")
             let disk = SettingsStore(url: preferences)
             check(disk.update { $0 = SettingsStore.shared.settings }, "save sidebar layout to disk")
+            var perProject = SettingsStore(url: preferences).settings
+            let otherProject = root.appendingPathComponent("Another")
+            perProject.setSidebarWidth(320, root: otherProject)
+            check(perProject.preferredWidth(for: controller.projectRoot) == 405 && perProject.preferredWidth(for: otherProject) == 320,
+                  "project widths survive disk reload and switching")
             SettingsStore.shared.mutate { $0 = original }
             SettingsStore.shared.mutate { $0 = SettingsStore(url: preferences).settings }
             let fresh = MainWindowController(pasteboard: board)

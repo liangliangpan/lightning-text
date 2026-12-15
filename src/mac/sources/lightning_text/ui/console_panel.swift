@@ -109,6 +109,8 @@ final class ConsoleText: NSTextView {
 final class ConsoleSession {
     let number: Int
     let button = NSButton()
+    var target: ConsoleTarget?
+    var activity = false
     var screen = ConsoleScreen()
     var job: ConsolePTY?
     var scrollY: CGFloat?
@@ -140,7 +142,8 @@ final class ConsolePanel: NSView {
     private var starts: [Int] = []
     private var epoch = -1
     var screen: ConsoleScreen { active.screen }
-    private(set) var target: ConsoleTarget?
+    private var workspace: ConsoleTarget?
+    var target: ConsoleTarget? { active.target }
     var job: ConsolePTY? { active.job }
     var preferredHeight: CGFloat = 235
     override var isFlipped: Bool { true }
@@ -156,7 +159,7 @@ final class ConsolePanel: NSView {
         for (button, icon, action) in [
             (clearButton,"eraser",#selector(clear)), (restartButton,"arrow.clockwise",#selector(restart)),
             (newButton,"plus",#selector(newTab)), (closeTabButton,"xmark",#selector(closeTab)),
-            (moreButton,"chevron.down",#selector(showTabs)), (closeButton,"xmark",#selector(hidePanel))
+            (moreButton,"ellipsis",#selector(showTabs)), (closeButton,"chevron.down",#selector(hidePanel))
         ] {
             button.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
             button.isBordered = false
@@ -262,11 +265,9 @@ final class ConsolePanel: NSView {
     }
     private func updateTabs() {
         let theme = Theme.shared
-        let shell: String
-        if case .remote = target { shell = "ssh" } else { shell = "zsh" }
         let ended = T("Session ended", "会话已结束")
-        path.stringValue = (job == nil ? ended + "  ·  " : "") + (target?.label ?? "")
-        path.toolTip = path.stringValue
+        path.stringValue = (job == nil ? ended + "  ·  " : "") + (target?.shortLabel ?? "")
+        path.toolTip = target?.label
         for (i,tab) in sessions.enumerated() {
             let b = tab.button
             if b.superview == nil {
@@ -277,11 +278,12 @@ final class ConsolePanel: NSView {
                 addSubview(b)
             }
             b.tag = i
+            let shell = tab.target?.profile == nil ? "zsh" : "ssh"
             let name = shell + " \(tab.number)"
-            b.toolTip = tab.job == nil ? name + " · " + ended : name
+            b.toolTip = name + "  ·  " + (tab.target?.label ?? "") + (tab.job == nil ? "  ·  " + ended : "")
             b.setAccessibilityLabel(b.toolTip)
             b.setAccessibilityValue(i == index ? 1 : 0)
-            b.attributedTitle = NSAttributedString(string: name, attributes: [
+            b.attributedTitle = NSAttributedString(string: (tab.activity ? "• " : "") + name, attributes: [
                 .font: NSFont.systemFont(ofSize: theme.uiFontSmall.pointSize, weight: i == index ? .semibold : .regular),
                 .foregroundColor: theme.chromeColor(i == index ? "accent" : "statusBarForeground")
             ])
@@ -304,7 +306,7 @@ final class ConsolePanel: NSView {
         heading.setFrameOrigin(NSPoint(x: 14, y: floor((header-heading.frame.height)/2)+2))
         var x = heading.isHidden ? 6 : heading.frame.maxX+12
         let right = (clearButton.isHidden ? closeButton : clearButton).frame.minX-4
-        let width = max(56,ceil(sessions.last!.button.attributedTitle.size().width)+20)
+        let width = max(56,ceil(sessions.map { $0.button.attributedTitle.size().width }.max() ?? 0)+20)
         let spare = right-x-24-19
         moreButton.isHidden = CGFloat(sessions.count)*width <= spare
         let count = max(1,Int((spare-(moreButton.isHidden ? 0 : 24))/width))
@@ -348,11 +350,13 @@ final class ConsolePanel: NSView {
         window?.makeFirstResponder(terminal)
     }
     private func saveScroll() {
+        if active.job?.hasJobs == true { active.activity = true }
         let rect = scroll.documentVisibleRect
         active.scrollY = rect.maxY >= terminal.bounds.height-6 ? nil : rect.minY
     }
     private func activate(_ i: Int) {
         index = i
+        active.activity = false
         terminal.unmarkText()
         terminal.string = ""
         epoch = -1
@@ -363,13 +367,17 @@ final class ConsolePanel: NSView {
         else { terminal.scrollToEndOfDocument(nil) }
     }
     @objc private func newTab() {
-        guard target != nil else { return }
+        guard let target else { return }
+        appendSession(target)
+        start()
+        window?.makeFirstResponder(terminal)
+    }
+    private func appendSession(_ destination: ConsoleTarget) {
         saveScroll()
         serial += 1
         sessions.append(ConsoleSession(serial))
         index = sessions.count-1
-        start()
-        window?.makeFirstResponder(terminal)
+        active.target = destination
     }
     @objc private func closeTab() {
         if sessions.count == 1 {
@@ -385,12 +393,48 @@ final class ConsolePanel: NSView {
     }
 
     func show(_ destination: ConsoleTarget, command: [String]? = nil) {
-        if destination != target {
-            if target != nil { stop() }
-            target = destination
-            start(command)
+        if workspace != destination || target == nil || command != nil {
+            workspace = destination
+            if let existing = sessions.lastIndex(where: { $0.target == destination && $0.job != nil }), command == nil {
+                if existing != index { saveScroll(); activate(existing) }
+            } else {
+                if target == nil { active.target = destination } else { appendSession(destination) }
+                start(command)
+            }
         }
         scheduleRender()
+    }
+
+    // SSH cannot report remote child PIDs, so always ask for live SSH tabs.
+    func confirmEnding(_ tabs: [ConsoleSession]? = nil) -> Bool {
+        let busy = (tabs ?? sessions).filter { tab in
+            guard let job = tab.job else { return false }
+            return tab.target?.profile != nil || job.hasJobs
+        }
+        guard !busy.isEmpty else { return true }
+        let alert = NSAlert()
+        alert.messageText = T("End console jobs and SSH sessions?", "结束运行中的任务和 SSH 会话？")
+        alert.informativeText = busy.compactMap { $0.button.toolTip }.joined(separator: "\n")
+        alert.addButton(withTitle: L("Cancel"))
+        alert.addButton(withTitle: T("End Sessions", "结束会话")).hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    func disconnect(_ profile: SSHProfile) -> Bool {
+        let matches = sessions.filter { $0.target?.profile == profile }
+        guard !matches.isEmpty else { return true }
+        guard confirmEnding(matches) else { return false }
+        let previous = active
+        if workspace?.profile == profile { workspace = nil }
+        if matches.count == sessions.count {
+            stop()
+            if !isHidden { hidePanel() }
+        } else {
+            for tab in matches { tab.stop(); tab.button.removeFromSuperview() }
+            sessions.removeAll { $0.target?.profile == profile }
+            activate(sessions.firstIndex(where: { $0 === previous }) ?? 0)
+        }
+        return true
     }
     private func start(_ command: [String]? = nil) {
         guard let target else { return }
@@ -406,10 +450,12 @@ final class ConsolePanel: NSView {
                 guard let self, let tab else { return }
                 tab.screen.feed(data)
                 if tab === self.active { self.scheduleRender() }
+                else if !tab.activity { tab.activity = true; self.updateTabs() }
             }
             p.ended = { [weak self, weak tab] in
                 guard let self, let tab else { return }
                 tab.stop()
+                tab.activity = false
                 self.updateTabs()
                 if tab === self.active { self.scheduleRender() }
             }
@@ -427,7 +473,7 @@ final class ConsolePanel: NSView {
         sessions = [ConsoleSession(1)]
         serial = 1
         index = 0
-        target = nil
+        workspace = nil
         terminal.string = ""
         epoch = -1
     }
@@ -437,7 +483,11 @@ final class ConsolePanel: NSView {
             job.send(text)
         } else { NSSound.beep() }
     }
-    @objc private func restart() { start(); window?.makeFirstResponder(terminal) }
+    @objc private func restart() {
+        guard confirmEnding([active]) else { return }
+        start()
+        window?.makeFirstResponder(terminal)
+    }
     @objc private func hidePanel() { owner?.toggleConsole(nil) }
     @objc func clear() {
         screen.clear()

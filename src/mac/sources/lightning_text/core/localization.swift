@@ -142,6 +142,8 @@ enum Localizer {
         Show All|显示全部
         New File|新建文件
         New Window|新建窗口
+        More options|更多选项
+        Open SSH Folder…|打开 SSH 远程文件夹…
         New Diagram|新建流程图
         Untitled Diagram|未命名流程图
         Diagram|流程图

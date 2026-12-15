@@ -112,6 +112,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var pendingUpdate: PreparedUpdate?
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard editors.allSatisfy({ $0.console?.confirmEnding() != false }) else {
+            pendingUpdate = nil
+            return .terminateCancel
+        }
         if let update = pendingUpdate {
             pendingUpdate = nil
             do {
@@ -146,6 +150,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.addButton(withTitle: L("Quit Without Recovery")).hasDestructiveAction = true
             return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        for editor in editors { editor.console?.stop() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

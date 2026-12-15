@@ -17,6 +17,7 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
     let preserveButton = FindButton()
     let replaceButton = FindButton()
     private let searchButton = FindButton()
+    private let disclosure = FindButton()
     private let filterButton = FindButton()
     private let folderButton = FindButton()
     private let scope = NSTextField(labelWithString: "")
@@ -73,7 +74,7 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
         for view in [queryRow, replaceRow, whereField, includeField, excludeField, scope] as [NSView] {
             form.addSubview(view)
         }
-        for (button, action) in [(searchButton, #selector(findOrCancel)), (replaceButton, #selector(replaceAll)),
+        for (button, action) in [(disclosure, #selector(toggleReplacement)), (searchButton, #selector(findOrCancel)), (replaceButton, #selector(replaceAll)),
                                  (folderButton, #selector(chooseFolder)), (filterButton, #selector(toggleFilters))] {
             button.target = self
             button.action = action
@@ -110,8 +111,7 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
             field.action = #selector(startSearch)
             field.delegate = self
         }
-        query.textView.nextKeyView = replacement.textView
-        replacement.textView.nextKeyView = whereField
+        updateVisibility()
         whereField.nextKeyView = query.textView
         whereField.stringValue = root == nil ? "<open files>" : "<open folders>"
         results.onOpen = { [weak self] hit in
@@ -131,10 +131,10 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
     required init?(coder: NSCoder) { fatalError() }
     deinit { task?.cancel() }
 
-    @objc private func changeLargeFiles() { invalidateResults() }
+    @objc private func changeLargeFiles() { updateFilterIndicator(); invalidateResults() }
 
     @objc private func showOmissions() {
-        guard !result.omissions.isEmpty else { return }
+        guard result.skipped > 0 else { return }
         let content = NSViewController()
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 440, height: min(370, CGFloat(result.skipped) * 64 + 28)))
         scroll.hasVerticalScroller = true
@@ -146,15 +146,25 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
         list.autoresizingMask = .width
         list.textContainer?.widthTracksTextView = true
         let rows = NSMutableAttributedString()
-        for entry in result.omissions {
-            rows.append(NSAttributedString(string: entry.reason.title + "\n", attributes: [
+        let deferred = result.deferredTabs.map { ($0, ProjectSearchResult.Reason.context) }
+        for (name, reason) in result.omissions.map({ ($0.url.path, $0.reason) }) + deferred {
+            rows.append(NSAttributedString(string: reason.title + "\n", attributes: [
                 .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.labelColor]))
-            rows.append(NSAttributedString(string: entry.url.path + "\n\n", attributes: [
+            rows.append(NSAttributedString(string: name + "\n\n", attributes: [
                 .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor]))
         }
         list.textStorage?.setAttributedString(rows)
         scroll.documentView = list
-        content.view = scroll
+        if result.needsFullSearch {
+            let button = NSButton(title: T("Search entire files once…", "仅本次读取全文搜索…"), target: self, action: #selector(confirmFullSearch))
+            button.sizeToFit()
+            let wrapper = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: scroll.frame.height + 42))
+            button.setFrameOrigin(NSPoint(x: 10, y: 8))
+            scroll.setFrameOrigin(NSPoint(x: 0, y: 42))
+            wrapper.addSubview(scroll)
+            wrapper.addSubview(button)
+            content.view = wrapper
+        } else { content.view = scroll }
         omissions.behavior = .transient
         omissions.contentViewController = content
         omissions.show(relativeTo: skipped.bounds, of: skipped, preferredEdge: .maxX)
@@ -166,9 +176,19 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
         needsLayout = true
     }
 
+    var sshLabel: String? { didSet { updateScope() } }
     private func updateScope() {
-        scope.stringValue = root?.path ?? T("Open files", "已打开的文件")
-        scope.toolTip = scope.stringValue
+        let whereText = whereField.stringValue
+        let folder = whereText.isEmpty || whereText == "<open folders>" || whereText == "<project>"
+        let target = whereText == "<current file>" ? T("Current file", "当前文件") :
+            (whereText == "<open files>" || (folder && root == nil) ? T("Open files", "已打开的文件") :
+                T("Local · ", "本地 · ") + (folder ? (root?.lastPathComponent ?? "") : whereText))
+        let remote = sshLabel.map { T("SSH · \($0) — open tabs only", "SSH · \($0) 仅已打开标签") } ?? ""
+        let filters = [includeField.stringValue, excludeField.stringValue.isEmpty ? "" : "−" + excludeField.stringValue,
+                       largeFiles.state == .on ? ">16 MiB" : ""].filter { !$0.isEmpty }
+        scope.stringValue = ([target] + filters).joined(separator: "  ·  ") + (remote.isEmpty ? "" : "   ·   " + T("SSH tabs only", "SSH 仅已打开标签"))
+        scope.toolTip = ([folder ? root?.path ?? target : whereText] + filters).joined(separator: "\n") + (remote.isEmpty ? "" : "\n" + remote)
+        needsLayout = true
     }
 
     func applySettings() {
@@ -206,13 +226,13 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
         preserveButton.toolTip = L("Match the original capitalization (⌥⌘A)")
         replaceButton.toolTip = L("Replace all matches (⌃⌥Enter)")
         folderButton.toolTip = L("Choose Folder…")
-        filterButton.toolTip = T("Include and exclude files", "包含和排除文件")
-        for button in [caseButton, wordButton, regexButton, preserveButton, searchButton, replaceButton, folderButton, filterButton] {
+        filterButton.toolTip = T("Scope, file patterns and large files", "搜索范围、过滤规则和大文件")
+        disclosure.toolTip = L("Replace")
+        for button in [disclosure, caseButton, wordButton, regexButton, preserveButton, searchButton, replaceButton, folderButton, filterButton] {
             button.setAccessibilityLabel(button.toolTip)
             button.contentTintColor = theme.chromeColor("panelForeground")
             button.needsDisplay = true
         }
-        updateScope()
         updateSearchButton()
         updateFilterIndicator()
         results.applySettings()
@@ -248,38 +268,35 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
         configure(searchButton, title: searching ? L("Cancel") : L("Find"), icon: searching ? "stop.fill" : "magnifyingglass")
         configure(replaceButton, title: L("Replace All"), icon: "arrow.triangle.2.circlepath")
         var y: CGFloat = 7
-        for (row, button) in [(queryRow, searchButton), (replaceRow, replaceButton)] {
+        for (row, button) in [(queryRow, searchButton), (replaceRow, replaceButton)] where !row.isHidden {
             let height = min(row.inputHeight, small ? line + 14 : line * 3 + 16)
             row.frame = NSRect(x: 9, y: y, width: max(1, w - actionWidth - 5), height: height)
             button.frame = NSRect(x: row.frame.maxX + 5, y: y, width: actionWidth, height: height)
             y += height + gap
         }
-        let optionWidth = min(56, floor((w - 34) / 4))
+        disclosure.frame = NSRect(x: 8, y: y, width: 25, height: line + 6)
+        let optionWidth = min(56, floor((w - 58) / (disclosure.isOn ? 4 : 3)))
         let word = optionWidth < 50 && !Localizer.chinese ? "“w”" : T("Word", "全词")
         if wordButton.title != word { wordButton.title = word }
         for (i, option) in [caseButton, wordButton, regexButton, preserveButton].enumerated() {
-            option.frame = NSRect(x: 9 + CGFloat(i) * optionWidth, y: y, width: optionWidth - 2, height: line + 6)
+            option.frame = NSRect(x: 34 + CGFloat(i) * optionWidth, y: y, width: optionWidth - 2, height: line + 6)
         }
         filterButton.frame = NSRect(x: w - 21, y: y, width: 30, height: line + 6)
         y += line + 6 + gap
         let fieldHeight = max(24, line + 6)
-        whereField.frame = NSRect(x: 9, y: y, width: max(1, w - 34), height: fieldHeight)
-        folderButton.frame = NSRect(x: w - 21, y: y, width: 30, height: fieldHeight)
-        y += fieldHeight + gap
-        for field in [includeField, excludeField] {
-            field.isHidden = !filterButton.isOn
-            if filterButton.isOn {
+        if filterButton.isOn {
+            whereField.frame = NSRect(x: 9, y: y, width: max(1, w - 34), height: fieldHeight)
+            folderButton.frame = NSRect(x: w - 21, y: y, width: 30, height: fieldHeight)
+            y += fieldHeight + gap
+            for field in [includeField, excludeField] {
                 field.frame = NSRect(x: 9, y: y, width: w, height: fieldHeight)
                 y += fieldHeight + gap
             }
+            largeFiles.frame = NSRect(x: 10, y: y, width: w - 2, height: line + 5)
+            y += line + 7
         }
-        largeFiles.frame = NSRect(x: 10, y: y, width: w - 2, height: line + 5)
-        y += line + 7
-        scope.isHidden = small && root == nil
-        if !scope.isHidden {
-            scope.frame = NSRect(x: 10, y: y, width: w - 2, height: line + 2)
-            y += line + 4
-        }
+        scope.frame = NSRect(x: 10, y: y, width: w - 2, height: line + 2)
+        y += line + 4
         let skipWidth = skipped.isHidden ? 0 : min(w * 0.48, ceil(skipped.fittingSize.width) + 7)
         let statusHeight = small ? line + 1 : min(2 * line + 5, ceil(status.cell?.cellSize(forBounds:
             NSRect(x: 0, y: 0, width: w - 2 - skipWidth, height: 100)).height ?? line) + 3)
@@ -317,6 +334,7 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
     }
     private func resetScope() {
         whereField.stringValue = root == nil ? "<open files>" : "<open folders>"
+        updateScope()
         invalidateResults()
         showMessage(L("Folder changed. Press Find to search."))
     }
@@ -347,10 +365,26 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
         if sender !== preserveButton { invalidateResults() }
     }
 
+    @objc func toggleReplacement() {
+        disclosure.isOn.toggle()
+        updateVisibility()
+        if disclosure.isOn { replacement.focus() } else { query.focus() }
+    }
+
+    private func updateVisibility() {
+        disclosure.symbol = disclosure.isOn ? "chevron.down" : "chevron.right"
+        for view in [replaceRow, replaceButton, preserveButton] as [NSView] { view.isHidden = !disclosure.isOn }
+        for view in [whereField, folderButton, includeField, excludeField, largeFiles] as [NSView] { view.isHidden = !filterButton.isOn }
+        query.textView.nextKeyView = disclosure.isOn ? replacement.textView : (filterButton.isOn ? whereField : nil)
+        replacement.textView.nextKeyView = filterButton.isOn ? whereField : query.textView
+        needsLayout = true
+    }
+
     private var revealFilters = false
     @objc func toggleFilters() {
         filterButton.isOn.toggle()
         revealFilters = filterButton.isOn
+        updateVisibility()
         updateFilterIndicator()
         whereField.nextKeyView = filterButton.isOn ? includeField : query.textView
         includeField.nextKeyView = excludeField
@@ -359,7 +393,8 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
     }
 
     private func updateFilterIndicator() {
-        let filtered = !includeField.stringValue.isEmpty || !excludeField.stringValue.isEmpty
+        updateScope()
+        let filtered = largeFiles.state == .on || !includeField.stringValue.isEmpty || !excludeField.stringValue.isEmpty
         filterButton.symbol = filterButton.isOn || filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"
         filterButton.contentTintColor = Theme.shared.chromeColor(filtered ? "accent" : "panelForeground")
     }
@@ -387,7 +422,20 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
         showMessage(L("Search changed. Press Find to update results."))
     }
 
-    @objc func startSearch() {
+    @objc private func confirmFullSearch() {
+        omissions.close()
+        let alert = NSAlert()
+        alert.messageText = T("Search entire large files?", "读取整个大文件进行搜索？")
+        alert.informativeText = T("Regex, multiline or non-UTF-8 searches can require several times the file size in memory. This applies to this search only.",
+                                  "正则、多行或非 UTF-8 搜索可能占用文件大小数倍的内存。授权仅限本次搜索。")
+        alert.addButton(withTitle: L("Cancel"))
+        alert.addButton(withTitle: T("Search Once", "仅本次搜索"))
+        if alert.runModal() == .alertSecondButtonReturn { runSearch(allowFullSearch: true) }
+    }
+
+    @objc func startSearch() { runSearch(allowFullSearch: false) }
+    private func runSearch(allowFullSearch: Bool) {
+        updateFilterIndicator()
         invalidateResults()
         let current = revision
         guard !query.stringValue.isEmpty else { showMessage(L("Enter a query.")); return }
@@ -420,7 +468,7 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
         showMessage(L("Searching…"))
         task = Task.detached(priority: .userInitiated) { [weak self] in
             let result = ProjectSearch.search(root: root, snapshots: inputs, expression: expression,
-                scope: scope, excludedSuffixes: excluded, includeLarge: includeLarge, singleLine: singleLine,
+                scope: scope, excludedSuffixes: excluded, includeLarge: includeLarge, singleLine: singleLine, allowFullSearch: allowFullSearch,
                 cancelled: { Task.isCancelled })
             guard !Task.isCancelled else { return }
             await MainActor.run { [weak self] in
@@ -451,6 +499,7 @@ final class ProjectSearchView: NSView, NSTextFieldDelegate {
 
     @objc func replaceAll() { replace(nil, wholeFile: false) }
     private func replace(_ hit: ProjectSearchHit?, wholeFile: Bool) {
+        guard disclosure.isOn else { toggleReplacement(); return }
         guard !searching, !result.readOnly, !result.hits.isEmpty, searchedSignature == signature else {
             showMessage(L("Run Find with the current query and scope before replacing."))
             return

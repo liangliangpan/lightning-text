@@ -12,6 +12,16 @@ enum ConsoleTarget: Equatable {
         case .remote(let profile, let path): return profile.label + ":" + path
         }
     }
+    var shortLabel: String {
+        switch self {
+        case .local(let url): return T("Local", "本地") + " · " + url.lastPathComponent
+        case .remote(let profile, let path): return profile.label + " · " + (path as NSString).lastPathComponent
+        }
+    }
+    var profile: SSHProfile? {
+        if case .remote(let profile, _) = self { return profile }
+        return nil
+    }
     // Use the user's SSH config and keys. A failed connection must never
     // drop the user into a local shell with a remote title.
     var command: [String] {
@@ -82,6 +92,14 @@ final class ConsolePTY {
         guard master >= 0 else { return }
         var size = winsize(ws_row: UInt16(rows), ws_col: UInt16(cols), ws_xpixel: 0, ws_ypixel: 0)
         _ = ioctl(master, TIOCSWINSZ, &size)
+    }
+    // Inspect jobs only when leaving a session. Never poll idle shells.
+    var hasJobs: Bool {
+        guard pid > 1, master >= 0 else { return false }
+        let foreground = tcgetpgrp(master)
+        if foreground > 1 && foreground != pid { return true }
+        var child: pid_t = 0
+        return proc_listchildpids(pid, &child, Int32(MemoryLayout<pid_t>.size)) > 0
     }
     func stop() {
         guard master >= 0 else { return }

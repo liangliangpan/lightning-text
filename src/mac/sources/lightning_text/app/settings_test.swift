@@ -266,6 +266,8 @@ enum SettingsTest {
                   "Reset Font Size restores 14 pt without changing custom padding")
             let foreground = dialog.controlsForTesting["color.foreground"] as! NSColorWell
             check(!foreground.isEnabled && dialog.controlsForTesting["theme.configure"] != nil, "built-ins locked with configuration button")
+            let quick = dialog.controlsForTesting["theme.quick"] as! NSButton
+            check(quick.isHidden && dialog.consolePreview.font == SettingsStore.shared.settings.consoleFont, "hide locked palette and preview console font")
             let gear = dialog.controlsForTesting["theme.configure"] as! NSButton
             gear.performClick(nil)
             settle()
@@ -300,6 +302,10 @@ enum SettingsTest {
             }
             designer.save()
             check(foreground.isEnabled && Theme.shared.color("background").preferenceHex == "#132235FF", "apply a cloned palette")
+            check(!quick.isHidden && foreground.isHiddenOrHasHiddenAncestor, "custom color shortcuts start collapsed")
+            quick.performClick(nil)
+            check(!foreground.isHiddenOrHasHiddenAncestor, "reveal custom colors")
+            quick.performClick(nil)
             let cancelled = ThemeEditor(store: .shared)
             cancelled.nameForTesting.stringValue = "Discard"
             cancelled.cancelEdits()
@@ -422,7 +428,12 @@ enum SettingsTest {
             check(pages.trackingMode == .selectOne && pages.segmentCount == 5 &&
                   (0..<5).map { pages.label(forSegment: $0) } == ["Appearance", "Editing", "File Associations", "Plug-ins", "Keyboard Shortcuts"].map(L),
                   "settings uses five localized native tabs")
-            selectPage(dialog, 4)
+            selectPage(dialog, 0)
+            CommandCatalog.perform(id: "help.shortcuts", on: controller)
+            check(pages.selectedSegment == 4, "help and palette open keyboard settings")
+            let console = CommandCatalog.all.first { $0.id == "view.console" }
+            check(console?.menuItem?.action == #selector(MainWindowController.toggleConsole(_:)) &&
+                  console?.shortcut == "⌃`" && console?.match("terminal") != nil, "palette uses console menu shortcut")
             guard let keys = dialog.shortcuts, let menu = NSApp.mainMenu as? ShortcutMenu,
                   let save = menu.commands.first(where: { $0.id == "Save" }) else { check(false,"shortcut catalog"); return 1 }
             keys.filter.stringValue = L("Save")

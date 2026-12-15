@@ -525,6 +525,15 @@ final class Document {
         return diskVersion?.change(at: url.resolvingSymlinksInPath(), beforeSaving: beforeSaving)
     }
 
+    var savingRemote = false
+    var saveAgain = false
+    func markRemoteSnapshot(_ bytes: Data, revision: Int, mode: UUID) {
+        if mode == modeID { savedRevision = revision }
+        keepLocalCopy = false
+        savedContent = .bytes(bytes)
+        dirtyKey = ""
+    }
+
     func markRemoteSaved(_ bytes: Data) {
         if let binary { binary.markSaved() }
         else { savedRevision = undo.revision; undo.finishGroup(with: selections) }

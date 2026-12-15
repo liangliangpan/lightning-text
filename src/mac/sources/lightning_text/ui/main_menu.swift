@@ -121,7 +121,7 @@ enum MainMenu {
         fileMenu.addItem(newWindow)
         fileMenu.addItem(item("New Diagram", #selector(MainWindowController.newDiagram(_:)), ""))
         fileMenu.addItem(item("Open…", #selector(MainWindowController.openDocument(_:)), "o"))
-        fileMenu.addItem(item(T("Open SSH Folder…", "打开 SSH 远程文件夹…"), #selector(MainWindowController.openSSHFolder(_:)), ""))
+        fileMenu.addItem(item("Open SSH Folder…", #selector(MainWindowController.openSSHFolder(_:)), ""))
         fileMenu.addItem(item("Open in Hex…", #selector(MainWindowController.openHex(_:)), "o", [.command, .option]))
         let recent = NSMenu(title: "Open Recent")
         fileMenu.addItem(withTitle: recent.title, action: nil, keyEquivalent: "").submenu = recent
@@ -333,7 +333,7 @@ enum MainMenu {
         }
         helpMenu.addItem(withTitle: samples.title, action: nil, keyEquivalent: "").submenu = samples
         helpMenu.addItem(.separator())
-        helpMenu.addItem(item("Keyboard Shortcuts", #selector(MainWindowController.showCommandPalette(_:)), "?", [.command, .shift]))
+        helpMenu.addItem(item("Keyboard Shortcuts", #selector(MainWindowController.openShortcutSettings(_:)), "?", [.command, .shift]))
         helpMenu.addItem(withTitle: "Plug-in Protocol", action: #selector(MainWindowController.openPluginProtocol(_:)), keyEquivalent: "")
         helpMenu.addItem(withTitle: "LightningText README", action: #selector(MainWindowController.openReadme(_:)), keyEquivalent: "")
         helpMenu.addItem(.separator())

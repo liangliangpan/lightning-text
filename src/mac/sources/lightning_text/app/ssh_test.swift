@@ -31,7 +31,10 @@ enum SSHTest {
             try check(SFTP.validName("a $'中文 #%.txt") && !SFTP.validName("../x") &&
                       !SFTP.validName("..") && !SFTP.validName(""), "names")
             let config = ProcessInfo.processInfo.environment["LT_TEST_SSH_CONFIG"]
-            let session = SSHSession(try SSHProfile("test-lightning")) { job in
+            // A supplied loopback config owns its user and port. Exercise the
+            // percent-encoded profile label with the local SFTP fixture.
+            let profile = try config == nil ? SSHProfile("dev@test-lightning", port: "2222") : SSHProfile("test-lightning")
+            let session = SSHSession(profile) { job in
                 if let config { job.arguments = ["-F", config] + (job.arguments ?? []) }
                 else {
                     job.executableURL = URL(fileURLWithPath: "/usr/libexec/sftp-server")
@@ -70,7 +73,15 @@ enum SSHTest {
             controller.activeEditorForPreview.insertText("// edit\n", replacementRange: NSRange(location: 0, length: 0))
             let snapshot = try controller.snapshot()
             try check(snapshot.entries.contains { $0.path == nil && $0.draft != nil }, "unbound draft")
+            let roundTrip = try JSONDecoder().decode(EditorSession.self, from: JSONEncoder().encode(snapshot))
+            let draft = try roundTrip.entries.first(where: { $0.origin != nil })?.restore()
+            try check(draft?.remote?.url == url && draft?.remote?.digest == doc.remote?.digest && draft?.isDirty == true,
+                      "offline recovery preserves SSH origin and conflict baseline")
             controller.saveDocument(nil)
+            try check(doc.savingRemote && NSApp.modalWindow == nil, "background save")
+            doc.insertText("pending")
+            try check(wait { !doc.savingRemote } && doc.isDirty, "later edits remain unsaved")
+            doc.undoLast()
             try check(!doc.isDirty && (try? Data(contentsOf: source)) == Data("// edit\r\nlet a = 1\r\n".utf8), "save CRLF")
             let mode = try fm.attributesOfItem(atPath: source.path)[.posixPermissions] as? Int
             try check(mode == 0o640, "mode preserved")
@@ -89,7 +100,7 @@ enum SSHTest {
             try session.sync { ssh in
                 try ssh.create(created)
                 try check((try? ssh.create(created)) == nil, "exclusive create")
-                try ssh.save(payload, to: created, expecting: SHA256.hash(data: Data()))
+                try ssh.save(payload, to: created, expecting: Data(SHA256.hash(data: Data())))
                 try check(try ssh.load(created) == payload, "pipelined round trip")
                 try ssh.rename(created, to: moved)
                 try check((try? ssh.remove(dir)) == nil, "non-empty folder protected")

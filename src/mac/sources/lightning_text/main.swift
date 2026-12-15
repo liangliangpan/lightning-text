@@ -1,6 +1,7 @@
 import AppKit
 
 let arguments = CommandLine.arguments
+#if DEBUG || LIGHTNINGTEXT_TESTS
 if arguments.contains("--updatetest") { exit(MainActor.assumeIsolated { UpdateTest.run() }) }
 if arguments.contains("--newwindowtest") { exit(NewWindowTest.run()) }
 if arguments.contains("--fileactiontest") { exit(FileActionTest.run()) }
@@ -152,6 +153,14 @@ if arguments.contains("--menutest") {
     MenuTest.run()
     exit(0)
 }
+
+#else
+// A stale test command must fail, never launch the GUI and look like a pass.
+if arguments.dropFirst().first.map({ $0.hasPrefix("--") && $0.hasSuffix("test") }) == true {
+    fputs("Use python3 src/mac/tools/regression.py or a debug build for self-tests.\n", stderr)
+    exit(2)
+}
+#endif
 
 if let index = arguments.firstIndex(of: "--bench"), index + 1 < arguments.count {
     Bench.run(path: arguments[index + 1])

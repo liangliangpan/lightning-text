@@ -228,6 +228,37 @@ enum AdvancedEditingTest {
             search.results.activate(row: 1)
             check(wait { !controller.isOpeningFiles } && controller.activeDocument.url == large &&
                   controller.activeDocument.selections.primary.start == last.range.location, "navigate to last line")
+            let openSnapshot = search.snapshots(try SearchScope("<open files>", root: directory))
+            let streamedTab = ProjectSearch.search(root: nil, snapshots: openSnapshot,
+                expression: try ProjectSearch.expression("LT-unique", regex: false, caseSensitive: true, wholeWord: false),
+                singleLine: true, cancelled: { false })
+            check(streamedTab.hits.first?.range == last.range && streamedTab.hits.first?.source.buffer == nil &&
+                  streamedTab.hits.first?.source.generation != nil, "open buffer search has bounded results")
+            try fm.removeItem(at: large)
+            let sample = Data(repeating: 97, count: ProjectSearch.blockSize - 1)
+            let writer = try FileHandle(forWritingTo: {
+                fm.createFile(atPath: large.path, contents: nil)
+                return large
+            }())
+            try writer.write(contentsOf: sample)
+            try writer.write(contentsOf: Data("😀\r\n".utf8))
+            try writer.write(contentsOf: Data(repeating: 98, count: ProjectSearch.blockSize - 7))
+            try writer.write(contentsOf: Data(" 汉😀word-END!\r\n".utf8))
+            for _ in 0..<31 { try writer.write(contentsOf: sample) }
+            try writer.close()
+            let literal = try ProjectSearch.expression("汉😀word-END", regex: false, caseSensitive: false, wholeWord: true)
+            let boundary = ProjectSearch.search(root: directory, snapshots: [], expression: literal,
+                includeLarge: true, singleLine: true, cancelled: { false })
+            check(boundary.hits.count == 1 && boundary.hits[0].line == 2 &&
+                  boundary.hits[0].column == ProjectSearch.blockSize - 5 &&
+                  boundary.hits[0].range.location == 2 * ProjectSearch.blockSize - 4, "UTF8 split, CRLF and whole word across blocks")
+            let guarded = ProjectSearch.search(root: directory, snapshots: [], expression: literal, includeLarge: true, cancelled: { false })
+            check(guarded.needsFullSearch, "no silent full-file fallback")
+            var visits = 0
+            _ = ProjectSearch.search(root: directory, snapshots: [], expression: literal, includeLarge: true, singleLine: true) {
+                visits += 1; return visits > 80
+            }
+            check(visits >= 81 && visits < 100, "cancel mid-block")
             let many = SearchSource(id: "many", url: nil, title: "many", text: String(repeating: "needle\n", count: 10002))
             let bounded = ProjectSearch.search(root: directory, snapshots: [many], expression: expression, cancelled: { false })
             check(bounded.hits.count == 10_000 && bounded.limited, "result limit reported")

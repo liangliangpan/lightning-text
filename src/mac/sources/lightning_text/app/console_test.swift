@@ -136,12 +136,26 @@ enum ConsoleTest {
             try check(panel.job != nil && !joined(panel).contains("LT_OK"), "fresh console after last close")
             panel.newButton.performClick(nil)
             let oldPIDs = panel.sessions.compactMap { $0.job?.pid }
+            panel.send("sleep 15\r")
+            try check(wait { panel.job?.hasJobs == true }, "running job detection")
             let second = root.appendingPathComponent("next folder", isDirectory: true)
             try fm.createDirectory(at: second, withIntermediateDirectories: true)
             editor.open(urls: [second])
             panel.send("pwd\r")
             try check(wait { joined(panel).contains("next folder") && panel.job?.pid != pid }, "workspace follows folder")
-            try check(wait { panel.sessions.count == 1 && oldPIDs.allSatisfy { kill($0,0) == -1 } }, "workspace ends old sessions")
+            try check(panel.sessions.count == 3 && oldPIDs.allSatisfy { kill($0,0) == 0 }, "switch protects jobs")
+            let secondPID = panel.job?.pid
+            editor.toggleConsole(nil)
+            editor.open(urls: [root])
+            editor.toggleConsole(nil)
+            try check(panel.sessions.count == 3 && panel.job?.pid == oldPIDs.last && panel.job?.hasJobs == true,
+                      "hidden switch reuses previous root and job")
+            panel.send("\u{03}")
+            try check(wait { panel.job?.hasJobs == false }, "interrupt foreground task")
+            panel.sessions[2].button.performClick(nil)
+            panel.closeButton.performClick(nil)
+            editor.toggleConsole(nil)
+            try check(panel.job?.pid == secondPID, "toggle preserves manually selected tab")
             let target = ConsoleTarget.remote(try SSHProfile("test-console"), "/space 'q'")
             try check(target.command.first == "/usr/bin/ssh" && target.command.last?.contains("'\\''") == true, "quoted SSH cwd")
             if let path = ProcessInfo.processInfo.environment["LT_TEST_CONSOLE_CONFIG"] {

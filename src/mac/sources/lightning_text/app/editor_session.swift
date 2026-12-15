@@ -4,6 +4,28 @@ import CryptoKit
 /// Clean documents are reopened from their files. Dirty documents carry their
 /// own contents and the digest of the version on which the edits were based.
 struct EditorSession: Codable {
+    // Restore only unsaved buffers. Never reconnect or transmit on launch.
+    struct RemoteOrigin: Codable {
+        let host: String
+        let port: String
+        let url: URL
+        let digest: Data
+
+        init(_ file: RemoteFile) {
+            host = file.profile.host
+            port = file.profile.port
+            url = file.url
+            digest = file.digest
+        }
+        var file: RemoteFile? {
+            guard let profile = try? SSHProfile(host, port: port), url.scheme == "sftp",
+                  url.host == "remote", !url.hasDirectoryPath,
+                  URLComponents(url: url, resolvingAgainstBaseURL: false)?.user == profile.label,
+                  url.path.hasPrefix("/"), !url.path.contains("\0"), digest.count == 32 else { return nil }
+            return RemoteFile(profile: profile, url: url, digest: digest)
+        }
+    }
+
     struct Entry: Codable {
         let path: String?
         let hex: Bool
@@ -15,6 +37,7 @@ struct EditorSession: Codable {
         let scrollY: CGFloat
         // Sessions written before per-tab previews omit this field.
         var previewMode: EditorTab.PreviewMode?
+        var origin: RemoteOrigin?
 
         static func capture(_ tab: EditorTab, draft: Document.Draft? = nil) -> Entry {
             let doc = tab.document
@@ -31,7 +54,7 @@ struct EditorSession: Codable {
                          explicitEncoding: doc.explicitEncoding?.rawValue, draft: draft, selections: selections,
                          primary: doc.selections.primaryIndex,
                          scrollY: tab.pendingScrollY ?? tab.scrollView?.contentView.bounds.minY ?? tab.loadedEditor?.scrollY ?? tab.scrollY,
-                         previewMode: tab.previewMode)
+                         previewMode: tab.previewMode, origin: draft == nil ? nil : doc.remote.map(RemoteOrigin.init))
         }
 
         func makeTab(host: MainWindowController, loaded: Document? = nil) throws -> EditorTab? {
@@ -55,6 +78,7 @@ struct EditorSession: Codable {
             let doc: Document
             if let draft {
                 doc = try Document(draft: draft, url: url, preferred: preferred)
+                if url == nil { doc.remote = origin?.file }
                 doc.syntax = SyntaxRegistry.syntax(named: syntax)
             } else if let loaded { doc = loaded }
             else if let url {

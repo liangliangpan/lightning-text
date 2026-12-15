@@ -5,7 +5,7 @@ import CryptoKit
 final class SSHFolder {
     let session: SSHSession
     let root: URL
-    var title: String { session.profile.label + " · " + (root.path == "/" ? "/" : root.lastPathComponent) }
+    var title: String { "SSH · " + session.profile.label + " · " + (root.path == "/" ? "/" : root.lastPathComponent) }
     var children: [URL: [URL]] = [:]
     var expanded: Set<URL> = []
     var loading: Set<URL> = []
@@ -60,7 +60,7 @@ final class SSHFolder {
 
 extension MainWindowController {
     @objc func openSSHFolder(_ sender: Any?) {
-        guard connectingSSH == nil else { return }
+        guard connectingSSH == nil, checkRemoteSaves(tabs.map { $0.document }) else { return }
         let alert = NSAlert()
         alert.messageText = T("Open SSH Folder", "打开 SSH 远程文件夹")
         alert.informativeText = T("Use a trusted SSH host with a key or SSH Agent. Leave Port blank to use your SSH config.",
@@ -83,7 +83,7 @@ extension MainWindowController {
         let profile = activeDocument.remote?.profile ?? sshFolder?.session.profile
         host.stringValue = profile?.host ?? ""
         port.stringValue = profile?.port ?? ""
-        path.stringValue = sshFolder?.root.path ?? activeDocument.remote?.url.deletingLastPathComponent().path ?? ""
+        path.stringValue = activeDocument.remote?.url.deletingLastPathComponent().path ?? sshFolder?.root.path ?? ""
         alert.accessoryView = box
         alert.window.initialFirstResponder = host
         alert.addButton(withTitle: T("Connect", "连接"))
@@ -117,6 +117,7 @@ extension MainWindowController {
             self.connectingSSH = nil
             do {
                 let (url, files) = try result.get()
+                guard self.checkRemoteSaves(self.tabs.map { $0.document }) else { session.disconnect(); return }
                 let restoreConsole = self.console?.isHidden == false
                 self.disconnectSSH()
                 let folder = SSHFolder(session, root: url, files: files, owner: self)
@@ -125,6 +126,8 @@ extension MainWindowController {
                 if restoreConsole && self.console?.isHidden == true { self.toggleConsole(nil) }
                 else { self.syncConsole() }
                 self.sidebar.list.ssh = folder
+                self.projectSearch?.sshLabel = label
+                self.updateGitSidebar(refresh: false)
                 self.showFilesPanel(nil)
                 self.sidebar.list.scrollToVisible(NSRect(x: 0, y: 0, width: 1, height: 1))
                 self.toolStatus("SSH  ·  " + label + ":" + url.path)
@@ -141,15 +144,13 @@ extension MainWindowController {
         connectingSSH = nil
         guard let folder = sshFolder else { return }
         for case let view as LogWindow in Array(dataWindows.values) where view.ssh === folder.session { view.close() }
-        if case .remote = console?.target {
-            console?.stop()
-            if console?.isHidden == false { toggleConsole(nil) }
-        }
         consoleUsesSSH = false
         upload?.cancel()
         folder.session.disconnect()
         sshFolder = nil
         sidebar.list.ssh = nil
+        projectSearch?.sshLabel = tabs.isEmpty ? nil : activeDocument.remote?.profile.label
+        if !tabs.isEmpty { updateGitSidebar(refresh: false) }
         updateStatusBar()
     }
 
@@ -169,7 +170,8 @@ extension MainWindowController {
             if picker.runModal() == .OK, let source = picker.url, sshFolder === folder {
                 uploadFolder(source, to: url, folder: folder)
             }
-        case .disconnect: disconnectSSH()
+        case .disconnect:
+            if checkRemoteSaves(tabs.map { $0.document }), console?.disconnect(folder.session.profile) != false { disconnectSSH() }
         case .refresh: folder.refresh(url)
         case .open: openRemote(url, in: folder)
         case .monitorTail: monitorTail(url, ssh: folder.session)
@@ -263,7 +265,7 @@ extension MainWindowController {
             guard let doc = Document.decode(data, url: nil) else {
                 throw FileActionError(T("Only text files can be edited over SSH.", "仅支持通过 SSH 编辑文本文件。"))
             }
-            doc.remote = RemoteFile(profile: profile, url: url, digest: SHA256.hash(data: data))
+            doc.remote = RemoteFile(profile: profile, url: url, digest: Data(SHA256.hash(data: data)))
             return doc
         }) { [weak self, weak folder] result in
             guard let self, let folder, self.sshFolder === folder else { return }
@@ -284,6 +286,48 @@ extension MainWindowController {
                 } else { self.showToolError(error, title: folder.title) }
             }
         }
+    }
+
+    // Save a specific text revision. New edits start a separate undo group.
+    func saveRemoteSnapshot(_ doc: Document, file: RemoteFile, session: SSHSession) {
+        if doc.savingRemote { doc.saveAgain = true; return }
+        guard doc.isDirty else { return }
+        do {
+            let bytes = try doc.encodedText()
+            doc.endUndoGroup()
+            let revision = doc.undo.revision, mode = doc.modeID
+            doc.savingRemote = true
+            updateStatusBar()
+            session.submit({ client -> Data in
+                try client.save(bytes, to: file.url, expecting: file.digest)
+                return Data(SHA256.hash(data: bytes))
+            }) { [weak self] outcome in
+                doc.savingRemote = false
+                let again = doc.saveAgain
+                doc.saveAgain = false
+                guard let self, doc.remote?.url == file.url else { return }
+                do {
+                    doc.remote?.digest = try outcome.get()
+                    doc.markRemoteSnapshot(bytes, revision: revision, mode: mode)
+                    self.refreshChrome()
+                    self.checkpointNow()
+                    if again, doc.isDirty, let next = doc.remote, self.sshFolder?.session === session,
+                       doc.binary == nil, doc.richText == nil {
+                        self.saveRemoteSnapshot(doc, file: next, session: session)
+                    }
+                } catch {
+                    self.refreshChrome()
+                    self.showToolError(error, title: file.title)
+                }
+            }
+        } catch { showToolError(error, title: file.title) }
+    }
+
+    func checkRemoteSaves(_ documents: [Document]) -> Bool {
+        guard let saving = documents.first(where: { $0.savingRemote }) else { return true }
+        toolStatus(T("Wait for the SSH save to finish", "请等待 SSH 保存完成") + " · " + saving.displayName)
+        NSSound.beep()
+        return false
     }
 
     // Save All and the close confirmation both need the real write result.
@@ -320,7 +364,7 @@ extension MainWindowController {
             NSApp.runModal(for: panel)
             panel.orderOut(nil)
             guard let outcome else { return false }
-            document.remote?.digest = try outcome.get()
+            document.remote?.digest = Data(try outcome.get())
             document.markRemoteSaved(bytes)
             refreshChrome()
             if checkpoint { checkpointNow() }

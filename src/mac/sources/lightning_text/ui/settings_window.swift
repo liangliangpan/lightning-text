@@ -10,6 +10,8 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
     private let message = NSTextField(wrappingLabelWithString: "")
     private var controls: [String: NSControl] = [:]
     private var preview = NSTextView()
+    private var quickColors = NSStackView()
+    private(set) var consolePreview = NSTextField(labelWithString: "")
     private var observers: [NSObjectProtocol] = []
     private var language = ""
     private var rebuilding = false
@@ -172,7 +174,11 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
         selector.widthAnchor.constraint(equalToConstant: 236).isActive = true
         let reset = button("Reset Colors", action: #selector(resetColors))
         controls["theme.reset"] = reset
-        let colors = stack([
+        let colorToggle = button(T("Quick colors", "常用颜色"), action: #selector(toggleQuickColors))
+        colorToggle.setButtonType(.pushOnPushOff)
+        colorToggle.bezelStyle = .roundRect
+        controls["theme.quick"] = colorToggle
+        quickColors = stack([
             stack([color("foreground", title: "Foreground"), color("background", title: "Background")]),
             stack([color("selection", title: "Selection background"), color("selectionForeground", title: "Selection text")]),
             stack([color("caret", title: "Caret"), color("lineHighlight", title: "Current line")]),
@@ -189,7 +195,13 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
         preview.minSize = .zero; preview.isVerticallyResizable = true
         preview.autoresizingMask = [.width]
         preview.textContainer?.widthTracksTextView = true
-        previewScroll.heightAnchor.constraint(equalToConstant: 98).isActive = true
+        consolePreview = NSTextField(labelWithString: "  ❯  git status   ~/src")
+        consolePreview.setAccessibilityLabel(L("Console font"))
+        consolePreview.lineBreakMode = .byTruncatingTail
+        consolePreview.drawsBackground = true
+        consolePreview.widthAnchor.constraint(equalToConstant: 586).isActive = true
+        consolePreview.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        previewScroll.heightAnchor.constraint(equalToConstant: 94).isActive = true
         previewScroll.widthAnchor.constraint(equalToConstant: 586).isActive = true
         let appearance = stack([
             stack([label("Interface language", width: 130), popup("language", [("en", "English"), ("zh-Hans", "简体中文")], value: s.language),
@@ -200,8 +212,9 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
                    label("Line padding"), number("lightningtext_line_padding", value: Double(s.linePadding), min: 0, max: 24)]),
             hint("Extra space above and below each text line, in points."),
             stack([label("Console font", width: 130), consoleFont, label(T("Size", "字号")), consoleSize]),
-            stack([label("Theme", width: 130), selector, configure]),
-            colors,
+            consolePreview,
+            stack([label("Theme", width: 130), selector, configure, colorToggle]),
+            quickColors,
             stack([label("Transparency (%)", width: 150), number("opacity", value: Double(s.opacity), min: 0, max: 90)]),
             hint(T("Use the gear to duplicate a built-in theme or edit a custom palette.", "点击齿轮可复制内置主题或编辑自定义配色。")),
             label("Live preview"), previewScroll
@@ -423,6 +436,10 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
         refreshAssociations()
     }
 
+    @objc private func toggleQuickColors(_ sender: NSButton) {
+        quickColors.isHidden = sender.state != .on
+    }
+
     private func refresh() {
         if language != store.settings.language, !rebuilding { rebuild(); return }
         refreshPage()
@@ -432,6 +449,14 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
         message.textColor = store.errorMessage == nil ? .secondaryLabelColor : .systemRed
         let editable = store.settings.customThemes[store.settings.colorScheme] != nil
         controls["theme.reset"]?.isEnabled = editable
+        if let toggle = controls["theme.quick"] as? NSButton {
+            toggle.isHidden = !editable
+            if !editable { toggle.state = .off }
+            toggleQuickColors(toggle)
+        }
+        consolePreview.font = store.settings.consoleFont
+        consolePreview.backgroundColor = Theme.shared.color("background")
+        consolePreview.textColor = Theme.shared.color("foreground")
         if let selector = controls["color_scheme"] as? NSPopUpButton {
             let names = CustomTheme.builtIns + store.settings.customThemes.keys.sorted()
             if names != selector.itemArray.compactMap({ $0.representedObject as? String }) {
@@ -456,7 +481,7 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
                 else if let value = json[key] { field.stringValue = String(describing: value) }
             }
         }
-        let sample = L("Live preview") + "\nHello 世界 · Aa Bb 0123456789\n{ \"editor\": \"LightningText\", \"ready\": true }"
+        let sample = "// LightningText\nHello 世界 · Aa Bb 0123456789\n{ \"editor\": \"LightningText\", \"ready\": true }"
         preview.textStorage?.setAttributedString(NSAttributedString(string: sample, attributes: RichTextBuffer.textAttributes))
         preview.backgroundColor = Theme.shared.color("background")
         preview.selectedTextAttributes = [.backgroundColor: Theme.shared.color("selection"),
@@ -468,8 +493,9 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
         preview.needsDisplay = true
     }
 
-    func selectPluginPage() {
-        guard let index = pages.firstIndex(of: "Plug-ins") else { return }
+    func selectPluginPage() { selectPage(named: "Plug-ins") }
+    func selectPage(named title: String) {
+        guard let index = pages.firstIndex(of: title) else { return }
         pageSelector.selectedSegment = index
         selectPage(pageSelector)
     }

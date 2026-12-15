@@ -89,6 +89,11 @@ enum NavigationTest {
                 _ = palette.control(palette.field, textView: NSTextView(), doCommandBy: #selector(NSResponder.moveDown(_:)))
             }
             check(palette.visibleRange.contains(12), "palette scrolls with selection")
+            for (query, id) in [("terminal", "view.console"), ("终端", "view.console"), ("SSH", "file.ssh"),
+                                ("tail", "tools.tail"), ("快捷键", "help.shortcuts"), ("new window", "file.newWindow")] {
+                controller.overlayDidChangeQuery(query)
+                check(palette.items.first?.payload as? String == id, "command alias " + query)
+            }
             controller.overlayDidChangeQuery("Format JSON")
             check(palette.firstVisible == 0 && palette.selected == 0 && palette.items.first?.title.contains("Format JSON") == true,
                   "filter resets selection and viewport")

@@ -141,6 +141,7 @@ final class FindPanelView: NSView {
     private let selectionButton = FindButton()
     private let wrapButton = FindButton()
     private let preserveButton = FindButton()
+    private let moreOptions = FindButton()
     private let asciiButton = FindButton()
     private let nextButton = FindButton()
     private let previousButton = FindButton()
@@ -195,6 +196,8 @@ final class FindPanelView: NSView {
         button(selectionButton, "Selection", "Find and replace only in the captured selections", #selector(toggleSelection))
         button(wrapButton, "Wrap", "Continue from the other end of the document", #selector(toggleWrap))
         button(preserveButton, "Preserve case", "Match the original capitalization (⌥⌘A)", #selector(togglePreserve))
+        button(moreOptions, "…", "More options", #selector(showOptions))
+        moreOptions.symbol = "ellipsis"
         button(asciiButton, "ASCII", "ASCII text instead of hexadecimal bytes", #selector(toggleASCII))
         button(previousButton, "↑", "Previous match (⇧Enter)", #selector(previous))
         button(nextButton, "↓", "Next match (Enter)", #selector(next))
@@ -287,27 +290,56 @@ final class FindPanelView: NSView {
         10 + searchRow.inputHeight + (showingReplace ? 6 + replaceRow.inputHeight : 0) + 6
     }
 
+    private var secondaryOptions: [FindButton] {
+        showingReplace ? [selectionButton, wrapButton, preserveButton] : [selectionButton, wrapButton]
+    }
+
+    @objc private func showOptions() {
+        let menu = NSMenu()
+        for button in secondaryOptions {
+            let item = menu.addItem(withTitle: button.title, action: button.action, keyEquivalent: "")
+            item.target = self
+            item.state = button.state
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: moreOptions.bounds.maxY), in: moreOptions)
+    }
+
     // Measure and place from the same widths so opening a sidebar can wrap the options.
     private func arrangeOptions(width: CGFloat, top: CGFloat, apply: Bool) -> CGFloat {
         let size = Theme.shared.uiFont.pointSize
         let font = NSFont.systemFont(ofSize: size, weight: .semibold)
-        let height = Theme.shared.uiLineHeight + 8
+        let compact = width < 310 + size * 12
+        let height = Theme.shared.uiLineHeight + (compact ? 5 : 8)
+        let options = binary ? [asciiButton] :
+            [caseButton, regexButton, wordButton] + (compact ? [moreOptions] : secondaryOptions)
+        if apply {
+            for button in [selectionButton, wrapButton, preserveButton, moreOptions] {
+                button.isHidden = !options.contains(button)
+            }
+            moreOptions.isOn = selectionButton.isOn || (showingReplace && preserveButton.isOn)
+        }
         var x: CGFloat = 10, y = top
-        for button in [caseButton, regexButton, wordButton, selectionButton, wrapButton, preserveButton, asciiButton] where !button.isHidden {
-            let w = max(32, ceil((button.title as NSString).size(withAttributes: [.font: font]).width) + 14)
+        for button in options {
+            let symbol = compact && button === wordButton ? "textformat.abc" : nil
+            let w = compact && button !== asciiButton ? max(26, min(36, floor((width - 112) / 4))) :
+                max(32, ceil((button.title as NSString).size(withAttributes: [.font: font]).width) + 14)
+            if apply { button.symbol = symbol }
             if x + w > width - 10 { x = 10; y += height + 3 }
             if apply { button.frame = NSRect(x: x, y: y, width: w, height: height) }
             x += w + 3
         }
-        if width - x < 9 * size + 12 { x = 10; y += height + 3 }
-        if apply { countLabel.frame = NSRect(x: x + 4, y: y + 4, width: max(0, width - x - 17), height: height - 7) }
+        if width - x < (compact ? 74 : 9 * size + 12) { x = 10; y += height + 3 }
+        if apply {
+            countLabel.font = .monospacedDigitSystemFont(ofSize: compact ? min(13, size) : size, weight: .medium)
+            countLabel.frame = NSRect(x: x + 4, y: y + 3, width: max(0, width - x - 14), height: height - 5)
+        }
         return y + height + 7
     }
 
     func preferredHeight(for area: NSSize) -> CGFloat {
         let options = arrangeOptions(width: area.width, top: 0, apply: false)
-        // Reserve two editor lines in short windows. Extra input lines scroll.
-        let available = area.height - options - 16 - 2 * SettingsStore.shared.settings.lineHeight
+        // Reserve four editor lines in short windows. Extra input lines scroll.
+        let available = area.height - options - 16 - 4 * SettingsStore.shared.settings.lineHeight
         let perField = showingReplace ? (available - 6) / 2 : available
         let line = Theme.shared.uiLineHeight
         let limit = max(1, floor((perField - 16) / line)) * line + 16

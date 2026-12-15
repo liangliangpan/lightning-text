@@ -250,13 +250,17 @@ enum ToolTest {
             monitor.filter.stringValue = ""
             monitor.rebuild()
             check(monitor.rows.count == 3 && monitor.rows.last?.text == "INFO", "clear filter without disk reread")
-            monitor.autoScroll.state = .off
+            check(monitor.rowField.isHiddenOrHasHiddenAncestor && monitor.limitButton.title.contains("16 MiB"), "collapsed retention summary")
+            monitor.limitButton.performClick(nil)
+            check(!monitor.rowField.isHiddenOrHasHiddenAncestor, "edit retention limits")
+            monitor.autoScroll.performClick(nil)
             let batch = (2...50_005).map { LogChunk.Row(number: $0, text: "row") }
             monitor.accept(LogChunk(from: 2, total: 50_005, rows: batch), live: true)
             check(monitor.rows.count == 50_000 && monitor.rows.first?.number == 6 && monitor.evicted == 5 &&
                   monitor.autoScroll.state == .off, "rolling row limit and scroll pause")
+            check(monitor.unread == 50_002, "count new rows while paused")
             monitor.latest()
-            check(monitor.autoScroll.state == .on, "latest resumes auto-scroll")
+            check(monitor.unread == 0 && monitor.autoScroll.state == .on, "latest resumes auto-scroll")
             let long = String(repeating: "a", count: 128 * 1024)
             monitor.accept(LogChunk(from: 1, total: 132, rows: (1...132).map { .init(number: $0, text: long) }), live: true)
             check(monitor.bytes == 16 * 1024 * 1024 && monitor.rows.count == 128 && monitor.evicted == 4, "byte limit")

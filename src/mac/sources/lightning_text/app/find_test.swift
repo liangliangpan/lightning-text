@@ -284,6 +284,7 @@ enum FindTest {
             project.whereField.stringValue = "*.txt"
             project.startSearch()
             check(wait { !project.searching } && project.result.hits.count == 3, "filtered asynchronous search")
+            project.toggleReplacement()
             project.replacement.stringValue = "dog"
             project.replaceAll()
             check(project.status.stringValue.contains("3 replacements in 2"), "project replaces entire result set")

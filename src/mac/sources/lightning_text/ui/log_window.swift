@@ -20,6 +20,11 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
     private var revision = 0
     private var invalid = false
     private let limits = NSStackView()
+    private let liveBar = NSStackView()
+    let limitButton = NSButton()
+    private var hasMonitored = false
+    private var pausedAt: Int?
+    private(set) var unread = 0
     private let indicator = NSTextField(labelWithString: "")
     private(set) var contextPopover: NSPopover?
     private var contextTask: Task<Void, Never>?
@@ -152,16 +157,30 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
         let reset = NSButton(title: T("Reset", "恢复默认"), target: self, action: #selector(resetLimits))
         reset.controlSize = .small
         reset.toolTip = T("50,000 rows or 16 MiB, whichever comes first", "默认 50,000 行或 16 MiB，先达到的限制生效")
+        limitButton.target = self
+        limitButton.action = #selector(toggleLimits)
+        limitButton.bezelStyle = .roundRect
+        limitButton.controlSize = .small
+        limitButton.toolTip = T("Change retention limits", "修改保留上限")
+        indicator.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+        for view in [indicator, limitButton, NSView(), autoScroll] { liveBar.addArrangedSubview(view) }
+        bar.addArrangedSubview(liveBar)
+        liveBar.widthAnchor.constraint(equalTo: bar.widthAnchor).isActive = true
         limits.spacing = 7
-        if tailURL != nil {
-            indicator.font = .systemFont(ofSize: 11, weight: .semibold)
-            limits.addArrangedSubview(indicator)
-            limits.setCustomSpacing(18, after: indicator)
-        }
-        for view in [label(T("Keep last", "保留最近")), rowField, label(T("rows or", "行或")), sizeField, label("MiB"), reset,
-                     NSView(), autoScroll] as [NSView] { limits.addArrangedSubview(view) }
+        for view in [label(T("Keep last", "保留最近")), rowField, label(T("rows or", "行或")), sizeField, label("MiB"), reset, NSView()] as [NSView] { limits.addArrangedSubview(view) }
         bar.addArrangedSubview(limits)
         limits.widthAnchor.constraint(equalTo: bar.widthAnchor).isActive = true
+        updateLimitsBar()
+    }
+    @objc private func toggleLimits() {
+        if !limits.isHidden { window?.makeFirstResponder(filter) }
+        limits.isHidden.toggle()
+        updateLimitsBar()
+    }
+    private func updateLimitsBar() {
+        let count = NumberFormatter.localizedString(from: NSNumber(value: rowLimit), number: .decimal)
+        limitButton.title = (limits.isHidden ? "▸  " : "▾  ") +
+            T("\(count) rows / \(sizeLimit) MiB", "\(count) 行 / \(sizeLimit) MiB")
     }
 
     @objc func resetLimits() {
@@ -179,6 +198,7 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
         }
         rowLimit = count
         sizeLimit = mib
+        updateLimitsBar()
         if tailURL != nil { feed?.updateLimits(tailLimits) }
         if monitoring || tailURL != nil { refreshRows(live: true, reset: false) }
     }
@@ -207,6 +227,7 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
         queue.cancelAllOperations()
         pendingFrom = nil
         filtering = false
+        autoScroll.isEnabled = live
         if tailURL != nil && !live {
             serial += 1
             feed = nil
@@ -225,8 +246,17 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
         retained = []
         rule = live && !matcher.query.isEmpty ? matcher : nil
         followChanged?(live)
-        limits.isHidden = !live
-        autoScroll.isEnabled = live
+        hasMonitored = hasMonitored || live
+        liveBar.isHidden = !hasMonitored
+        limitButton.isHidden = !live
+        if !live {
+            indicator.stringValue = T("●  Stopped", "●  已停止")
+            indicator.textColor = .secondaryLabelColor
+        }
+        limits.isHidden = true
+        updateLimitsBar()
+        pausedAt = nil
+        unread = 0
         rows = []
         total = 0
         bytes = 0
@@ -236,9 +266,9 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
         if live, let url {
             if tailURL != nil {
                 status.stringValue = T("Reading from end…", "正在读取文件末尾…")
-                indicator.stringValue = T("●  Reading", "●  读取中")
-                indicator.textColor = .secondaryLabelColor
             }
+            indicator.stringValue = T("●  Reading", "●  读取中")
+            indicator.textColor = .secondaryLabelColor
             feed = LogFeed(url: url, tail: tailURL == nil ? nil : tailLimits, ssh: ssh) { [weak self] result in
                 guard let self, current == self.serial else { return }
                 do { self.accept(try result.get(), live: true) }
@@ -268,13 +298,18 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
         queue.addOperation(op)
     }
     @objc private func userScrolled() {
-        if monitoring && scroll.documentVisibleRect.maxY < table.bounds.maxY - 2 { autoScroll.state = .off }
+        if monitoring && autoScroll.state == .on && scroll.documentVisibleRect.maxY < table.bounds.maxY - 2 { autoScroll.state = .off; scrollChanged() }
     }
     @objc private func scrollChanged() {
         if autoScroll.state == .on { latest() }
+        else if pausedAt == nil { pausedAt = total }
+        updateStatus(live: monitoring || tailURL != nil)
     }
     @objc func latest() {
-        if monitoring { autoScroll.state = .on }
+        if monitoring && autoScroll.state == .off {
+            autoScroll.state = .on
+            updateStatus(live: true)
+        }
         if !rows.isEmpty { table.scrollRowToVisible(rows.count - 1) }
     }
     @objc func clearRows() {
@@ -286,16 +321,23 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
         rows = []
         bytes = 0
         evicted = 0
+        pausedAt = nil
         table.reloadData()
         updateStatus(live: monitoring || tailURL != nil)
     }
     private func updateStatus(live: Bool) {
-        if tailURL != nil {
+        if live {
+            if autoScroll.state == .on { pausedAt = nil }
+            else if pausedAt == nil { pausedAt = total }
+            unread = max(0, total - (pausedAt ?? total))
             if !monitoring {
-                indicator.stringValue = T("●  Paused", "●  已暂停")
+                indicator.stringValue = T("●  Stopped", "●  已停止")
                 indicator.textColor = .secondaryLabelColor
             } else if readError != nil {
                 indicator.stringValue = T("●  Waiting", "●  等待中")
+                indicator.textColor = .systemOrange
+            } else if autoScroll.state == .off {
+                indicator.stringValue = T("●  Scroll paused  ·  +\(unread) rows", "●  滚动暂停  ·  新增 \(unread) 行")
                 indicator.textColor = .systemOrange
             } else {
                 indicator.stringValue = T("●  LIVE", "●  实时")
@@ -361,6 +403,7 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
         total = chunk.total
         let reset = chunk.from == 1
         if reset {
+            pausedAt = nil
             closeContext()
             rows = []; retained = []; bytes = 0; evicted = 0
             if live {
@@ -439,6 +482,7 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
         let stamp = stamp, ssh = ssh
         closeContext()
         autoScroll.state = .off
+        scrollChanged()
         let anchor = table.rect(ofRow: index)
         contextTask = Task.detached(priority: .userInitiated) { [weak self] in
             let result = Result {

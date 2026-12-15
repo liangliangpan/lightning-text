@@ -446,7 +446,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         let width = draggingSidebarWidth
         draggingSidebarWidth = nil
         let store = SettingsStore.shared
-        if width != store.settings.sidebarWidth, !store.update({ $0.sidebarWidth = width }) {
+        if !store.update({ $0.setSidebarWidth(width, root: projectRoot) }) {
             layoutChrome()
         }
     }
@@ -466,7 +466,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         let bodyHeight = max(0, bounds.height - tabBarHeight - statusBarHeight)
         var editorLeft: CGFloat = 0
         if sidebarVisible {
-            let preferred = draggingSidebarWidth ?? SettingsStore.shared.settings.sidebarWidth
+            let preferred = draggingSidebarWidth ?? SettingsStore.shared.settings.preferredWidth(for: projectRoot)
             let sidebarWidth = min(preferred ?? (sidebar.showingSearch || sidebar.showingGit ? 326 : 236), maxSidebarWidth)
             sidebar.frame = NSRect(x: 0, y: bodyTop, width: sidebarWidth, height: bodyHeight)
             sidebar.isHidden = false
@@ -808,7 +808,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     private func closeTabs(_ indices: [Int]) {
         guard !indices.isEmpty else { return }
-        guard flushWebEditors(indices.map { tabs[$0] }) else { return }
+        guard checkRemoteSaves(indices.map { tabs[$0].document }), flushWebEditors(indices.map { tabs[$0] }) else { return }
         let previous = activeTab
         let previousIndex = activeIndex
         // Confirm the whole batch before removing anything. Cancellation keeps
@@ -1135,6 +1135,14 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         statusBar.leftText = summary + " · \(document.lineCount) lines · Ln \(line), Col \(column)"
         statusBar.toolTip = L("Characters include spaces and line breaks. Emoji and composed characters count as one. All selections are included.\n") + statusBar.leftText
         statusBar.items = [document.syntax.name, document.lineEndingName, document.encodingName]
+        if let file = document.remote {
+            let state = document.savingRemote ? T("Saving…", "保存中…") :
+                (sshFolder?.session.profile == file.profile ? "SSH" : T("Offline", "已断开"))
+            let prefix = state + " · " + file.profile.label
+            statusBar.leftText = prefix + "   " + statusBar.leftText
+            statusBar.compactText = prefix
+            statusBar.toolTip = file.location
+        }
     }
 
     // MARK: - TabBarDelegate
@@ -1145,6 +1153,11 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     func tabBarDidRequestNewTab() {
         addTab(document: Document(string: ""))
+    }
+
+    @objc func openShortcutSettings(_ sender: Any?) {
+        openPreferences(sender)
+        settingsWindow?.selectPage(named: "Keyboard Shortcuts")
     }
 
     func tabBarDidRequestPluginManager() {
@@ -1308,6 +1321,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         guard activeRich == nil, activeWebEditor == nil else { return }
         do {
             let document = activeDocument
+            guard checkRemoteSaves([document]) else { return }
             let next: Document
             if document.binary == nil {
                 try document.enterHex()
@@ -1332,11 +1346,17 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     }
 
     @objc func saveDocument(_ sender: Any?) {
+        let doc = activeDocument
+        if let file = doc.remote, let session = sshFolder?.session, file.profile == session.profile,
+           doc.binary == nil, doc.richText == nil {
+            saveRemoteSnapshot(doc, file: file, session: session)
+            return
+        }
         _ = save(document: activeDocument, forceDialog: false)
     }
 
     @objc func saveAllDocuments(_ sender: Any?) {
-        guard flushWebEditors(tabs) else { return }
+        guard checkRemoteSaves(tabs.map { $0.document }), flushWebEditors(tabs) else { return }
         let selected = activeTab
         defer {
             refreshChrome()
@@ -1372,6 +1392,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     private func save(document: Document, forceDialog: Bool, checkpoint: Bool = true, flushed: Bool = false) -> Bool {
         guard document.webDocument?.plugin.manifest.isTool != true,
               !tabs.contains(where: { $0.gitDiff != nil && $0.document === document }) else { return false }
+        guard checkRemoteSaves([document]) else { return false }
         if !flushed, document.webDocument != nil, let tab = tabs.first(where: { $0.document === document }),
            !flushWebEditors([tab]) { return false }
         if !forceDialog, let file = document.remote, document.richText == nil {
@@ -2362,8 +2383,12 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
                 guard doc.binary == nil, doc.webDocument == nil else { return nil }
                 let id = doc.modeID.uuidString
                 let prefix = search.root.map { $0.standardizedFileURL.path + "/" } ?? ""
-                let title = doc.url.map { $0.path.hasPrefix(prefix) ? String($0.path.dropFirst(prefix.count)) : $0.path } ?? doc.tabTitle + " (unsaved)"
+                let title = doc.url.map { $0.path.hasPrefix(prefix) ? String($0.path.dropFirst(prefix.count)) : $0.path } ?? doc.remote?.title ?? doc.tabTitle + T(" (unsaved)", "（未保存）")
                 guard scope.contains(doc.url, title: title, isOpen: true, isCurrent: doc === self.activeDocument) else { return nil }
+                if doc.richText == nil && doc.length > ProjectSearch.fileLimit {
+                    return SearchSource(id: id, url: doc.url, title: title, text: "", isCurrent: doc === self.activeDocument,
+                                        buffer: doc.buffer, generation: doc.generation)
+                }
                 let text = doc.richText?.storage.string ?? doc.string(in: 0..<doc.length)
                 return SearchSource(id: id, url: doc.url, title: title, text: text, isCurrent: doc === self.activeDocument)
             }
@@ -2380,6 +2405,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     private func presentSearch(_ search: ProjectSearchView) {
         if overlayPanel != nil { hideOverlay(restoreFocus: false) }
+        search.sshLabel = sshFolder?.session.profile.label ?? activeDocument.remote?.profile.label
         sidebar.show(search)
         showSelectedPanel()
         sidebar.layoutSubtreeIfNeeded()
@@ -2410,7 +2436,9 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             guard document.binary == nil else { throw SearchFailure(message: "\(source.title) is in Hex Mode. Run Find again.") }
             guard document.webDocument == nil else { throw SearchFailure(message: "\(source.title) is managed by a visual editor.") }
             let current = document.richText?.storage.string ?? document.string(in: 0..<document.length)
-            guard current.utf8.elementsEqual(source.text.utf8) else {
+            let unchanged = source.generation.map { document.modeID.uuidString == source.id && document.generation == $0 }
+                ?? current.utf8.elementsEqual(source.text.utf8)
+            guard unchanged else {
                 throw SearchFailure(message: "\(source.title) changed after the search. Run Find again.")
             }
             if document.externalChange(beforeSaving: true) != nil {
@@ -2448,7 +2476,11 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         guard activeHex == nil else { return "This file is open in Hex Mode. Switch to text and run Find again." }
         guard activeWebEditor == nil else { return T("This file now uses a visual editor.", "此文件当前使用可视化编辑器。") }
         var range = hit.range
-        if let stamp = hit.source.stamp {
+        if let revision = hit.source.generation {
+            guard activeDocument.modeID.uuidString == hit.source.id, activeDocument.generation == revision else {
+                return T("File changed. Run Find again.", "文件已变化，请重新搜索。")
+            }
+        } else if let stamp = hit.source.stamp {
             guard let url = hit.source.url, !activeDocument.isDirty, activeDocument.diskVersion?.lastChecked == stamp,
                   DiskStamp(url) == stamp else { return T("File changed. Run Find again.", "文件已变化，请重新搜索。") }
             if let rich = activeDocument.richText { range = rich.displayedRange(for: range) }
@@ -2668,6 +2700,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             }
         case .commands:
             let commands = CommandCatalog.all.filter { command in
+                if let item = command.menuItem { return self.validateMenuItem(item) }
+                if command.id == "git.history" { return activeDocument.url != nil }
                 if command.id.hasPrefix("tools."), let tool = DataTool.allCases.first(where: { $0.id == command.id }) { return canRun(tool) }
                 if command.id == "file.diagram" { return PluginLibrary.shared.enabled(PluginLibrary.drawIOID) != nil }
                 if command.id == "goto.symbol" && hasOutline { return true }
@@ -2691,8 +2725,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
                 items = commands.map { OverlayItem(title: $0.title, detail: "", keyHint: $0.shortcut, payload: $0.id) }
             } else {
                 items = commands.compactMap { command -> (OverlayItem, Double)? in
-                    let alias = DataTool.allCases.first(where: { $0.id == command.id })?.rawValue ?? ""
-                    guard let score = FuzzyMatch.score(query, command.title) ?? FuzzyMatch.score(query, alias) else { return nil }
+                    guard let score = command.match(query) else { return nil }
                     return (OverlayItem(title: command.title, detail: "", keyHint: command.shortcut, payload: command.id), score)
                 }
                 .sorted { $0.1 > $1.1 }
@@ -3202,7 +3235,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         if view === sidebar.gitView { refreshGitViews() }
     }
 
-    private func updateGitSidebar(refresh: Bool = true) {
+    func updateGitSidebar(refresh: Bool = true) {
         guard sidebarVisible, sidebar.showingGit, let view = sidebar.gitView else {
             if refresh { refreshGitViews() }
             return
@@ -3212,6 +3245,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             "foreground": theme.chromeColor("sidebarForeground"), "muted": theme.chromeColor("sidebarMutedForeground"),
             "accent": theme.chromeColor("accent"), "size": theme.uiFont.pointSize]
         options["root"] = projectRoot ?? activeTab.gitDiff?.root ?? activeDocument.url?.deletingLastPathComponent()
+        options["hasSSH"] = sshFolder != nil || activeDocument.remote != nil
         _ = view.perform(NSSelectorFromString("updateSourceControl:"), with: options)
     }
 
@@ -3508,7 +3542,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             NSApp.terminate(sender)
             return false
         }
-        guard canLeaveTables(), flushWebEditors(tabs) else { return false }
+        guard console?.confirmEnding() != false, canLeaveTables(), flushWebEditors(tabs) else { return false }
         for tab in tabs where tab.document.needsRecovery {
             guard confirmClose(document: tab.document) else { return false }
         }
