@@ -16,7 +16,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
 <!-- /online-only -->
 
-Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 10** on `main`. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
+Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 11**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
 
 ## Try it on a real request
 
@@ -42,9 +42,9 @@ For a local build, install Xcode or the Command Line Tools with Swift 5.9 or lat
 open build/mac/LightningText.app
 ```
 
-The script assembles the editor, helpers, offline assets and bundled plug-ins. Open **Help → README** for offline documentation and benchmark charts. Screenshots stay in the [GitHub gallery](https://github.com/liangliangpan/lightning-text/tree/main/screenshots). The link at the bottom of **About LightningText** opens the project on GitHub. For debug builds, the `lt` launcher and migration from Sublime Lite, see the [user guide](GUIDE.md).
+The script assembles the editor, helpers, offline assets and bundled plug-ins. Open **Help → LightningText README** for offline documentation and benchmark charts. Screenshots stay in the [GitHub gallery](https://github.com/liangliangpan/lightning-text/tree/main/screenshots). The link at the bottom of **About LightningText** opens the project on GitHub. For debug builds, the `lt` launcher and migration from Sublime Lite, see the [user guide](GUIDE.md).
 
-In **About LightningText**, check the version and build number. From 1.0 (Build 2), choose **LightningText → Check for Updates…** to check GitHub manually. Only **Update and Restart** downloads and installs an offered build. There are no startup or scheduled update checks. If your copy lacks this menu, install a newer build manually when it is available.
+Starting with Build 2, choose **LightningText → Check for Updates…** to check GitHub manually. Only **Update and Restart** downloads and installs an offered build. There are no startup or scheduled update checks. If your copy lacks this menu, use the DMG.
 
 ## Custom themes
 
@@ -64,7 +64,7 @@ Copies are independent. Existing color overrides on a built-in theme migrate to 
 ## Project files and Git
 
 Open a folder with **⌘O**. Use **File → New Window** (⇧⌘N) to keep another project, its tabs and its drafts in a separate window.
-Drag the sidebar edge to remember a width for this project. Open tabs with matching names include their parent folder. On relaunch, each open window returns to its own position and size. If you close one of several windows, the next new window reuses that space with a blank tab.
+Drag the sidebar edge to save a width for this project. Double-click it to restore the default. Open tabs with matching names include their parent folder. On relaunch, each open window returns to its own position and size. If you close one of several windows, the next new window reuses that space with a blank tab.
 
 - Right-click the local root in **Files** and choose **Close Folder** to remove its tree from this window. Open tabs, unsaved edits, running console sessions and SSH connections stay intact. Use **⌘O** to open a folder again.
 - Right-click a tab and choose **Reveal in Sidebar** below **Reveal in Finder**. The Files panel expands the folders and scrolls to the file. The command is disabled for tabs outside the current project tree.
@@ -101,9 +101,15 @@ To upload a local directory, right-click the destination in Files and choose **U
 
 Open remote text files up to 16 MiB. **⌘S** saves a snapshot in the background. Later edits stay unsaved. The server must support atomic rename. A recovered remote draft keeps its origin and original content digest. Reconnect explicitly before saving. A content mismatch blocks the write. **Save As** makes a local copy. For a large UTF-8 log, choose **Monitor from End…**.
 
-Click **Console** in the status bar or use **View → Show Console** (Control + backtick). The panel opens below the editor at the workspace root. Each **+** opens an independent local zsh or a remote SSH session. Switching folders selects or creates a session for that target and keeps existing tabs running, even with the panel hidden. A dot marks background activity. Click the far-right chevron to collapse the panel. **×** beside the active tab ends that session and its jobs. Restarting a shell, disconnecting SSH, closing the window or quitting asks for confirmation when local jobs are detected or live SSH sessions are affected. Drag the top edge to resize.
+### Console
 
-Click a diagnostic such as `Sources/Store.swift:42:7` to jump to the source. Drag to select output as usual. Local links use the shell’s current directory, then the workspace. SSH links resolve inside the connected remote folder.
+Click **Console** in the status bar or choose **View → Show Console** (Control + backtick). Click **+** for a new local zsh or SSH session. Switching folders with the panel open selects or creates a session for that destination. A dot marks activity in another tab.
+
+- Drag the top edge to set the height. Double-click it to reset. Moving away from the edge clears the resize cursor, even without a click.
+- Click the far-right chevron to hide the panel and keep jobs running. **×** beside the active tab ends that session directly. Detached remote jobs can survive disconnection.
+- Press **⌘K** in the console to clear the display. The circular arrow restarts the shell. Restarting, disconnecting SSH, closing a window or quitting asks for confirmation for detected local jobs or live SSH sessions.
+
+Click a diagnostic such as `Sources/Store.swift:42:7` to jump to the source. Drag to select output as usual. Relative local paths use the shell’s current directory, then the session’s starting folder. SSH links resolve inside the connected remote folder.
 
 ## Everyday editing
 
@@ -114,6 +120,7 @@ Click a diagnostic such as `Sources/Store.swift:42:7` to jump to the source. Dra
 | Search commands in English or Chinese | ⇧⌘P. Try `terminal`, `ssh` or `tail`. **Help → Keyboard Shortcuts** opens shortcut settings |
 | Show or hide the sidebar | ⌃⌘S or, in the text editor, ⌘K then ⌘B |
 | Focus Files, Search or Git, even with the sidebar hidden | ⌃⌘1, ⌃⌘2, ⌃⌘3 |
+| Search the project for selected text | ⇧⌘F. Use ⌃⌘2 to return to the current search |
 | Select the next match or all matches | ⌘D, ⌃⌘G |
 | Edit a rectangular selection | Hold Option and drag |
 | Find or replace | ⌘F, ⌥⌘F. Use ⇧Return for a newline in the replacement |
@@ -121,6 +128,8 @@ Click a diagnostic such as `Sources/Store.swift:42:7` to jump to the source. Dra
 | Edit quoted CSV or TSV fields | Tools → Edit CSV Table, then Apply to Tab and ⌘S |
 | Compare text or bytes | Mark a tab as the source, then compare another tab. Hex mode shows byte differences |
 | Resume work | Quit with tabs open to restore drafts, selections and previews. Use named workspaces to switch projects |
+
+To edit two files side by side, right-click the second tab and choose **Open on Right**. **View → Split Editor** (⌘\) opens a live preview for Markdown, HTML and SVG. Drag the divider to change the widths or double-click it to return to equal panes. Drag the preview divider all the way left to hide the source and back to reveal it. Press ⌘\ again to merge.
 
 In **Search**, use the chevron to reveal replacement and the filter button for scope, include/exclude patterns and **Include large files**. Unopened files over 16 MiB are skipped by default. Click the skipped count for paths and reasons. For large UTF-8 files, a single-line literal search scans fixed-size blocks, even without line breaks. Regex, multiline queries and some encodings may need the whole file. Allow that explicitly for one search from the skipped list. Double-click a match to jump to its source. Results stop at 10,000. Truncated sets and sets containing large on-disk matches are read-only.
 
@@ -134,15 +143,22 @@ Use the tab bar to create offline draw.io diagrams and mind maps. The **…** me
 
 ## Performance
 
-On an Apple M6, searching a **96 MiB single line** took **953 ms** with **118.36 MiB** peak process RSS in Build 6, down from 1,385 ms and 405.53 MiB in Build 5. Each search found the same single match. Median launch to the first blank editor draw was 127.22 ms versus 128.55 ms over 12 runs per build. The [Build 6 report](report/sublime_text_comparison.en.md#build-6-on-apple-silicon) includes ranges, input latency and memory charts.
+On an Apple M6 with 16 GiB RAM and macOS 27.2, we launched LightningText 1.0 Build 11 and Sublime Text 4 Build 4215 with fresh profiles. Each number is the median of four runs.
 
-**Historical comparison.** On one M1 Pro Mac with 16 GiB RAM, LightningText `54dc583` displayed text in a 100 MiB log in **339 ms** versus **1,408 ms** for Sublime Text Build 4215. Those are medians of four fresh-process launches using default settings. With wrapping disabled in both editors, the medians were **383 ms** and **1,120 ms**. Timing stops at the first visible text. Typing and tab-switching results were close.
+| Workload | LightningText | Sublime Text |
+| --- | ---: | ---: |
+| Blank window appears | 146.0 ms | 261.9 ms |
+| First text in a 100 MiB log, defaults | 240.5 ms | 849.3 ms |
+| Same log with wrapping off in both apps | 238.0 ms | 760.5 ms |
+| Main-process RSS after 5.5 s, 100 MiB log at defaults | 205.8 MiB | 237.7 MiB |
 
-Read the [full comparison with charts, ranges and methodology](report/sublime_text_comparison.en.md) or the [historical benchmarks](GUIDE.md#performance). These figures belong to the tested builds and machine.
+With **Include large files** enabled, LightningText found the only match at the end of a 96 MiB single line in **985.9 ms** with **95.9 MiB** peak process RSS (three-run medians). This test used a literal query on an unopened UTF-8 file.
+
+See the [full comparison](report/sublime_text_comparison.en.md) for ranges, key-to-display latency, CPU usage, a separate Build 10 check and test conditions. The [guide](GUIDE.md#performance) also documents earlier benchmarks.
 
 ## Extend and test
 
-Install trusted ZIPs from **Settings → Plug-ins**. The optional [Markdown Polish example](plugins/examples/markdown_polish/) adds selection commands and a table of contents. JavaScript text commands can appear in Tools, shortcuts and the context menu. Web plug-ins can provide document editors or tool tabs. Review the requested permissions before enabling them.
+Install trusted ZIPs from **Settings → Plug-ins**. To try the optional [Markdown Polish example](plugins/examples/markdown_polish/), install `markdown_polish.zip` from the DMG and review the requested text permissions. Right-click a selection for formatting commands or insert a table of contents from Tools. JavaScript text commands can appear in Tools, shortcuts and the context menu. Web plug-ins can provide document editors or tool tabs. Review the requested permissions before enabling them.
 
 The [English plug-in protocol](plugins/README.en.md) covers manifests, grants, SDK examples, limits and compatibility. Sublime Text Python plug-ins and project files cannot be imported directly.
 

@@ -499,7 +499,7 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
     override func mouseExited(with event: NSEvent) { hoverRow = nil; needsDisplay = true }
 }
 
-private final class SidebarDivider: ColumnDivider {
+private final class SidebarDivider: ResizeDivider {
     var resize: ((SidebarView.Resize) -> Void)?
 
     // The grip occupies the last five points inside the sidebar.

@@ -89,18 +89,70 @@ enum ConsoleTest {
             panel.send("print -r -- $SHELL:$ZSH_VERSION\r")
             try check(wait { joined(panel).contains("/bin/zsh:") && !joined(panel).contains("/bin/zsh:$ZSH_VERSION") }, "local zsh despite inherited SHELL")
             let before = panel.frame.height
-            func mouse(_ kind: NSEvent.EventType, delta: CGFloat) -> NSEvent {
-                var pt = panel.convert(NSPoint(x: 40, y: 3), to: nil)
-                pt.y += delta
-                return NSEvent.mouseEvent(with: kind, location: pt, modifierFlags: [], timestamp: 0,
-                                      windowNumber: editor.window!.windowNumber, context: nil, eventNumber: 1,
-                                      clickCount: 1, pressure: 1)!
+            guard let window = editor.window else { return 1 }
+            window.contentView?.layoutSubtreeIfNeeded()
+            func gripPoint(_ height: CGFloat) -> NSPoint {
+                var p = panel.convert(NSPoint(x: 40, y: 3), to: nil)
+                p.y += height - panel.frame.height
+                return p
             }
-            panel.mouseDown(with: mouse(.leftMouseDown,delta: 0))
-            panel.mouseDragged(with: mouse(.leftMouseDragged,delta: 65))
-            panel.mouseUp(with: mouse(.leftMouseUp,delta: 0))
-            panel.layoutSubtreeIfNeeded()
-            try check(panel.frame.height == before+65, "drag resize")
+            func mouse(_ kind: NSEvent.EventType, at height: CGFloat, clicks: Int = 1) {
+                window.sendEvent(NSEvent.mouseEvent(with: kind, location: gripPoint(height), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: clicks, pressure: 1)!)
+                window.contentView?.layoutSubtreeIfNeeded()
+            }
+            guard let grip = window.contentView?.hitTest(gripPoint(before)) else { return 1 }
+            let resize: NSCursor
+            if #available(macOS 15, *) { resize = .rowResize } else { resize = .resizeUpDown }
+            func exitGrip(_ y: CGFloat) {
+                let p = grip.convert(NSPoint(x: 40, y: y), to: nil)
+                grip.mouseExited(with: NSEvent.enterExitEvent(with: .mouseExited, location: p, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, trackingNumber: 1, userData: nil)!)
+            }
+            for y in [CGFloat(-5), 12] {
+                DividerHoverTest.enter(grip)
+                try check(NSCursor.current == resize, "hover before leaving the console divider")
+                exitGrip(y)
+                try check(NSCursor.current == .arrow, "leaving the console divider without clicking clears its cursor")
+            }
+            try check(grip.accessibilityRole() == .splitter && grip.frame.height == 7, "only the console edge is a splitter")
+            DividerHoverTest.enter(grip)
+            try check(NSCursor.current == resize, "hover selects vertical resize")
+            NSCursor.iBeam.set()
+            exitGrip(20)
+            try check(NSCursor.current == .iBeam, "late exit keeps text cursor")
+            mouse(.leftMouseDown, at: before)
+            exitGrip(-12)
+            try check(NSCursor.current == resize, "remain in resize mode while pressed")
+            for height: CGFloat in [1000, 2, 400, 115, before+30] {
+                NSCursor.iBeam.set()
+                mouse(.leftMouseDragged, at: height)
+                try check(NSCursor.current == resize && panel.frame.height == min(initial.height-96, max(110, height)),
+                          "resize across limits and rapid reversals")
+            }
+            mouse(.leftMouseUp, at: before+65)
+            try check(panel.frame.height == before+65 && NSCursor.current == resize && window.areCursorRectsEnabled,
+                      "resize finishes at the release position")
+            exitGrip(10)
+            try check(NSCursor.current == .arrow, "leave the divider after dragging")
+            mouse(.leftMouseDown, at: before+65, clicks: 2)
+            mouse(.leftMouseUp, at: before+65, clicks: 2)
+            try check(panel.frame.height == before && NSCursor.current == .arrow, "double-click restores height")
+            mouse(.leftMouseDown, at: before)
+            mouse(.leftMouseDragged, at: before+65)
+            editor.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: window))
+            mouse(.leftMouseDragged, at: before+100)
+            mouse(.leftMouseUp, at: before+130)
+            try check(window.areCursorRectsEnabled && NSCursor.current == .arrow && panel.frame.height == before+65,
+                      "losing focus cancels console tracking")
+            mouse(.leftMouseDown, at: before+65)
+            editor.toggleConsole(nil)
+            try check(panel.isHidden && window.areCursorRectsEnabled && NSCursor.current == .arrow, "hiding cancels tracking")
+            editor.toggleConsole(nil)
+            mouse(.leftMouseUp, at: before+100)
+            try check(panel.frame.height == before+65 && panel.job?.pid == pid, "hiding keeps the session and ignores late mouse-up")
             panel.send("stty size\r")
             try check(wait { panel.terminal.string.contains("\(panel.screen.height) \(panel.screen.columns)") }, "PTY resize")
             panel.send("sleep .3; printf 'BACKGROUND_%s\\n' OK\r")

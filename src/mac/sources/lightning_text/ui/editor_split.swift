@@ -48,16 +48,21 @@ final class EditorSplit {
     }
 }
 
-/// Tracks a vertical divider in its parent's coordinates. The sidebar and the
-/// editor apply different limits, but must follow the same pointer sequence.
-class ColumnDivider: NSView {
-    // The two dividers use the same cursor. An exit can arrive after the
-    // other divider has already received its cursor update.
-    private static weak var hovered: ColumnDivider?
+/// Tracks a divider under the pointer. The sidebar, console and
+/// editor apply different limits, but follow the same pointer sequence.
+class ResizeDivider: NSView {
+    // An exit can arrive after another divider with the same cursor
+    // has already received its cursor update.
+    private static weak var hovered: ResizeDivider?
     private var grabOffset: CGFloat?
-    private var lastDragX: CGFloat?
+    private var lastDragPosition: CGFloat?
     private weak var trackingWindow: NSWindow?
+    var resizesHeight: Bool { false }
     private var resizeCursor: NSCursor {
+        if resizesHeight {
+            if #available(macOS 15, *) { return .rowResize }
+            return .resizeUpDown
+        }
         if #available(macOS 15, *) { return .columnResize }
         return .resizeLeftRight
     }
@@ -69,7 +74,12 @@ class ColumnDivider: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func drag(to x: CGFloat) {}
+    // The console is anchored at the bottom, so its height grows with window Y.
+    private func position(_ point: NSPoint, in parent: NSView) -> CGFloat {
+        resizesHeight ? point.y : parent.convert(point, from: nil).x
+    }
+
+    func drag(to position: CGFloat) {}
     func resetPosition() {}
     func finishDrag(cancelled: Bool) {}
 
@@ -89,27 +99,29 @@ class ColumnDivider: NSView {
             endHover()
             return
         }
-        ColumnDivider.hovered = self
+        ResizeDivider.hovered = self
         resizeCursor.set()
     }
 
     private func endHover() {
-        guard ColumnDivider.hovered === self else { return }
-        ColumnDivider.hovered = nil
+        guard ResizeDivider.hovered === self else { return }
+        ResizeDivider.hovered = nil
         // A text field or a link may already have selected its own cursor.
         if NSCursor.current == resizeCursor { NSCursor.arrow.set() }
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard let superview else { return }
         if grabOffset != nil { cancelTracking() }
-        ColumnDivider.hovered = self
+        ResizeDivider.hovered = self
         if event.clickCount == 2 {
             resetPosition()
             restoreCursor(at: event.locationInWindow)
             return
         }
-        grabOffset = convert(event.locationInWindow, from: nil).x
-        lastDragX = nil
+        let initial = resizesHeight ? superview.bounds.height : frame.minX
+        grabOffset = position(event.locationInWindow, in: superview) - initial
+        lastDragPosition = nil
         // Crossing an editor or hitting a width limit can put another view
         // under the pointer. Suspend only this window's cursor rects.
         if let window, window.areCursorRectsEnabled {
@@ -121,9 +133,9 @@ class ColumnDivider: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         guard let grabOffset, let superview else { return }
-        let x = superview.convert(event.locationInWindow, from: nil).x - grabOffset
-        lastDragX = x
-        drag(to: x)
+        let value = position(event.locationInWindow, in: superview) - grabOffset
+        lastDragPosition = value
+        drag(to: value)
         if NSCursor.current != resizeCursor { resizeCursor.set() }
     }
 
@@ -132,9 +144,9 @@ class ColumnDivider: NSView {
         self.grabOffset = nil
         // Mouse-up can carry a newer position. Skip plain clicks and avoid
         // laying out the panes twice when the last drag already reached it.
-        if let lastDragX, let superview {
-            let x = superview.convert(event.locationInWindow, from: nil).x - grabOffset
-            if x != lastDragX { drag(to: x) }
+        if let lastDragPosition, let superview {
+            let value = position(event.locationInWindow, in: superview) - grabOffset
+            if value != lastDragPosition { drag(to: value) }
         }
         finishDrag(cancelled: false)
         restoreCursor(at: event.locationInWindow)
@@ -166,7 +178,7 @@ class ColumnDivider: NSView {
     }
 }
 
-final class PaneDivider: ColumnDivider {
+final class PaneDivider: ResizeDivider {
     var move: ((CGFloat) -> Void)?
 
     override init(frame: NSRect) {

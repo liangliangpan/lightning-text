@@ -1,74 +1,50 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="944" height="476" viewBox="0 0 944 476" role="img" aria-labelledby="title desc">
-  <title id="title">主进程常驻内存  /  MiB</title>
-  <desc id="desc">四轮测试的中位数。条形为首窗出现后 5.5 秒的常驻内存，空心圆为观测期间的峰值。每组上方为 LightningText，下方为 Sublime Text。精确数值见正文表格。</desc>
-  <rect width="944" height="476" fill="#f8fafc" rx="14"/>
-  <g font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" fill="#152d46">
-    <text x="28" y="42" font-size="25" font-weight="700" text-anchor="start" fill="#162d46">主进程常驻内存  /  MiB</text>
-    <text x="28" y="75" font-size="16" font-weight="400" text-anchor="start" fill="#455e78">四轮测试的中位数。条形为首窗出现后 5.5 秒的常驻内存，空心圆为观测期间的峰值</text>
-    <rect x="604" y="27" width="17" height="17" rx="2" fill="#1964c5"/>
-    <text x="629" y="41" font-size="17" font-weight="600" text-anchor="start" fill="#162d46">LightningText</text>
-    <rect x="770" y="27" width="17" height="17" rx="2" fill="#be510d"/>
-    <text x="795" y="41" font-size="17" font-weight="600" text-anchor="start" fill="#162d46">Sublime Text</text>
-    <text x="28" y="111" font-size="16" font-weight="600" text-anchor="start" fill="#162d46">场景</text>
-    <text x="799" y="111" font-size="16" font-weight="600" text-anchor="end" fill="#162d46">常驻</text>
-    <text x="912" y="111" font-size="16" font-weight="600" text-anchor="end" fill="#162d46">峰值</text>
-    <path d="M194 126 L194 430" stroke="#9bacc2"/>
-    <text x="194" y="458" font-size="15" font-weight="400" text-anchor="middle" fill="#4c657e">0</text>
-    <path d="M320.5 126 L320.5 430" stroke="#dce4ec"/>
-    <text x="320.5" y="458" font-size="15" font-weight="400" text-anchor="middle" fill="#4c657e">55</text>
-    <path d="M447 126 L447 430" stroke="#dce4ec"/>
-    <text x="447" y="458" font-size="15" font-weight="400" text-anchor="middle" fill="#4c657e">110</text>
-    <path d="M573.5 126 L573.5 430" stroke="#dce4ec"/>
-    <text x="573.5" y="458" font-size="15" font-weight="400" text-anchor="middle" fill="#4c657e">165</text>
-    <path d="M700 126 L700 430" stroke="#dce4ec"/>
-    <text x="700" y="458" font-size="15" font-weight="400" text-anchor="middle" fill="#4c657e">220</text>
-    <path d="M28 126 L916 126" stroke="#dce4ec"/>
-    <text x="28" y="170" font-size="18" font-weight="600" text-anchor="start" fill="#162d46">空窗口</text>
-    <rect x="194" y="142" width="184.2" height="18" rx="2" fill="#1964c5"/>
-    <path d="M378.2 151 L378.5 151" stroke="#1964c5"/>
-    <circle cx="378.5" cy="151" r="5" fill="white" stroke="#1964c5" stroke-width="2.5"/>
-    <text x="799" y="157" font-size="18" font-weight="700" text-anchor="end" fill="#1964c5">80.1</text>
-    <text x="912" y="157" font-size="18" font-weight="500" text-anchor="end" fill="#354e69">80.2</text>
-    <rect x="194" y="168" width="302.2" height="18" rx="2" fill="#be510d"/>
-    <path d="M496.2 177 L496.2 177" stroke="#be510d"/>
-    <circle cx="496.2" cy="177" r="5" fill="white" stroke="#be510d" stroke-width="2.5"/>
-    <text x="799" y="183" font-size="18" font-weight="700" text-anchor="end" fill="#be510d">131.4</text>
-    <text x="912" y="183" font-size="18" font-weight="500" text-anchor="end" fill="#354e69">131.4</text>
-    <path d="M28 202 L916 202" stroke="#dce4ec"/>
-    <text x="28" y="246" font-size="18" font-weight="600" text-anchor="start" fill="#162d46">10 MiB 日志</text>
-    <rect x="194" y="218" width="191.8" height="18" rx="2" fill="#1964c5"/>
-    <path d="M385.8 227 L441 227" stroke="#1964c5"/>
-    <circle cx="441" cy="227" r="5" fill="white" stroke="#1964c5" stroke-width="2.5"/>
-    <text x="799" y="233" font-size="18" font-weight="700" text-anchor="end" fill="#1964c5">83.4</text>
-    <text x="912" y="233" font-size="18" font-weight="500" text-anchor="end" fill="#354e69">107.4</text>
-    <rect x="194" y="244" width="330.7" height="18" rx="2" fill="#be510d"/>
-    <path d="M524.7 253 L524.7 253" stroke="#be510d"/>
-    <circle cx="524.7" cy="253" r="5" fill="white" stroke="#be510d" stroke-width="2.5"/>
-    <text x="799" y="259" font-size="18" font-weight="700" text-anchor="end" fill="#be510d">143.8</text>
-    <text x="912" y="259" font-size="18" font-weight="500" text-anchor="end" fill="#354e69">143.8</text>
-    <path d="M28 278 L916 278" stroke="#dce4ec"/>
-    <text x="28" y="322" font-size="18" font-weight="600" text-anchor="start" fill="#162d46">10 MiB 单行</text>
-    <rect x="194" y="294" width="158.5" height="18" rx="2" fill="#1964c5"/>
-    <path d="M352.5 303 L412.7 303" stroke="#1964c5"/>
-    <circle cx="412.7" cy="303" r="5" fill="white" stroke="#1964c5" stroke-width="2.5"/>
-    <text x="799" y="309" font-size="18" font-weight="700" text-anchor="end" fill="#1964c5">68.9</text>
-    <text x="912" y="309" font-size="18" font-weight="500" text-anchor="end" fill="#354e69">95.1</text>
-    <rect x="194" y="320" width="306.1" height="18" rx="2" fill="#be510d"/>
-    <path d="M500.1 329 L500.1 329" stroke="#be510d"/>
-    <circle cx="500.1" cy="329" r="5" fill="white" stroke="#be510d" stroke-width="2.5"/>
-    <text x="799" y="335" font-size="18" font-weight="700" text-anchor="end" fill="#be510d">133.1</text>
-    <text x="912" y="335" font-size="18" font-weight="500" text-anchor="end" fill="#354e69">133.1</text>
-    <path d="M28 354 L916 354" stroke="#dce4ec"/>
-    <text x="28" y="398" font-size="18" font-weight="600" text-anchor="start" fill="#162d46">100 MiB 日志</text>
-    <rect x="194" y="370" width="382.3" height="18" rx="2" fill="#1964c5"/>
-    <path d="M576.3 379 L634.2 379" stroke="#1964c5"/>
-    <circle cx="634.2" cy="379" r="5" fill="white" stroke="#1964c5" stroke-width="2.5"/>
-    <text x="799" y="385" font-size="18" font-weight="700" text-anchor="end" fill="#1964c5">166.2</text>
-    <text x="912" y="385" font-size="18" font-weight="500" text-anchor="end" fill="#354e69">191.4</text>
-    <rect x="194" y="396" width="479.8" height="18" rx="2" fill="#be510d"/>
-    <path d="M673.8 405 L673.8 405" stroke="#be510d"/>
-    <circle cx="673.8" cy="405" r="5" fill="white" stroke="#be510d" stroke-width="2.5"/>
-    <text x="799" y="411" font-size="18" font-weight="700" text-anchor="end" fill="#be510d">208.6</text>
-    <text x="912" y="411" font-size="18" font-weight="500" text-anchor="end" fill="#354e69">208.6</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="516" viewBox="0 0 940 516" role="img" aria-labelledby="title desc">
+  <title id="title">常驻内存 · MiB</title>
+  <desc id="desc">窗口出现 5.5 秒后的主进程 RSS，取四次中位数。</desc>
+  <rect width="940" height="516" rx="14" fill="#f7f9fc"/>
+  <g font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif">
+    <text x="28" y="38" font-size="23" fill="#192b42" font-weight="700" text-anchor="start">常驻内存 · MiB</text>
+    <text x="28" y="67" font-size="15" fill="#455870" font-weight="400" text-anchor="start">窗口出现 5.5 秒后的主进程 RSS，取四次中位数。</text>
+    <rect x="612" y="24" width="15.00" height="15" rx="3" fill="#1460ba"/>
+    <text x="634" y="37" font-size="16" fill="#192b42" font-weight="600" text-anchor="start">LightningText</text>
+    <rect x="778" y="24" width="15.00" height="15" rx="3" fill="#bc5013"/>
+    <text x="800" y="37" font-size="16" fill="#192b42" font-weight="600" text-anchor="start">Sublime Text</text>
+    <text x="261" y="100" font-size="14" fill="#52657b" font-weight="400" text-anchor="middle">0</text>
+    <rect x="261" y="112" width="1.00" height="382" rx="0" fill="#b4c4d8"/>
+    <text x="377" y="100" font-size="14" fill="#52657b" font-weight="400" text-anchor="middle">50</text>
+    <rect x="377" y="112" width="1.00" height="382" rx="0" fill="#dae3ef"/>
+    <text x="493" y="100" font-size="14" fill="#52657b" font-weight="400" text-anchor="middle">100</text>
+    <rect x="493" y="112" width="1.00" height="382" rx="0" fill="#dae3ef"/>
+    <text x="609" y="100" font-size="14" fill="#52657b" font-weight="400" text-anchor="middle">150</text>
+    <rect x="609" y="112" width="1.00" height="382" rx="0" fill="#dae3ef"/>
+    <text x="725" y="100" font-size="14" fill="#52657b" font-weight="400" text-anchor="middle">200</text>
+    <rect x="725" y="112" width="1.00" height="382" rx="0" fill="#dae3ef"/>
+    <text x="841" y="100" font-size="14" fill="#52657b" font-weight="400" text-anchor="middle">250</text>
+    <rect x="841" y="112" width="1.00" height="382" rx="0" fill="#dae3ef"/>
+    <text x="28" y="152" font-size="16" fill="#192b42" font-weight="600" text-anchor="start">空窗口</text>
+    <rect x="261" y="126" width="213.29" height="18" rx="3" fill="#1460ba"/>
+    <text x="482.295" y="141" font-size="16" fill="#1460ba" font-weight="600" text-anchor="start">91.9</text>
+    <rect x="261" y="150" width="348.34" height="18" rx="3" fill="#bc5013"/>
+    <text x="617.344" y="165" font-size="16" fill="#bc5013" font-weight="600" text-anchor="start">150.1</text>
+    <text x="28" y="224" font-size="16" fill="#192b42" font-weight="600" text-anchor="start">10 MiB 日志</text>
+    <rect x="261" y="198" width="241.90" height="18" rx="3" fill="#1460ba"/>
+    <text x="510.896" y="213" font-size="16" fill="#1460ba" font-weight="600" text-anchor="start">104.3</text>
+    <rect x="261" y="222" width="350.36" height="18" rx="3" fill="#bc5013"/>
+    <text x="619.356" y="237" font-size="16" fill="#bc5013" font-weight="600" text-anchor="start">151.0</text>
+    <text x="28" y="296" font-size="16" fill="#192b42" font-weight="600" text-anchor="start">10 MiB 单行</text>
+    <rect x="261" y="270" width="251.36" height="18" rx="3" fill="#1460ba"/>
+    <text x="520.357" y="285" font-size="16" fill="#1460ba" font-weight="600" text-anchor="start">108.3</text>
+    <rect x="261" y="294" width="321.46" height="18" rx="3" fill="#bc5013"/>
+    <text x="590.465" y="309" font-size="16" fill="#bc5013" font-weight="600" text-anchor="start">138.6</text>
+    <text x="28" y="368" font-size="16" fill="#192b42" font-weight="600" text-anchor="start">100 MiB 日志</text>
+    <rect x="261" y="342" width="477.38" height="18" rx="3" fill="#1460ba"/>
+    <text x="746.376" y="357" font-size="16" fill="#1460ba" font-weight="600" text-anchor="start">205.8</text>
+    <rect x="261" y="366" width="551.42" height="18" rx="3" fill="#bc5013"/>
+    <text x="820.417" y="381" font-size="16" fill="#bc5013" font-weight="600" text-anchor="start">237.7</text>
+    <text x="28" y="440" font-size="16" fill="#192b42" font-weight="600" text-anchor="start">100 MiB 日志，关闭换行</text>
+    <rect x="261" y="414" width="477.21" height="18" rx="3" fill="#1460ba"/>
+    <text x="746.213" y="429" font-size="16" fill="#1460ba" font-weight="600" text-anchor="start">205.7</text>
+    <rect x="261" y="438" width="550.57" height="18" rx="3" fill="#bc5013"/>
+    <text x="819.565" y="453" font-size="16" fill="#bc5013" font-weight="600" text-anchor="start">237.3</text>
   </g>
 </svg>

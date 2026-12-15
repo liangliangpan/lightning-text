@@ -1,28 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 910 516" width="910" height="516" role="img" aria-labelledby="title desc">
-  <title id="title">Peak process memory during folder search (MiB)</title>
-  <desc id="desc">UTF-8 text   /   one match at the end   /   median of 3 runs. Build 5 150.06, 213.27, 214.33, 405.53 MiB. Build 6 118.53, 118.17, 118.58, 118.36 MiB.</desc>
-  <rect width="910" height="516" rx="15" fill="#F8FAFD"/>
-  <g font-family="-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="14" fill="#1D3148">
-    <text x="30" y="45" font-size="24" font-weight="700">Peak process memory during folder search (MiB)</text>
-    <text x="30" y="78" fill="#526378">UTF-8 text   /   one match at the end   /   median of 3 runs</text>
-    <rect x="658" y="65" rx="3" width="16" height="14" fill="#687EA2"/><text x="682" y="78">Build 5</text>
-    <rect x="774" y="65" rx="3" width="16" height="14" fill="#087C74"/><text x="798" y="78">Build 6</text>
-    <path stroke="#DFE5EE" d="M192 112V470"/><text x="192" y="495" text-anchor="middle" fill="#526378">0</text>
-    <path stroke="#DFE5EE" d="M340 112V470"/><text x="340" y="495" text-anchor="middle" fill="#526378">100</text>
-    <path stroke="#DFE5EE" d="M488 112V470"/><text x="488" y="495" text-anchor="middle" fill="#526378">200</text>
-    <path stroke="#DFE5EE" d="M636 112V470"/><text x="636" y="495" text-anchor="middle" fill="#526378">300</text>
-    <path stroke="#DFE5EE" d="M784 112V470"/><text x="784" y="495" text-anchor="middle" fill="#526378">400</text>
-    <text font-size="16" font-weight="600" x="169" y="154" text-anchor="end">32 MiB · many lines</text>
-    <rect x="192" y="123" rx="4" width="222.1" height="22" fill="#687EA2"/><text font-size="15" x="424.1" y="139">150.06</text>
-    <rect x="192" y="152" rx="4" width="175.4" height="22" fill="#087C74"/><text font-size="15" x="377.4" y="168">118.53</text>
-    <text font-size="16" font-weight="600" x="169" y="244" text-anchor="end">32 MiB · one line</text>
-    <rect x="192" y="213" rx="4" width="315.6" height="22" fill="#687EA2"/><text font-size="15" x="517.6" y="229">213.27</text>
-    <rect x="192" y="242" rx="4" width="174.9" height="22" fill="#087C74"/><text font-size="15" x="376.9" y="258">118.17</text>
-    <text font-size="16" font-weight="600" x="169" y="334" text-anchor="end">96 MiB · many lines</text>
-    <rect x="192" y="303" rx="4" width="317.2" height="22" fill="#687EA2"/><text font-size="15" x="519.2" y="319">214.33</text>
-    <rect x="192" y="332" rx="4" width="175.5" height="22" fill="#087C74"/><text font-size="15" x="377.5" y="348">118.58</text>
-    <text font-size="16" font-weight="600" x="169" y="424" text-anchor="end">96 MiB · one line</text>
-    <rect x="192" y="393" rx="4" width="600.2" height="22" fill="#687EA2"/><text font-size="15" x="802.2" y="409">405.53</text>
-    <rect x="192" y="422" rx="4" width="175.2" height="22" fill="#087C74"/><text font-size="15" x="377.2" y="438">118.36</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="300" viewBox="0 0 940 300" role="img" aria-labelledby="title desc">
+  <title id="title">LightningText search · peak RSS in MiB</title>
+  <desc id="desc">Median of three runs. One literal match near the end of each UTF-8 file.</desc>
+  <rect width="940" height="300" rx="14" fill="#f7f9fc"/>
+  <g font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif">
+    <text x="28" y="38" font-size="23" fill="#192b42" font-weight="700" text-anchor="start">LightningText search · peak RSS in MiB</text>
+    <text x="28" y="67" font-size="15" fill="#455870" font-weight="400" text-anchor="start">Median of three runs. One literal match near the end of each UTF-8 file.</text>
+    <rect x="612" y="24" width="15.00" height="15" rx="3" fill="#08776c"/>
+    <text x="634" y="37" font-size="16" fill="#192b42" font-weight="600" text-anchor="start">Short lines</text>
+    <rect x="778" y="24" width="15.00" height="15" rx="3" fill="#6843ad"/>
+    <text x="800" y="37" font-size="16" fill="#192b42" font-weight="600" text-anchor="start">Single line</text>
+    <text x="261" y="100" font-size="14" fill="#52657b" font-weight="400" text-anchor="middle">0</text>
+    <rect x="261" y="112" width="1.00" height="166" rx="0" fill="#b4c4d8"/>
+    <text x="377" y="100" font-size="14" fill="#52657b" font-weight="400" text-anchor="middle">30</text>
+    <rect x="377" y="112" width="1.00" height="166" rx="0" fill="#dae3ef"/>
+    <text x="493" y="100" font-size="14" fill="#52657b" font-weight="400" text-anchor="middle">60</text>
+    <rect x="493" y="112" width="1.00" height="166" rx="0" fill="#dae3ef"/>
+    <text x="609" y="100" font-size="14" fill="#52657b" font-weight="400" text-anchor="middle">90</text>
+    <rect x="609" y="112" width="1.00" height="166" rx="0" fill="#dae3ef"/>
+    <text x="725" y="100" font-size="14" fill="#52657b" font-weight="400" text-anchor="middle">120</text>
+    <rect x="725" y="112" width="1.00" height="166" rx="0" fill="#dae3ef"/>
+    <text x="841" y="100" font-size="14" fill="#52657b" font-weight="400" text-anchor="middle">150</text>
+    <rect x="841" y="112" width="1.00" height="166" rx="0" fill="#dae3ef"/>
+    <text x="28" y="152" font-size="16" fill="#192b42" font-weight="600" text-anchor="start">32 MiB</text>
+    <rect x="261" y="126" width="375.61" height="18" rx="3" fill="#08776c"/>
+    <text x="644.61" y="141" font-size="16" fill="#08776c" font-weight="600" text-anchor="start">97.1</text>
+    <rect x="261" y="150" width="370.66" height="18" rx="3" fill="#6843ad"/>
+    <text x="639.656" y="165" font-size="16" fill="#6843ad" font-weight="600" text-anchor="start">95.9</text>
+    <text x="28" y="224" font-size="16" fill="#192b42" font-weight="600" text-anchor="start">96 MiB</text>
+    <rect x="261" y="198" width="375.31" height="18" rx="3" fill="#08776c"/>
+    <text x="644.308" y="213" font-size="16" fill="#08776c" font-weight="600" text-anchor="start">97.1</text>
+    <rect x="261" y="222" width="370.96" height="18" rx="3" fill="#6843ad"/>
+    <text x="639.958" y="237" font-size="16" fill="#6843ad" font-weight="600" text-anchor="start">95.9</text>
   </g>
 </svg>

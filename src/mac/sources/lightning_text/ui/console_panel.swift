@@ -170,6 +170,18 @@ final class ConsoleSession {
     deinit { stop() }
 }
 
+private final class ConsoleDivider: ResizeDivider {
+    override var resizesHeight: Bool { true }
+    override func resetPosition() { drag(to: ConsolePanel.defaultHeight) }
+    override func drag(to height: CGFloat) {
+        guard let panel = superview as? ConsolePanel else { return }
+        let next = max(110, height)
+        guard next != panel.preferredHeight else { return }
+        panel.preferredHeight = next
+        panel.owner?.layoutChrome()
+    }
+}
+
 final class ConsolePanel: NSView {
     weak var owner: MainWindowController?
     private let scroll = NSScrollView()
@@ -182,7 +194,8 @@ final class ConsolePanel: NSView {
     private var index = 0, serial = 1
     private var active: ConsoleSession { sessions[index] }
     private var highlight = NSRect.zero
-    private var drag: (CGFloat,CGFloat)?
+    private let divider = ConsoleDivider()
+    func cancelResize() { divider.cancelTracking() }
     private var rendering = false
     private var lineLinks: (range: NSRange, links: [ConsoleDiagnostic])?
     private var wrapped = [Bool]()
@@ -192,7 +205,8 @@ final class ConsolePanel: NSView {
     private var workspace: ConsoleTarget?
     var target: ConsoleTarget? { active.target }
     var job: ConsolePTY? { active.job }
-    var preferredHeight: CGFloat = 235
+    static let defaultHeight: CGFloat = 235
+    var preferredHeight = ConsolePanel.defaultHeight
     override var isFlipped: Bool { true }
     private var header: CGFloat { max(33, Theme.shared.uiLineHeight+14) }
     private(set) var font = SettingsStore.shared.settings.consoleFont
@@ -215,6 +229,8 @@ final class ConsolePanel: NSView {
             button.target = self
             button.action = action
         }
+        divider.setAccessibilityRole(.splitter)
+        addSubview(divider)
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
@@ -243,6 +259,7 @@ final class ConsolePanel: NSView {
         let theme = Theme.shared
         font = SettingsStore.shared.settings.consoleFont
         boldFont = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
+        divider.setAccessibilityLabel(T("Resize Console", "调整控制台高度"))
         heading.stringValue = T("CONSOLE", "控制台")
         heading.font = .systemFont(ofSize: theme.uiFontSmall.pointSize, weight: .semibold)
         heading.textColor = theme.chromeColor("sidebarHeading")
@@ -276,24 +293,14 @@ final class ConsolePanel: NSView {
         accent.withAlphaComponent(0.11).setFill()
         NSBezierPath(roundedRect: highlight, xRadius: 5, yRadius: 5).fill()
     }
-    override func resetCursorRects() {
-        addCursorRect(NSRect(x: 0, y: 0, width: bounds.width, height: 7), cursor: .resizeUpDown)
-    }
     override var mouseDownCanMoveWindow: Bool { false }
     override func mouseDown(with event: NSEvent) {
-        guard convert(event.locationInWindow, from: nil).y <= 7 else { terminal.window?.makeFirstResponder(terminal); return }
-        if event.clickCount == 2 { preferredHeight = 235; owner?.layoutChrome(); return }
-        drag = (event.locationInWindow.y, frame.height)
+        terminal.window?.makeFirstResponder(terminal)
     }
-    override func mouseDragged(with event: NSEvent) {
-        guard let (y,h) = drag else { return }
-        preferredHeight = max(110,h+event.locationInWindow.y-y)
-        owner?.layoutChrome()
-    }
-    override func mouseUp(with event: NSEvent) { drag = nil }
 
     override func layout() {
         super.layout()
+        divider.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 7)
         layoutTabs()
         scroll.frame = NSRect(x: 0, y: header, width: bounds.width, height: max(0,bounds.height-header))
         terminal.minSize = scroll.contentSize

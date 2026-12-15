@@ -120,7 +120,7 @@ Closing either immediately saves its visibility preference for the next launch.
 Reopen them with **View ▸ Show Side Bar / Show Minimap** or the settings dialog.
 Press **⌃⌘S** to toggle the sidebar. In the text editor, **⌘K** followed by **⌘B** also works.
 Reopening the sidebar restores the last panel. Use **View** or the **Command Palette** (⇧⌘P)
-to focus a specific panel, even when the sidebar is hidden. Drag the divider to remember the width for this project.
+to focus a specific panel, even when the sidebar is hidden. Drag the divider to save the width for this project. Double-click to reset it.
 Search commands in either language or try `terminal`, `ssh` and `tail`.
 **Help ▸ Keyboard Shortcuts** opens the shortcut editor.
 
@@ -778,7 +778,7 @@ No preview files are written to the document folder.
 
 Links to headings scroll within the page. Web links open in your default
 browser. Local files open in LightningText, with linked Markdown, HTML and SVG
-documents shown in preview. **Help → README** opens the bundled guide.
+documents shown in preview. **Help → LightningText README** opens the bundled guide.
 Click **简体中文** at the top to read it in Chinese, even offline.
 
 Markdown and HTML previews load images, stylesheets and fonts from relative
@@ -843,29 +843,26 @@ the benchmark script below to compare releases on the same machine.
 
 ### LightningText and Sublime Text on the same Mac
 
-On an M1 Pro with 16 GiB of memory and macOS 14.8.5, LightningText showed
-the first text of a 100 MiB log **1.07 seconds sooner** at default settings.
-The figures below compare LightningText 1.0 (`54dc583`) and Sublime Text 4
-Build 4215. Launch and resource figures are medians of four runs with fresh
-profiles. Editing figures show the median and P95 of 56 actions per app.
+We compared LightningText 1.0 Build 11 with Sublime Text 4 Build 4215 on
+an Apple M6 with 16 GiB RAM and macOS 27.2. Launch and memory figures
+are medians of four fresh processes per scenario. Editing figures cover
+56 actions per app and operation, from sending a key event to visible text change.
 
 | Workload | LightningText | Sublime Text |
 | --- | ---: | ---: |
-| Launch to empty window | 158 ms | 341 ms |
-| Launch to first text, 10 MiB log | 230 ms | 463 ms |
-| Launch to first text, 10 MiB single line | 197 ms | 414 ms |
-| Launch to first text, 100 MiB log | 339 ms | 1,408 ms |
-| Same 100 MiB log, wrapping off in both apps | 383 ms | 1,120 ms |
-| Type in a 10 MiB log, median / P95 | 19.6 / 27.4 ms | 20.6 / 25.0 ms |
-| Switch between two 1 MiB tabs, median / P95 | 26.2 / 39.9 ms | 29.8 / 36.9 ms |
-| Main process RSS at 5.5 s / peak, 100 MiB log | 166.2 / 191.4 MiB | 208.6 / 208.6 MiB |
-| Idle CPU, 100 MiB log | 0.15% | 0.13% |
+| Launch to empty window | 146.0 ms | 261.9 ms |
+| Launch to first text, 10 MiB log | 174.1 ms | 315.5 ms |
+| Launch to first text, 10 MiB single line | 176.3 ms | 309.5 ms |
+| Launch to first text, 100 MiB log | 240.5 ms | 849.3 ms |
+| Same 100 MiB log, wrapping off in both apps | 238.0 ms | 760.5 ms |
+| Insert a character in a 10 MiB log, median / P95 | 36.4 / 52.5 ms | 41.6 / 54.1 ms |
+| Switch between two 1 MiB tabs, median / P95 | 20.0 / 35.1 ms | 48.0 / 55.3 ms |
+| Main-process RSS at 5.5 s / sampled peak, 100 MiB log | 205.8 / 206.1 MiB | 237.7 / 260.1 MiB |
+| Idle CPU, 100 MiB log | 0.11% | 0.05% |
 
-Typing and tab switching were close. LightningText had lower medians,
-Sublime Text had lower P95s, and both used little CPU while idle.
-The [charts, ranges and methodology](report/sublime_text_comparison.en.md) explain
-the impact of wrapping and startup time. The historical results below use
-other hardware and measurement points.
+The [comparison report](report/sublime_text_comparison.en.md) includes
+ranges, window sizes, search results and a separate check against Build 10.
+The historical benchmarks below use different builds and timing endpoints.
 
 ### Large files and native data tools
 

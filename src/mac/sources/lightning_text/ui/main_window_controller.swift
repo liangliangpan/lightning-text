@@ -1650,6 +1650,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     func windowDidResignKey(_ notification: Notification) {
         sidebar.cancelResize()
         split?.divider.cancelTracking()
+        console?.cancelResize()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
@@ -3707,6 +3708,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         guard notification.object as? NSWindow === window else { return }
         sidebar.cancelResize()
         split?.divider.cancelTracking()
+        console?.cancelResize()
         console?.stop()
         disconnectSSH()
         cancelPendingOpens()
