@@ -16,7 +16,7 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 ![LightningText 编辑 Swift 文件](screenshots/editor.png)
 <!-- /online-only -->
 
-按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 `main` 的 **1.0 构建号 9**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
+按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 `main` 的 **1.0 构建号 10**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
 
 ## 快速上手
 

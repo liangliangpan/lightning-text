@@ -527,7 +527,7 @@ final class SidebarView: NSView {
     var onSearch: ((URL?) -> Void)?
     var onFiles: (() -> Void)?
     enum Resize { case drag(CGFloat), end, reset, cancel }
-    func cancelResize() { divider.cancelDrag() }
+    func cancelResize() { divider.cancelTracking() }
     var onResize: ((Resize) -> Void)?
     let gitButton = FindButton()
     var onGit: (() -> Void)?

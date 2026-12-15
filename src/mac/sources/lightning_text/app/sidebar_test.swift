@@ -1,5 +1,45 @@
 import AppKit
 
+enum DividerHoverTest {
+    static func event(_ type: NSEvent.EventType, _ view: NSView, x: CGFloat? = nil) -> NSEvent {
+        let point = NSPoint(x: x ?? view.bounds.midX, y: view.bounds.midY)
+        return NSEvent.enterExitEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window!.windowNumber,
+            context: nil, eventNumber: 1, trackingNumber: 1, userData: nil)!
+    }
+
+    static func enter(_ view: NSView) {
+        view.mouseEntered(with: event(.mouseEntered, view))
+        view.cursorUpdate(with: event(.cursorUpdate, view))
+    }
+
+    static func verify(_ view: NSView, check: (Bool, String) -> Void) {
+        let width = view.frame.width
+        let focus = view.window?.firstResponder
+        let resize: NSCursor
+        if #available(macOS 15, *) { resize = .columnResize } else { resize = .resizeLeftRight }
+        check(view.trackingAreas.filter { $0.owner === view &&
+            $0.options.contains([.activeInKeyWindow, .cursorUpdate, .mouseEnteredAndExited, .inVisibleRect]) }.count == 1,
+              "divider tracks hover and cursor changes over its visible bounds")
+        // Accessory test windows can be inactive. Deliver the tracking callbacks
+        // directly without sending any button events.
+        for x in [-1, width + 1, -80, width + 80] {
+            NSCursor.arrow.set()
+            enter(view)
+            check(NSCursor.current == resize, "hover displays the resize cursor")
+            view.mouseExited(with: event(.mouseExited, view, x: x))
+            check(NSCursor.current == .arrow, "leaving the divider without a click restores the arrow")
+        }
+        enter(view)
+        NSCursor.iBeam.set()
+        view.mouseExited(with: event(.mouseExited, view, x: -10))
+        check(NSCursor.current == .iBeam, "a late divider exit preserves the next control's cursor")
+        NSCursor.arrow.set()
+        check(view.window?.areCursorRectsEnabled == true && view.frame.width == width &&
+              view.window?.firstResponder === focus, "hover does not start resizing or change focus")
+    }
+}
+
 enum SidebarTest {
     static func run() -> Int32 {
         let app = NSApplication.shared
@@ -29,6 +69,21 @@ enum SidebarTest {
             controller.layoutChrome()
             window.contentView?.layoutSubtreeIfNeeded()
         }
+        func hoverDivider(hide: Bool = false) {
+            layout()
+            let width = sidebar.frame.width, saved = SettingsStore.shared.settings.sidebarWidth
+            let p = NSPoint(x: sidebar.bounds.maxX - 2, y: sidebar.bounds.midY)
+            guard let divider = sidebar.hitTest(sidebar.convert(p, to: sidebar.superview)),
+                  divider.accessibilityRole() == .splitter else { check(false, "hover hits divider"); return }
+            DividerHoverTest.verify(divider, check: check)
+            check(sidebar.frame.width == width && SettingsStore.shared.settings.sidebarWidth == saved,
+                  "hover leaves the sidebar width unchanged")
+            if hide {
+                DividerHoverTest.enter(divider)
+                controller.toggleSidebar()
+                check(sidebar.isHidden && NSCursor.current == .arrow, "hiding a hovered sidebar clears its cursor")
+            }
+        }
         enum Interruption { case loseFocus, hide }
         func dragDivider(to width: CGFloat? = nil, overshoot: CGFloat = 0,
                          releaseDelta: CGFloat = 0, interrupt: Interruption? = nil) {
@@ -57,6 +112,8 @@ enum SidebarTest {
             window.sendEvent(down)
             if width != nil {
                 check(resizing(), "divider takes the resize cursor on press")
+                divider.mouseExited(with: DividerHoverTest.event(.mouseExited, divider, x: -10))
+                check(resizing(), "leaving the grip while pressed keeps the resize cursor")
                 if interrupt != nil {
                     for x in [1, 932, 300, 950, 0, 450] {
                         window.sendEvent(mouse(.leftMouseDragged, NSPoint(x: CGFloat(x), y: start.y)))
@@ -94,6 +151,8 @@ enum SidebarTest {
                       sidebar.frame.width == previous, "interrupted drag restores cursor and last saved width")
             } else if width != nil {
                 check(resizing() == (overshoot == 0), "release restores the cursor at the final pointer location")
+                divider.mouseExited(with: DividerHoverTest.event(.mouseExited, divider, x: -8))
+                check(!resizing(), "moving away after a drag clears the resize cursor")
             } else {
                 check(!resizing(), "double-click reset does not leave a stale resize cursor")
             }
@@ -172,7 +231,7 @@ enum SidebarTest {
             check(checked(nil) && panelKey(1) && checked("Show Files Panel") && window.firstResponder === list,
                   "Files shortcut shows hidden sidebar and focuses list")
             check(sidebar.gitView == nil && controller.projectSearch == nil, "Files does not load other panels")
-            controller.toggleSidebar()
+            hoverDivider(hide: true)
             controller.activeDocument.insertPastedText("user6 新笔记")
             controller.activeDocument.selections.setPrimary(Selection(0, 4))
             check(panelKey(2) && checked("Show Search Panel") && controller.projectSearch?.query.stringValue == "",
@@ -313,6 +372,7 @@ enum SidebarTest {
             dragDivider(to: 395)
             check(sidebar.frame.width == 395 && view.query.bounds.width > 200 &&
                   SettingsStore.shared.settings.sidebarWidth == 395, "resize sidebar and inputs on mouse release")
+            hoverDivider()
             check(view.replaceButton.title == "Replace All" && view.replaceButton.image == nil, "restore full action label")
             sidebar.showFiles()
             check(sidebar.frame.width == 395, "file tree shares search width")
@@ -438,6 +498,7 @@ enum SidebarTest {
             check(wait { !controller.scanningProject } && visible("README.md") && !visible("Store.swift"),
                   "explicit open restores a fresh tree")
             controller.showGitPanel(nil)
+            hoverDivider()
             dragDivider(to: 410)
             dragDivider(to: 728, overshoot: 100)
             controller.showFilesPanel(nil)

@@ -124,6 +124,7 @@ enum SplitTest {
                 check(window.areCursorRectsEnabled && resizing() == (x == expected), "restore cursor after release")
             }
             let width = left.surface.frame.width
+            DividerHoverTest.verify(divider, check: check)
             check(divider.acceptsFirstMouse(for: event(.leftMouseDown, point(width))), "drag on first click")
             press()
             window.sendEvent(event(.leftMouseUp, point(width + 1)))
@@ -154,6 +155,14 @@ enum SplitTest {
             window.contentView?.layoutSubtreeIfNeeded()
             check(area.frame.minX == 303 && left.editor.scrollY == 230 && right.editor.scrollY == 120,
                   "resizing the sidebar offsets the split without scrolling either pane")
+            let movedGrip = sidebar.convert(NSPoint(x: sidebar.bounds.maxX - 3, y: sidebar.bounds.midY), to: nil)
+            guard let edge = window.contentView?.hitTest(movedGrip), edge.accessibilityRole() == .splitter else { return 1 }
+            DividerHoverTest.enter(edge)
+            DividerHoverTest.enter(divider)
+            edge.mouseExited(with: DividerHoverTest.event(.mouseExited, edge, x: edge.bounds.maxX + 80))
+            check(resizing(), "a delayed sidebar exit does not clear the split cursor")
+            controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: window))
+            check(NSCursor.current == .arrow, "leaving the window without pressing clears the split cursor")
             press()
             for x: CGFloat in [202, 462, -10, 254, 1620, 295] { drag(x) }
             drag(245)

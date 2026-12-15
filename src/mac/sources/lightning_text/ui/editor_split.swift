@@ -51,6 +51,9 @@ final class EditorSplit {
 /// Tracks a vertical divider in its parent's coordinates. The sidebar and the
 /// editor apply different limits, but must follow the same pointer sequence.
 class ColumnDivider: NSView {
+    // The two dividers use the same cursor. An exit can arrive after the
+    // other divider has already received its cursor update.
+    private static weak var hovered: ColumnDivider?
     private var grabOffset: CGFloat?
     private var lastDragX: CGFloat?
     private weak var trackingWindow: NSWindow?
@@ -59,16 +62,47 @@ class ColumnDivider: NSView {
         return .resizeLeftRight
     }
 
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow,
+            .cursorUpdate, .mouseEnteredAndExited], owner: self))
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
     func drag(to x: CGFloat) {}
     func resetPosition() {}
     func finishDrag(cancelled: Bool) {}
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: resizeCursor) }
+    override func cursorUpdate(with event: NSEvent) {
+        guard grabOffset == nil else { return }
+        updateHover(at: event.locationInWindow)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if grabOffset == nil { endHover() }
+    }
+
+    private func updateHover(at point: NSPoint) {
+        guard !isHiddenOrHasHiddenAncestor, visibleRect.contains(convert(point, from: nil)) else {
+            endHover()
+            return
+        }
+        ColumnDivider.hovered = self
+        resizeCursor.set()
+    }
+
+    private func endHover() {
+        guard ColumnDivider.hovered === self else { return }
+        ColumnDivider.hovered = nil
+        // A text field or a link may already have selected its own cursor.
+        if NSCursor.current == resizeCursor { NSCursor.arrow.set() }
+    }
 
     override func mouseDown(with event: NSEvent) {
-        cancelDrag()
+        if grabOffset != nil { cancelTracking() }
+        ColumnDivider.hovered = self
         if event.clickCount == 2 {
             resetPosition()
             restoreCursor(at: event.locationInWindow)
@@ -106,8 +140,8 @@ class ColumnDivider: NSView {
         restoreCursor(at: event.locationInWindow)
     }
 
-    func cancelDrag() {
-        guard grabOffset != nil else { return }
+    func cancelTracking() {
+        guard grabOffset != nil else { endHover(); return }
         grabOffset = nil
         finishDrag(cancelled: true)
         restoreCursor(at: nil)
@@ -115,24 +149,20 @@ class ColumnDivider: NSView {
 
     override func viewDidHide() {
         super.viewDidHide()
-        cancelDrag()
+        cancelTracking()
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow !== window { cancelDrag() }
+        if newWindow !== window { cancelTracking() }
         super.viewWillMove(toWindow: newWindow)
     }
 
     private func restoreCursor(at point: NSPoint?) {
         trackingWindow?.enableCursorRects()
         trackingWindow = nil
-        if point != nil { superview?.layoutSubtreeIfNeeded() }
-        window?.invalidateCursorRects(for: self)
-        if let point, !isHiddenOrHasHiddenAncestor, bounds.contains(convert(point, from: nil)) {
-            resizeCursor.set()
-        } else {
-            NSCursor.arrow.set()
-        }
+        guard let point else { endHover(); return }
+        superview?.layoutSubtreeIfNeeded()
+        updateHover(at: point)
     }
 }
 
