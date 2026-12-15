@@ -322,7 +322,9 @@ enum MainMenu {
         windowItem.submenu = windowMenu
         mainMenu.addItem(windowItem)
 
-        // Help
+        // AppKit adds Spotlight to a visible menu if helpMenu is nil.
+        // Assign a detached menu so Help contains only the commands below.
+        NSApp.helpMenu = NSMenu()
         let helpItem = NSMenuItem()
         let helpMenu = NSMenu(title: "Help")
         helpMenu.addItem(item("Getting Started", #selector(MainWindowController.gettingStarted(_:)), ""))

@@ -16,7 +16,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
 <!-- /online-only -->
 
-Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 7** on `main`. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
+Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 8** on `main`. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
 
 ## Try it on a real request
 
@@ -66,6 +66,7 @@ Copies are independent. Existing color overrides on a built-in theme migrate to 
 Open a folder with **⌘O**. Use **File → New Window** (⇧⌘N) to keep another project, its tabs and its drafts in a separate window.
 Drag the sidebar edge to remember a width for this project. Open tabs with matching names include their parent folder. On relaunch, each open window returns to its own position and size. If you close one of several windows, the next new window reuses that space with a blank tab.
 
+- Right-click the local root in **Files** and choose **Close Folder** to remove its tree from this window. Open tabs, unsaved edits, running console sessions and SSH connections stay intact. Use **⌘O** to open a folder again.
 - Right-click a tab and choose **Reveal in Sidebar** below **Reveal in Finder**. The Files panel expands the folders and scrolls to the file. The command is disabled for tabs outside the current project tree.
 - Right-click an item in **Files** to create, rename, copy, paste or reveal it in Finder. Press Return to finish a rename or Esc to cancel. Drag onto a folder to move. Moves and transfers to the Trash ask for confirmation.
 - Right-click a folder or the project root in **Files** and choose **Show Git History**. Select a commit to see which files changed under that folder. Click a file to compare versions or double-click to open its own history.

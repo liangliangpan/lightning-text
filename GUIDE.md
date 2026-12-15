@@ -132,6 +132,11 @@ Search commands in either language or try `terminal`, `ssh` and `tail`.
 
 Repeating a command returns focus to that panel. **⌘1** through **⌘9** still select editor tabs.
 
+To remove the local tree from this window, right-click its root in **Files** and choose **Close Folder**.
+Files on disk, open tabs, unsaved edits, console sessions and SSH connections stay intact.
+The folder stays closed across restarts. Select a folder with **⌘O** to show a tree again.
+Use **Disconnect SSH** on the remote root to end that connection separately.
+
 Right-click a tab and choose **Reveal in Sidebar** directly below **Reveal in Finder**.
 LightningText selects that tab, opens **Files**, expands just its ancestor folders and scrolls to the file.
 An empty or still-loading project, untitled tab or file excluded from the tree disables this command.

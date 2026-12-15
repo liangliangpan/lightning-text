@@ -90,6 +90,7 @@ enum SSHTest {
             for i in 0..<14 { try store.update(SSHConnection(profile, path: "/tmp/\(i)")) }
             try check(try store.load().count == 13 && store.load().first == pinned.first, "twelve recent entries plus pinned")
             let entry = try SSHConnection(profile, path: root.path)
+            controller.open(urls: [root])
             controller.connectSSH(session, path: root.path, remember: entry, store: store)
             try check(wait { controller.sshFolder != nil }, "connect")
             try check(try store.load()[1] == entry, "successful connection recorded")
@@ -99,6 +100,9 @@ enum SSHTest {
                   let tail = files.first(where: { $0.pathExtension == "log" }) else { return 1 }
             try check(files.count == 3 && folder.children.count == 1 && folder.children[dir] == nil,
                       "lazy list and no symlink traversal")
+            controller.sidebarAction(.closeFolder, at: root)
+            try check(controller.projectRoot == nil && controller.sshFolder === folder &&
+                      controller.sidebar.list.ssh === folder, "closing local folder keeps SSH connected")
             folder.toggle(dir)
             try check(wait { folder.children[dir]?.isEmpty == true }, "expand")
             folder.toggle(dir)

@@ -170,6 +170,9 @@ enum ConsoleTest {
             let oldPIDs = panel.sessions.compactMap { $0.job?.pid }
             panel.send("sleep 15\r")
             try check(wait { panel.job?.hasJobs == true }, "running job detection")
+            editor.sidebarAction(.closeFolder, at: root)
+            try check(editor.projectRoot == nil && panel.sessions.count == oldPIDs.count &&
+                      panel.job?.pid == oldPIDs.last && panel.job?.hasJobs == true, "close folder leaves the active shell and job alone")
             let second = root.appendingPathComponent("next folder", isDirectory: true)
             try fm.createDirectory(at: second, withIntermediateDirectories: true)
             editor.open(urls: [second])

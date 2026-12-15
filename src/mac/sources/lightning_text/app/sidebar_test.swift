@@ -29,7 +29,8 @@ enum SidebarTest {
             controller.layoutChrome()
             window.contentView?.layoutSubtreeIfNeeded()
         }
-        func dragDivider(to width: CGFloat? = nil) {
+        enum Interruption { case loseFocus, hide }
+        func dragDivider(to width: CGFloat? = nil, overshoot: CGFloat = 0, interrupt: Interruption? = nil) {
             layout()
             let p = NSPoint(x: sidebar.bounds.maxX - 3, y: sidebar.bounds.midY)
             guard let divider = sidebar.hitTest(sidebar.convert(p, to: sidebar.superview)),
@@ -37,7 +38,7 @@ enum SidebarTest {
                 check(false, "sidebar edge receives mouse events")
                 return
             }
-            let start = sidebar.convert(p, to: nil)
+            let start = sidebar.convert(p, to: nil), initialWidth = sidebar.frame.width
             func mouse(_ kind: NSEvent.EventType, _ point: NSPoint) -> NSEvent {
                 NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                     windowNumber: window.windowNumber, context: nil, eventNumber: 1,
@@ -46,16 +47,55 @@ enum SidebarTest {
             let previous = SettingsStore.shared.settings.sidebarWidth
             let down = mouse(.leftMouseDown, start)
             check(divider.acceptsFirstMouse(for: down), "first drag works in an inactive window")
+            func resizing() -> Bool {
+                if #available(macOS 15, *), NSCursor.current == .columnResize { return true }
+                return NSCursor.current == .resizeLeftRight
+            }
+            // An inactive window may receive a press without any preceding hover.
+            (width == nil ? NSCursor.resizeLeftRight : NSCursor.arrow).set()
             window.sendEvent(down)
+            if width != nil {
+                check(resizing(), "divider takes the resize cursor on press")
+                if interrupt != nil {
+                    for x in [1, 932, 300, 950, 0, 450] {
+                        window.sendEvent(mouse(.leftMouseDragged, NSPoint(x: CGFloat(x), y: start.y)))
+                        window.contentView?.layoutSubtreeIfNeeded()
+                        check(resizing() && SettingsStore.shared.settings.sidebarWidth == previous,
+                              "reversing direction keeps resize cursor and defers save")
+                    }
+                }
+            }
             var end = start
             if let width {
-                end.x += width - sidebar.frame.width
+                end.x += width - initialWidth + overshoot
+                // Simulate the cursor change from crossing a text view before the divider catches up.
+                NSCursor.iBeam.set()
                 window.sendEvent(mouse(.leftMouseDragged, end))
+                window.contentView?.layoutSubtreeIfNeeded()
+                check(resizing(), "resize cursor during drag, including beyond width limits")
                 check(sidebar.frame.width == width && SettingsStore.shared.settings.sidebarWidth == previous,
                       "drag previews the width before saving")
             }
+            if let interrupt {
+                switch interrupt {
+                case .loseFocus: controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: window))
+                case .hide:
+                    controller.toggleSidebar()
+                    controller.toggleSidebar()
+                }
+                window.sendEvent(mouse(.leftMouseDragged, end))
+            }
             window.sendEvent(mouse(.leftMouseUp, end))
             layout()
+            if interrupt != nil {
+                check(!resizing() && SettingsStore.shared.settings.sidebarWidth == previous &&
+                      sidebar.frame.width == previous, "interrupted drag restores cursor and last saved width")
+            } else if width != nil {
+                check(resizing() == (overshoot == 0), "release restores the cursor at the final pointer location")
+            } else {
+                check(!resizing(), "double-click reset does not leave a stale resize cursor")
+            }
+            check(window.areCursorRectsEnabled, "AppKit cursor handling restored after drag")
         }
         func snapshot(_ name: String) {
             guard let path = ProcessInfo.processInfo.environment["LT_SIDEBAR_PREVIEW"] else { return }
@@ -190,6 +230,9 @@ enum SidebarTest {
                   ["视图：显示文件面板", "视图：显示搜索面板", "视图：显示 Git 面板"], "localized palette commands")
             check(sidebar.gitButton.toolTip?.contains("⌃⌘3") == true && sidebar.searchButton.toolTip?.contains("⌃⌘2") == true,
                   "localized panel shortcuts")
+            if let click = event(for: "Notebook", right: true) {
+                check(list.menu(for: click)?.item(withTitle: "关闭文件夹")?.isEnabled == true, "localized close folder")
+            }
             snapshot("tree")
             guard let menuEvent = event(for: "Sources", right: true), let item = list.menu(for: menuEvent)?.items.first,
                   let action = item.action else { print("sidebar FAIL folder menu"); return 1 }
@@ -256,13 +299,18 @@ enum SidebarTest {
             }
             window.setContentSize(NSSize(width: 1120, height: 700))
             SettingsStore.shared.mutate { $0.uiFontSize = 13 }
+            dragDivider(to: 220, overshoot: -90)
+            dragDivider(to: 728, overshoot: 210)
             dragDivider(to: 395)
             check(sidebar.frame.width == 395 && view.query.bounds.width > 200 &&
                   SettingsStore.shared.settings.sidebarWidth == 395, "resize sidebar and inputs on mouse release")
             check(view.replaceButton.title == "Replace All" && view.replaceButton.image == nil, "restore full action label")
             sidebar.showFiles()
             check(sidebar.frame.width == 395, "file tree shares search width")
+            dragDivider(to: 220, overshoot: -70)
             dragDivider(to: 405)
+            dragDivider(to: 525, interrupt: .loseFocus)
+            dragDivider(to: 490, interrupt: .hide)
             sidebar.closeButton.performClick(nil)
             controller.toggleSidebar()
             check(!sidebar.isHidden && sidebar.frame.width == 405, "reopen at last dragged width")
@@ -328,6 +376,66 @@ enum SidebarTest {
             view.query.focus()
             sidebar.closeButton.performClick(nil)
             check(sidebar.isHidden && window.firstResponder === controller.activeEditorForPreview, "close restores editing focus")
+
+            controller.showFilesPanel(nil)
+            layout()
+            guard let rootClick = event(for: "Notebook", right: true), let childClick = event(for: "Sources", right: true),
+                  let rootMenu = list.menu(for: rootClick), let close = rootMenu.item(withTitle: "Close Folder") else {
+                print("sidebar FAIL missing close folder")
+                return 1
+            }
+            check(close.isEnabled && rootMenu.item(withTitle: "Move to Trash…") == nil &&
+                  list.menu(for: childClick)?.item(withTitle: "Close Folder") == nil, "close only on local root")
+            let tabCount = controller.tabs.count, active = controller.activeDocument
+            let originalDisk = try Data(contentsOf: store)
+            storeDoc.insertPastedText("// keep me")
+            let unsaved = storeDoc.string(in: 0..<storeDoc.length)
+            view.startSearch()
+            rootMenu.performActionForItem(at: rootMenu.index(of: close))
+            layout()
+            check(controller.projectRoot == nil && controller.projectFiles.isEmpty && !controller.scanningProject &&
+                  !sidebar.isHidden && sidebar.showingFiles && list.rowCount == tabCount + 1, "remove tree, keep open files")
+            if let index = controller.tabs.firstIndex(where: { $0.document === storeDoc }) {
+                check(controller.tabBar(menuFor: index)?.item(withTitle: "Reveal in Sidebar")?.isEnabled == false,
+                      "reveal disabled while tree is closed")
+            }
+            let afterClose = try Data(contentsOf: store)
+            check(controller.activeDocument === active && controller.tabs.count == tabCount && storeDoc.isDirty &&
+                  storeDoc.string(in: 0..<storeDoc.length) == unsaved && afterClose == originalDisk,
+                  "preserve active tab, unsaved buffers and disk")
+            check(view.root == nil && !view.searching && view.result.hits.isEmpty &&
+                  view.whereField.stringValue == "<open files>", "clear stale folder search")
+            controller.toggleSidebar()
+            controller.showFilesPanel(nil)
+            controller.showGotoAnything(nil)
+            controller.overlayDidCancel()
+            controller.showFindInFiles(nil)
+            check(controller.projectRoot == nil && view.root == nil && !controller.scanningProject, "panel commands do not reopen folder")
+            let state = try JSONDecoder().decode(EditorSession.self, from: JSONEncoder().encode(controller.snapshot()))
+            let restored = MainWindowController(pasteboard: board)
+            try restored.installSession(state, switching: false)
+            restored.showFilesPanel(nil)
+            check(restored.projectRoot == nil && !restored.scanningProject &&
+                  restored.tabs.contains { $0.document.url == store && $0.document.isDirty }, "closed folder survives restore")
+            let large = try write("pending.txt", String(repeating: "line\n", count: 220_000))
+            controller.showFilesPanel(nil)
+            controller.open(urls: [root, large])
+            check(controller.isOpeningFiles && controller.scanningProject, "background file and folder pending")
+            controller.sidebarAction(.closeFolder, at: root)
+            check(wait { !controller.isOpeningFiles } && controller.activeDocument.url == large &&
+                  controller.projectRoot == nil && !controller.scanningProject && controller.projectFiles.isEmpty,
+                  "late scan and file completions cannot reopen the folder")
+            controller.open(urls: [root])
+            check(wait { !controller.scanningProject } && visible("README.md") && !visible("Store.swift"),
+                  "explicit open restores a fresh tree")
+            controller.showGitPanel(nil)
+            dragDivider(to: 410)
+            dragDivider(to: 728, overshoot: 100)
+            controller.showFilesPanel(nil)
+            let child = root.appendingPathComponent("Sources", isDirectory: true)
+            controller.open(urls: [child])
+            rootMenu.performActionForItem(at: rootMenu.index(of: close))
+            check(wait { !controller.scanningProject } && controller.projectRoot == child, "stale menu cannot close another root")
         } catch {
             print("sidebar FAIL \(error)")
             return 1

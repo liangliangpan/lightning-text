@@ -102,6 +102,7 @@ struct EditorSession: Codable {
     var entries: [Entry] = []
     var active = 0
     let projectRoot: String?
+    var folderClosed: Bool? // Absent in older sessions, which infer a root from the first file.
     var history: FileHistory?
     var workspace: String?
     // AppKit includes the display bounds so it can adapt to screen changes.

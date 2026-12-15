@@ -245,6 +245,10 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     let sidebar = SidebarView()
     var sshFolder: SSHFolder?
     var connectingSSH: SSHSession?
+    private var folderClosed = false
+    private var sidebarRoot: URL? {
+        folderClosed ? nil : projectRoot ?? activeTab.gitDiff?.root ?? activeDocument.url?.deletingLastPathComponent()
+    }
     private(set) var projectRoot: URL? {
         didSet {
             if oldValue != projectRoot {
@@ -440,6 +444,10 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             draggingSidebarWidth = adjusted
             layoutChrome()
             return
+        case .cancel:
+            draggingSidebarWidth = nil
+            rootView.needsLayout = true
+            return
         case .end:
             guard draggingSidebarWidth != nil else { return }
         case .reset:
@@ -624,10 +632,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
                     let document = try result.get()
                     guard !self.tabs.contains(where: { $0.document.url == url }) else { return }
                     document.finishMarkdown()
-                    if self.projectRoot == nil {
-                        self.projectRoot = url.deletingLastPathComponent()
-                        self.refreshProjectFiles()
-                    }
+                    self.ensureProjectRoot(for: url)
                     if saved == nil { self.history.opened(document) }
                     let tab = try saved?.entry.makeTab(host: self, loaded: document)
                         ?? self.newFileTab(document, allowPreview: allowPreview && saved == nil && hit == nil && location == nil)
@@ -666,6 +671,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     func open(urls: [URL], asHex: Bool = false, encoding: String.Encoding? = nil, allowPreview: Bool = true) {
         if !asHex, let directory = urls.first(where: { $0.hasDirectoryPath }) {
             consoleUsesSSH = false
+            folderClosed = false
             projectRoot = directory
             syncConsole()
             sidebar.showFiles()
@@ -699,10 +705,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             do {
                 let document = try Document.load(url: url, asHex: asHex, encoding: encoding)
                 history.opened(document)
-                if projectRoot == nil {
-                    projectRoot = url.deletingLastPathComponent()
-                    refreshProjectFiles()
-                }
+                ensureProjectRoot(for: url)
                 let tab = newFileTab(document, allowPreview: allowPreview)
                 insertTab(tab, at: tabs.count, restorePreview: urls.count == 1)
                 if urls.count > 1 { pendingPreview = tab }
@@ -1294,10 +1297,32 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         layoutChrome()
     }
 
-    private func ensureProjectRoot() {
-        guard projectRoot == nil, let url = activeDocument.url else { return }
+    private func ensureProjectRoot(for file: URL? = nil) {
+        guard !folderClosed, projectRoot == nil, let url = file ?? activeDocument.url else { return }
         projectRoot = url.deletingLastPathComponent()
         refreshProjectFiles()
+    }
+
+    private func clearProjectTree() {
+        scanTask?.cancel()
+        scanTask = nil
+        scanningProject = false
+        projectTree = nil
+        sidebar.list.forgetLocalFolder()
+    }
+
+    private func closeFolder(_ url: URL) {
+        guard url == projectRoot else { return }
+        if overlayPanel != nil { hideOverlay(restoreFocus: false) }
+        clearProjectTree()
+        folderClosed = true
+        projectRoot = nil
+        if let scope = projectSearch?.root, SidebarFiles.includes(url, scope) {
+            projectSearch?.setFolder(nil)
+        }
+        layoutChrome()
+        window?.makeFirstResponder(documentFocus)
+        scheduleRecovery()
     }
 
     // MARK: - File actions
@@ -1606,6 +1631,10 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     func bindRecentMenu() {
         NSApp.mainMenu?.items.compactMap(\.submenu).first { Localizer.english($0.title) == "File" }?
             .items.first { ($0.identifier?.rawValue ?? $0.title) == "Open Recent" }?.submenu?.delegate = self
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        sidebar.cancelResize()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
@@ -2359,7 +2388,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     @objc func previousSearchResult(_ sender: Any?) { projectSearch?.moveResult(forward: false) }
 
     @objc func showFindInFiles(_ sender: Any?) {
-        showProjectSearch(root: projectRoot ?? activeDocument.url?.deletingLastPathComponent(), seed: true)
+        showProjectSearch(root: sidebarRoot, seed: true)
     }
 
     private func chooseSearchFolder() {
@@ -2893,6 +2922,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             case .copy:
                 pasteboard.clearContents()
                 pasteboard.writeObjects([url as NSURL])
+            case .closeFolder: closeFolder(url)
             case .refresh: refreshProjectFiles()
             case .upload, .disconnect, .rename: return // Inline editing belongs to the list.
             case .newFile, .newFolder:
@@ -2991,7 +3021,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     private func syncSidebarChange(_ url: URL, to target: URL?, affected: [Int]) {
         if let root = projectRoot, SidebarFiles.includes(url, root) {
             projectRoot = target.map { SidebarFiles.relocated(root, from: url, to: $0) }
-            if projectRoot == nil { scanTask?.cancel(); projectTree = nil; scanningProject = false }
+            if projectRoot == nil { clearProjectTree() }
         }
         if let target {
             for tab in tabs + Array(modeTabs.values) {
@@ -3242,6 +3272,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         if consoleUsesSSH, let sshFolder {
             console.show(.remote(sshFolder.session.profile, sshFolder.root.path))
         } else {
+            // Removing the tree must not start a new shell or switch away from a running task.
+            if folderClosed, case .local? = console.target { return }
             console.show(.local(projectRoot ?? FileManager.default.homeDirectoryForCurrentUser))
         }
     }
@@ -3257,7 +3289,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     @objc func showSearchPanel(_ sender: Any?) {
         if let projectSearch { presentSearch(projectSearch) }
-        else { showProjectSearch(root: projectRoot ?? activeTab.gitDiff?.root ?? activeDocument.url?.deletingLastPathComponent()) }
+        else { showProjectSearch(root: sidebarRoot) }
     }
 
     @objc func showGitPanel(_ sender: Any?) {
@@ -3344,7 +3376,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         var options: [String: Any] = ["chinese": Localizer.chinese, "refresh": refresh,
             "foreground": theme.chromeColor("sidebarForeground"), "muted": theme.chromeColor("sidebarMutedForeground"),
             "accent": theme.chromeColor("accent"), "size": theme.uiFont.pointSize]
-        options["root"] = projectRoot ?? activeTab.gitDiff?.root ?? activeDocument.url?.deletingLastPathComponent()
+        options["root"] = sidebarRoot
         options["hasSSH"] = sshFolder != nil || activeDocument.remote != nil
         _ = view.perform(NSSelectorFromString("updateSourceControl:"), with: options)
     }
@@ -3530,6 +3562,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     func snapshot() throws -> EditorSession {
         var session = try EditorSession(tabs: tabs, activeIndex: activeIndex, root: projectRoot)
+        if folderClosed { session.folderClosed = true }
         session.history = history
         session.workspace = workspaceName
         session.windowFrame = restorableFrame
@@ -3598,8 +3631,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             discardSplit()
             for tab in tabs { tab.webEditor?.discardPage() }
             for inspector in Array(dataWindows.values) where !(inspector is SessionWindow) { inspector.window?.close() }
-            scanTask?.cancel()
-            projectTree = nil
+            clearProjectTree()
             projectSearch?.root = session.projectRoot.map { URL(fileURLWithPath: $0) }
             diffSource = nil
         }
@@ -3617,8 +3649,9 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             restoring[url] = saved
             requestOpen(url, asHex: saved.entry.hex, encoding: saved.entry.explicitEncoding.map(String.Encoding.init(rawValue:)), focus: focus)
         }
+        folderClosed = session.folderClosed == true && session.projectRoot == nil
         projectRoot = session.projectRoot.map { URL(fileURLWithPath: $0) }
-            ?? tabs.compactMap { $0.document.url }.first?.deletingLastPathComponent()
+            ?? (folderClosed ? nil : tabs.compactMap { $0.document.url }.first?.deletingLastPathComponent())
         if projectRoot != nil { refreshProjectFiles() }
         // Don't render the temporary fallback tab while the selected large file loads.
         installActiveEditor(restorePreview: !waiting.contains { $0.2 })
@@ -3657,6 +3690,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     func windowWillClose(_ notification: Notification) {
         guard notification.object as? NSWindow === window else { return }
+        sidebar.cancelResize()
         console?.stop()
         disconnectSSH()
         cancelPendingOpens()

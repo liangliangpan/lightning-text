@@ -53,11 +53,18 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
         needsDisplay = true
     }
 
+    // Refreshes keep disclosure state. An explicit close should forget it.
+    func forgetLocalFolder() {
+        rootURL = nil
+        expanded.removeAll()
+        contextURL = nil
+    }
+
     // Ordinary layout, tab changes and typing never walk the project tree.
     private func rebuildTree() {
         finishRename(save: false)
         keyboardRow = nil
-        items.removeAll(keepingCapacity: true)
+        items.removeAll(keepingCapacity: tree != nil || ssh != nil)
         func append(_ folder: ProjectTree.Folder) {
             items.append(.folder(folder))
             guard expanded.contains(folder.url) else { return }
@@ -403,7 +410,10 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
         menu.addItem(.separator())
         add(.reveal, L("Reveal in Finder"), "folder")
         if folder { add(.refresh, T("Refresh", "刷新"), "arrow.clockwise") }
-        if inTree && url != rootURL {
+        if folder && url == tree?.root.url {
+            menu.addItem(.separator())
+            add(.closeFolder, T("Close Folder", "关闭文件夹"), "xmark.circle")
+        } else if inTree && url != rootURL {
             menu.addItem(.separator())
             add(.trash, T("Move to Trash…", "移到废纸篓…"), "trash")
         }
@@ -491,16 +501,70 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
 
 private final class SidebarDivider: NSView {
     var resize: ((SidebarView.Resize) -> Void)?
-    private var offset: CGFloat = 0
+    private var offset: CGFloat?
+    private weak var trackingWindow: NSWindow?
+    private var resizeCursor: NSCursor {
+        if #available(macOS 15, *) { return .columnResize }
+        return .resizeLeftRight
+    }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: resizeCursor) }
     override func mouseDown(with event: NSEvent) {
+        cancelDrag()
+        if event.clickCount == 2 {
+            resize?(.reset)
+            restoreCursor(at: event.locationInWindow)
+            return
+        }
         offset = (superview?.bounds.width ?? 0) - event.locationInWindow.x
-        if event.clickCount == 2 { resize?(.reset) }
+        // The pointer can outrun the moving divider or pass a width limit.
+        // Keep AppKit from switching to the cursor of the view underneath.
+        if let window, window.areCursorRectsEnabled {
+            trackingWindow = window
+            window.disableCursorRects()
+        }
+        resizeCursor.set()
     }
-    override func mouseDragged(with event: NSEvent) { resize?(.drag(event.locationInWindow.x + offset)) }
-    override func mouseUp(with event: NSEvent) { resize?(.end) }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let offset else { return }
+        resize?(.drag(event.locationInWindow.x + offset))
+        if NSCursor.current != resizeCursor { resizeCursor.set() }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard offset != nil else { return }
+        offset = nil
+        resize?(.end)
+        restoreCursor(at: event.locationInWindow)
+    }
+
+    func cancelDrag() {
+        guard offset != nil else { return }
+        offset = nil
+        resize?(.cancel)
+        restoreCursor(at: nil)
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        cancelDrag()
+    }
+
+    private func restoreCursor(at point: NSPoint?) {
+        trackingWindow?.enableCursorRects()
+        trackingWindow = nil
+        if point != nil { superview?.layoutSubtreeIfNeeded() }
+        window?.invalidateCursorRects(for: self)
+        if let point, !isHiddenOrHasHiddenAncestor, bounds.contains(convert(point, from: nil)) {
+            resizeCursor.set()
+        } else {
+            NSCursor.arrow.set()
+        }
+    }
+
     override func draw(_ rect: NSRect) {
         Theme.shared.chromeColor("sidebarBorder").setFill()
         NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height).fill()
@@ -520,7 +584,8 @@ final class SidebarView: NSView {
     var onOpenFile: ((URL) -> Void)?
     var onSearch: ((URL?) -> Void)?
     var onFiles: (() -> Void)?
-    enum Resize { case drag(CGFloat), end, reset }
+    enum Resize { case drag(CGFloat), end, reset, cancel }
+    func cancelResize() { divider.cancelDrag() }
     var onResize: ((Resize) -> Void)?
     let gitButton = FindButton()
     var onGit: (() -> Void)?

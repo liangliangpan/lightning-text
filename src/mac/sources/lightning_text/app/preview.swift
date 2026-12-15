@@ -381,6 +381,16 @@ enum MenuTest {
         for line in missing { print("  MISSING \(line)") }
 
         precondition(missing.isEmpty, "Every action needs a target")
+        guard let help = menu.items.compactMap(\.submenu).first(where: { $0.title == L("Help") }),
+              let spotlight = app.helpMenu else { preconditionFailure("Missing Help menu") }
+        help.update()
+        precondition(spotlight !== help && spotlight.supermenu == nil &&
+                     help.items.first?.action == #selector(MainWindowController.gettingStarted(_:)) &&
+                     help.items.allSatisfy { $0.view == nil }, "Help starts with Getting Started, without Spotlight")
+        precondition(help.items.contains { $0.action == #selector(MainWindowController.openShortcutSettings(_:)) } &&
+                     help.items.contains { $0.action == #selector(MainWindowController.openReadme(_:)) } &&
+                     help.items.filter { $0.action == #selector(MainWindowController.openProjectPage(_:)) }.count == 4,
+                     "Help retains documentation, shortcuts and GitHub links")
         let viewMenu = menu.items.compactMap(\.submenu).first { $0.title == "View" }
         precondition(viewMenu != nil && !viewMenu!.items.contains { $0.title.contains("Transparency") },
                      "Transparency is managed exclusively in Settings")
