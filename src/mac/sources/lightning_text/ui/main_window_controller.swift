@@ -169,6 +169,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     private typealias PendingEntry = (index: Int, entry: EditorSession.Entry)
     private var restoring: [URL: PendingEntry] = [:]
     private var pendingOpens: [URL: UUID] = [:]
+    private var sourceAfterOpen: [URL: SourceLocation] = [:]
     private var searchAfterOpen: [URL: ProjectSearchHit] = [:]
     private var previewAfterOpen: [URL: String] = [:]
     private var focusRequest: UUID?
@@ -247,6 +248,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     private(set) var projectRoot: URL? {
         didSet {
             if oldValue != projectRoot {
+                if overlayMode == .projectSymbols, overlayPanel != nil { hideOverlay() }
                 notifyPluginEnvironment()
                 updateGitSidebar()
                 syncConsole()
@@ -265,6 +267,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         case files
         case commands
         case drafts
+        case projectSymbols
         case outline
     }
 
@@ -613,6 +616,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
                 self.pendingOpens[url] = nil
                 let saved = self.restoring.removeValue(forKey: url)
                 let activate = self.focusRequest == ticket
+                let location = self.sourceAfterOpen.removeValue(forKey: url)
                 let hit = self.searchAfterOpen.removeValue(forKey: url)
                 let fragment = self.previewAfterOpen.removeValue(forKey: url)
                 defer { self.updateStatusBar() }
@@ -626,13 +630,14 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
                     }
                     if saved == nil { self.history.opened(document) }
                     let tab = try saved?.entry.makeTab(host: self, loaded: document)
-                        ?? self.newFileTab(document, allowPreview: allowPreview && saved == nil && hit == nil)
+                        ?? self.newFileTab(document, allowPreview: allowPreview && saved == nil && hit == nil && location == nil)
                     let position = min(saved?.index ?? self.tabs.count, self.tabs.count)
                     if activate || (self.tabs.count == 1 && self.activeTab === self.placeholderTab && !self.activeDocument.isDirty) {
                         let request = self.focusRequest
                         self.insertTab(tab, at: position)
                         if !activate { self.focusRequest = request }
-                        if let hit, let error = self.openSearchHit(hit) { self.statusBar.leftText = error }
+                        if activate, let location { self.revealSource(location) }
+                        else if let hit, let error = self.openSearchHit(hit) { self.statusBar.leftText = error }
                         else if activate, hit == nil, let fragment { self.showLinkedPreview(fragment) }
                     } else {
                         self.tabs.insert(tab, at: position)
@@ -651,6 +656,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         loadQueue.cancelAllOperations()
         restoring.removeAll()
         pendingOpens.removeAll()
+        sourceAfterOpen.removeAll()
         searchAfterOpen.removeAll()
         previewAfterOpen.removeAll()
         focusRequest = nil
@@ -730,6 +736,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         searchTask?.cancel()
         searchTask = nil
         headings = nil
+        projectSymbols = nil
         overlayItems = []
         let editor = activeTab.surface
         let secondary = split?.other?.surface ?? split?.live?.view
@@ -2470,7 +2477,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         } else if let url = hit.source.url {
             guard FileManager.default.isReadableFile(atPath: url.path) else { return "File is no longer available. Run Find again." }
             open(urls: [url], allowPreview: false)
-            if pendingOpens[url] != nil { searchAfterOpen[url] = hit; return nil }
+            if pendingOpens[url] != nil { sourceAfterOpen[url] = nil; searchAfterOpen[url] = hit; return nil }
             guard activeDocument.url == url else { return "Could not open the result." }
         } else { return "This unsaved tab was closed. Run Find again." }
         guard activeHex == nil else { return "This file is open in Hex Mode. Switch to text and run Find again." }
@@ -2525,6 +2532,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         rebuildOverlayItems(query: prefix)
     }
 
+    private var symbolResultsQuery: String?
+    private var projectSymbols: ProjectSymbols?
     private var headings: [MarkdownHeading]?
     private var hasOutline: Bool {
         guard !tabs.isEmpty, activeTab.gitDiff == nil, activeHex == nil, activeWebEditor == nil else { return false }
@@ -2565,6 +2574,57 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         panel.highlight(selected)
     }
 
+    @objc func showProjectSymbols(_ sender: Any?) {
+        presentOverlay(mode: .projectSymbols)
+    }
+
+    private func showProjectSymbols(_ panel: OverlayPanelView, query: String) {
+        guard let root = projectRoot else {
+            showOverlayResults([OverlayItem(title: T("Open a local folder to search symbols", "请先打开本地目录"), detail: "")],
+                               query: query, in: panel)
+            return
+        }
+        guard let symbols = projectSymbols else {
+            if searchTask != nil { return }
+            var buffers: [URL:ProjectSymbols.Snapshot] = [:]
+            for tab in tabs {
+                let doc = tab.document
+                guard let url = doc.url, doc.isDirty, SidebarFiles.includes(root, url) else { continue }
+                let useText = doc.binary == nil && doc.webDocument == nil && doc.length <= ProjectSymbols.fileLimit / 2
+                buffers[url] = (useText ? doc.buffer : nil, doc.generation)
+            }
+            panel.summary = T("Scanning…", "扫描中…")
+            panel.setItems([OverlayItem(title: root.lastPathComponent, detail: T("Local folder", "本地目录"))])
+            searchTask = Task.detached(priority: .userInitiated) { [weak self, weak panel, buffers] in
+                let result = ProjectSymbols(root: root, edited: buffers)
+                await MainActor.run { [weak self, weak panel] in
+                    guard let self, let panel, !Task.isCancelled, self.overlayPanel === panel, self.projectRoot == root else { return }
+                    self.projectSymbols = result
+                    self.showProjectSymbols(panel, query: self.overlayQuery)
+                }
+            }
+            return
+        }
+        searchTask?.cancel()
+        symbolResultsQuery = nil
+        searchTask = Task.detached(priority: .userInitiated) { [weak self, weak panel] in
+            let matches = symbols.filter(query)
+            await MainActor.run { [weak self, weak panel] in
+                guard let self, let panel, !Task.isCancelled, self.overlayPanel === panel, self.overlayQuery == query else { return }
+                var items = matches.rows.map {
+                    OverlayItem(title: $0.name, detail: "\($0.kind)  ·  \($0.file.path):\($0.line)", payload: $0)
+                }
+                if items.isEmpty { items.append(OverlayItem(title: T("No matching symbols", "没有匹配的符号"), detail: root.lastPathComponent)) }
+                var summary = matches.total > matches.rows.count ? "\(matches.rows.count)/\(matches.total)" : "\(matches.total)"
+                if symbols.truncated { summary += T(" · Partial", " · 部分结果") }
+                if symbols.skipped > 0 { summary += T(" · \(symbols.skipped) skipped", " · 跳过 \(symbols.skipped)") }
+                self.symbolResultsQuery = query
+                panel.summary = summary
+                self.showOverlayResults(items, query: query, in: panel)
+            }
+        }
+    }
+
     @objc func showSymbolPanel(_ sender: Any?) {
         if hasOutline { presentOverlay(mode: .outline); return }
         presentOverlay(mode: .files)
@@ -2579,6 +2639,9 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         let panel = OverlayPanelView(frame: NSRect(x: 0, y: 44, width: 600, height: 40))
         panel.delegate = self
         panel.placeholder = mode == .drafts ? T("Search temporary tabs by title or text…","搜索临时标签标题或正文…") : L(mode == .files ? "Goto Anything…  (⌘P)" : "Command Palette…  (⇧⌘P)")
+        if mode == .projectSymbols {
+            panel.placeholder = T("Project symbols · Name or path…", "项目符号 · 输入名称或路径…")
+        }
         if mode == .outline { panel.placeholder = T("Markdown Outline · Filter headings…", "Markdown 大纲 · 筛选标题…") }
         overlayPanel = panel
         editorArea.addSubview(panel)
@@ -2592,6 +2655,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         searchTask?.cancel()
         searchTask = nil
         headings = nil
+        projectSymbols = nil
         overlayItems = []
         overlayPanel?.removeFromSuperview()
         overlayPanel = nil
@@ -2600,10 +2664,13 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     private func rebuildOverlayItems(query: String) {
         guard let overlayPanel else { return }
-        if overlayMode != .outline { searchTask?.cancel() }
+        if overlayMode != .outline && overlayMode != .projectSymbols { searchTask?.cancel() }
         overlayQuery = query
         var items: [OverlayItem] = []
         switch overlayMode {
+        case .projectSymbols:
+            showProjectSymbols(overlayPanel, query: query)
+            return
         case .outline:
             showOutline(overlayPanel, query: query)
             return
@@ -2985,6 +3052,39 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             reloadFile(activeTab)
         }
         gotoLine(line)
+    }
+
+    func openSource(_ url: URL, at location: SourceLocation) {
+        open(urls: [url], allowPreview: false)
+        if pendingOpens[url] != nil {
+            searchAfterOpen[url] = nil
+            sourceAfterOpen[url] = location
+        } else if activeDocument.url == url { revealSource(location) }
+    }
+
+    func revealSource(_ location: SourceLocation) {
+        guard activeTab.gitDiff == nil, activeWebEditor == nil, activeHex == nil else {
+            toolStatus(T("Open the file as text to jump to a line.", "请以文本方式打开文件后定位。"))
+            return
+        }
+        endPreview()
+        let doc = activeDocument
+        let line = min(doc.lineCount - 1, max(0, location.line - 1))
+        var offset = doc.offset(line: line, column: location.column - 1)
+        if offset > 0 && offset < doc.length && UTF16.isTrailSurrogate(doc.buffer.unit(at: offset)) { offset -= 1 }
+        var length = 0
+        if let name = location.symbol, offset + name.utf16.count <= doc.length,
+           doc.string(in: offset..<(offset + name.utf16.count)) == name { length = name.utf16.count }
+        if let rich = activeRich, let buffer = doc.richText {
+            let range = buffer.displayedRange(for: NSRange(location: offset, length: length))
+            rich.setSelectedRange(range)
+            rich.scrollRangeToVisible(range)
+        } else {
+            doc.selections.setPrimary(Selection(offset, offset + length))
+            activeEditor.afterEdit()
+        }
+        if let split, split.sourceCollapsed { expandSource(in: split) }
+        else { window?.makeFirstResponder(activeTab.focus) }
     }
 
     func gotoLine(_ line: Int) {
@@ -3561,7 +3661,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         disconnectSSH()
         cancelPendingOpens()
         scanTask?.cancel()
-        searchTask?.cancel()
+        hideOverlay(restoreFocus: false)
         fileMonitor = nil
         for panel in Array(diffWindows.values) { panel.close() }
         for panel in Array(dataWindows.values) { panel.close() }
@@ -3869,6 +3969,24 @@ extension MainWindowController: OverlayPanelDelegate {
     }
 
     func overlayDidChoose(_ item: OverlayItem, index: Int) {
+        if overlayMode == .projectSymbols {
+            guard symbolResultsQuery == overlayQuery, let hit = item.payload as? ProjectSymbols.Hit else { return }
+            let url = hit.file.url
+            let open = tabs.first { $0.document.url == url }?.document
+            let current = hit.file.generation.map { open?.generation == $0 } ??
+                (open?.isDirty != true && hit.file.stamp == DiskStamp(url))
+            if !current {
+                let query = overlayQuery
+                presentOverlay(mode: .projectSymbols)
+                overlayPanel?.field.stringValue = query
+                rebuildOverlayItems(query: query)
+                toolStatus(T("Source changed. Refreshed symbols.", "源码已变化，已重新扫描符号。"))
+                return
+            }
+            hideOverlay()
+            openSource(url, at: SourceLocation(line: hit.line, column: hit.column, symbol: hit.name))
+            return
+        }
         if let h = item.payload as? MarkdownHeading {
             hideOverlay()
             let live = preview ?? split?.live

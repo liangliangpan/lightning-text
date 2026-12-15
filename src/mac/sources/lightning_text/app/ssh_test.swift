@@ -52,8 +52,47 @@ enum SSHTest {
             try fm.setAttributes([.posixPermissions: 0o640], ofItemAtPath: source.path)
             let line = String(repeating: "a", count: 127) + "\n"
             try Data((String(repeating: line, count: 60_000) + "WARN 中文").utf8).write(to: log)
-            controller.connectSSH(session, path: root.path)
+            let history = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            defer { try? fm.removeItem(at: history) }
+            let store = SSHConnections(url: history.appendingPathComponent("SSHConnections.json"))
+            let manager = SSHManager(store: store)
+            guard let window = controller.window else { return 1 }
+            window.beginSheet(manager)
+            try check(manager.entries.isEmpty && window.attachedSheet === manager, "empty manager sheet")
+            manager.host.stringValue = "user:password@example.com"
+            manager.saveEntry()
+            try check(try store.load().isEmpty, "reject inline credentials")
+            manager.host.stringValue = "dev@build"
+            manager.path.stringValue = "/srv/site/"
+            manager.alias.stringValue = "Web server"
+            manager.pin.state = .on
+            manager.saveEntry()
+            manager.saveEntry()
+            let pinned = try store.load()
+            try check(pinned.count == 1 && pinned.first?.path == "/srv/site" && pinned.first?.pinned == true, "pin and deduplicate")
+            manager.create()
+            manager.host.stringValue = "dev@build"
+            manager.path.stringValue = "/var/log"
+            manager.saveEntry()
+            try check(manager.entries.count == 2 && manager.entries[0].name == "Web server", "independent folders and pin order")
+            if let path = ProcessInfo.processInfo.environment["LT_SSH_PREVIEW"] {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.32))
+                Preview.snapshot(window: manager, to: path, suffix: "")
+            }
+            manager.removeEntry()
+            try check(try store.load() == pinned, "forget only selected folder")
+            let modeBits = try fm.attributesOfItem(atPath: store.url.path)[.posixPermissions] as? Int
+            try check(modeBits == 0o600, "private SSH profile file")
+            var reconnect: SSHConnection?
+            manager.onConnect = { _, item in reconnect = item }
+            manager.reconnect(row: 0)
+            try check(reconnect == pinned.first && wait { window.attachedSheet == nil }, "quick reconnect")
+            for i in 0..<14 { try store.update(SSHConnection(profile, path: "/tmp/\(i)")) }
+            try check(try store.load().count == 13 && store.load().first == pinned.first, "twelve recent entries plus pinned")
+            let entry = try SSHConnection(profile, path: root.path)
+            controller.connectSSH(session, path: root.path, remember: entry, store: store)
             try check(wait { controller.sshFolder != nil }, "connect")
+            try check(try store.load()[1] == entry, "successful connection recorded")
             guard let folder = controller.sshFolder, let files = folder.children[folder.root],
                   let url = files.first(where: { $0.lastPathComponent == name }),
                   let dir = files.first(where: { $0.hasDirectoryPath }),
@@ -64,9 +103,16 @@ enum SSHTest {
             try check(wait { folder.children[dir]?.isEmpty == true }, "expand")
             folder.toggle(dir)
             try check(!folder.expanded.contains(dir), "collapse")
-            controller.sidebarAction(.open, at: url)
+            let link = ConsoleDiagnostic(path: name, location: SourceLocation(line: 1, column: 5), range: .init())
+            let console = ConsolePanel(owner: controller)
+            console.openDiagnostic(link, target: .remote(try SSHProfile("other-host"), folder.root.path))
+            let outside = ConsoleDiagnostic(path: "../outside.swift", location: link.location, range: .init())
+            console.openDiagnostic(outside, target: .remote(session.profile, folder.root.path))
+            try check(folder.opening.isEmpty && controller.activeDocument.remote == nil, "refuse wrong host and paths above root")
+            console.openDiagnostic(link, target: .remote(session.profile, folder.root.path))
             try check(wait { controller.activeDocument.remote?.url == url }, "open")
             let doc = controller.activeDocument
+            try check(doc.selections.primary == .caret(4), "remote Console jump")
             try check(doc.url == nil && doc.syntax.name == "Swift" && !doc.isDirty, "remote text tab")
             controller.sidebarAction(.open, at: url)
             try check(controller.tabs.filter { $0.document.remote != nil }.count == 1, "no duplicate tabs")

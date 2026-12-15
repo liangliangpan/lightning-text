@@ -43,6 +43,51 @@ final class ConsoleButton: NSButton {
 
 final class ConsoleText: NSTextView {
     weak var panel: ConsolePanel?
+    private var hovered: NSRange?
+
+    func clearLink() {
+        if let hovered, NSMaxRange(hovered) <= (textStorage?.length ?? 0) {
+            layoutManager?.removeTemporaryAttribute(.underlineStyle, forCharacterRange: hovered)
+        }
+        self.hovered = nil
+    }
+
+    private func diagnostic(_ event: NSEvent) -> ConsoleDiagnostic? {
+        guard !hasMarkedText(), let layoutManager, let textContainer, let storage = textStorage, storage.length > 0 else { return nil }
+        var point = convert(event.locationInWindow, from: nil)
+        point.x -= textContainerOrigin.x
+        point.y -= textContainerOrigin.y
+        let glyph = layoutManager.glyphIndex(for: point, in: textContainer)
+        guard glyph < layoutManager.numberOfGlyphs,
+              layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer).contains(point) else { return nil }
+        return panel?.diagnostic(at: layoutManager.characterIndexForGlyph(at: glyph))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        let range = diagnostic(event)?.range
+        if range != hovered {
+            clearLink()
+            if let range {
+                hovered = range
+                layoutManager?.addTemporaryAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue,
+                                                     forCharacterRange: range)
+            }
+        }
+        if range != nil { NSCursor.pointingHand.set() }
+    }
+    override func mouseExited(with event: NSEvent) { clearLink(); super.mouseExited(with: event) }
+    override func mouseDown(with event: NSEvent) {
+        let click = event.clickCount == 1 && event.modifierFlags.intersection([.control,.option,.shift]).isEmpty
+        let link = click ? diagnostic(event) : nil
+        let target = panel?.target
+        super.mouseDown(with: event)
+        if let link, let panel, let target, target == panel.target, selectedRange().length == 0 {
+            clearLink()
+            panel.openDiagnostic(link, target: target)
+        }
+    }
+
     override func keyDown(with event: NSEvent) {
         if hasMarkedText() { interpretKeyEvents([event]); return }
         let modifiers = event.modifierFlags
@@ -139,6 +184,8 @@ final class ConsolePanel: NSView {
     private var highlight = NSRect.zero
     private var drag: (CGFloat,CGFloat)?
     private var rendering = false
+    private var lineLinks: (range: NSRange, links: [ConsoleDiagnostic])?
+    private var wrapped = [Bool]()
     private var starts: [Int] = []
     private var epoch = -1
     var screen: ConsoleScreen { active.screen }
@@ -173,6 +220,7 @@ final class ConsolePanel: NSView {
         scroll.drawsBackground = false
         scroll.documentView = terminal
         terminal.panel = self
+        terminal.addTrackingArea(NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited], owner: terminal, userInfo: nil))
         terminal.isRichText = false
         terminal.isAutomaticQuoteSubstitutionEnabled = false
         terminal.isAutomaticDashSubstitutionEnabled = false
@@ -357,6 +405,7 @@ final class ConsolePanel: NSView {
     private func activate(_ i: Int) {
         index = i
         active.activity = false
+        terminal.clearLink()
         terminal.unmarkText()
         terminal.string = ""
         epoch = -1
@@ -474,6 +523,9 @@ final class ConsolePanel: NSView {
         serial = 1
         index = 0
         workspace = nil
+        terminal.clearLink()
+        lineLinks = nil
+        wrapped = []
         terminal.string = ""
         epoch = -1
     }
@@ -519,7 +571,77 @@ private extension ConsolePanel {
         func component(_ v: Int) -> CGFloat { v%6 == 0 ? 0 : CGFloat(55+v%6*40)/255 }
         return NSColor(srgbRed: component((n-16)/36), green: component((n-16)/6), blue: component(n-16), alpha: 1)
     }
-    func render() {
+
+}
+
+extension ConsolePanel {
+    // Only parse the logical line under the pointer. The terminal's storage
+    // has extra newlines at soft wraps. Translate link ranges back to grid rows.
+    func diagnostic(at index: Int) -> ConsoleDiagnostic? {
+        guard let text = terminal.textStorage?.mutableString, index >= 0, index < text.length,
+              starts.count == wrapped.count, !starts.isEmpty else { return nil }
+        if let cache = lineLinks, NSLocationInRange(index, cache.range) {
+            return cache.links.first { NSLocationInRange(index, $0.range) }
+        }
+        guard var first = starts.lastIndex(where: { $0 <= index }) else { return nil }
+        var last = first
+        while first > 0 && wrapped[first] { first -= 1 }
+        while last + 1 < starts.count && wrapped[last + 1] { last += 1 }
+        let end = last + 1 == starts.count ? text.length : starts[last+1]-1
+        guard end <= text.length, end > starts[first] else { return nil }
+        let span = NSRange(location: starts[first], length: end - starts[first])
+        guard span.length <= 4096 else { return nil }
+        let line = text.substring(with: span).replacingOccurrences(of: "\n", with: "")
+        func offset(_ pos: Int) -> Int {
+            var cursor = starts[first] + pos
+            for i in first..<last where cursor >= starts[i+1]-1 { cursor += 1 }
+            return cursor
+        }
+        let links = ConsoleDiagnostic.links(in: line).map { link in
+            let start = offset(link.range.location)
+            let end = offset(NSMaxRange(link.range)-1)+1
+            return ConsoleDiagnostic(path: link.path, location: link.location, range: NSRange(location: start, length: end-start))
+        }
+        lineLinks = (span, links)
+        return links.first { NSLocationInRange(index, $0.range) }
+    }
+
+    func openDiagnostic(_ link: ConsoleDiagnostic, target: ConsoleTarget) {
+        guard let owner else { return }
+        switch target {
+        case .local(let root):
+            let path = (link.path as NSString).expandingTildeInPath
+            var cwd = path.hasPrefix("/") ? root : (job?.currentDirectory ?? root)
+            if cwd != root, cwd.resolvingSymlinksInPath() == root.resolvingSymlinksInPath() { cwd = root }
+            for base in cwd == root ? [root] : [cwd,root] {
+                let url = URL(fileURLWithPath: path, isDirectory: false, relativeTo: base).absoluteURL.standardizedFileURL
+                if (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                    owner.openSource(url, at: link.location)
+                    return
+                }
+            }
+            owner.toolStatus(T("File not found", "未找到文件") + " · " + link.path)
+        case .remote(let profile, let directory):
+            guard let folder = owner.sshFolder, folder.session.profile == profile else {
+                owner.toolStatus(T("Reconnect to ", "请重新连接 ") + profile.label)
+                return
+            }
+            let absolute = link.path.hasPrefix("/") ? link.path : (directory as NSString).appendingPathComponent(link.path)
+            var segments = [Substring]()
+            for part in absolute.split(separator: "/") where part != "." {
+                if part == ".." { _ = segments.popLast() } else { segments.append(part) }
+            }
+            let root = folder.root.path.split(separator: "/")
+            guard !link.path.hasPrefix("~/"), segments.count > root.count, segments.starts(with: root) else {
+                owner.toolStatus(T("Outside the SSH folder", "路径在 SSH 工作目录之外"))
+                return
+            }
+            let url = folder.root.appendingPathComponent(segments.dropFirst(root.count).joined(separator: "/"), isDirectory: false)
+            owner.openRemote(url, in: folder, location: link.location)
+        }
+    }
+
+    fileprivate func render() {
         guard !isHidden, !terminal.hasMarkedText(), let storage = terminal.textStorage else { return }
         let theme = Theme.shared
         let base = font, bold = boldFont ?? font
@@ -562,6 +684,9 @@ private extension ConsolePanel {
             if i+1 < screen.lines.count { run += "\n" }
             flush()
         }
+        terminal.clearLink()
+        lineLinks = nil
+        wrapped = screen.continuation
         storage.replaceCharacters(in: NSRange(location: start,length: storage.length-start), with: result)
         if selected.length > 0 && NSMaxRange(selected) <= storage.length { terminal.setSelectedRange(selected) }
         else {

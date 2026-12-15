@@ -8,16 +8,23 @@ struct ProjectFile {
     var relativePath: String { directory.isEmpty ? name : directory + "/" + name }
 
     static func scan(_ root: URL, directory: ((String, String) -> Void)? = nil, cancelled: () -> Bool) -> [ProjectFile] {
+        var files: [ProjectFile] = []
+        walk(root, directory: directory, cancelled: cancelled) { files.append($0) }
+        return cancelled() ? [] : files.sorted { $0.url.path < $1.url.path }
+    }
+
+    // Allow one-shot consumers to visit fresh files without building another tree.
+    static func walk(_ root: URL, directory: ((String, String) -> Void)? = nil, cancelled: () -> Bool,
+                     visit: (ProjectFile) -> Void) {
         let skip: Set<String> = [".git", "node_modules", ".build", "build", "dist", "Pods", ".venv",
                                  "venv", "__pycache__", "DerivedData", ".next", "target"]
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey]
         // The enumerator may canonicalize /var to /private/var (or resolve
         // a symlinked project root). Keep the spelling used by open tabs.
         guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys),
-            options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
-        var files: [ProjectFile] = []
+            options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return }
         while let url = enumerator.nextObject() as? URL {
-            if cancelled() { return [] }
+            if cancelled() { return }
             guard let values = try? url.resourceValues(forKeys: keys) else { continue }
             if values.isDirectory == true {
                 if skip.contains(url.lastPathComponent) { enumerator.skipDescendants(); continue }
@@ -31,10 +38,9 @@ struct ProjectFile {
             guard values.isRegularFile == true else { continue }
             let relative = url.pathComponents.suffix(enumerator.level).joined(separator: "/")
             let original = root.appendingPathComponent(relative, isDirectory: false)
-            files.append(ProjectFile(url: original, directory: (relative as NSString).deletingLastPathComponent,
-                                     name: url.lastPathComponent))
+            visit(ProjectFile(url: original, directory: (relative as NSString).deletingLastPathComponent,
+                              name: url.lastPathComponent))
         }
-        return files.sorted { $0.url.path < $1.url.path }
     }
 }
 

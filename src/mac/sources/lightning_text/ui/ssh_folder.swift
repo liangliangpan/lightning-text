@@ -5,6 +5,7 @@ import CryptoKit
 final class SSHFolder {
     let session: SSHSession
     let root: URL
+    var connection: SSHConnection?
     var title: String { "SSH · " + session.profile.label + " · " + (root.path == "/" ? "/" : root.lastPathComponent) }
     var children: [URL: [URL]] = [:]
     var expanded: Set<URL> = []
@@ -61,44 +62,23 @@ final class SSHFolder {
 extension MainWindowController {
     @objc func openSSHFolder(_ sender: Any?) {
         guard connectingSSH == nil, checkRemoteSaves(tabs.map { $0.document }) else { return }
-        let alert = NSAlert()
-        alert.messageText = T("Open SSH Folder", "打开 SSH 远程文件夹")
-        alert.informativeText = T("Use a trusted SSH host with a key or SSH Agent. Leave Port blank to use your SSH config.",
-                                  "使用已信任的 SSH 主机和密钥或 SSH Agent。端口留空时使用 SSH 配置。")
-        let box = NSView(frame: NSRect(x: 0, y: 0, width: 362, height: 108))
-        func field(_ label: String, _ hint: String, _ y: CGFloat) -> NSTextField {
-            let caption = NSTextField(labelWithString: label)
-            caption.frame = NSRect(x: 0, y: y + 4, width: 66, height: 18)
-            let text = NSTextField(frame: NSRect(x: 68, y: y, width: 292, height: 25))
-            text.placeholderString = hint
-            text.setAccessibilityLabel(label)
-            text.lineBreakMode = .byTruncatingMiddle
-            box.addSubview(caption)
-            box.addSubview(text)
-            return text
+        guard let window, window.attachedSheet == nil else { return }
+        let remote = activeDocument.remote
+        var current: SSHConnection?
+        if let folder = sshFolder, remote == nil || remote?.profile == folder.session.profile {
+            current = folder.connection ?? (try? SSHConnection(folder.session.profile, path: folder.root.path))
+        } else if let remote {
+            current = try? SSHConnection(remote.profile, path: remote.url.deletingLastPathComponent().path)
         }
-        let host = field(T("Host", "主机"), "user@host", 76)
-        let port = field(T("Port", "端口"), T("SSH config or 22", "SSH 配置或 22"), 42)
-        let path = field(T("Folder", "文件夹"), "~", 8)
-        let profile = activeDocument.remote?.profile ?? sshFolder?.session.profile
-        host.stringValue = profile?.host ?? ""
-        port.stringValue = profile?.port ?? ""
-        path.stringValue = activeDocument.remote?.url.deletingLastPathComponent().path ?? sshFolder?.root.path ?? ""
-        alert.accessoryView = box
-        alert.window.initialFirstResponder = host
-        alert.addButton(withTitle: T("Connect", "连接"))
-        alert.addButton(withTitle: L("Cancel"))
-        while alert.runModal() == .alertFirstButtonReturn {
-            do {
-                let profile = try SSHProfile(host.stringValue.trimmingCharacters(in: .whitespaces),
-                                             port: port.stringValue.trimmingCharacters(in: .whitespaces))
-                connectSSH(SSHSession(profile), path: path.stringValue)
-                return
-            } catch { alert.informativeText = error.localizedDescription }
+        let manager = SSHManager(current: current)
+        manager.onConnect = { [weak self] profile, entry in
+            guard let self, self.connectingSSH == nil, self.checkRemoteSaves(self.tabs.map { $0.document }) else { return }
+            self.connectSSH(SSHSession(profile), path: entry.path, remember: entry)
         }
+        window.beginSheet(manager)
     }
 
-    func connectSSH(_ session: SSHSession, path: String) {
+    func connectSSH(_ session: SSHSession, path: String, remember: SSHConnection? = nil, store: SSHConnections = SSHConnections()) {
         let label = session.profile.label
         connectingSSH = session
         toolStatus(T("Connecting to \(label)…", "正在连接 \(label)…"))
@@ -121,6 +101,7 @@ extension MainWindowController {
                 let restoreConsole = self.console?.isHidden == false
                 self.disconnectSSH()
                 let folder = SSHFolder(session, root: url, files: files, owner: self)
+                folder.connection = remember
                 self.sshFolder = folder
                 self.consoleUsesSSH = true
                 if restoreConsole && self.console?.isHidden == true { self.toggleConsole(nil) }
@@ -131,6 +112,10 @@ extension MainWindowController {
                 self.showFilesPanel(nil)
                 self.sidebar.list.scrollToVisible(NSRect(x: 0, y: 0, width: 1, height: 1))
                 self.toolStatus("SSH  ·  " + label + ":" + url.path)
+                if let remember {
+                    do { try store.update(remember) }
+                    catch { self.toolStatus(T("SSH connected · Could not save connection", "SSH 已连接 · 无法保存连接信息")) }
+                }
             } catch {
                 session.disconnect()
                 self.updateStatusBar()
@@ -251,16 +236,20 @@ extension MainWindowController {
 }
 
 extension MainWindowController {
-    func openRemote(_ url: URL, in folder: SSHFolder) {
+    func openRemote(_ url: URL, in folder: SSHFolder, location: SourceLocation? = nil) {
         guard !url.hasDirectoryPath, !folder.changing, folder.opening.insert(url).inserted else { return }
         if let i = tabs.firstIndex(where: { $0.document.remote?.url == url }) {
             folder.opening.remove(url)
             selectTab(at: i)
+            if let location { revealSource(location) }
             return
         }
         let profile = folder.session.profile
         toolStatus(T("Reading \(url.lastPathComponent)…", "正在读取 \(url.lastPathComponent)…"))
         folder.session.submit({ ssh -> Document in
+            if location != nil, try ssh.resolve(url.path) != url.path {
+                throw FileActionError(T("The diagnostic points through a symbolic link.", "报错路径包含符号链接。"))
+            }
             let data = try ssh.load(url)
             guard let doc = Document.decode(data, url: nil) else {
                 throw FileActionError(T("Only text files can be edited over SSH.", "仅支持通过 SSH 编辑文本文件。"))
@@ -275,6 +264,7 @@ extension MainWindowController {
                 let doc = try result.get()
                 doc.syntax = SyntaxRegistry.syntax(forURL: url)
                 self.insertTab(EditorTab(document: doc, host: self), at: self.tabs.count)
+                if let location { self.revealSource(location) }
             } catch {
                 if (error as? FileActionError)?.errorDescription == SFTP.tooLarge.errorDescription {
                     let alert = NSAlert()

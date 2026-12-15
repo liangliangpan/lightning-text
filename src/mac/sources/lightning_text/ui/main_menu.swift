@@ -235,6 +235,7 @@ enum MainMenu {
         let gotoMenu = NSMenu(title: "Goto")
         gotoMenu.addItem(item("Goto Anything…", #selector(MainWindowController.showGotoAnything(_:)), "p"))
         gotoMenu.addItem(item("Goto Symbol…", #selector(MainWindowController.showSymbolPanel(_:)), "r"))
+        gotoMenu.addItem(item("Goto Symbol in Project…", #selector(MainWindowController.showProjectSymbols(_:)), "R", [.command, .shift]))
         gotoMenu.addItem(item("Goto Line…", #selector(MainWindowController.showGotoLine(_:)), "g", [.control]))
         let palette = item("Command Palette…", #selector(MainWindowController.showCommandPalette(_:)), "P", [.command, .shift])
         gotoMenu.addItem(palette)

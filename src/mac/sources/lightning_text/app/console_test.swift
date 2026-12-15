@@ -54,6 +54,38 @@ enum ConsoleTest {
                       panel.frame.width == initial.width && panel.frame.maxY == initial.maxY, "below editor")
             panel.terminal.insertText("pwd; printf 'LT_%s\\n' OK\r", replacementRange: .init(location: 0,length: 0))
             try check(wait { panel.terminal.string.contains("LT_OK") && joined(panel).contains(root.lastPathComponent) }, "PTY input and cwd")
+            let trace = ConsoleDiagnostic.links(in: #"  File "my dir/脚本.py", line 42, in run"#)
+            try check(trace.first?.path == "my dir/脚本.py" && trace.first?.location.line == 42 &&
+                      ConsoleDiagnostic.links(in: "a.ts(4,8) b.swift:3:1").map(\.location.column) == [8,1] &&
+                      ConsoleDiagnostic.links(in: "https://example.org/test.js:42 127.0.0.1:8090").isEmpty, "diagnostic formats")
+            let nested = root.appendingPathComponent("nested", isDirectory: true)
+            try fm.createDirectory(at: nested, withIntermediateDirectories: true)
+            let file = nested.appendingPathComponent("Test.swift")
+            try "one\nlet value = 1\n".write(to: file, atomically: true, encoding: .utf8)
+            panel.send("cd nested; printf '\\033[31mTest.%s:2:5\\033[0m: error\\n' swift\r")
+            let terminal = panel.terminal
+            try check(wait { terminal.string.contains("Test.swift:2:5") }, "diagnostic output")
+            let pos = (terminal.string as NSString).range(of: "Test.swift:2:5").location + 3
+            guard let layout = terminal.layoutManager, let container = terminal.textContainer else { return 1 }
+            let rect = layout.boundingRect(forGlyphRange: NSRange(location: layout.glyphIndexForCharacter(at: pos), length: 1), in: container)
+            let point = terminal.convert(NSPoint(x: rect.midX + terminal.textContainerOrigin.x,
+                                                 y: rect.midY + terminal.textContainerOrigin.y), to: nil)
+            func click(_ type: NSEvent.EventType) -> NSEvent {
+                NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                   windowNumber: editor.window!.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 1)!
+            }
+            terminal.mouseMoved(with: click(.mouseMoved))
+            try check(layout.temporaryAttribute(.underlineStyle, atCharacterIndex: pos, effectiveRange: nil) != nil,
+                      "underline only on hover")
+            app.postEvent(click(.leftMouseUp), atStart: true)
+            terminal.mouseDown(with: click(.leftMouseDown))
+            try check(editor.activeDocument.url?.resolvingSymlinksInPath() == file.resolvingSymlinksInPath() &&
+                      editor.activeDocument.selections.primary == .caret(8), "click a local diagnostic after cd")
+            panel.send("cd ..; printf '%*s%s:2:5\\n' \(panel.screen.columns-6) '' nested/Test.swift\r")
+            try check(wait {
+                let second = (terminal.string as NSString).range(of: "/Test.swift:2:5")
+                return second.location != NSNotFound && panel.diagnostic(at: second.location + 1)?.path == "nested/Test.swift"
+            }, "diagnostic across a soft wrap")
             panel.send("print -r -- $SHELL:$ZSH_VERSION\r")
             try check(wait { joined(panel).contains("/bin/zsh:") && !joined(panel).contains("/bin/zsh:$ZSH_VERSION") }, "local zsh despite inherited SHELL")
             let before = panel.frame.height

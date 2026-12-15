@@ -464,6 +464,8 @@ final class OverlayPanelView: NSView {
     private(set) var firstVisible = 0
     private var capacity = 9
     private var wheelRemainder: CGFloat = 0
+    var summary = "" { didSet { needsLayout = true; needsDisplay = true } }
+    private var summaryWidth: CGFloat { summary.isEmpty ? 0 : min(bounds.width * 0.46, ceil((summary as NSString).size(withAttributes: [.font: Theme.shared.uiFontSmall]).width) + 10) }
     var visibleRange: Range<Int> { firstVisible..<min(items.count, firstVisible + capacity) }
     private var rowHeight: CGFloat { max(26, Theme.shared.uiLineHeight + 8) }
     private var fieldHeight: CGFloat { rowHeight + 8 }
@@ -528,7 +530,7 @@ final class OverlayPanelView: NSView {
 
     override func layout() {
         super.layout()
-        field.frame = NSRect(x: 14, y: 7, width: bounds.width - 28, height: fieldHeight - 14)
+        field.frame = NSRect(x: 14, y: 7, width: bounds.width - 28 - summaryWidth, height: fieldHeight - 14)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -540,6 +542,11 @@ final class OverlayPanelView: NSView {
 
         let titleFont = theme.uiFont
         let detailFont = theme.uiFontSmall
+        if !summary.isEmpty {
+            let rect = NSRect(x: bounds.width - summaryWidth - 12, y: (fieldHeight - detailFont.pointSize)/2 - 1,
+                              width: summaryWidth, height: fieldHeight - 4)
+            (summary as NSString).draw(in: rect, withAttributes: [.font: detailFont, .foregroundColor: theme.chromeColor("panelMutedForeground")])
+        }
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingMiddle
         for index in visibleRange {

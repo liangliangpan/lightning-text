@@ -14,9 +14,10 @@ struct EditorCommand {
     }
     private static let aliases = [
         "view.console": "terminal shell zsh 终端 控制台", "tools.tail": "tail -f 日志尾部",
-        "tools.monitor": "follow log 日志跟踪", "file.ssh": "ssh sftp remote 远程目录",
+        "tools.monitor": "follow log 日志跟踪", "file.ssh": "ssh sftp remote connections reconnect 远程目录 连接管理 重连",
         "help.shortcuts": "keybindings hotkeys 快捷键", "app.settings": "settings 偏好设置",
         "git.history": "git log 文件历史", "view.git": "source control 源代码管理",
+        "goto.projectSymbols": "workspace project symbols 跨文件符号搜索 项目符号",
         "goto.symbol": "outline 大纲", "tools.folders": "folder diff 目录比较"
     ]
     func match(_ query: String) -> Double? {
@@ -102,6 +103,7 @@ enum CommandCatalog {
         .init(id: "find.incremental", title: "Find: Incremental Find", shortcut: "⌘I"),
         .init(id: "goto.anything", title: "Goto: Goto Anything…", shortcut: "⌘P"),
         .init(id: "goto.line", title: "Goto: Goto Line…", shortcut: "⌃G"),
+        .init(id: "goto.projectSymbols", title: "Goto: Goto Symbol in Project…", viaMenu: true),
         .init(id: "goto.symbol", title: "Goto: Goto Symbol…", shortcut: "⌘R"),
         .init(id: "goto.commandPalette", title: "Goto: Command Palette…", shortcut: "⇧⌘P"),
         .init(id: "view.sidebar", title: "View: Toggle Side Bar", shortcut: "⌃⌘S / ⌘K, ⌘B"),

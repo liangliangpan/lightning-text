@@ -16,7 +16,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
 <!-- /online-only -->
 
-Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 6** on `main`. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
+Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 7** on `main`. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
 
 ## Try it on a real request
 
@@ -92,6 +92,8 @@ Beside line numbers, green bars mark additions, blue bars mark edits and red tri
 
 Use **File → Open SSH Folder…** with an SSH alias or `user@host`, an optional port and a directory. Verify new hosts in Terminal first. LightningText uses macOS OpenSSH, your SSH config and a key or agent. Expand folders on demand in Files. Create, rename and delete files or empty folders from their context menu. Server deletion is permanent.
 
+The connection manager remembers the last 12 unpinned destinations on this Mac. Give a connection a name, choose **Pin to top** and click **Save** to keep it handy. Double-click an entry to reconnect. Each folder on a host has its own entry. Passwords and keys stay out of the list.
+
 To upload a local directory, right-click the destination in Files and choose **Upload Folder…**. A separate background connection keeps the browser and monitors available. Track file counts and bytes or cancel from the status bar. The folder appears under its final name after transfer. Hidden files are included, links are skipped and existing folders are never merged.
 
 **Which machine is active?** Files labels the two roots when a remote folder is connected. Git uses a local repository. Folder search scans local paths. Choose `<open files>` to include remote tabs, or `<current file>` to search just the selected tab.
@@ -100,11 +102,14 @@ Open remote text files up to 16 MiB. **⌘S** saves a snapshot in the background
 
 Click **Console** in the status bar or use **View → Show Console** (Control + backtick). The panel opens below the editor at the workspace root. Each **+** opens an independent local zsh or a remote SSH session. Switching folders selects or creates a session for that target and keeps existing tabs running, even with the panel hidden. A dot marks background activity. Click the far-right chevron to collapse the panel. **×** beside the active tab ends that session and its jobs. Restarting a shell, disconnecting SSH, closing the window or quitting asks for confirmation when local jobs are detected or live SSH sessions are affected. Drag the top edge to resize.
 
+Click a diagnostic such as `Sources/Store.swift:42:7` to jump to the source. Drag to select output as usual. Local links use the shell’s current directory, then the workspace. SSH links resolve inside the connected remote folder.
+
 ## Everyday editing
 
 | Task | Shortcut or menu |
 | --- | --- |
-| Navigate to a file, symbol or line | ⌘P, ⌘R, ⌃G |
+| Navigate to a file, symbol in the current file or line | ⌘P, ⌘R, ⌃G |
+| Search declarations across the local project | ⇧⌘R |
 | Search commands in English or Chinese | ⇧⌘P. Try `terminal`, `ssh` or `tail`. **Help → Keyboard Shortcuts** opens shortcut settings |
 | Show or hide the sidebar | ⌃⌘S or, in the text editor, ⌘K then ⌘B |
 | Focus Files, Search or Git, even with the sidebar hidden | ⌃⌘1, ⌃⌘2, ⌃⌘3 |
@@ -117,6 +122,8 @@ Click **Console** in the status bar or use **View → Show Console** (Control + 
 | Resume work | Quit with tabs open to restore drafts, selections and previews. Use named workspaces to switch projects |
 
 In **Search**, use the chevron to reveal replacement and the filter button for scope, include/exclude patterns and **Include large files**. Unopened files over 16 MiB are skipped by default. Click the skipped count for paths and reasons. For large UTF-8 files, a single-line literal search scans fixed-size blocks, even without line breaks. Regex, multiline queries and some encodings may need the whole file. Allow that explicitly for one search from the skipped list. Double-click a match to jump to its source. Results stop at 10,000. Truncated sets and sets containing large on-disk matches are read-only.
+
+Press **⇧⌘R** and type a name or combine it with a path, such as `saveFile api.ts`. Return opens the declaration and selects its name. The panel scans supported local source files once per opening, includes unsaved edits and releases results when closed. [Scan limits](GUIDE.md#project-symbols) keep large projects responsive.
 
 Use **⌘R** in Markdown to filter headings and jump in source or preview. **Tools → Compare Folders** compares relative paths and file contents. Double-click a pair for a read-only diff. **Settings → Keyboard Shortcuts** lets you search, record and reset menu shortcuts. The **Help** menu includes local examples, getting started and GitHub issue forms.
 

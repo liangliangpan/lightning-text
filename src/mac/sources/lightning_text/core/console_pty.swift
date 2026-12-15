@@ -93,6 +93,18 @@ final class ConsolePTY {
         var size = winsize(ws_row: UInt16(rows), ws_col: UInt16(cols), ws_xpixel: 0, ws_ypixel: 0)
         _ = ioctl(master, TIOCSWINSZ, &size)
     }
+    // Query zsh only on a local click, including after the user runs cd.
+    var currentDirectory: URL? {
+        guard pid > 1 else { return nil }
+        var info = proc_vnodepathinfo()
+        let size = Int32(MemoryLayout.size(ofValue: info))
+        guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
+        let path = withUnsafeBytes(of: &info.pvi_cdir.vip_path) {
+            String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self)
+        }
+        return path.hasPrefix("/") ? URL(fileURLWithPath: path, isDirectory: true) : nil
+    }
+
     // Inspect jobs only when leaving a session. Never poll idle shells.
     var hasJobs: Bool {
         guard pid > 1, master >= 0 else { return false }

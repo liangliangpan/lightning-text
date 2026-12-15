@@ -265,9 +265,19 @@ fields have their own history. Selection Undo/Redo changes only the ranges and
 primary caret; a new selection discards its redo branch, and a text edit clears
 both selection stacks. These histories remain in memory for the open tab.
 
+## Project symbols
+
+Choose **Goto ▸ Goto Symbol in Project…** (⇧⌘R) and type a name. Add a second word to narrow the path, for example `saveFile api.ts`. The panel shows declaration kind, relative path and line. Use the arrow keys and Return, or click a row to select its name in the editor. ⌘R stays within the current file.
+
+Opening the panel starts one background scan of the local project. It includes unsaved changes to files in the folder. Typing filters this snapshot. Esc cancels the work and discards the results. Reopen to include new files. No persistent index or SSH directory scan is created.
+
+The scanner recognizes common single-line declarations in Swift, Python, JavaScript, TypeScript, Go, Rust, C-family languages, Java, Kotlin, Scala, PHP and Ruby. It uses patterns, so complex declarations can be missed and some matches may be inside comments or strings. Hidden files, packages and common build and dependency directories are excluded. On disk it reads UTF-8 source files up to 2 MiB. Edited buffers have a limit of 1,048,576 UTF-16 units. A scan stops at 128 MiB of input, 20,000 source files or 20,000 declarations. The count shows skipped files and flags partial scans. Narrow the query if more than 200 matches remain.
+
 ## SSH folders
 
 Choose **File ▸ Open SSH Folder…**. Enter a trusted SSH alias or `user@host`. An empty port uses your SSH configuration. An empty directory or `~` opens the server's default SFTP directory. Verify new host keys in Terminal before connecting. Authentication uses a key or agent through macOS OpenSSH. The editor does not store passwords.
+
+Double-click a connection to reopen its folder. **New** clears the form. **Save** stores the current host, port, directory, optional name and pin on this Mac. A different host, port or directory creates a separate destination. Successful connections are remembered automatically. Pins stay at the top, followed by the 12 most recent unpinned destinations. **Forget** removes only that record from `~/.lightning-text/SSHConnections.json`. No password or private key is stored, and opening a window never reconnects automatically.
 
 - Files fetches one directory at a time. Right-click a folder to create files and directories or refresh the list. Right-click a file to open it, copy its path, monitor the tail, rename or delete it. Close affected tabs and monitors before renaming or deleting. Deletion is permanent and nonrecursive. Symbolic links and special files are omitted.
 - Git and directory search operate on local folders. Search `<open files>` to include open remote tabs. Recovered drafts retain the original host, port, path and digest. Reconnect manually to save.
@@ -290,6 +300,8 @@ Click **+** to open a separate session. Select a tab by name or use the down arr
 Drag the top edge to resize, or double-click it to reset. Clear the selected tab with ⌘K or restart it with the circular arrow. Changing workspace keeps the old sessions intact. When visible, the panel selects or creates a session for the new target. A dot marks activity on another tab. Restart, explicit disconnect, window close and quit ask first for detected local jobs and live SSH sessions. Closing a single tab with × ends it directly.
 
 **Settings ▸ Appearance ▸ Console font** changes the monospaced font and size for all open console tabs without restarting them. The defaults are Menlo Regular and 14 pt. Set `console_font_face` and `console_font_size` (6–72 pt) in Preferences.json to configure them directly. Editor zoom is independent.
+
+Hover over a source location to underline it. Click to open the file at its line and optional column, or drag to copy text. Recognized examples include `src/main.swift:42:7`, `app.ts(12,4)` and Python tracebacks such as `File "worker.py", line 18`. Coordinates start at one. Columns use UTF-16 units. Local relative paths use the shell directory at click time, then the tab’s starting folder. Relative SSH paths start at the remote tab’s original folder. Only files within the connected SSH folder can open, and symbolic links are skipped.
 
 The lightweight console has bounded scrollback, basic ANSI colors, cursor movement and paste support. Use a dedicated terminal for applications that require full terminal emulation.
 
@@ -1219,7 +1231,7 @@ preferences, flush system caches or stop an existing editor session.
   counter, find next/previous, replace and replace-all, multi-cursor select
   next occurrence (⌘D) and select all occurrences (⌃⌘G).
 - **Navigation** — Goto Anything (⌘P) with fuzzy file scoring, Goto Symbol
-  (⌘R), Goto Line (⌃G), Command Palette (⇧⌘P). Use the arrow keys or scroll
+  (⌘R), [project symbols](#project-symbols) (⇧⌘R), Goto Line (⌃G), Command Palette (⇧⌘P). Use the arrow keys or scroll
   wheel to browse results. Open files show their parent directory and
   untitled tabs show a short preview. Project scanning runs in the background.
 - **Change case** — use ⌘K then ⌘U to uppercase selections or ⌘K then ⌘L

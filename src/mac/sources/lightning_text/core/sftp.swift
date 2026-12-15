@@ -16,7 +16,8 @@ struct SSHProfile: Equatable {
     }
     init(_ host: String, port: String = "") throws {
         let parts = host.split(separator: "@", omittingEmptySubsequences: false)
-        guard (1...2).contains(parts.count), parts.allSatisfy({ !$0.isEmpty && $0.first != "-" }),
+        guard (1...2).contains(parts.count), !(parts.count == 2 && parts[0].contains(":")),
+              parts.allSatisfy({ !$0.isEmpty && $0.first != "-" }),
               host.utf8.count <= 255, host.allSatisfy({ $0.isLetter || $0.isNumber || "@-._:".contains($0) }),
               port.isEmpty || (UInt16(port) ?? 0) > 0 else {
             throw FileActionError(T("Enter an SSH alias or [user@]host and an optional port (1–65535).",

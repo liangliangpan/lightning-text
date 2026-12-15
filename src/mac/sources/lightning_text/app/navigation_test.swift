@@ -89,7 +89,7 @@ enum NavigationTest {
                 _ = palette.control(palette.field, textView: NSTextView(), doCommandBy: #selector(NSResponder.moveDown(_:)))
             }
             check(palette.visibleRange.contains(12), "palette scrolls with selection")
-            for (query, id) in [("terminal", "view.console"), ("终端", "view.console"), ("SSH", "file.ssh"),
+            for (query, id) in [("terminal", "view.console"), ("终端", "view.console"), ("SSH", "file.ssh"), ("跨文件符号", "goto.projectSymbols"),
                                 ("tail", "tools.tail"), ("快捷键", "help.shortcuts"), ("new window", "file.newWindow")] {
                 controller.overlayDidChangeQuery(query)
                 check(palette.items.first?.payload as? String == id, "command alias " + query)
@@ -118,6 +118,65 @@ enum NavigationTest {
             check(doc.lineText(0) == "abC 中文 xYz", "one undo restores both selections")
             chord("l", keyCode: 37)
             check(doc.lineText(0) == "abc 中文 xyz", "Command-K Command-L lowercase")
+
+            let src = directory.appendingPathComponent("Source", isDirectory: true)
+            try fm.createDirectory(at: src.appendingPathComponent("node_modules"), withIntermediateDirectories: true)
+            func write(_ name: String, _ text: String) throws {
+                try Data(text.utf8).write(to: src.appendingPathComponent(name))
+            }
+            try write("Editor.swift", "final class Editor {\n    @objc private func saveFile() {}\n}\n")
+            try write("API.ts", "/*\nexport class Comment {}\n*/\nexport class Client {}\nexport async function saveFile() {}\n")
+            try write("remote.go", "func (s *Server) Listen() {}\n")
+            try write("test.py", "async def 测试():\n  pass\n")
+            try write("big.swift", String(repeating: " ", count: ProjectSymbols.fileLimit + 1))
+            try write("invalid.js", "const bytes = '\0'")
+            try write("node_modules/deps.js", "function forbidden() {}")
+            let swift = src.appendingPathComponent("Editor.swift")
+            controller.open(urls: [src, swift])
+            controller.activeDocument.selections.setPrimary(.caret(0))
+            controller.activeDocument.insertPastedText("struct Unsaved {}\n")
+            controller.showProjectSymbols(nil)
+            controller.overlayDidChangeQuery("savefile")
+            check(wait { controller.overlayItems.count == 2 && controller.overlayItems.allSatisfy { $0.title == "saveFile" } },
+                  "duplicate symbols in different files while scanning")
+            controller.overlayDidChangeQuery("")
+            check(wait { Set(controller.overlayItems.map(\.title)) == ["Editor", "saveFile", "Unsaved", "Listen", "Client", "测试"] },
+                  "dirty buffer, Go receiver, Unicode, comments, dependencies and size cap")
+            guard let chooser = panel(in: root) else { return 1 }
+            check(chooser.summary.contains("2 skipped"), "oversize and binary files reported")
+            if let path = ProcessInfo.processInfo.environment["LT_SYMBOL_PREVIEW"] {
+                root.layoutSubtreeIfNeeded()
+                Preview.snapshot(window: window, to: path, suffix: "")
+            }
+            try write("API.ts", "export class Client {}\n\nexport function saveFile() {}\n")
+            controller.overlayDidChangeQuery("saveFile api.ts")
+            check(wait { controller.overlayItems.count == 1 && controller.overlayItems[0].detail.hasSuffix("API.ts:5") },
+                  "typing filters the same snapshot without rescanning")
+            if let row = controller.overlayItems.first { controller.overlayDidChoose(row, index: 0) }
+            check(wait { controller.overlayItems.first?.detail.hasSuffix("API.ts:3") == true } && controller.activeDocument.url == swift,
+                  "changed source refreshes results before jumping")
+            controller.overlayDidChangeQuery("saveFile api.ts")
+            controller.overlayDidChangeQuery("saveFile SWIFT")
+            check(wait { controller.overlayItems.count == 1 && controller.overlayItems.first?.detail.hasSuffix("Editor.swift:3") == true },
+                  "last project query wins")
+            if let row = controller.overlayItems.first { controller.overlayDidChoose(row, index: 0) }
+            let offset = controller.activeDocument.lineStart(2) + 23
+            check(controller.activeDocument.url == swift && controller.activeDocument.selections.primary == Selection(offset, offset + 8),
+                  "select exact declaration in an unsaved buffer")
+            try write("Later.rs", "pub async fn newFile() {}\n")
+            controller.showProjectSymbols(nil)
+            controller.overlayDidCancel()
+            controller.showProjectSymbols(nil)
+            controller.overlayDidChangeQuery("newFile")
+            check(wait { controller.overlayItems.first?.title == "newFile" }, "fresh files after cancel and reopen")
+            if let row = controller.overlayItems.first { controller.overlayDidChoose(row, index: 0) }
+            check(controller.activeDocument.displayName == "Later.rs" && controller.activeDocument.selections.primary == Selection(13, 20),
+                  "open another source at the declaration")
+            let slow = src.appendingPathComponent("slow.swift")
+            try write("slow.swift", "one\nlet abc = 0\n" + String(repeating: "// hello\n", count: 120_000))
+            controller.openSource(slow, at: SourceLocation(line: 2, column: 5))
+            check(wait { !controller.isOpeningFiles && controller.activeDocument.url == slow &&
+                         controller.activeDocument.selections.primary == .caret(8) }, "asynchronous source jump")
 
             let big = directory.appendingPathComponent("big")
             try fm.createDirectory(at: big, withIntermediateDirectories: true)
