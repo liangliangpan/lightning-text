@@ -273,12 +273,13 @@ enum DocumentPreviewTest {
                             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                             context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
                     }
-                    func drag(to x: CGFloat) {
+                    func drag(to x: CGFloat, releaseAt finalX: CGFloat? = nil) {
                         let down = event(.leftMouseDown, x: divider.frame.minX + 3)
                         check(window.contentView?.hitTest(down.locationInWindow) === divider, "divider remains reachable")
                         divider.mouseDown(with: down)
                         divider.mouseDragged(with: event(.leftMouseDragged, x: x + 3))
-                        divider.mouseUp(with: event(.leftMouseUp, x: x + 3))
+                        divider.mouseUp(with: event(.leftMouseUp, x: (finalX ?? x) + 3))
+                        check(window.areCursorRectsEnabled, "preview divider releases cursor tracking")
                     }
                     func collapsed() -> Bool {
                         sourceEditor.isHidden && divider.frame.minX == 0 && divider.frame.width == 7 &&
@@ -287,7 +288,7 @@ enum DocumentPreviewTest {
                     }
                     drag(to: 61)
                     check(!sourceEditor.isHidden && sourceEditor.frame.width == 61, "drag up to the snap threshold")
-                    drag(to: 60)
+                    drag(to: 63, releaseAt: 60)
                     check(collapsed() && live.hasFocus, "snap to preview and focus it at 60 points")
                     controller.toggleSidebar()
                     window.setContentSize(NSSize(width: 700, height: 500))
@@ -297,6 +298,9 @@ enum DocumentPreviewTest {
                     controller.undo(nil)
                     check(current.string(in: 0..<current.length) == "# 中文" && !controller.isTextEditor,
                           "hidden source stays read-only even if preview loses focus")
+                    drag(to: 58, releaseAt: 61)
+                    check(!sourceEditor.isHidden && sourceEditor.frame.width == 61,
+                          "release above the threshold expands the source")
                     drag(to: 200)
                     check(!sourceEditor.isHidden && sourceEditor.frame.width == 200 &&
                           window.firstResponder === sourceEditor, "drag the handle right to resume editing")

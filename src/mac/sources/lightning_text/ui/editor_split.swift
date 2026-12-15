@@ -48,9 +48,96 @@ final class EditorSplit {
     }
 }
 
-final class PaneDivider: NSView {
+/// Tracks a vertical divider in its parent's coordinates. The sidebar and the
+/// editor apply different limits, but must follow the same pointer sequence.
+class ColumnDivider: NSView {
+    private var grabOffset: CGFloat?
+    private var lastDragX: CGFloat?
+    private weak var trackingWindow: NSWindow?
+    private var resizeCursor: NSCursor {
+        if #available(macOS 15, *) { return .columnResize }
+        return .resizeLeftRight
+    }
+
+    func drag(to x: CGFloat) {}
+    func resetPosition() {}
+    func finishDrag(cancelled: Bool) {}
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: resizeCursor) }
+
+    override func mouseDown(with event: NSEvent) {
+        cancelDrag()
+        if event.clickCount == 2 {
+            resetPosition()
+            restoreCursor(at: event.locationInWindow)
+            return
+        }
+        grabOffset = convert(event.locationInWindow, from: nil).x
+        lastDragX = nil
+        // Crossing an editor or hitting a width limit can put another view
+        // under the pointer. Suspend only this window's cursor rects.
+        if let window, window.areCursorRectsEnabled {
+            trackingWindow = window
+            window.disableCursorRects()
+        }
+        resizeCursor.set()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let grabOffset, let superview else { return }
+        let x = superview.convert(event.locationInWindow, from: nil).x - grabOffset
+        lastDragX = x
+        drag(to: x)
+        if NSCursor.current != resizeCursor { resizeCursor.set() }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let grabOffset else { return }
+        self.grabOffset = nil
+        // Mouse-up can carry a newer position. Skip plain clicks and avoid
+        // laying out the panes twice when the last drag already reached it.
+        if let lastDragX, let superview {
+            let x = superview.convert(event.locationInWindow, from: nil).x - grabOffset
+            if x != lastDragX { drag(to: x) }
+        }
+        finishDrag(cancelled: false)
+        restoreCursor(at: event.locationInWindow)
+    }
+
+    func cancelDrag() {
+        guard grabOffset != nil else { return }
+        grabOffset = nil
+        finishDrag(cancelled: true)
+        restoreCursor(at: nil)
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        cancelDrag()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow !== window { cancelDrag() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    private func restoreCursor(at point: NSPoint?) {
+        trackingWindow?.enableCursorRects()
+        trackingWindow = nil
+        if point != nil { superview?.layoutSubtreeIfNeeded() }
+        window?.invalidateCursorRects(for: self)
+        if let point, !isHiddenOrHasHiddenAncestor, bounds.contains(convert(point, from: nil)) {
+            resizeCursor.set()
+        } else {
+            NSCursor.arrow.set()
+        }
+    }
+}
+
+final class PaneDivider: ColumnDivider {
     var move: ((CGFloat) -> Void)?
-    private var dragOffset: CGFloat = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -58,17 +145,12 @@ final class PaneDivider: NSView {
         setAccessibilityLabel(L("Resize Panes"))
     }
     required init?(coder: NSCoder) { fatalError() }
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
-    override func mouseDown(with event: NSEvent) {
-        dragOffset = convert(event.locationInWindow, from: nil).x
-        if event.clickCount == 2 { move?(0.5) }
-    }
-    override func mouseDragged(with event: NSEvent) {
+    override func resetPosition() { move?(0.5) }
+    override func drag(to x: CGFloat) {
         guard let parent = superview else { return }
-        let x = parent.convert(event.locationInWindow, from: nil).x - dragOffset
         move?(min(1, max(0, x / max(1, parent.bounds.width - bounds.width))))
     }
+
     override func draw(_ rect: NSRect) {
         Theme.shared.chromeColor("tabBarBackground").setFill()
         bounds.fill()

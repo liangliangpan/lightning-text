@@ -30,7 +30,8 @@ enum SidebarTest {
             window.contentView?.layoutSubtreeIfNeeded()
         }
         enum Interruption { case loseFocus, hide }
-        func dragDivider(to width: CGFloat? = nil, overshoot: CGFloat = 0, interrupt: Interruption? = nil) {
+        func dragDivider(to width: CGFloat? = nil, overshoot: CGFloat = 0,
+                         releaseDelta: CGFloat = 0, interrupt: Interruption? = nil) {
             layout()
             let p = NSPoint(x: sidebar.bounds.maxX - 3, y: sidebar.bounds.midY)
             guard let divider = sidebar.hitTest(sidebar.convert(p, to: sidebar.superview)),
@@ -85,6 +86,7 @@ enum SidebarTest {
                 }
                 window.sendEvent(mouse(.leftMouseDragged, end))
             }
+            end.x += releaseDelta
             window.sendEvent(mouse(.leftMouseUp, end))
             layout()
             if interrupt != nil {
@@ -301,6 +303,13 @@ enum SidebarTest {
             SettingsStore.shared.mutate { $0.uiFontSize = 13 }
             dragDivider(to: 220, overshoot: -90)
             dragDivider(to: 728, overshoot: 210)
+            // Mouse-up can arrive at a different point from the last drag event.
+            dragDivider(to: 380, releaseDelta: 22)
+            check(sidebar.frame.width == 402 && SettingsStore.shared.settings.sidebarWidth == 402,
+                  "finish widening at the release point")
+            dragDivider(to: 398, releaseDelta: -3)
+            check(sidebar.frame.width == 395 && SettingsStore.shared.settings.sidebarWidth == 395,
+                  "finish narrowing at the release point")
             dragDivider(to: 395)
             check(sidebar.frame.width == 395 && view.query.bounds.width > 200 &&
                   SettingsStore.shared.settings.sidebarWidth == 395, "resize sidebar and inputs on mouse release")

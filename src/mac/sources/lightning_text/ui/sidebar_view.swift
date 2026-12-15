@@ -499,71 +499,13 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
     override func mouseExited(with event: NSEvent) { hoverRow = nil; needsDisplay = true }
 }
 
-private final class SidebarDivider: NSView {
+private final class SidebarDivider: ColumnDivider {
     var resize: ((SidebarView.Resize) -> Void)?
-    private var offset: CGFloat?
-    private weak var trackingWindow: NSWindow?
-    private var resizeCursor: NSCursor {
-        if #available(macOS 15, *) { return .columnResize }
-        return .resizeLeftRight
-    }
 
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: resizeCursor) }
-    override func mouseDown(with event: NSEvent) {
-        cancelDrag()
-        if event.clickCount == 2 {
-            resize?(.reset)
-            restoreCursor(at: event.locationInWindow)
-            return
-        }
-        offset = (superview?.bounds.width ?? 0) - event.locationInWindow.x
-        // The pointer can outrun the moving divider or pass a width limit.
-        // Keep AppKit from switching to the cursor of the view underneath.
-        if let window, window.areCursorRectsEnabled {
-            trackingWindow = window
-            window.disableCursorRects()
-        }
-        resizeCursor.set()
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard let offset else { return }
-        resize?(.drag(event.locationInWindow.x + offset))
-        if NSCursor.current != resizeCursor { resizeCursor.set() }
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard offset != nil else { return }
-        offset = nil
-        resize?(.end)
-        restoreCursor(at: event.locationInWindow)
-    }
-
-    func cancelDrag() {
-        guard offset != nil else { return }
-        offset = nil
-        resize?(.cancel)
-        restoreCursor(at: nil)
-    }
-
-    override func viewDidHide() {
-        super.viewDidHide()
-        cancelDrag()
-    }
-
-    private func restoreCursor(at point: NSPoint?) {
-        trackingWindow?.enableCursorRects()
-        trackingWindow = nil
-        if point != nil { superview?.layoutSubtreeIfNeeded() }
-        window?.invalidateCursorRects(for: self)
-        if let point, !isHiddenOrHasHiddenAncestor, bounds.contains(convert(point, from: nil)) {
-            resizeCursor.set()
-        } else {
-            NSCursor.arrow.set()
-        }
-    }
+    // The grip occupies the last five points inside the sidebar.
+    override func drag(to x: CGFloat) { resize?(.drag(x + bounds.width)) }
+    override func resetPosition() { resize?(.reset) }
+    override func finishDrag(cancelled: Bool) { resize?(cancelled ? .cancel : .end) }
 
     override func draw(_ rect: NSRect) {
         Theme.shared.chromeColor("sidebarBorder").setFill()

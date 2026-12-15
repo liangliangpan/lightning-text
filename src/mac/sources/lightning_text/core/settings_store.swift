@@ -217,12 +217,14 @@ final class SettingsStore {
                 return
             }
         }
-        // Resizing alone must not invalidate every tab's caches or scroll to the caret.
-        if previous.sidebarWidth != next.sidebarWidth || previous.sidebarWidths != next.sidebarWidths {
+        // A sidebar layout change must not invalidate every tab or scroll to the caret.
+        if previous.showSidebar != next.showSidebar || previous.sidebarWidth != next.sidebarWidth ||
+            previous.sidebarWidths != next.sidebarWidths {
+            previous.showSidebar = next.showSidebar
             previous.sidebarWidths = next.sidebarWidths
             previous.sidebarWidth = next.sidebarWidth
             if previous == next {
-                NotificationCenter.default.post(name: .lightningTextSidebarWidthChanged, object: self)
+                NotificationCenter.default.post(name: .lightningTextSidebarLayoutChanged, object: self)
                 return
             }
         }

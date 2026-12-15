@@ -359,8 +359,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         applyWindowOpacity()
         NotificationCenter.default.addObserver(self, selector: #selector(settingsDidChange),
                                                name: .lightningTextSettingsChanged, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(layoutChrome),
-                                               name: .lightningTextSidebarWidthChanged, object: SettingsStore.shared)
+        NotificationCenter.default.addObserver(self, selector: #selector(sidebarLayoutChanged),
+                                               name: .lightningTextSidebarLayoutChanged, object: SettingsStore.shared)
         NotificationCenter.default.addObserver(self, selector: #selector(settingsError), name: .lightningTextSettingsError, object: SettingsStore.shared)
         settingsDidChange()
         settingsError()
@@ -376,20 +376,33 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         NotificationCenter.default.removeObserver(self)
     }
 
-    @objc private func settingsDidChange() {
-        let settings = SettingsStore.shared.settings
-        lastHiddenWebEditor?.updateKeepAlive()
-        if !tabs.isEmpty { activeTab.gitDiff?.applySettings() }
-        applyWindowOpacity()
-        if sidebarVisible && !settings.showSidebar {
+    private func setSidebarVisible(_ visible: Bool) {
+        if sidebarVisible && !visible {
             if let responder = window?.firstResponder as? NSView, responder.isDescendant(of: sidebar) ||
                 projectSearch?.ownsFieldEditor(responder) == true {
                 window?.makeFirstResponder(documentFocus)
             }
             if projectSearch?.searching == true { projectSearch?.cancelSearch() }
         }
+        sidebarVisible = visible
+    }
+
+    @objc private func sidebarLayoutChanged() {
+        let visible = SettingsStore.shared.settings.showSidebar
+        if visible != sidebarVisible {
+            setSidebarVisible(visible)
+            if visible { updateGitSidebar() }
+        }
+        layoutChrome()
+    }
+
+    @objc private func settingsDidChange() {
+        let settings = SettingsStore.shared.settings
+        lastHiddenWebEditor?.updateKeepAlive()
+        if !tabs.isEmpty { activeTab.gitDiff?.applySettings() }
+        applyWindowOpacity()
         let reopening = !sidebarVisible && settings.showSidebar
-        sidebarVisible = settings.showSidebar
+        setSidebarVisible(settings.showSidebar)
         sidebar.applySettings()
         updateGitSidebar(refresh: reopening)
         window?.backgroundColor = Theme.shared.color("background")
@@ -457,6 +470,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         let width = draggingSidebarWidth
         draggingSidebarWidth = nil
         let store = SettingsStore.shared
+        guard width != store.settings.preferredWidth(for: projectRoot) else { return }
         if !store.update({ $0.setSidebarWidth(width, root: projectRoot) }) {
             layoutChrome()
         }
@@ -1635,6 +1649,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     func windowDidResignKey(_ notification: Notification) {
         sidebar.cancelResize()
+        split?.divider.cancelDrag()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
@@ -3691,6 +3706,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     func windowWillClose(_ notification: Notification) {
         guard notification.object as? NSWindow === window else { return }
         sidebar.cancelResize()
+        split?.divider.cancelDrag()
         console?.stop()
         disconnectSSH()
         cancelPendingOpens()

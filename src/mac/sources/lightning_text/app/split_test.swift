@@ -97,16 +97,84 @@ enum SplitTest {
             window.makeFirstResponder(left.focus)
             check(right.editor.findMatches.isEmpty && !left.editor.findMatches.isEmpty, "find follows focus")
             controller.hideFindPanel()
-            let origin = divider.convert(divider.bounds.center, to: nil)
+            func point(_ x: CGFloat) -> NSPoint {
+                area.convert(NSPoint(x: x + 2, y: divider.frame.midY), to: nil)
+            }
+            func resizing() -> Bool {
+                if #available(macOS 15, *), NSCursor.current == .columnResize { return true }
+                return NSCursor.current == .resizeLeftRight
+            }
+            func press(clicks: Int = 1) {
+                let down = event(.leftMouseDown, point(divider.frame.minX), clicks: clicks)
+                check(window.contentView?.hitTest(down.locationInWindow) === divider, "divider hit with editor offset")
+                NSCursor.arrow.set()
+                window.sendEvent(down)
+                if clicks == 1 { check(resizing(), "press takes resize cursor without a preceding hover") }
+            }
+            func drag(_ x: CGFloat) {
+                NSCursor.iBeam.set()
+                window.sendEvent(event(.leftMouseDragged, point(x)))
+                check(resizing(), "resize cursor stays active across both editors")
+            }
+            func release(_ x: CGFloat, expected: CGFloat) {
+                window.sendEvent(event(.leftMouseUp, point(x)))
+                window.contentView?.layoutSubtreeIfNeeded()
+                check(left.surface.frame.width == expected && divider.frame.minX == expected &&
+                      right.surface.frame.minX == divider.frame.maxX, "finish resize at release location")
+                check(window.areCursorRectsEnabled && resizing() == (x == expected), "restore cursor after release")
+            }
             let width = left.surface.frame.width
-            divider.mouseDown(with: event(.leftMouseDown, origin))
-            divider.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: origin.x + 110, y: origin.y)))
+            check(divider.acceptsFirstMouse(for: event(.leftMouseDown, point(width))), "drag on first click")
+            press()
+            window.sendEvent(event(.leftMouseUp, point(width + 1)))
+            check(left.surface.frame.width == width && window.areCursorRectsEnabled, "a click alone keeps the split")
+            press()
+            drag(width + 110)
             check(left.surface.frame.width == width + 110, "resize with divider")
-            divider.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: 0, y: origin.y)))
+            release(width + 132, expected: width + 132)
+            press()
+            drag(-40)
             check(left.surface.frame.width == 180 && !left.surface.isHidden && !right.surface.isHidden,
                   "two documents keep the minimum pane width at the left edge")
-            divider.mouseDown(with: event(.leftMouseDown, divider.convert(divider.bounds.center, to: nil), clicks: 2))
-            check(left.surface.frame.width == width, "double click restores equal widths")
+            drag(area.bounds.width + 80)
+            check(right.surface.frame.width == 180, "right pane keeps its minimum width")
+            drag(310)
+            release(307, expected: 307)
+            press()
+            drag(200)
+            release(-60, expected: 180)
+            right.editor.setScroll(y: 120)
+            controller.showFilesPanel(nil)
+            window.contentView?.layoutSubtreeIfNeeded()
+            let sidebar = controller.sidebarForPreview
+            let grip = sidebar.convert(NSPoint(x: sidebar.bounds.maxX - 3, y: sidebar.bounds.midY), to: nil)
+            window.sendEvent(event(.leftMouseDown, grip))
+            window.sendEvent(event(.leftMouseDragged, NSPoint(x: 294, y: grip.y)))
+            window.sendEvent(event(.leftMouseUp, NSPoint(x: 300, y: grip.y)))
+            window.contentView?.layoutSubtreeIfNeeded()
+            check(area.frame.minX == 303 && left.editor.scrollY == 230 && right.editor.scrollY == 120,
+                  "resizing the sidebar offsets the split without scrolling either pane")
+            press()
+            for x: CGFloat in [202, 462, -10, 254, 1620, 295] { drag(x) }
+            drag(245)
+            release(268, expected: 268)
+            press()
+            drag(265)
+            controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: window))
+            let interrupted = divider.frame
+            window.sendEvent(event(.leftMouseDragged, point(333)))
+            window.sendEvent(event(.leftMouseUp, point(344)))
+            check(divider.frame == interrupted && !resizing() && window.areCursorRectsEnabled,
+                  "focus loss ends tracking and ignores late events")
+            controller.toggleSidebar()
+            window.contentView?.layoutSubtreeIfNeeded()
+            check(left.editor.scrollY == 230 && right.editor.scrollY == 120,
+                  "both panes keep their scroll positions when showing, resizing and hiding the sidebar")
+            let reset = point(divider.frame.minX)
+            press(clicks: 2)
+            window.sendEvent(event(.leftMouseDragged, point(220), clicks: 2))
+            window.sendEvent(event(.leftMouseUp, reset, clicks: 2))
+            check(left.surface.frame.width == width && !resizing(), "double click restores equal widths")
             controller.selectTab(at: 2)
             check(left.surface.superview == nil && right.surface.window === window &&
                   third.surface.frame.minX == 0 && right.surface.frame.minX > 0, "new selection replaces focused pane")
@@ -118,7 +186,10 @@ enum SplitTest {
             check(controller.activeHex != nil && third.surface.window === window, "hex mode in one pane")
             click(third)
             check(controller.activeDocument === third.document && controller.split?.other?.hexEditor != nil, "hex peer survives focus change")
+            press()
+            drag(325)
             shortcut()
+            check(window.areCursorRectsEnabled && !resizing(), "merging panes cancels the drag")
             check(controller.split == nil && controller.tabs.count == 3 && third.surface.frame.width == controller.editorAreaFrameForPreview.width,
                   "merge expands focused tab without closing documents")
             let picker = controller.splitMenu()

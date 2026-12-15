@@ -10,7 +10,7 @@ extension Notification.Name {
     static let lightningTextSettingsError = Notification.Name("LightningTextSettingsError")
     static let lightningTextSettingsChanged = Notification.Name("LightningTextSettingsChanged")
     static let pluginIconOrderChanged = Notification.Name("LightningTextPluginIconOrderChanged")
-    static let lightningTextSidebarWidthChanged = Notification.Name("LightningTextSidebarWidthChanged")
+    static let lightningTextSidebarLayoutChanged = Notification.Name("LightningTextSidebarLayoutChanged")
     static let lightningTextDocumentChanged = Notification.Name("LightningTextDocumentChanged")
     static let lightningTextSelectionsChanged = Notification.Name("LightningTextSelectionsChanged")
 }
