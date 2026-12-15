@@ -2,7 +2,7 @@ import AppKit
 
 /// All paths originate in the visible tree except for Finder paste sources.
 enum SidebarAction {
-    case open, monitorTail, newFile, newFolder, rename, copy, paste, copyPath, reveal, trash, git, refresh
+    case upload, disconnect, open, monitorTail, newFile, newFolder, rename, copy, paste, copyPath, reveal, trash, git, refresh
     case changeName(String), move(URL)
 }
 

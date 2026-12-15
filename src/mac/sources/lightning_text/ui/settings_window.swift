@@ -91,7 +91,7 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
         field.doubleValue = value
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal; formatter.minimum = NSNumber(value: min); formatter.maximum = NSNumber(value: max)
-        formatter.maximumFractionDigits = key == "font_size" || key == "ui_font_size" || key == "lightningtext_line_padding" ? 1 : 0
+        formatter.maximumFractionDigits = key.hasSuffix("font_size") || key == "lightningtext_line_padding" ? 1 : 0
         field.formatter = formatter
         field.delegate = self
         field.widthAnchor.constraint(equalToConstant: width).isActive = true
@@ -144,13 +144,23 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
         tabs.tabViewType = .noTabsNoBorder
         tabs.drawsBackground = false
 
-        let font = NSComboBox()
-        font.addItems(withObjectValues: NSFontManager.shared.availableFonts.sorted())
-        font.completes = true; font.numberOfVisibleItems = 12
-        font.stringValue = s.fontFace
-        font.delegate = self
-        font.widthAnchor.constraint(equalToConstant: 430).isActive = true
-        register(font, "font_face")
+        func fontPicker(_ key: String, _ face: String, _ names: [String], width: CGFloat) -> NSComboBox {
+            let font = NSComboBox()
+            font.addItems(withObjectValues: names.sorted())
+            font.completes = true
+            font.numberOfVisibleItems = 12
+            font.stringValue = face
+            font.delegate = self
+            font.widthAnchor.constraint(equalToConstant: width).isActive = true
+            register(font, key)
+            return font
+        }
+        let font = fontPicker("font_face", s.fontFace, NSFontManager.shared.availableFonts, width: 430)
+        let fixed = NSFontManager.shared.availableFontNames(with: .fixedPitchFontMask) ?? []
+        let consoleFont = fontPicker("console_font_face", s.consoleFontFace, fixed, width: 214)
+        consoleFont.setAccessibilityLabel(L("Console font"))
+        let consoleSize = number("console_font_size", value: Double(s.consoleFontSize), min: 6, max: 72)
+        controls["console_font_size"]?.setAccessibilityLabel(L("Console font size"))
 
         let configure = button("", action: #selector(editTheme))
         configure.toolTip = T("Customize theme…", "自定义主题…")
@@ -189,6 +199,7 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
             stack([label("Font size", width: 130), number("font_size", value: Double(s.fontSize), min: 6, max: 72),
                    label("Line padding"), number("lightningtext_line_padding", value: Double(s.linePadding), min: 0, max: 24)]),
             hint("Extra space above and below each text line, in points."),
+            stack([label("Console font", width: 130), consoleFont, label(T("Size", "字号")), consoleSize]),
             stack([label("Theme", width: 130), selector, configure]),
             colors,
             stack([label("Transparency (%)", width: 150), number("opacity", value: Double(s.opacity), min: 0, max: 90)]),
@@ -476,7 +487,13 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
         if let color = sender as? NSColorWell { value = color.color.preferenceHex }
         else if let popup = sender as? NSPopUpButton { value = popup.selectedItem?.representedObject as? String ?? "" }
         else if let button = sender as? NSButton { value = button.state == .on }
-        else if key == "font_face" {
+        else if key == "console_font_face" {
+            guard NSFont(name: sender.stringValue, size: 12)?.isFixedPitch == true else {
+                showError("Choose an installed monospaced font.")
+                return
+            }
+            value = sender.stringValue
+        } else if key == "font_face" {
             guard NSFont(name: sender.stringValue, size: 12) != nil else { showError("Choose an installed font."); return }
             value = sender.stringValue
         } else if key == "diagram_keep_alive_seconds" {
@@ -496,7 +513,7 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
             let number = sender.doubleValue
             let bounds: ClosedRange<Double>
             switch key {
-            case "font_size": bounds = 6...72
+            case "font_size", "console_font_size": bounds = 6...72
             case "ui_font_size": bounds = EditorSettings.uiFontRange
             case "tab_size": bounds = 1...16
             case "opacity": bounds = 0...90

@@ -25,6 +25,8 @@ final class Document {
     private(set) var lastAppliedEdits: [EditRequest] = []
 
     var url: URL?
+    // A remote path must never be passed to local watchers, plug-ins or recovery.
+    var remote: RemoteFile?
     private var savedRevision = 0
     private(set) var binary: BinaryBuffer?
     private(set) var richText: RichTextBuffer?
@@ -523,6 +525,13 @@ final class Document {
         return diskVersion?.change(at: url.resolvingSymlinksInPath(), beforeSaving: beforeSaving)
     }
 
+    func markRemoteSaved(_ bytes: Data) {
+        if let binary { binary.markSaved() }
+        else { savedRevision = undo.revision; undo.finishGroup(with: selections) }
+        keepLocalCopy = false
+        rememberSavedContent(bytes)
+    }
+
     func save(to newURL: URL, overwriteExternalChanges: Bool = false) throws {
         if let webDocument, webDocument.plugin.manifest.isTool || webDocument.pending || webDocument.isNew {
             throw PluginError.waiting
@@ -544,6 +553,7 @@ final class Document {
         }
         if webDocument == nil { rememberSavedContent(data) }
         url = newURL
+        remote = nil
         diskVersion = DiskVersion(data: data, target: target)
         if data.count >= 524288, binary == nil, richText == nil, webDocument == nil, let digest = diskVersion?.digest {
             savedContent = .digest(digest)
@@ -847,9 +857,10 @@ final class Document {
 
     // MARK: - Display metadata
 
-    var displayName: String { url?.lastPathComponent ?? webDocument?.plugin.title ?? L("untitled") }
+    var displayName: String { url?.lastPathComponent ?? remote?.url.lastPathComponent ?? webDocument?.plugin.title ?? L("untitled") }
 
     var tabTitle: String {
+        if remote != nil { return "↗ " + displayName }
         if let url { return url.lastPathComponent }
         if webDocument != nil { return displayName }
         guard binary == nil else { return L("untitled") }

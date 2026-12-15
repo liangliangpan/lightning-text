@@ -703,21 +703,58 @@ final class TabBarView: NSView, NSViewToolTipOwner {
 }
 
 final class StatusBarView: NSView {
+    let consoleButton = ConsoleButton()
+    private(set) var cancelUploadButton: NSButton?
+    private var uploadText: String?
+    private(set) var uploadFraction: CGFloat = 0
+    func showUpload(_ text: String?, fraction: CGFloat = 0, target: MainWindowController? = nil) {
+        uploadText = text
+        uploadFraction = min(1,max(0,fraction))
+        if text != nil, cancelUploadButton == nil {
+            let b = NSButton(title: T("Cancel", "取消"), target: target, action: #selector(MainWindowController.cancelUpload))
+            b.bezelStyle = .inline
+            b.controlSize = .small
+            b.toolTip = T("Cancel upload", "取消上传")
+            b.sizeToFit()
+            addSubview(b)
+            cancelUploadButton = b
+        } else if text == nil {
+            cancelUploadButton?.removeFromSuperview()
+            cancelUploadButton = nil
+        }
+        needsLayout = true
+        needsDisplay = true
+    }
+    private var consoleWidth: CGFloat { consoleButton.preferredWidth + 6 }
+    override func layout() {
+        super.layout()
+        consoleButton.frame = NSRect(x: bounds.width-consoleWidth, y: 0, width: consoleWidth-6, height: bounds.height)
+        if let b = cancelUploadButton {
+            b.setFrameOrigin(NSPoint(x: consoleButton.frame.minX - b.frame.width - 6, y: floor((bounds.height-b.frame.height)/2)))
+        }
+        consoleButton.setAccessibilityLabel(consoleButton.caption)
+        consoleButton.toolTip = T("Toggle Console", "显示或收起控制台")
+    }
     var leftText: String = "" { didSet { needsDisplay = true } }
     var compactText: String = "" { didSet { needsDisplay = true } }
 
     func contentLayout() -> (text: String, left: NSRect, right: [(text: String, rect: NSRect)]) {
+        if let uploadText, let b = cancelUploadButton {
+            let height = Theme.shared.uiLineHeight + 2
+            return (uploadText, NSRect(x: 12, y: (bounds.height-height)/2,
+                                       width: max(0,bounds.width-consoleWidth-b.frame.width-24), height: height), [])
+        }
         let leftText = Localizer.status(self.leftText)
         let compactText = Localizer.status(self.compactText)
         let font = Theme.shared.uiFont
         func measure(_ text: String) -> NSSize { (text as NSString).size(withAttributes: [.font: font]) }
         let full = measure(leftText)
         let compact = compactText.isEmpty ? leftText : compactText
-        let available = max(0, bounds.width - 24)
+        let available = max(0, bounds.width - 24 - consoleWidth)
         let text = full.width > available * 0.72 ? compact : leftText
         let size = measure(text)
         var budget = max(0, available - size.width - 18)
-        var x = bounds.width - 12
+        var x = bounds.width - 12 - consoleWidth
         var right: [(text: String, rect: NSRect)] = []
         for source in items {
             let item = L(source)
@@ -744,6 +781,10 @@ final class StatusBarView: NSView {
         theme.chromeColor("statusBarBorder").setFill()
         NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill()
 
+        if let b = cancelUploadButton {
+            theme.chromeColor("accent").setFill()
+            NSRect(x: 0, y: 0, width: max(0,b.frame.minX)*uploadFraction, height: 2).fill()
+        }
         let font = Theme.shared.uiFont
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font,

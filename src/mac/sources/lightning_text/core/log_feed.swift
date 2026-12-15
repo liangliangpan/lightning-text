@@ -135,16 +135,19 @@ final class LogFeed {
     private var pending = false
     private var suffix = Data()
     private let url: URL
+    private let ssh: SSHSession?
     private let deliver: (Result<LogChunk, Error>) -> Void
 
-    init(url: URL, tail: LogTail.Limits? = nil, deliver: @escaping (Result<LogChunk, Error>) -> Void) {
+    init(url: URL, tail: LogTail.Limits? = nil, ssh: SSHSession? = nil, deliver: @escaping (Result<LogChunk, Error>) -> Void) {
         reader = LogReader()
+        self.ssh = ssh
         self.limits = tail
         self.url = url
         reader.live = true
         self.deliver = deliver
         queue.async { [weak self] in
             guard let self else { return }
+            if self.ssh != nil { self.pollRemote(); return }
             self.parent = self.watch(url.deletingLastPathComponent())
             self.read()
         }
@@ -177,71 +180,112 @@ final class LogFeed {
             if let self, !self.lifetime.isCancelled { self.deliver(result) }
         }
     }
+    private var remoteInfo: SFTP.Attributes?
+    private var remoteDelay: Double = 1
+    private var quietChecks = 0
+    private func pollRemote() {
+        guard !lifetime.isCancelled, let ssh else { return }
+        do {
+            try ssh.sync { server in
+                guard !lifetime.isCancelled else { return }
+                let info = try server.info(url.path)
+                guard info.regular else { throw SFTP.changed }
+                // SFTP v3 has no inode and only second-resolution timestamps.
+                // Occasionally verify the boundary even when metadata matches.
+                let same = info == remoteInfo && info.size == offset
+                if same {
+                    quietChecks += 1
+                    if quietChecks < 5 || offset == 0 { return }
+                }
+                quietChecks = 0
+                try server.reading(url.path) { h, end in
+                    if same, end == offset, !suffix.isEmpty,
+                       try server.read(h, offset: offset-UInt64(suffix.count), count: suffix.count) == suffix { return }
+                    try consume(end: end, replaced: remoteInfo == nil, stamp: nil) { position, count in
+                        try server.read(h, offset: position, count: count)
+                    }
+                }
+                remoteInfo = info
+            }
+            remoteDelay = 1
+        } catch {
+            remoteInfo = nil
+            remoteDelay = min(15, remoteDelay * 2)
+            if !lifetime.isCancelled { send(.failure(error)) }
+        }
+        queue.asyncAfter(deadline: .now() + remoteDelay) { [weak self] in self?.pollRemote() }
+    }
     private func read() {
         guard !lifetime.isCancelled else { return }
         let stamp = DiskStamp(url)
         if stamp == previous { return }
         do {
             guard stamp.isRegularFile else { throw CocoaError(.fileReadUnknown) }
-            var reset = !stamp.sameFile(as: previous)
-            if reset || file == nil {
+            let replaced = !stamp.sameFile(as: previous)
+            if replaced || file == nil {
                 file?.cancel()
                 file = watch(url)
             }
             let handle = try FileHandle(forReadingFrom: url)
             defer { try? handle.close() }
             let end = try handle.seekToEnd()
-            // A changed stamp at equal length can be a rewrite with the
-            // same suffix. Large bursts only need the latest bounded window.
-            if end <= offset { reset = true }
-            else if let limits, end - offset >= UInt64(limits.bytes) { reset = true }
-            if !reset && !suffix.isEmpty {
-                try handle.seek(toOffset: offset - UInt64(suffix.count))
-                if try handle.read(upToCount: suffix.count) != suffix { reset = true }
+            try consume(end: end, replaced: replaced, stamp: stamp) { position, count in
+                try handle.seek(toOffset: position)
+                return try handle.read(upToCount: count) ?? Data()
             }
-            var initial: LogTail?
-            if reset {
-                if let limits {
-                    initial = try LogTail(handle, end: end, limits: limits, cancelled: { lifetime.isCancelled })
-                }
-                offset = initial?.start ?? 0
-                suffix.removeAll()
-            }
-            if initial == nil { try handle.seek(toOffset: offset) }
-            // Combine small tail blocks into bounded UI updates. A line may
-            // still be incomplete at a block boundary and needs replacing.
-            var batch: [LogChunk.Row] = []
-            var batchStart = offset
-            var initialRead = initial?.bytesRead ?? 0
-            repeat {
-                guard !lifetime.isCancelled else { return }
-                let data: Data
-                if initial != nil { data = initial?.next() ?? Data() }
-                else { data = try handle.read(upToCount: Int(min(end-offset, 512*1024))) ?? Data() }
-                if data.isEmpty && offset < end { throw CocoaError(.fileReadUnknown) }
-                let bom = offset == 0 && data.starts(with: [0xef,0xbb,0xbf]) ? 3 : 0
-                var chunk = reader.append(data.dropFirst(bom), reset: reset, start: offset + UInt64(bom))
-                reset = false
-                offset += UInt64(data.count)
-                suffix = Data((suffix + data.suffix(128)).suffix(128))
-                if limits != nil && (offset < end || !batch.isEmpty) {
-                    if batch.last?.number == chunk.from { batch.removeLast() }
-                    batch.append(contentsOf: chunk.rows)
-                    if offset < end && batch.count < 50_000 && offset - batchStart < 8 * 1024 * 1024 { continue }
-                    chunk = LogChunk(from: batch.first?.number ?? chunk.from, total: chunk.total, rows: batch)
-                    batch = []
-                    batchStart = offset
-                }
-                chunk.stamp = stamp
-                chunk.fileSize = end
-                chunk.initialRead = initialRead
-                initialRead = 0
-                send(.success(chunk))
-            } while offset < end && !lifetime.isCancelled
             previous = stamp
         } catch {
             previous = nil
             send(.failure(error))
         }
+    }
+    private func consume(end: UInt64, replaced: Bool, stamp: DiskStamp?,
+                         read: (UInt64, Int) throws -> Data) throws {
+        var reset = replaced
+        // A changed stamp at equal length can be a rewrite with the
+        // same suffix. Large bursts only need the latest bounded window.
+        if end <= offset { reset = true }
+        else if let limits, end - offset >= UInt64(limits.bytes) { reset = true }
+        if !reset && !suffix.isEmpty {
+            if try read(offset - UInt64(suffix.count), suffix.count) != suffix { reset = true }
+        }
+        var initial: LogTail?
+        if reset {
+            if let limits {
+                initial = try LogTail(end: end, limits: limits, cancelled: { lifetime.isCancelled }, read: read)
+            }
+            offset = initial?.start ?? 0
+            suffix.removeAll()
+        }
+        // Combine small tail blocks into bounded UI updates. A line may
+        // still be incomplete at a block boundary and needs replacing.
+        var batch: [LogChunk.Row] = []
+        var batchStart = offset
+        var initialRead = initial?.bytesRead ?? 0
+        repeat {
+            guard !lifetime.isCancelled else { return }
+            let data: Data
+            if initial != nil { data = initial?.next() ?? Data() }
+            else { data = offset == end ? Data() : try read(offset, Int(min(end-offset, 512*1024))) }
+            if data.isEmpty && offset < end { throw CocoaError(.fileReadUnknown) }
+            let bom = offset == 0 && data.starts(with: [0xef,0xbb,0xbf]) ? 3 : 0
+            var chunk = reader.append(data.dropFirst(bom), reset: reset, start: offset + UInt64(bom))
+            reset = false
+            offset += UInt64(data.count)
+            suffix = Data((suffix + data.suffix(128)).suffix(128))
+            if limits != nil && (offset < end || !batch.isEmpty) {
+                if batch.last?.number == chunk.from { batch.removeLast() }
+                batch.append(contentsOf: chunk.rows)
+                if offset < end && batch.count < 50_000 && offset - batchStart < 8 * 1024 * 1024 { continue }
+                chunk = LogChunk(from: batch.first?.number ?? chunk.from, total: chunk.total, rows: batch)
+                batch = []
+                batchStart = offset
+            }
+            chunk.stamp = stamp
+            chunk.fileSize = end
+            chunk.initialRead = initialRead
+            initialRead = 0
+            send(.success(chunk))
+        } while offset < end && !lifetime.isCancelled
     }
 }

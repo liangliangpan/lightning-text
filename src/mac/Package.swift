@@ -8,8 +8,10 @@ let package = Package(
         .executable(name: "LightningText", targets: ["LightningText"])
     ],
     targets: [
+        .target(name: "TerminalSpawn", path: "sources/terminal_spawn"),
         .executableTarget(
             name: "LightningText",
+            dependencies: ["TerminalSpawn"],
             path: "sources/lightning_text",
             resources: [.copy("resources")]
         )

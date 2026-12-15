@@ -10,6 +10,7 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
     private enum Item {
         case folder(ProjectTree.Folder)
         case file(Int)
+        case remote(URL)
     }
 
     var onSelect: ((Row) -> Void)?
@@ -23,6 +24,8 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
     private var tabRows: Int { tabsExpanded ? rows.count : min(rows.count, 1) }
     private var tree: ProjectTree?
     private var items: [Item] = []
+    weak var ssh: SSHFolder? { didSet { rebuildTree() } }
+    func reloadSSH() { rebuildTree() }
     private var expanded = Set<URL>()
     private var rootURL: URL?
     private(set) var selectedURL: URL?
@@ -60,6 +63,17 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
             guard expanded.contains(folder.url) else { return }
             for child in folder.folders { append(child) }
             for index in folder.files { items.append(.file(index)) }
+        }
+        if let ssh {
+            func remote(_ url: URL, _ depth: Int) {
+                items.append(.folder(ProjectTree.Folder(url: url, depth: depth)))
+                guard ssh.expanded.contains(url) else { return }
+                for child in ssh.children[url] ?? [] {
+                    if child.hasDirectoryPath { remote(child, depth + 1) }
+                    else { items.append(.remote(child)) }
+                }
+            }
+            remote(ssh.root, 0)
         }
         if let tree { append(tree.root) }
         hoverRow = nil
@@ -126,6 +140,9 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
         if index < tabRows { return rows[index] }
         switch items[index - tabRows] {
         case .folder(let folder): return .folder(folder)
+        case .remote(let url):
+            let path = String(url.deletingLastPathComponent().path.dropFirst(ssh?.root.path.count ?? 0))
+            return .file(url: url, title: url.lastPathComponent, detail: path)
         case .file(let i):
             let file = tree!.files[i]
             return .file(url: file.url, title: file.name, detail: file.directory)
@@ -206,11 +223,16 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
                     outline.lineWidth = 1.5
                     outline.stroke()
                 }
-                let expanded = expanded.contains(folder.url)
+                let remote = folder.url.isFileURL ? nil : ssh
+                let expanded = remote?.expanded.contains(folder.url) ?? expanded.contains(folder.url)
                 let x = indent(folder.depth)
                 symbol(expanded ? "chevron.down" : "chevron.right", x: x + 15, size: 9, tint: muted)
-                symbol(expanded ? "folder.fill" : "folder", x: x + 33, size: 13, tint: muted)
-                label(folder.url.lastPathComponent, x: x + 46,
+                let server = remote != nil && folder.depth == 0
+                let name = server ? (remote?.title ?? "") : folder.url.lastPathComponent
+                let loading = remote?.loading.contains(folder.url) == true
+                symbol(server ? "network" : (expanded ? "folder.fill" : "folder"), x: x + 33, size: 13,
+                       tint: server ? theme.chromeColor("accent") : muted)
+                label(name + (loading ? " …" : ""), x: x + 46,
                       font: folder.depth == 0 ? .systemFont(ofSize: theme.uiFont.pointSize, weight: .semibold) : theme.uiFont,
                       color: regular)
             case .file(let url, let title, let path):
@@ -253,7 +275,7 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
             return
         }
         if event.clickCount == 1, let url = itemURL(i), let root = tree?.root.url,
-           url != root, SidebarFiles.includes(root, url) {
+           url.isFileURL, url != root, SidebarFiles.includes(root, url) {
             press = (url, point)
             contextURL = url
             needsDisplay = true
@@ -272,6 +294,10 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
             onResize?()
         case .folder(let folder):
             guard clicks == 1 else { return }
+            if !folder.url.isFileURL {
+                ssh?.toggle(folder.url)
+                return
+            }
             if !expanded.insert(folder.url).inserted { expanded.remove(folder.url) }
             rebuildTree()
         case let selected: onSelect?(selected)
@@ -280,7 +306,7 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
 
     private func targetIndex(_ point: NSPoint, source: URL) -> Int? {
         guard bounds.contains(point), let i = index(at: point.y), let target = itemURL(i),
-              target.hasDirectoryPath, target.path != source.deletingLastPathComponent().path,
+              target.isFileURL, target.hasDirectoryPath, target.path != source.deletingLastPathComponent().path,
               !SidebarFiles.includes(source, target) else { return nil }
         return i
     }
@@ -330,6 +356,27 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
             item.isEnabled = enabled
         }
         let folder = url.hasDirectoryPath
+        if !url.isFileURL {
+            guard let ssh, ssh.contains(url) else { return nil }
+            if folder {
+                add(.newFile, T("New File…", "新建文件…"), "doc.badge.plus")
+                add(.newFolder, T("New Folder…", "新建文件夹…"), "folder.badge.plus")
+                add(.upload, T("Upload Folder…", "上传本地文件夹…"), "arrow.up.circle", enabled: ssh.owner?.upload == nil)
+                add(.refresh, T("Refresh", "刷新"), "arrow.clockwise")
+            } else {
+                add(.open, L("Open"), "doc")
+                add(.monitorTail, T("Monitor from End…", "从尾部监控…"), "waveform.path.ecg")
+            }
+            menu.addItem(.separator())
+            add(.copyPath, L("Copy File Path"), "link")
+            if url == ssh.root {
+                add(.disconnect, T("Disconnect SSH", "断开 SSH 连接"), "eject")
+            } else {
+                add(.rename, T("Rename", "重命名"), "pencil")
+                add(.trash, T("Delete on Server…", "从服务器删除…"), "trash")
+            }
+            return menu
+        }
         let inTree = tree.map { SidebarFiles.includes($0.root.url, url) } == true
         if folder {
             let item = menu.addItem(withTitle: T("Find in Folder…", "在此文件夹中查找…"),
@@ -376,7 +423,7 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
     private func beginRename(_ url: URL, row i: Int) {
         guard itemURL(i) == url, url != rootURL else { return }
         finishRename(save: false)
-        let depth = url.pathComponents.count - (rootURL?.pathComponents.count ?? 0)
+        let depth = url.pathComponents.count - ((url.isFileURL ? rootURL : ssh?.root)?.pathComponents.count ?? 0)
         let left = i < tabRows ? 22 : min(CGFloat(depth) * 14, bounds.width * 0.44) + 42
         var box = rect(for: i)
         box.origin.x = left
@@ -602,7 +649,7 @@ final class SidebarView: NSView {
     }
 
     func reload(tabs: [EditorTab], activeIndex: Int, tree: ProjectTree?) {
-        list.openPaths = tabs.map { $0.document.url }
+        list.openPaths = tabs.map { $0.document.url ?? $0.document.remote?.url }
         var rows: [SidebarList.Row] = []
         if !tabs.isEmpty {
             rows.append(.header("Open Files"))
@@ -610,7 +657,7 @@ final class SidebarView: NSView {
                 rows.append(.tab(index: index, title: tab.title, dirty: tab.document.isDirty, active: index == activeIndex))
             }
         }
-        list.update(rows: rows, tree: tree, selected: tabs.indices.contains(activeIndex) ? tabs[activeIndex].document.url : nil)
+        list.update(rows: rows, tree: tree, selected: tabs.indices.contains(activeIndex) ? list.openPaths[activeIndex] : nil)
         needsLayout = true
     }
 

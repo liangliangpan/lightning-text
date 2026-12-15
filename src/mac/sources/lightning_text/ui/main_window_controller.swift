@@ -205,7 +205,10 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     func showToolError(_ error: Error, title: String) { presentError(error, message: title) }
     private let rootView = RootView()
     private let tabBar = TabBarView()
-    private let statusBar = StatusBarView()
+    let statusBar = StatusBarView()
+    var upload: FolderUpload?
+    private(set) var console: ConsolePanel?
+    var consoleUsesSSH = false
     private let editorArea = FlippedContainer()
     private(set) var preview: DocumentPreview?
     private(set) var split: EditorSplit?
@@ -238,12 +241,15 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     private var sidebarVisible = false
     private(set) var settingsWindow: SettingsWindow?
     private var interfaceLanguage = SettingsStore.shared.settings.language
-    private let sidebar = SidebarView()
+    let sidebar = SidebarView()
+    var sshFolder: SSHFolder?
+    var connectingSSH: SSHSession?
     private(set) var projectRoot: URL? {
         didSet {
             if oldValue != projectRoot {
                 notifyPluginEnvironment()
                 updateGitSidebar()
+                syncConsole()
             }
         }
     }
@@ -310,12 +316,18 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         rootView.addSubview(tabBar)
         rootView.addSubview(editorArea)
         rootView.addSubview(statusBar)
+        let button = statusBar.consoleButton
+        button.isBordered = false
+        button.title = ""
+        button.target = self
+        button.action = #selector(toggleConsole(_:))
+        statusBar.addSubview(button)
         rootView.addSubview(sidebar)
         sidebar.isHidden = true
         sidebar.list.fileClipboard = pasteboard
         sidebar.list.onAction = { [weak self] action, url in self?.sidebarAction(action, at: url) }
         sidebar.onSelectTab = { [weak self] index in self?.selectTab(at: index) }
-        sidebar.onOpenFile = { [weak self] url in self?.open(urls: [url]) }
+        sidebar.onOpenFile = { [weak self] url in self?.sidebarAction(.open, at: url) }
         sidebar.onSearch = { [weak self] folder in
             guard let self else { return }
             if let folder { self.showProjectSearch(root: folder, resetScope: true) }
@@ -383,6 +395,9 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             if let overlayPanel { rebuildOverlayItems(query: overlayPanel.field.stringValue) }
         }
         if let window { Localizer.apply(to: window) }
+        statusBar.needsLayout = true
+        statusBar.consoleButton.needsDisplay = true
+        console?.applyTheme()
         overlayPanel?.applyTheme()
         if activeRich != nil && findPanel?.isHidden == false { refreshFindMatches() }
         layoutChrome()
@@ -459,7 +474,13 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         } else {
             sidebar.isHidden = true
         }
-        editorArea.frame = NSRect(x: editorLeft, y: bodyTop, width: bounds.width - editorLeft, height: bodyHeight)
+        var panelHeight: CGFloat = 0
+        if let console, !console.isHidden {
+            panelHeight = min(console.preferredHeight, max(0,bodyHeight-96))
+            console.frame = NSRect(x: editorLeft, y: bodyTop + bodyHeight-panelHeight,
+                                   width: bounds.width-editorLeft, height: panelHeight)
+        }
+        editorArea.frame = NSRect(x: editorLeft, y: bodyTop, width: bounds.width-editorLeft, height: bodyHeight-panelHeight)
 
         layoutPanes()
         if let overlayPanel {
@@ -638,7 +659,9 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     func open(urls: [URL], asHex: Bool = false, encoding: String.Encoding? = nil, allowPreview: Bool = true) {
         if !asHex, let directory = urls.first(where: { $0.hasDirectoryPath }) {
+            consoleUsesSSH = false
             projectRoot = directory
+            syncConsole()
             sidebar.showFiles()
             projectSearch?.root = directory
             refreshProjectFiles()
@@ -955,7 +978,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         alert.addButton(withTitle: L("Don't Save"))
         switch alert.runModal() {
         case .alertFirstButtonReturn:
-            return save(document: document, forceDialog: document.url == nil)
+            return save(document: document, forceDialog: document.url == nil && document.remote == nil)
         case .alertThirdButtonReturn:
             return true
         default:
@@ -998,7 +1021,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         updatePreviewButton(for: editor)
     }
 
-    private func refreshChrome() {
+    func refreshChrome() {
         guard !tabs.isEmpty else { return }
         synchronizeWatches()
         if let preview, preview.url != activeDocument.url { endPreview() }
@@ -1024,7 +1047,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             window?.title = "\(url.lastPathComponent) — \(url.deletingLastPathComponent().lastPathComponent)"
             window?.representedURL = url
         } else {
-            window?.title = activeTab.gitDiff?.tabTitle ?? (activeDocument.isDirty ? L("untitled — Edited") : L("untitled"))
+            window?.title = activeDocument.remote?.title ?? activeTab.gitDiff?.tabTitle ?? (activeDocument.isDirty ? L("untitled — Edited") : L("untitled"))
             window?.representedURL = nil
         }
         updateStatusBar()
@@ -1217,7 +1240,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
                 if let url = document.url {
                     window?.title = "\(url.lastPathComponent) — \(url.deletingLastPathComponent().lastPathComponent)"
                 } else {
-                    window?.title = document.isDirty ? L("untitled — Edited") : L("untitled")
+                    window?.title = document.remote?.title ?? (document.isDirty ? L("untitled — Edited") : L("untitled"))
                 }
             }
         }
@@ -1351,11 +1374,14 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
               !tabs.contains(where: { $0.gitDiff != nil && $0.document === document }) else { return false }
         if !flushed, document.webDocument != nil, let tab = tabs.first(where: { $0.document === document }),
            !flushWebEditors([tab]) { return false }
+        if !forceDialog, let file = document.remote, document.richText == nil {
+            return saveRemote(document, file: file, checkpoint: checkpoint)
+        }
         let destination: URL
         if document.url == nil || document.needsRichSaveAs || forceDialog || HelpPage.matching(document.url) != nil {
             let panel = NSSavePanel()
             let defaultName = document.syntax.name == "JSON" ? "untitled.json" : "untitled.txt"
-            panel.nameFieldStringValue = document.url?.lastPathComponent ?? (document.binary == nil ? defaultName : "untitled.bin")
+            panel.nameFieldStringValue = document.url?.lastPathComponent ?? document.remote?.url.lastPathComponent ?? (document.binary == nil ? defaultName : "untitled.bin")
             if let format = document.webDocument?.plugin.manifest.document {
                 let ext = format.defaultExtension
                 if !ext.contains("."), let type = UTType(filenameExtension: ext) { panel.allowedContentTypes = [type] }
@@ -1513,6 +1539,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     }
 
     private func externalChangeTooltip(_ document: Document) -> String {
+        if let remote = document.remote { return remote.location }
         guard let url = document.url else { return "" }
         guard let change = document.pendingDiskChange else { return url.path }
         let text = change == .modified ? T("Changed on disk", "磁盘文件已修改") :
@@ -2753,6 +2780,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     }
 
     func sidebarAction(_ action: SidebarAction, at url: URL) {
+        if !url.isFileURL { remoteAction(action, at: url); return }
         do {
             switch action {
             case .open: open(urls: [url])
@@ -2766,7 +2794,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
                 pasteboard.clearContents()
                 pasteboard.writeObjects([url as NSURL])
             case .refresh: refreshProjectFiles()
-            case .rename: return // Inline editing belongs to the list.
+            case .upload, .disconnect, .rename: return // Inline editing belongs to the list.
             case .newFile, .newFolder:
                 let folder: Bool
                 if case .newFolder = action { folder = true } else { folder = false }
@@ -2954,7 +2982,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             let active = activeLogMonitor != nil
             item.state = active ? .on : .off
             item.toolTip = T("Monitor a saved UTF-8 file without local edits", "监控已保存且没有本地改动的 UTF-8 文件")
-            return active || (isTextEditor && activeDocument.url != nil && !activeDocument.isDirty && activeDocument.encoding == .utf8)
+            let remote = activeDocument.remote.map { $0.profile == sshFolder?.session.profile } ?? false
+            return active || (isTextEditor && (activeDocument.url != nil || remote) && !activeDocument.isDirty && activeDocument.encoding == .utf8)
         case #selector(showCurrentGitHistory(_:)):
             return activeDocument.url != nil
         case #selector(newDiagram(_:)):
@@ -3033,6 +3062,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             item.state = settings.showMinimap ? .on : .off
         case #selector(toggleSidebarAction(_:)):
             item.state = sidebarVisible ? .on : .off
+        case #selector(toggleConsole(_:)):
+            item.state = console?.isHidden == false ? .on : .off
         case #selector(showFilesPanel(_:)):
             item.state = sidebarVisible && sidebar.showingFiles ? .on : .off
         case #selector(showSearchPanel(_:)):
@@ -3051,6 +3082,35 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     private func showSelectedPanel() {
         if sidebarVisible { layoutChrome() }
         else { SettingsStore.shared.mutate { $0.showSidebar = true } }
+    }
+
+    @objc func toggleConsole(_ sender: Any?) {
+        if let console, !console.isHidden {
+            console.isHidden = true
+            statusBar.consoleButton.showing = false
+            layoutChrome()
+            window?.makeFirstResponder(documentFocus)
+            return
+        }
+        if console == nil {
+            let panel = ConsolePanel(owner: self)
+            rootView.addSubview(panel)
+            console = panel
+        }
+        console?.isHidden = false
+        statusBar.consoleButton.showing = true
+        layoutChrome()
+        syncConsole()
+        window?.makeFirstResponder(console?.terminal)
+    }
+
+    func syncConsole() {
+        guard let console, !console.isHidden else { return }
+        if consoleUsesSSH, let sshFolder {
+            console.show(.remote(sshFolder.session.profile, sshFolder.root.path))
+        } else {
+            console.show(.local(projectRoot ?? FileManager.default.homeDirectoryForCurrentUser))
+        }
     }
 
     @objc func showFilesPanel(_ sender: Any?) {
@@ -3397,6 +3457,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         }
         if switching {
             if !session.entries.isEmpty && restored.isEmpty && waiting.isEmpty { throw CocoaError(.fileReadNoSuchFile) }
+            disconnectSSH()
             cancelPendingOpens()
             hideOverlay(restoreFocus: false)
             hideFindPanel()
@@ -3462,6 +3523,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     func windowWillClose(_ notification: Notification) {
         guard notification.object as? NSWindow === window else { return }
+        console?.stop()
+        disconnectSSH()
         cancelPendingOpens()
         scanTask?.cancel()
         searchTask?.cancel()

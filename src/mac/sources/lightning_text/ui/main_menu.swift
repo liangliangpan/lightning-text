@@ -121,6 +121,7 @@ enum MainMenu {
         fileMenu.addItem(newWindow)
         fileMenu.addItem(item("New Diagram", #selector(MainWindowController.newDiagram(_:)), ""))
         fileMenu.addItem(item("Open…", #selector(MainWindowController.openDocument(_:)), "o"))
+        fileMenu.addItem(item(T("Open SSH Folder…", "打开 SSH 远程文件夹…"), #selector(MainWindowController.openSSHFolder(_:)), ""))
         fileMenu.addItem(item("Open in Hex…", #selector(MainWindowController.openHex(_:)), "o", [.command, .option]))
         let recent = NSMenu(title: "Open Recent")
         fileMenu.addItem(withTitle: recent.title, action: nil, keyEquivalent: "").submenu = recent
@@ -253,6 +254,7 @@ enum MainMenu {
         viewMenu.addItem(item("Show Files Panel", #selector(MainWindowController.showFilesPanel(_:)), "1", [.control, .command]))
         viewMenu.addItem(item("Show Search Panel", #selector(MainWindowController.showSearchPanel(_:)), "2", [.control, .command]))
         viewMenu.addItem(item("Show Git Panel", #selector(MainWindowController.showGitPanel(_:)), "3", [.control, .command]))
+        viewMenu.addItem(item("Show Console", #selector(MainWindowController.toggleConsole(_:)), "`", [.control]))
         viewMenu.addItem(.separator())
         let folding = NSMenu(title: "Code Folding")
         folding.addItem(item("Fold", #selector(MainWindowController.foldCode(_:)), "[", [.command, .option]))

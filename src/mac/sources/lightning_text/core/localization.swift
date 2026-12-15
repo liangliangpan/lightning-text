@@ -61,6 +61,9 @@ enum Localizer {
         Stopping after the current request…|当前请求结束后停止…
         Interface language|界面语言
         Font|字体
+        Console font|控制台字体
+        Console font size|控制台字号
+        Choose an installed monospaced font.|请选择已安装的等宽字体。
         Interface font size|界面字号
         Font size|字号
         Line padding|上下行距
@@ -213,6 +216,7 @@ enum Localizer {
         Show Files Panel|显示文件面板
         Show Search Panel|显示搜索面板
         Show Git Panel|显示 Git 面板
+        Show Console|显示控制台
         Show Minimap|显示缩略图
         Side Bar|侧边栏
         Close Side Bar|关闭侧边栏

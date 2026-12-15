@@ -88,6 +88,16 @@ The arrows beside the branch show incoming **↓** and outgoing **↑** commits 
 
 Beside line numbers, green bars mark additions, blue bars mark edits and red triangles mark deletions since HEAD, including unsaved edits. Large files skip these markers. Use refresh after external changes. Check the staged list again if the branch or index changes. Only use repositories you trust because Git may run local hooks.
 
+## SSH folders and console
+
+Use **File → Open SSH Folder…** with an SSH alias or `user@host`, an optional port and a directory. Verify new hosts in Terminal first. LightningText uses macOS OpenSSH, your SSH config and a key or agent. Expand folders on demand in Files. Create, rename and delete files or empty folders from their context menu. Server deletion is permanent.
+
+To upload a local directory, right-click the destination in Files and choose **Upload Folder…**. A separate background connection keeps the browser and monitors available. Track file counts and bytes or cancel from the status bar. The folder appears under its final name after transfer. Hidden files are included, links are skipped and existing folders are never merged.
+
+Open a remote text file up to 16 MiB and press **⌘S** to save. LightningText checks for changed content, then uses the server's atomic rename extension. **Save As** writes a local copy. For large UTF-8 logs choose **Monitor from End…**. Only the current tail and incoming data are read.
+
+Click **Console** in the status bar or use **View → Show Console** (Control + backtick). The panel opens below the editor at the workspace root. Each **+** opens an independent local zsh or a remote SSH session. The × on the selected tab closes that session and its jobs. The far-right × hides the panel and leaves sessions running. Drag the top edge to resize. Choose a separate monospaced font and size under **Settings → Appearance → Console font**.
+
 ## Everyday editing
 
 | Task | Shortcut or menu |

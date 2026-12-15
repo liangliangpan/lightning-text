@@ -263,6 +263,33 @@ fields have their own history. Selection Undo/Redo changes only the ranges and
 primary caret; a new selection discards its redo branch, and a text edit clears
 both selection stacks. These histories remain in memory for the open tab.
 
+## SSH folders
+
+Choose **File ▸ Open SSH Folder…**. Enter a trusted SSH alias or `user@host`. An empty port uses your SSH configuration. An empty directory or `~` opens the server's default SFTP directory. Verify new host keys in Terminal before connecting. Authentication uses a key or agent through macOS OpenSSH. The editor does not store passwords.
+
+- Files fetches one directory at a time. Right-click a folder to create files and directories or refresh the list. Right-click a file to open it, copy its path, monitor the tail, rename or delete it. Close affected tabs and monitors before renaming or deleting. Deletion is permanent and nonrecursive. Symbolic links and special files are omitted.
+- Remote text tabs show an arrow. Save checks the current contents against the downloaded version, writes a temporary file in the same directory and uses the OpenSSH atomic rename extension. The server needs to support that operation. File mode bits are copied. File identity, ACLs and extended attributes may change. Concurrent edits after the last check can still race a save. Save As turns the tab into a local file.
+- Edit text up to 16 MiB. For larger UTF-8 logs choose **Monitor from End…**. Follow checks remote metadata roughly once a second and backs off on errors. A changed size, modification time and a short boundary sample help detect replacement or truncation. A replacement with indistinguishable metadata and boundary text can escape detection. Pausing stops polling. The existing filter, memory limits and context view apply.
+- One remote root is active per window. Right-click the root to disconnect. Tabs remain open. Reconnect to the same host to save, or use Save As. Recovery stores modified text as local drafts without reconnecting. Remote Git and server-wide search are outside this feature.
+
+### Upload a folder
+
+Right-click the remote destination in Files, choose **Upload Folder…** and select a local directory. Check for hidden files such as credentials before uploading. The upload includes regular files and empty directories, skips symlinks and special files, and keeps executable files executable for the owner. It does not copy ownership, ACLs, extended attributes or timestamps.
+
+One upload per window uses a separate SFTP connection. The status bar shows files completed, acknowledged bytes, total size and Cancel. Directory scanning and file I/O run in the background. Files stream in bounded blocks. The destination folder must not already exist. The temporary folder is renamed only after the last file succeeds. Cancellation waits for in-flight requests and removes the staged entries. If the connection fails during cleanup, check the temporary path shown in the error.
+
+## Console
+
+Use **View ▸ Show Console** (Control + backtick) or the status-bar button. Local tabs start an interactive `/bin/zsh` in the active folder or your home directory. When an SSH folder is active, a separate connection opens a remote shell at that path. This requires shell access and the same directory mapping as SFTP. A failed connection ends the session.
+
+Click **+** to open a separate session. Select a tab by name or use the down arrow when the tab bar fills up. The × beside the selected tab ends that session and its attached jobs. Closing the last tab hides the panel. Remote processes that are detached or ignore hangups can survive a disconnect. To keep all tabs running, use the **far-right ×** or toggle the status-bar button.
+
+Drag the top edge to resize, or double-click it to reset. Clear the selected tab with ⌘K or restart it with the circular arrow. A workspace change starts a fresh shell at its root. Finish running commands before changing workspaces.
+
+**Settings ▸ Appearance ▸ Console font** changes the monospaced font and size for all open console tabs without restarting them. The defaults are Menlo Regular and 14 pt. Set `console_font_face` and `console_font_size` (6–72 pt) in Preferences.json to configure them directly. Editor zoom is independent.
+
+The lightweight console has bounded scrollback, basic ANSI colors, cursor movement and paste support. Use a dedicated terminal for applications that require full terminal emulation.
+
 ## Status bar counts
 
 Text tabs show the total character count, total lines and caret position.
@@ -1311,6 +1338,8 @@ LT_BIN="build/mac/LightningText.app/Contents/MacOS/LightningText"
 "$LT_BIN" --textplugintest   # package and exercise Markdown Polish from the checkout
 "$LT_BIN" --selftest         # engine assertions
 "$LT_BIN" --basiceditingtest # Chinese/Unicode insertion, selection, deletion, clipboard and IME contracts
+"$LT_BIN" --sshtest          # isolated SFTP directory, save conflicts, log follow and context
+"$LT_BIN" --consoletest      # PTY, zsh tabs, job cleanup, live fonts, layout and ANSI
 "$LT_BIN" --tailtest         # independent log windows, offsets, limits and rotation
 "$LT_BIN" --tooltest         # data tools, tables, log rotation, archives and workspace switching
 "$LT_BIN" --stresstest       # paged edits, search, session recovery, interrupted saves and WebKit teardown

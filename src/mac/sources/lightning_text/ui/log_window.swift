@@ -31,6 +31,7 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
     private(set) var fileSize: UInt64 = 0
     private(set) var stamp: DiskStamp?
     let tailURL: URL?
+    let ssh: SSHSession?
     private(set) var bytes = 0
     private(set) var evicted = 0
     private var total = 0
@@ -48,10 +49,11 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
     convenience init(doc: Document, clipboard: NSPasteboard, owner: NSWindow?, monitor: Bool = false) {
         self.init(source: doc, tail: nil, clipboard: clipboard, owner: owner, monitor: monitor)
     }
-    convenience init(tail: URL, clipboard: NSPasteboard, owner: NSWindow?) {
-        self.init(source: nil, tail: tail, clipboard: clipboard, owner: owner, monitor: true)
+    convenience init(tail: URL, clipboard: NSPasteboard, owner: NSWindow?, ssh: SSHSession? = nil) {
+        self.init(source: nil, tail: tail, clipboard: clipboard, owner: owner, monitor: true, ssh: ssh)
     }
-    private init(source doc: Document?, tail: URL?, clipboard: NSPasteboard, owner: NSWindow?, monitor: Bool) {
+    private init(source doc: Document?, tail: URL?, clipboard: NSPasteboard, owner: NSWindow?, monitor: Bool, ssh: SSHSession? = nil) {
+        self.ssh = ssh
         tailURL = tail
         self.clipboard = clipboard
         snapshot = doc?.buffer ?? GapBuffer()
@@ -70,7 +72,8 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
         follow.toolTip = T("Watch a saved UTF-8 file on disk", "跟踪磁盘上已保存的 UTF-8 文件")
         if tail != nil {
             follow.toolTip = T("Pause collection. Resume to read the latest rows again.", "取消跟踪可暂停接收，恢复时重新读取末尾记录。")
-            window?.representedURL = tail
+            if let ssh { window?.title += "  ·  " + ssh.profile.label }
+            else { window?.representedURL = tail }
         }
         for control in [sensitive, regex, invert, follow] {
             control.target = self
@@ -236,7 +239,7 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
                 indicator.stringValue = T("●  Reading", "●  读取中")
                 indicator.textColor = .secondaryLabelColor
             }
-            feed = LogFeed(url: url, tail: tailURL == nil ? nil : tailLimits) { [weak self] result in
+            feed = LogFeed(url: url, tail: tailURL == nil ? nil : tailLimits, ssh: ssh) { [weak self] result in
                 guard let self, current == self.serial else { return }
                 do { self.accept(try result.get(), live: true) }
                 catch {
@@ -350,8 +353,8 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
     }
     func accept(_ chunk: LogChunk, live: Bool) {
         readError = nil
-        if let stamp = chunk.stamp {
-            self.stamp = stamp
+        if chunk.stamp != nil || ssh != nil {
+            self.stamp = chunk.stamp
             fileSize = chunk.fileSize
             if chunk.initialRead > 0 || fileSize == 0 { initialRead = chunk.initialRead }
         }
@@ -432,12 +435,26 @@ final class LogWindow: DataWindow, NSTableViewDataSource, NSTableViewDelegate, N
     func inspect(_ index: Int) {
         guard rows.indices.contains(index) else { return }
         let row = rows[index]
-        guard let url = tailURL, let stamp else { jump?(row.number); return }
+        guard let url = tailURL else { jump?(row.number); return }
+        let stamp = stamp, ssh = ssh
         closeContext()
         autoScroll.state = .off
         let anchor = table.rect(ofRow: index)
         contextTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let result = Result { try LogTail.context(at: url, stamp: stamp, row: row) }
+            let result = Result {
+                if let ssh {
+                    return try ssh.sync { server in
+                        try server.reading(url.path) { h, end in
+                            try LogTail.context(row: row) { start, count in
+                                guard start < end else { throw SFTP.changed }
+                                return try server.read(h, offset: start, count: Int(min(UInt64(count), end-start)))
+                            }
+                        }
+                    }
+                }
+                guard let stamp else { throw SFTP.changed }
+                return try LogTail.context(at: url, stamp: stamp, row: row)
+            }
             await MainActor.run { [weak self] in
                 guard !Task.isCancelled, let self, self.window?.isVisible == true else { return }
                 do { self.showContext(try result.get(), offset: row.offset, anchor: anchor) }

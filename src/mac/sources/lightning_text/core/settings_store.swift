@@ -48,7 +48,7 @@ final class SettingsStore {
                 throw Failure.invalid("Expected true or false: " + key)
             }
         }
-        for key in ["font_size", "ui_font_size", "tab_size", "lightningtext_sidebar_width",
+        for key in ["font_size", "console_font_size", "ui_font_size", "tab_size", "lightningtext_sidebar_width",
                     "lightningtext_line_padding", "line_padding_top", "line_padding_bottom", "opacity", "lightningtext_opacity"] where json[key] != nil {
             guard let value = json[key] as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(), value.doubleValue.isFinite else {
                 throw Failure.invalid("Expected a finite number: " + key)
@@ -72,7 +72,7 @@ final class SettingsStore {
         if let value = json["diagram_keep_alive_seconds"], EditorSettings.diagramKeepAliveValue(value) == nil {
             throw Failure.invalid("Enter a whole number of seconds from 0 to 3600 for hidden diagrams.")
         }
-        for key in ["font_face", "language", "color_scheme", "draw_white_space"] where json[key] != nil {
+        for key in ["font_face", "console_font_face", "language", "color_scheme", "draw_white_space"] where json[key] != nil {
             guard let value = json[key] as? String, !value.isEmpty else {
                 throw Failure.invalid("Expected nonempty text: " + key)
             }
@@ -82,6 +82,9 @@ final class SettingsStore {
         }
         if let font = json["font_face"] as? String, NSFont(name: font, size: 12) == nil {
             throw Failure.invalid("Font is not installed: " + font)
+        }
+        if let font = json["console_font_face"] as? String, NSFont(name: font, size: 12)?.isFixedPitch != true {
+            throw Failure.invalid("Choose an installed monospaced font.")
         }
         guard let themes = CustomTheme.decode(json["custom_themes"] ?? [String: Any]()) else {
             throw Failure.invalid("Invalid custom theme.")

@@ -83,23 +83,31 @@ extension MainWindowController {
     }
 
     @discardableResult
-    func monitorTail(_ url: URL) -> LogWindow {
+    func monitorTail(_ url: URL, ssh: SSHSession? = nil) -> LogWindow {
         if let existing = dataWindows.values.compactMap({ $0 as? LogWindow }).first(where: { $0.tailURL == url }) {
             existing.window?.makeKeyAndOrderFront(nil)
             return existing
         }
-        let view = LogWindow(tail: url, clipboard: pasteboard, owner: window)
+        let view = LogWindow(tail: url, clipboard: pasteboard, owner: window, ssh: ssh)
         showDataWindow(view)
         return view
     }
 
     var activeLogMonitor: LogWindow? {
-        dataWindows.values.compactMap { $0 as? LogWindow }.first { $0.monitors(activeDocument.url) }
+        dataWindows.values.compactMap { $0 as? LogWindow }.first {
+            if let file = activeDocument.remote { return $0.tailURL == file.url && $0.ssh != nil }
+            return $0.monitors(activeDocument.url)
+        }
     }
 
     @objc func toggleLogMonitor(_ sender: Any?) {
         if let monitor = activeLogMonitor { monitor.close(); return }
-        guard isTextEditor, activeDocument.url != nil, !activeDocument.isDirty, activeDocument.encoding == .utf8 else { return }
+        guard isTextEditor, !activeDocument.isDirty, activeDocument.encoding == .utf8 else { return }
+        if let file = activeDocument.remote, let folder = sshFolder, folder.session.profile == file.profile {
+            monitorTail(file.url, ssh: folder.session)
+            return
+        }
+        guard activeDocument.url != nil else { return }
         showLog(monitor: true)
     }
 
@@ -246,6 +254,16 @@ extension MainWindowController {
     }
 
     func canLeaveTables() -> Bool {
+        if let upload {
+            let alert = NSAlert()
+            alert.messageText = T("Folder upload in progress", "正在上传文件夹")
+            alert.informativeText = T("Keep this window open until the transfer or cancellation finishes so the server can be cleaned up.",
+                                      "为便于清理服务器上的临时文件，请在上传完成或取消生效后再关闭窗口。")
+            alert.addButton(withTitle: L("OK"))
+            if !upload.cancelled { alert.addButton(withTitle: T("Cancel Upload", "取消上传")) }
+            if alert.runModal() == .alertSecondButtonReturn { cancelUpload() }
+            return self.upload == nil
+        }
         for case let csv as CSVWindow in dataWindows.values {
             guard let panel = csv.window, csv.windowShouldClose(panel) else { return false }
         }

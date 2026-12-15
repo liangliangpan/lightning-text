@@ -1,0 +1,166 @@
+import AppKit
+
+enum ConsoleTest {
+    @MainActor static func run() -> Int32 {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        app.mainMenu = MainMenu.build(appName: "LightningText")
+        SyntaxRegistry.register(DefaultSyntaxes.all)
+        setenv("SHELL","/bin/sh",1)
+        setenv("ENV","/dev/null",1)
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let board = NSPasteboard.withUniqueName()
+        let editor = MainWindowController(pasteboard: board)
+        editor.showWindow(nil)
+        defer { editor.console?.stop(); board.releaseGlobally(); try? fm.removeItem(at: root) }
+        var passed = 0
+        func check(_ value: Bool, _ message: String) throws {
+            guard value else { throw FileActionError(message) }
+            passed += 1
+        }
+        func wait(_ test: () -> Bool) -> Bool {
+            let end = Date().addingTimeInterval(6)
+            while !test() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            return test()
+        }
+        do {
+            let screen = ConsoleScreen()
+            screen.resize(cols: 40, rows: 8)
+            for byte in "中文\u{1b}[31mred\u{1b}[m\r\n22%\r99%\u{1b}[K".utf8 { screen.feed(Data([byte])) }
+            try check(screen.lines[0].map(\.text).joined() == "中文red" && screen.lines[0].last?.ink.fg == 1, "split UTF8 and ANSI")
+            try check(screen.lines[1].map(\.text).joined() == "99%" && screen.lines[1][0].ink.fg == -1, "progress")
+            screen.feed(Data("\u{1b}[?1049hhello\u{1b}[?1049l\u{1b}[?2004h".utf8))
+            try check(screen.lines.count == 2 && screen.bracketedPaste, "alternate screen and paste mode")
+            screen.feed(Data(String(repeating: "foo\r\n", count: 10_000).utf8))
+            try check(screen.lines.count <= 1508, "bounded scrollback")
+            try fm.createDirectory(at: root, withIntermediateDirectories: true)
+            setenv("ZDOTDIR", root.path, 1)
+            setenv("PS1", "%1~ %# ", 1)
+            editor.open(urls: [root])
+            editor.window?.setContentSize(NSSize(width: 950, height: 660))
+            editor.layoutChrome()
+            func joined(_ panel: ConsolePanel) -> String { panel.terminal.string.replacingOccurrences(of: "\n", with: "") }
+            let status = editor.statusBarForTesting
+            let view = app.mainMenu?.items.compactMap(\.submenu).first { $0.title == "View" }
+            guard let menu = view?.item(withTitle: "Show Console") else { return 1 }
+            try check(editor.console == nil && !status.consoleButton.showing, "lazy")
+            let initial = editor.editorAreaFrameForPreview
+            status.consoleButton.performClick(nil)
+            guard let panel = editor.console, let pid = panel.job?.pid else { return 1 }
+            try check(editor.validateMenuItem(menu) && menu.state == .on && status.consoleButton.showing &&
+                      status.consoleButton.state == .on && !panel.isHidden, "checked")
+            try check(panel.frame.minX == initial.minX && panel.frame.minY == editor.editorAreaFrameForPreview.maxY &&
+                      panel.frame.width == initial.width && panel.frame.maxY == initial.maxY, "below editor")
+            panel.terminal.insertText("pwd; printf 'LT_%s\\n' OK\r", replacementRange: .init(location: 0,length: 0))
+            try check(wait { panel.terminal.string.contains("LT_OK") && joined(panel).contains(root.lastPathComponent) }, "PTY input and cwd")
+            panel.send("print -r -- $SHELL:$ZSH_VERSION\r")
+            try check(wait { joined(panel).contains("/bin/zsh:") && !joined(panel).contains("/bin/zsh:$ZSH_VERSION") }, "local zsh despite inherited SHELL")
+            let before = panel.frame.height
+            func mouse(_ kind: NSEvent.EventType, delta: CGFloat) -> NSEvent {
+                var pt = panel.convert(NSPoint(x: 40, y: 3), to: nil)
+                pt.y += delta
+                return NSEvent.mouseEvent(with: kind, location: pt, modifierFlags: [], timestamp: 0,
+                                      windowNumber: editor.window!.windowNumber, context: nil, eventNumber: 1,
+                                      clickCount: 1, pressure: 1)!
+            }
+            panel.mouseDown(with: mouse(.leftMouseDown,delta: 0))
+            panel.mouseDragged(with: mouse(.leftMouseDragged,delta: 65))
+            panel.mouseUp(with: mouse(.leftMouseUp,delta: 0))
+            panel.layoutSubtreeIfNeeded()
+            try check(panel.frame.height == before+65, "drag resize")
+            panel.send("stty size\r")
+            try check(wait { panel.terminal.string.contains("\(panel.screen.height) \(panel.screen.columns)") }, "PTY resize")
+            panel.send("sleep .3; printf 'BACKGROUND_%s\\n' OK\r")
+            panel.newButton.performClick(nil)
+            guard let next = panel.job?.pid else { return 1 }
+            try check(next != pid && panel.sessions.count == 2, "new tab has its own PTY")
+            panel.send("printf 'SECOND_%s\\n' OK\r")
+            try check(wait { joined(panel).contains("SECOND_OK") && !joined(panel).contains("LT_OK") }, "isolated output")
+            panel.sessions[0].button.performClick(nil)
+            try check(wait { panel.job?.pid == pid && joined(panel).contains("BACKGROUND_OK") &&
+                              !joined(panel).contains("SECOND_OK") }, "background output retained")
+            panel.sessions[1].button.performClick(nil)
+            try check(panel.job?.pid == next && joined(panel).contains("SECOND_OK"), "tab restored")
+            if let dest = ProcessInfo.processInfo.environment["LT_TEST_PANEL"], let root = editor.window?.contentView,
+               let image = root.bitmapImageRepForCachingDisplay(in: root.bounds) {
+                root.cacheDisplay(in: root.bounds, to: image)
+                try image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dest))
+            }
+            for _ in 0..<5 { panel.newButton.performClick(nil) }
+            editor.window?.setContentSize(NSSize(width: 480, height: 660))
+            editor.layoutChrome()
+            panel.layoutSubtreeIfNeeded()
+            try check(!panel.moreButton.isHidden && !panel.sessions[6].button.isHidden &&
+                      panel.newButton.frame.maxX < panel.closeButton.frame.minX, "narrow console keeps selected tab and overflow")
+            for _ in 0..<5 { panel.closeTabButton.performClick(nil) }
+            editor.window?.setContentSize(NSSize(width: 950, height: 660))
+            editor.layoutChrome()
+            panel.layoutSubtreeIfNeeded()
+            let cols = panel.screen.columns
+            let original = SettingsStore.shared.settings
+            SettingsStore.shared.mutate { $0.consoleFontFace = "Monaco"; $0.consoleFontSize = 20 }
+            try check(wait {
+                guard let storage = panel.terminal.textStorage, storage.length > 0,
+                      let font = storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont else { return false }
+                return font.fontName == "Monaco" && font.pointSize == 20 &&
+                    panel.sessions.allSatisfy { $0.screen.columns < cols }
+            }, "live console font and PTY resize across tabs")
+            try check(panel.sessions.compactMap { $0.job?.pid } == [pid,next] && joined(panel).contains("SECOND_OK"),
+                      "typography preserves sessions")
+            SettingsStore.shared.mutate { $0 = original }
+            panel.layoutSubtreeIfNeeded()
+            panel.closeButton.performClick(nil)
+            try check(!status.consoleButton.showing && status.consoleButton.state == .off && panel.isHidden &&
+                      editor.editorAreaFrameForPreview == initial, "close and uncheck")
+            editor.toggleConsole(nil)
+            try check(panel.job?.pid == next && panel.frame.height == before+65 && joined(panel).contains("SECOND_OK"), "preserved")
+            func child(_ name: String) -> pid_t {
+                let text = try? String(contentsOf: root.appendingPathComponent(name), encoding: .utf8)
+                return Int32(text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? -1
+            }
+            // One job ignores both normal shutdown signals. Closing must also
+            // terminate that job, without interrupting the other tab.
+            panel.send("sh -c 'trap \"\" HUP TERM; echo $$ > bg; exec sleep 15' &\r")
+            panel.send("sh -c 'echo $$ > fg; exec sleep 15'\r")
+            try check(wait { child("fg") > 1 && child("bg") > 1 }, "jobs started")
+            let fg = child("fg"), bg = child("bg")
+            panel.closeTabButton.performClick(nil)
+            try check(panel.sessions.count == 1 && panel.job?.pid == pid && joined(panel).contains("LT_OK"), "close selects neighbor")
+            try check(wait { [next,fg,bg].allSatisfy { kill($0,0) == -1 && errno == ESRCH } }, "shell and jobs terminated")
+            panel.send("printf 'SURVIVED_%s\\n' OK\r")
+            try check(wait { joined(panel).contains("SURVIVED_OK") }, "other tab still interactive")
+            panel.closeTabButton.performClick(nil)
+            try check(wait { panel.isHidden && !status.consoleButton.showing && panel.job == nil && kill(pid,0) == -1 }, "close last tab")
+            editor.toggleConsole(nil)
+            try check(panel.job != nil && !joined(panel).contains("LT_OK"), "fresh console after last close")
+            panel.newButton.performClick(nil)
+            let oldPIDs = panel.sessions.compactMap { $0.job?.pid }
+            let second = root.appendingPathComponent("next folder", isDirectory: true)
+            try fm.createDirectory(at: second, withIntermediateDirectories: true)
+            editor.open(urls: [second])
+            panel.send("pwd\r")
+            try check(wait { joined(panel).contains("next folder") && panel.job?.pid != pid }, "workspace follows folder")
+            try check(wait { panel.sessions.count == 1 && oldPIDs.allSatisfy { kill($0,0) == -1 } }, "workspace ends old sessions")
+            let target = ConsoleTarget.remote(try SSHProfile("test-console"), "/space 'q'")
+            try check(target.command.first == "/usr/bin/ssh" && target.command.last?.contains("'\\''") == true, "quoted SSH cwd")
+            if let path = ProcessInfo.processInfo.environment["LT_TEST_CONSOLE_CONFIG"] {
+                let cwd = URL(fileURLWithPath: path).deletingLastPathComponent().resolvingSymlinksInPath()
+                    .appendingPathComponent("console '测试'").path
+                let remote = ConsoleTarget.remote(try SSHProfile("test-console"),cwd)
+                var args = remote.command
+                args.insert(contentsOf: ["-F",path], at: 1)
+                panel.show(remote,command:args)
+                panel.send("pwd; printf 'SSH_%s\\n' OK\r")
+                try check(wait { panel.terminal.string.contains("SSH_OK") && joined(panel).contains("console '测试'") }, "remote PTY cwd")
+            }
+            panel.send("exit\r")
+            try check(wait { panel.job == nil }, "shell exits")
+            print("console \(passed) checks, 0 failures")
+            return 0
+        } catch {
+            print("console FAIL", passed, error, editor.console?.terminal.string.suffix(280) ?? "")
+            return 1
+        }
+    }
+}

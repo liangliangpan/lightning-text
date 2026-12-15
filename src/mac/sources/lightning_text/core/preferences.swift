@@ -7,6 +7,12 @@ struct EditorSettings: Equatable {
     var colors: [String: String] = [:]
     var fontFace: String = "Menlo"
     var fontSize: CGFloat = 14
+    var consoleFontFace = "Menlo-Regular"
+    var consoleFontSize: CGFloat = 14
+    var consoleFont: NSFont {
+        if let font = NSFont(name: consoleFontFace, size: consoleFontSize), font.isFixedPitch { return font }
+        return .monospacedSystemFont(ofSize: consoleFontSize, weight: .regular)
+    }
     static let uiFontRange: ClosedRange<Double> = 11...18
     var uiFontSize: CGFloat = 13
     var tabSize: Int = 4
@@ -111,6 +117,8 @@ struct EditorSettings: Equatable {
             if let v = json[key] as? String { colors[key] = v }
         }
         if let v = json["font_face"] as? String, !v.isEmpty { fontFace = v }
+        if let v = json["console_font_face"] as? String, !v.isEmpty { consoleFontFace = v }
+        if let v = json["console_font_size"] as? NSNumber { consoleFontSize = CGFloat(v.doubleValue) }
         if let v = json["ui_font_size"] as? NSNumber { uiFontSize = CGFloat(v.doubleValue) }
         if let v = json["font_size"] as? NSNumber { fontSize = CGFloat(v.doubleValue) }
         if let v = json["tab_size"] as? NSNumber { tabSize = max(1, v.intValue) }
@@ -168,6 +176,7 @@ struct EditorSettings: Equatable {
 
     mutating func normalize() {
         uiFontSize = uiFontSize.isFinite ? min(Self.uiFontRange.upperBound, max(Self.uiFontRange.lowerBound, uiFontSize)) : Self.defaults.uiFontSize
+        consoleFontSize = consoleFontSize.isFinite ? min(72,max(6,consoleFontSize)) : Self.defaults.consoleFontSize
         fontSize = fontSize.isFinite ? min(72, max(6, fontSize)) : Self.defaults.fontSize
         linePadding = linePadding.isFinite ? min(24, max(0, linePadding)) : Self.defaults.linePadding
         if let width = sidebarWidth {
@@ -183,6 +192,7 @@ struct EditorSettings: Equatable {
 
     var json: [String: Any] {
         ["language": language, "font_face": fontFace, "font_size": Double(fontSize),
+         "console_font_face": consoleFontFace, "console_font_size": Double(consoleFontSize),
          "ui_font_size": Double(uiFontSize), "tab_size": tabSize,
          "translate_tabs_to_spaces": translateTabsToSpaces, "word_wrap": wordWrap,
          "line_numbers": lineNumbers, "highlight_line": highlightLine, "draw_white_space": drawWhiteSpace,

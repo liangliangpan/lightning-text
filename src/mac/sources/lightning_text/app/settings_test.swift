@@ -94,9 +94,12 @@ enum SettingsTest {
             let disk = SettingsStore(url: url)
             check(disk.settings.fontSize == 12 && disk.settings.linePadding == 0, "explicit JSONC typography survives unrelated changes")
             check(disk.update { $0.lineNumbers = false; $0.fontSize = 21.5; $0.uiFontSize = 16; $0.language = "zh-Hans"; $0.opacity = 40; $0.diagramKeepAliveSeconds = 120
+                $0.consoleFontFace = "Monaco"; $0.consoleFontSize = 16.5
                 $0.pluginIconOrder = ["org.example.map", ":diagram"]
                 $0.colors = ["foreground": "#123456", "selection": "#AABBCC80"]; $0.linePadding = 4 }, "atomic update succeeds")
             let loaded = SettingsStore(url: url)
+            check(loaded.settings.consoleFont.fontName == "Monaco" && loaded.settings.consoleFont.pointSize == 16.5,
+                  "independent console typography survives restart")
             check(loaded.settings.uiFontSize == 16, "interface size survives restart")
             check(!loaded.settings.lineNumbers, "hidden line numbers survive restart")
             check(!loaded.settings.showDiagramButton && loaded.settings.pluginIconOrder == ["org.example.map", PluginLibrary.drawIOID],
@@ -126,7 +129,7 @@ enum SettingsTest {
             check(loaded.settings.fontSize == 18 && loaded.errorMessage == nil, "corrected external JSON reloads")
             for json in ["{\"lightningtext_sidebar_width\":true}", "{\"lightningtext_sidebar_width\":\"abc\"}",
                          "{\"open_in_preview\":1}", #"{"preview_file_types":["json"]}"#,
-                         "{\"font_size\":true}", "{\"word_wrap\":12}", "{\"language\":\"bad\"}",
+                         "{\"console_font_size\":true}", "{\"console_font_face\":\"Helvetica\"}", "{\"font_size\":true}", "{\"word_wrap\":12}", "{\"language\":\"bad\"}",
                          "{\"plugin_icon_order\":[1]}", "{\"plugin_icon_order\":[\"a\",\"a\"]}", "{\"show_diagram_button\":0}",
                          "{\"diagram_keep_alive_seconds\":true}", "{\"diagram_keep_alive_seconds\":-1}",
                          "{\"diagram_keep_alive_seconds\":1.5}", "{\"diagram_keep_alive_seconds\":3601}",
@@ -192,6 +195,20 @@ enum SettingsTest {
                         "word_wrap", "tab_size", "rulers", "draw_white_space"] {
                 check(dialog.controlsForTesting[key] != nil, "dialog includes \(key)")
             }
+            if let picker = dialog.controlsForTesting["console_font_face"] as? NSComboBox,
+               let size = dialog.controlsForTesting["console_font_size.step"] {
+                check(picker.objectValues.contains { $0 as? String == "Monaco" }, "fixed-pitch font available")
+                picker.stringValue = "Helvetica"
+                dialog.changeForTesting(picker)
+                check(dialog.messageForTesting.contains("monospaced") && SettingsStore.shared.settings.consoleFontFace == "Menlo-Regular", "reject proportional console fonts")
+                picker.stringValue = "Monaco"
+                dialog.changeForTesting(picker)
+                size.doubleValue = 17
+                dialog.changeForTesting(size)
+                let s = SettingsStore.shared.settings
+                check(s.consoleFontFace == "Monaco" && s.consoleFontSize == 17 && s.fontSize == 14 && s.fontFace == "Menlo",
+                      "console controls leave the editor font unchanged")
+            } else { check(false, "console font controls") }
             controller.showReplacePanel(nil)
             let stepSize = dialog.controlsForTesting["ui_font_size.step"]!
             let tabWidth = controller.tabBarForPreview.tabFrameForTesting(at: 0).width

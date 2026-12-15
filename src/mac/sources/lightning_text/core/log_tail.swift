@@ -22,11 +22,18 @@ struct LogTail {
         guard stamp.sameFile(as: DiskStamp(url)) else { throw changed }
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
+        return try context(row: row) { start, count in
+            try file.seek(toOffset: start)
+            guard let data = try file.read(upToCount: count), stamp.sameFile(as: DiskStamp(url)) else { throw changed }
+            return data
+        }
+    }
+
+    static func context(row: LogChunk.Row, read: (UInt64, Int) throws -> Data) throws -> Context {
+        let changed = ToolError(T("Log changed. Select a current row.", "日志已变化，请重新选择一行。"))
         let span: UInt64 = 64 * 1024
         let start = row.offset - min(row.offset, span)
-        try file.seek(toOffset: start)
-        guard let data = try file.read(upToCount: Int(row.offset - start + span) + row.text.utf8.count),
-              stamp.sameFile(as: DiskStamp(url)) else { throw changed }
+        let data = try read(start, Int(row.offset - start + span) + row.text.utf8.count)
         let i = Int(row.offset - start)
         guard i < data.count else { throw changed }
         let end = data[i...].firstIndex(of: 10) ?? data.endIndex
@@ -61,6 +68,13 @@ struct LogTail {
     mutating func next() -> Data? { blocks.popLast() }
 
     init(_ file: FileHandle, end: UInt64, limits: Limits, cancelled: () -> Bool) throws {
+        try self.init(end: end, limits: limits, cancelled: cancelled) { offset, count in
+            try file.seek(toOffset: offset)
+            return try file.read(upToCount: count) ?? Data()
+        }
+    }
+
+    init(end: UInt64, limits: Limits, cancelled: () -> Bool, read: (UInt64, Int) throws -> Data) throws {
         start = end
         let floor = end - min(end, UInt64(limits.bytes))
         var remaining = limits.rows
@@ -69,8 +83,8 @@ struct LogTail {
             let count = Int(min(start - floor, 256 * 1024))
             let last = start == end
             start -= UInt64(count)
-            try file.seek(toOffset: start)
-            guard let data = try file.read(upToCount: count), data.count == count else {
+            let data = try read(start, count)
+            guard data.count == count else {
                 throw CocoaError(.fileReadUnknown)
             }
             bytesRead += count
@@ -95,8 +109,7 @@ struct LogTail {
         guard start > 0 else { return }
         // Check the boundary only when the byte limit wins. Drop a partial
         // first record unless it is the only record in the entire window.
-        try file.seek(toOffset: start - 1)
-        let previous = try file.read(upToCount: 1)?.first
+        let previous = try read(start - 1, 1).first
         bytesRead += 1
         if previous == 10 { return }
         if remaining < limits.rows {
