@@ -360,7 +360,7 @@ LT.register({
 
 源代码中的 `plugins/<名称>/manifest.json` 定义官方插件。构建脚本将官方资源和索引放入应用包。内置插件在「设置 → 插件」可选跟随默认、启用、停用，固定状态独立。默认启用不会在启动时创建 WebView。
 
-内置脑图位于 `plugins/mind_map`，使用 Mind Elixir 6.0.3（MIT）。支持 `.mindmap`、`.mindmap.json`。可配置新建中心主题与初始缩放。双击节点编辑，Tab 添加子节点，回车添加同级节点，⌘S 保存。节点最多 10000 个、深度最多 128，不支持内嵌 HTML、外链或图片。
+内置脑图位于 `plugins/mind_map`，使用 Mind Elixir 6.0.3（MIT）。支持 `.mindmap`、`.mindmap.json`。可配置新建中心主题与初始缩放。「重做」右侧可切换五种布局，选择随文件保存。双击节点编辑，Tab 添加子节点，回车添加同级节点，⌘S 保存。节点最多 10000 个、深度最多 128，不支持内嵌 HTML、外链或图片。
 
 用户插件位于 `~/.lightning-text/plugins/<id>/<version>/`，元数据、授权和配置保存在 `registry.json`。更新和卸载前关闭对应标签。卸载保留用户文档和本地日志。插件不可覆盖内置 ID。
 

@@ -12,13 +12,44 @@
     nav { display:flex; align-items:center; padding:6px 12px; gap:4px; border-bottom:1px solid var(--edge);
       overflow:auto; white-space:nowrap; user-select:none }
     button { background:none; border:0; color:inherit; border-radius:5px; font:inherit; padding:5px 8px }
-    button:first-child { font-weight:600; color:var(--brand) }
+    #child { font-weight:600; color:var(--brand) }
     button:hover:enabled { background:color-mix(in srgb, currentColor 10%, transparent) }
     button:disabled { opacity:.38 }
     i { height:16px; border-left:1px solid var(--edge); margin:0 5px }
     #smaller { margin-left:auto }
+    #layout, #layouts button { display:flex; align-items:center; gap:7px; cursor:pointer }
+    #layout { padding:3px 8px; background:color-mix(in srgb, currentColor 5%, transparent); border:1px solid var(--edge) }
+    #layout::after { content:""; width:5px; height:5px; border:solid currentColor; border-width:0 1.5px 1.5px 0;
+      transform:translateY(-1px) rotate(45deg); margin:0 2px 0 3px }
+    #layout svg { width:26px; height:18px }
+    #layout[aria-expanded=true] { color:var(--brand); border-color:var(--brand) }
+    #layouts { position:fixed; z-index:100; padding:5px; border:1px solid var(--edge); border-radius:11px;
+      background:var(--surface); box-shadow:0 6px 24px #10182a26; max-height:calc(100vh - 58px); overflow:auto;
+      width:min(188px, 100vw - 24px); user-select:none }
+    #layouts button { width:100%; padding:7px 10px; border-radius:7px; gap:12px }
+    #layouts button[aria-checked=true] { color:var(--brand); background:color-mix(in srgb,var(--brand) 11%,transparent) }
+    #layouts button[aria-checked=true]::after { content:"✓"; margin-left:auto; font-weight:600 }
+    #layouts button:focus-visible { outline:2px solid var(--brand); outline-offset:-2px }
+    #layouts svg { width:40px; height:26px }
+    @media (max-width:570px) { #layout span { display:none } nav { gap:1px; padding-inline:5px } nav button { padding-inline:5px } }
     #map { flex:1; min-height:0; width:100%; overflow:hidden }
     #map .map-container { background-image:none }
+    /* Presets live on the canvas so they don't overwrite saved node styles. */
+    #map [data-layout=right], #map [data-layout=left] {
+      --root-radius:12px; --main-radius:9px; --main-gap-x:48px; --main-gap-y:18px;
+      --root-bgcolor:#245892; --root-color:white; --main-border:1.5px solid }
+    #map [data-layout=left] { --root-bgcolor:#176960 }
+    #map [data-layout=right] .rhs>.me-wrapper { margin-right:0 }
+    #map [data-layout=left] .lhs>.me-wrapper { margin-left:0 }
+    #map [data-layout=down] { --root-radius:12px; --main-radius:8px; --root-bgcolor:#6350a5;
+      --root-color:white; --main-gap-x:30px; --main-gap-y:9px; --node-gap-x:38px; --node-gap-y:7px }
+    #map [data-layout=down] .me-root { margin:12px 0 }
+    #map [data-layout=down] .me-children .me-tpc { border-color:var(--edge) }
+    #map [data-layout=compact] { --root-radius:8px; --main-radius:6px; --main-gap-y:4px;
+      --topic-padding:2px 3px; --root-bgcolor:#316873; --root-color:white }
+    #map [data-layout=compact] .me-root .me-tpc { font-size:20px; padding:7px 16px }
+    #map [data-layout=compact] .me-main>.me-wrapper>.me-parent>.me-tpc { padding:4px 12px }
+    #map [data-layout=compact] .me-main>.me-wrapper>.me-parent { margin:4px }
     #add-child { position:absolute; z-index:12; width:26px; height:26px; padding:0; border-radius:50%;
       pointer-events:auto; cursor:pointer; background:none; color:white; transform-origin:center }
     #add-child::before { content:""; position:absolute; inset:4px; border-radius:50%; background:#2373dd;
@@ -35,8 +66,10 @@
   <nav>
     <button id="child"></button><button id="sibling"></button><i></i>
     <button id="undo" disabled></button><button id="redo" disabled></button>
+    <button id="layout" aria-haspopup="menu" aria-controls="layouts" aria-expanded="false"></button>
     <button id="smaller">−</button><button id="center"></button><button id="larger">＋</button>
   </nav>
+  <div id="layouts" role="menu" hidden></div>
   <div id="map"></div>
   <script type="module" src="./app.js"></script>
 </body>

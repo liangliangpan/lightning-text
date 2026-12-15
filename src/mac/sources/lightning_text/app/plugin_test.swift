@@ -351,6 +351,16 @@ enum PluginTest {
             controller.redo(nil)
             try web.flush()
             check(!doc.isDirty && buffer.content.contains("中文测试"), "redo to saved state")
+            _ = evaluate("""
+                document.querySelector('.map-container').dispatchEvent(new KeyboardEvent('keydown',
+                    {key:'ArrowRight',ctrlKey:true,bubbles:true,cancelable:true}))
+                """)
+            try web.flush()
+            check(doc.isDirty && evaluate("document.querySelector('#layouts [aria-checked=true]').dataset.layout") == "right",
+                  "keyboard direction changes use layout history")
+            controller.undo(nil)
+            try web.flush()
+            check(!doc.isDirty && buffer.content == saved, "undo layout restores saved node edit")
             let loaded = try Document.load(url: name)
             check(loaded.webDocument?.content == saved, "read native format")
             controller.undo(nil)
@@ -403,6 +413,72 @@ enum PluginTest {
             check(oldText != saved && wait { controller.activeWebEditor?.ready == true } &&
                   evaluate("document.body.innerText").contains("中文测试"), "old mind map renders with the current editor")
             controller.closeTabAction(nil)
+
+            // A legacy file without explicit directions or layout preferences.
+            let originalSettings = SettingsStore.shared.settings
+            SettingsStore.shared.mutate { $0.language = "zh-Hans"; $0.colorScheme = "Light" }
+            let sample = home.appendingPathComponent("layout.mindmap")
+            let branches = ["Research", "Design", "Build", "Launch"].enumerated().map { i, title in
+                ["id": "b\(i)", "topic": title, "children": [
+                    ["id": "n\(i)", "topic": ["Interviews", "Sketches", "Prototype", "Pilot"][i]],
+                    ["id": "m\(i)", "topic": ["Analysis", "Review", "Testing", "Feedback"][i]]
+                ]] as [String: Any]
+            }
+            let tree: [String: Any] = ["id": "root", "topic": "Project", "children": branches]
+            try JSONSerialization.data(withJSONObject: ["format": "lightning-text.mindmap",
+                "version": 1, "data": ["nodeData": tree]]).write(to: sample)
+            controller.open(urls: [sample])
+            guard wait({ controller.activeWebEditor?.ready == true }), let map = controller.activeWebEditor else { return 1 }
+            let selectedLayout = "document.querySelector('#layouts [aria-checked=true]')?.dataset.layout"
+            func chooseLayout(_ layout: String) {
+                _ = evaluate("document.getElementById('layout').click(); document.querySelector('#layouts [data-layout=\(layout)]').click()")
+            }
+            check(evaluate(selectedLayout) == "balanced" && evaluate("document.querySelector('#layout span').textContent") == "双向展开",
+                  "localized default layout for old files")
+            let balancedHeight = evaluate("String(document.querySelector('.me-nodes').offsetHeight)")
+            _ = evaluate("document.getElementById('layout').click()")
+            check(evaluate("String(!document.getElementById('layouts').hidden && document.querySelectorAll('#layouts svg').length === 5)") == "true",
+                  "layout picker opens with five previews")
+            capture(controller.window, "-layouts")
+            _ = evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
+            check(evaluate("String(document.getElementById('layouts').hidden)") == "true" && !controller.activeDocument.isDirty,
+                  "dismissing the layout picker leaves the file clean")
+            for layout in ["right", "left", "compact", "balanced", "down"] {
+                chooseLayout(layout)
+                let geometry = evaluate("""
+                    (() => {
+                      const root = document.querySelector('.me-root .me-tpc').getBoundingClientRect()
+                      const boxes = [...document.querySelectorAll('.me-main > .me-wrapper > .me-parent > .me-tpc')]
+                        .map(n => n.getBoundingClientRect())
+                      if (boxes.length !== 4 || document.querySelectorAll('.me-tpc').length !== 13) return 'missing'
+                      if (boxes.every(b => b.left > root.right)) return 'right'
+                      if (boxes.every(b => b.right < root.left)) return 'left'
+                      if (boxes.every(b => b.top > root.bottom)) return 'down'
+                      if (!boxes.some(b => b.left > root.right) || !boxes.some(b => b.right < root.left)) return 'missing side'
+                      return document.querySelector('.me-nodes').offsetHeight < \(balancedHeight)
+                        ? 'compact' : 'balanced'
+                    })()
+                    """)
+                check(geometry == layout && evaluate(selectedLayout) == layout, "layout geometry and picker agree for \(layout)")
+                check(evaluate(plusVisible) == "true", "selected topic survives \(layout) layout")
+                capture(controller.window, "-" + layout)
+            }
+            try map.flush()
+            check(controller.activeDocument.isDirty, "layout change marks map dirty")
+            controller.undo(nil)
+            try map.flush()
+            check(evaluate(selectedLayout) == "balanced", "undo layout change")
+            controller.redo(nil)
+            try map.flush()
+            check(evaluate(selectedLayout) == "down", "redo layout change")
+            controller.saveDocument(nil)
+            controller.closeTabAction(nil)
+            controller.open(urls: [sample])
+            check(wait { controller.activeWebEditor?.ready == true } && evaluate(selectedLayout) == "down" &&
+                  evaluate("String(document.querySelectorAll('.me-main.down .me-tpc').length)") == "12",
+                  "saved layout and topics reopen together")
+            controller.closeTabAction(nil)
+            SettingsStore.shared.mutate { $0 = originalSettings }
 
             // Exercise a third-party package with no file extension or save action.
             let testRoot = home.appendingPathComponent("test-tool")

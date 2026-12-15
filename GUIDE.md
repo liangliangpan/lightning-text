@@ -638,6 +638,8 @@ bundled default, enable or disable a built-in, and change its settings.
 The web editor loads only when a tab is shown.
 Double-click a topic to rename it. Select a topic and click its blue **+**
 or press Tab to add a child. Return adds a sibling. Save with ⌘S.
+The layout picker after **Redo** offers Balanced, Left to right, Right to left,
+Top to bottom, and Compact. Layout changes support undo and redo and are saved with the map.
 Both `.mindmap` and `.mindmap.json` open as editable
 maps when the plug-in is enabled. Files are versioned UTF-8 JSON.
 A saved map can be reopened as text from its tab menu.

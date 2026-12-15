@@ -16,7 +16,7 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 ![LightningText 编辑 Swift 文件](screenshots/editor.png)
 <!-- /online-only -->
 
-按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 **1.0 构建号 12**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
+按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 **1.0 构建号 13**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
 
 ## 快速上手
 
@@ -209,7 +209,7 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 
 **流程图**　打开 `.drawio`、`.drawio.xml` 或新建流程图。画布加载后，点击眼睛图标进入只读演示模式，可查看尚未保存的改动、切换页面和缩放。Esc 返回编辑。切换标签或重启后会恢复该图的演示模式，无需额外分栏。
 
-**脑图**　打开 `.mindmap` 或 `.mindmap.json`。双击节点改名，点击选中节点旁的蓝色加号或按 Tab 新增子节点，Return 新增同级节点。⌘S 保存为有版本标记的 UTF-8 JSON。
+**脑图**　打开 `.mindmap` 或 `.mindmap.json`。在「重做」右侧选择双向展开、从左到右、从右到左、自上而下或紧凑双向布局。布局随文件保存，支持撤销和重做。双击节点改名，点击选中节点旁的蓝色加号或按 Tab 新增子节点，Return 新增同级节点。⌘S 保存为有版本标记的 UTF-8 JSON。
 
 ## 插件
 

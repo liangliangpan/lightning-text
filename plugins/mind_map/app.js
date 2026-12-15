@@ -1,7 +1,8 @@
 import MindElixir from './vendor/MindElixir.js'
 import {zh_CN, en} from './vendor/i18n.js'
+import {installLayouts, setLayoutStyle} from './layout.js'
 
-let view, unsubscribe, removeChildButton, composing = false, editingID
+let view, unsubscribe, removeChildButton, removeLayouts, composing = false, editingID
 const button = id => document.getElementById(id)
 document.addEventListener('input', event => {
   if (event.target.id === 'input-box') LT.changed()
@@ -117,7 +118,7 @@ function historyChanged() {
     let remaining = 8 * 1024 * 1024
     for (let i = stack.index - 1; i >= 0; i--) {
       const entry = stack.entries[i]
-      entry.chars ??= JSON.stringify(entry.after).length
+      entry.chars ??= JSON.stringify(entry.doc === 'layout' ? entry.before : entry.after).length
       remaining -= entry.chars
       if (stack.index - i > 64 || (remaining < 0 && i < stack.index - 1)) {
         stack.entries.splice(0, i + 1)
@@ -139,12 +140,14 @@ const editor = {
     const data = mode === 'new' ? MindElixir.new(settings.centralTopic?.trim() || (cn ? '中心主题' : 'Central topic')) : decode(text)
     unsubscribe?.()
     removeChildButton?.()
+    removeLayouts?.()
     view?.destroy()
     view = new MindElixir({
       el: '#map', direction: MindElixir.SIDE, editable: true, allowUndo: true, toolBar: false,
       theme: dark ? MindElixir.DARK_THEME : MindElixir.THEME,
       contextMenu: {locale: cn ? zh_CN : en}, newTopicName: cn ? '新主题' : 'New topic'
     })
+    setLayoutStyle(view, data)
     const error = await view.init(data)
     if (error) throw error
     if (settings.zoom && settings.zoom !== 100) view.scale(settings.zoom / 100)
@@ -152,6 +155,7 @@ const editor = {
       if (op.name === 'beginEdit') editingID = op.target.id
     })
     unsubscribe = view.historyStack.subscribe(historyChanged)
+    removeLayouts = installLayouts(view, cn, () => composing)
     removeChildButton = installChildButton(view, cn)
     view.selectNode(view.findEle(view.nodeData.id))
     view.container.focus()
@@ -188,6 +192,6 @@ const editor = {
   },
   undo() { commitLabel(); view.undo() },
   redo() { commitLabel(); view.redo() },
-  dispose() { unsubscribe?.(); removeChildButton?.(); view?.destroy(); view = null }
+  dispose() { unsubscribe?.(); removeChildButton?.(); removeLayouts?.(); view?.destroy(); view = null }
 }
 LT.register(editor)

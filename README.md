@@ -16,7 +16,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
 <!-- /online-only -->
 
-Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 12**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
+Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 13**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
 
 ## Try it on a real request
 
@@ -139,7 +139,7 @@ Use **⌘R** in Markdown to filter headings and jump in source or preview. **Too
 
 Recovery data under `$HOME/.lightning-text/` can include unsaved text.
 
-Use the tab bar to create offline draw.io diagrams and mind maps. The **…** menu also offers timestamp and encoding conversions. Choose **LightningText → Theme** to switch palettes. Under **LightningText → Open in Preview**, enable Markdown, HTML and SVG independently. Existing tabs and restored sessions retain their own modes. **Settings → File Associations** includes .svg in the Web development group. To change only SVG, use Finder’s **Get Info → Open with → Change All** on an SVG file.
+Use the tab bar to create offline draw.io diagrams and mind maps. In Mind Map, the layout picker after **Redo** lets you switch between balanced, left-to-right, right-to-left, top-to-bottom and compact layouts. The **…** menu also offers timestamp and encoding conversions. Choose **LightningText → Theme** to switch palettes. Under **LightningText → Open in Preview**, enable Markdown, HTML and SVG independently. Existing tabs and restored sessions retain their own modes. **Settings → File Associations** includes .svg in the Web development group. To change only SVG, use Finder’s **Get Info → Open with → Change All** on an SVG file.
 
 ## Performance
 
