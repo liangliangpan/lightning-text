@@ -16,7 +16,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
 <!-- /online-only -->
 
-Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 22**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
+Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 23**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
 
 ## Try it on a real request
 
@@ -129,7 +129,8 @@ Click a diagnostic such as `Sources/Store.swift:42:7` to jump to the source. Dra
 | Select the next match or all matches | ⌘D, ⌃⌘G |
 | Edit a rectangular selection | Hold Option and drag |
 | Find or replace | ⌘F, ⌥⌘F. Use ⇧Return for a newline in the replacement |
-| Format JSON, XML or SQL | Right-click in the editor or use the Edit menu. Format SQL applies to selected text or the entire document. ⌥⇧F formats JSON |
+| Change syntax highlighting | Click the language at the bottom right or choose **View → Syntax Highlighting**. The checkmark follows the current tab. Choose **Plain Text** to turn colors off. The choice survives saving and session restore. |
+| Format JSON, XML or SQL | Right-click in the editor or use the Edit menu. Format SQL applies to selected text or the entire document. In an untitled plain-text tab, it enables SQL highlighting even if the formatting is already correct. ⌥⇧F formats JSON |
 | Edit quoted CSV or TSV fields | Tools → Edit CSV Table, then Apply to Tab and ⌘S |
 | Compare text or bytes | Mark a tab as the source, then compare another tab. Hex mode shows byte differences |
 | Resume work | Quit with tabs open to restore drafts, selections and previews. Use named workspaces to switch projects |

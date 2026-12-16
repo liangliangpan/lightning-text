@@ -356,6 +356,29 @@ enum MenuTest {
             return nil
         }
 
+        guard let viewMenu = menu.items.compactMap(\.submenu).first(where: { $0.title == L("View") }),
+              let syntax = viewMenu.item(withTitle: L("Syntax Highlighting"))?.submenu else {
+            preconditionFailure("Missing View → Syntax Highlighting")
+        }
+        syntax.delegate?.menuNeedsUpdate?(syntax)
+        // A command-line test window can stay in the background. In that
+        // case resolve the same action through its first responder.
+        if window?.isKeyWindow != true {
+            for item in syntax.items {
+                if let action = item.action { item.target = chainTarget(action) }
+            }
+        }
+        syntax.update()
+        guard let sql = syntax.item(withTitle: "SQL"), let plain = syntax.item(withTitle: L("Plain Text")) else {
+            preconditionFailure("Missing syntax choices")
+        }
+        precondition(plain.state == .on && sql.isEnabled)
+        syntax.performActionForItem(at: syntax.index(of: sql))
+        syntax.update()
+        precondition(controller.activeDocument.syntax.name == "SQL" && sql.state == .on && plain.state == .off,
+                     "View changes syntax through the editor's responder chain")
+        syntax.performActionForItem(at: syntax.index(of: plain))
+
         var missing: [String] = []
         var checked = 0
         func walk(_ menu: NSMenu, path: String) {
@@ -391,8 +414,7 @@ enum MenuTest {
                      help.items.contains { $0.action == #selector(MainWindowController.openReadme(_:)) } &&
                      help.items.filter { $0.action == #selector(MainWindowController.openProjectPage(_:)) }.count == 4,
                      "Help retains documentation, shortcuts and GitHub links")
-        let viewMenu = menu.items.compactMap(\.submenu).first { $0.title == "View" }
-        precondition(viewMenu != nil && !viewMenu!.items.contains { $0.title.contains("Transparency") },
+        precondition(!viewMenu.items.contains { $0.title.contains("Transparency") },
                      "Transparency is managed exclusively in Settings")
         controller.openPreferences(nil)
         precondition(controller.settingsWindow?.controlsForTesting["opacity"] != nil,

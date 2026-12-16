@@ -702,8 +702,45 @@ final class TabBarView: NSView, NSViewToolTipOwner {
     }
 }
 
+final class SyntaxButton: NSButton {
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let theme = Theme.shared
+        let color = theme.chromeColor("statusBarForeground")
+        if isHighlighted {
+            theme.chromeColor("accent").withAlphaComponent(0.2).setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 2), xRadius: 4, yRadius: 4).fill()
+        }
+        let attrs: [NSAttributedString.Key: Any] = [.font: theme.uiFont, .foregroundColor: color]
+        let height = (title as NSString).size(withAttributes: attrs).height
+        (title as NSString).draw(at: NSPoint(x: 6, y: floor(bounds.midY - height / 2)), withAttributes: attrs)
+        let arrow = NSBezierPath()
+        let x = bounds.maxX - 10, y = bounds.midY.rounded()
+        let dy: CGFloat = isFlipped ? 1.5 : -1.5
+        arrow.move(to: NSPoint(x: x - 3, y: y - dy))
+        arrow.line(to: NSPoint(x: x, y: y + dy))
+        arrow.line(to: NSPoint(x: x + 3, y: y - dy))
+        arrow.lineWidth = 1.3
+        arrow.lineJoinStyle = .round
+        arrow.lineCapStyle = .round
+        color.setStroke()
+        arrow.stroke()
+    }
+}
+
 final class StatusBarView: NSView {
     let consoleButton = ConsoleButton()
+    let syntaxButton = SyntaxButton()
+    var syntaxName: String? {
+        didSet {
+            guard syntaxName != oldValue else { return }
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
     private(set) var cancelUploadButton: NSButton?
     private var uploadText: String?
     private(set) var uploadFraction: CGFloat = 0
@@ -729,6 +766,16 @@ final class StatusBarView: NSView {
     override func layout() {
         super.layout()
         consoleButton.frame = NSRect(x: bounds.width-consoleWidth, y: 0, width: consoleWidth-6, height: bounds.height)
+        syntaxButton.isHidden = syntaxName == nil || uploadText != nil
+        if let syntaxName, !syntaxButton.isHidden {
+            let title = L(syntaxName)
+            syntaxButton.title = title
+            syntaxButton.toolTip = L("Syntax Highlighting")
+            syntaxButton.setAccessibilityLabel(L("Syntax Highlighting") + " · " + title)
+            let width = ceil((title as NSString).size(withAttributes: [.font: Theme.shared.uiFont]).width) + 24
+            syntaxButton.frame = NSRect(x: consoleButton.frame.minX - width - 6, y: 0, width: width, height: bounds.height)
+            syntaxButton.needsDisplay = true
+        }
         if let b = cancelUploadButton {
             b.setFrameOrigin(NSPoint(x: consoleButton.frame.minX - b.frame.width - 6, y: floor((bounds.height-b.frame.height)/2)))
         }
@@ -750,11 +797,12 @@ final class StatusBarView: NSView {
         func measure(_ text: String) -> NSSize { (text as NSString).size(withAttributes: [.font: font]) }
         let full = measure(leftText)
         let compact = compactText.isEmpty ? leftText : compactText
-        let available = max(0, bounds.width - 24 - consoleWidth)
+        let controls = consoleWidth + (syntaxButton.isHidden ? 0 : syntaxButton.frame.width + 2)
+        let available = max(0, bounds.width - 24 - controls)
         let text = full.width > available * 0.72 ? compact : leftText
         let size = measure(text)
         var budget = max(0, available - size.width - 18)
-        var x = bounds.width - 12 - consoleWidth
+        var x = bounds.width - 12 - controls
         var right: [(text: String, rect: NSRect)] = []
         for source in items {
             let item = L(source)

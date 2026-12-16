@@ -8,12 +8,8 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
         didSet {
             clearComposition()
             document.layout = self
-            foldTask?.cancel()
-            foldDelay?.cancel()
-            foldRequestGeneration = -1
-            foldCandidateGeneration = -1
             foldedLines.removeAll()
-            invalidateAll()
+            syntaxDidChange()
             refreshGitLines(reload: true)
         }
     }
@@ -291,6 +287,16 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
         minimapCloseButton.isHidden = minimapWidth == 0 || bounds.height < minimapTop
         minimapCloseButton.frame = NSRect(x: max(0, bounds.width - scrollbarThickness - 26),
                                           y: 3, width: 22, height: 22)
+    }
+
+    // A syntax switch changes token colors and folding rules without
+    // advancing the document's text generation.
+    func syntaxDidChange() {
+        foldTask?.cancel()
+        foldDelay?.cancel()
+        foldRequestGeneration = -1
+        foldCandidateGeneration = -1
+        invalidateAll()
     }
 
     func invalidateAll() {

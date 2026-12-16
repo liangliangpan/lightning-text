@@ -51,6 +51,14 @@ final class Document {
     var syntax: SyntaxDefinition {
         didSet { invalidateTokens(fromLine: 0) }
     }
+    private(set) var hasExplicitSyntax = false
+    var canInferSyntax: Bool { url == nil && !hasExplicitSyntax && syntax.name == SyntaxRegistry.plainText.name }
+
+    func selectSyntax(named name: String) {
+        syntax = SyntaxRegistry.syntax(named: name)
+        hasExplicitSyntax = true
+    }
+
     // Offsets only apply to this revision. Keep selection undo independent
     // from the text undo log and bound the cost of large multi-selections.
     private var selectionHistory: [SelectionSet] = []
@@ -518,7 +526,7 @@ final class Document {
 
     func relocated(to destination: URL) {
         url = destination
-        syntax = SyntaxRegistry.syntax(forURL: destination)
+        if !hasExplicitSyntax { syntax = SyntaxRegistry.syntax(forURL: destination) }
         if let version = diskVersion {
             diskVersion = DiskVersion(restoredDigest: version.digest, targetPath: destination.resolvingSymlinksInPath().path)
         }
@@ -575,7 +583,7 @@ final class Document {
         pendingDiskChange = nil
         handledDiskStamp = nil
         keepLocalCopy = false
-        syntax = SyntaxRegistry.syntax(forURL: newURL)
+        if !hasExplicitSyntax { syntax = SyntaxRegistry.syntax(forURL: newURL) }
     }
 
     // MARK: - Recovery

@@ -214,6 +214,8 @@ enum Localizer {
         Fold All|全部折叠
         Unfold All|全部展开
         Indent Guides|缩进参考线
+        Syntax Highlighting|语法高亮
+        Plain Text|纯文本
         Highlight Occurrences|高亮相同内容
         Show Side Bar|显示侧边栏
         Show Files Panel|显示文件面板

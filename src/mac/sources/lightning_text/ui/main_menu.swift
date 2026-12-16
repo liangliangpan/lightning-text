@@ -75,6 +75,38 @@ private final class QuickSettingsMenu: NSMenu, NSMenuDelegate {
     }
 }
 
+// The app registers syntax definitions after constructing its main menu.
+// Build the same list on demand for View and the status bar.
+final class SyntaxMenu: NSMenu, NSMenuDelegate {
+    private weak var owner: MainWindowController?
+
+    init(owner: MainWindowController? = nil) {
+        self.owner = owner
+        super.init(title: L("Syntax Highlighting"))
+        delegate = self
+    }
+
+    required init(coder: NSCoder) { fatalError() }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if title != L("Syntax Highlighting") {
+            title = L("Syntax Highlighting")
+            removeAllItems()
+        }
+        guard items.isEmpty, !SyntaxRegistry.all.isEmpty else { return }
+        func add(_ name: String) {
+            let entry = addItem(withTitle: L(name), action: #selector(MainWindowController.chooseSyntax(_:)), keyEquivalent: "")
+            entry.target = owner
+            entry.representedObject = name
+        }
+        add(SyntaxRegistry.plainText.name)
+        addItem(.separator())
+        for syntax in SyntaxRegistry.all.sorted(by: { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) {
+            add(syntax.name)
+        }
+    }
+}
+
 enum MainMenu {
     static func build(appName: String) -> NSMenu {
         let mainMenu = ShortcutMenu()
@@ -262,6 +294,8 @@ enum MainMenu {
         folding.addItem(item("Unfold", #selector(MainWindowController.unfoldCode(_:)), "]", [.command, .option]))
         folding.addItem(item("Fold All", #selector(MainWindowController.foldAllCode(_:)), ""))
         folding.addItem(item("Unfold All", #selector(MainWindowController.unfoldAllCode(_:)), ""))
+        let syntax = SyntaxMenu()
+        viewMenu.addItem(withTitle: syntax.title, action: nil, keyEquivalent: "").submenu = syntax
         viewMenu.addItem(withTitle: folding.title, action: nil, keyEquivalent: "").submenu = folding
         viewMenu.addItem(item("Show Line Numbers", #selector(MainWindowController.toggleLineNumbers(_:)), ""))
         viewMenu.addItem(item("Indent Guides", #selector(MainWindowController.toggleIndentGuides(_:)), ""))

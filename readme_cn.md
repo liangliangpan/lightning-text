@@ -16,7 +16,7 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 ![LightningText 编辑 Swift 文件](screenshots/editor.png)
 <!-- /online-only -->
 
-按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 **1.0 构建号 22**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
+按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 **1.0 构建号 23**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
 
 ## 快速上手
 
@@ -165,8 +165,9 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 
 | 入口 | 用法 |
 | --- | --- |
+| 视图 → 语法高亮 | 也可以点击右下角的语言名称。勾选项表示当前标签页的语法，选「纯文本」可关闭高亮。手动选择在保存和恢复会话后保留 |
 | 编辑 → 格式化 JSON（⌥⇧F） | 有选区时分别格式化，否则处理全文。保留重复键、顺序、数字精度与转义。任一选区无效时取消整批操作 |
-| 编辑或右键菜单 → 格式化 XML / SQL | XML 保留混合内容、CDATA 和 `xml:space`，不展开外部实体。SQL 按常见语句结构缩进，有选区时分别格式化，否则处理全文。方言需复核 |
+| 编辑或右键菜单 → 格式化 XML / SQL | XML 保留混合内容、CDATA 和 `xml:space`，不展开外部实体。SQL 按常见语句结构缩进，有选区时分别格式化，否则处理全文。在未命名的纯文本标签页中，即使排版无需调整，格式化 SQL 也会启用语法高亮。方言需复核 |
 | 工具 → JSON | 展开树形结构、查询 JSONPath、压缩、转义或反转义。例如 `$.items[0].name` 和 `$..id` |
 | 工具 → 按行筛选与日志跟踪 | 对当前内容按文字或正则筛选，支持区分大小写、排除、复制和双击回到原行 |
 | 工具 → 从文件尾部开始监控… | 直接选择一个或多个 UTF-8 日志，按上限从末尾分块读取。无需打开完整文件。双击记录可查看字节偏移附近的上下文 |

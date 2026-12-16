@@ -171,12 +171,15 @@ extension MainWindowController {
                     }
                     self.showDataWindow(panel)
                 case .changes(let changes):
+                    // Pasted SQL may already be formatted. Refresh its syntax
+                    // without reporting a text edit or moving the caret.
+                    if tool == .sql && doc.canInferSyntax {
+                        doc.syntax = SyntaxRegistry.syntax(named: "SQL")
+                        self.activeEditorForPreview.syntaxDidChange()
+                        if changes.edits.isEmpty { self.updateStatusBar() }
+                    }
                     guard !changes.edits.isEmpty else { return }
                     doc.perform(changes.edits, selectionAfter: changes.selections)
-                    if tool == .sql && doc.url == nil && doc.syntax.name == "Plain Text" {
-                        doc.syntax = SyntaxRegistry.syntax(named: "SQL")
-                        self.activeEditorForPreview.invalidateAll()
-                    }
                     self.window?.makeFirstResponder(self.activeEditorForPreview)
                     self.activeEditorForPreview.afterEdit()
                 }

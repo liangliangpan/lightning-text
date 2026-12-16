@@ -38,6 +38,7 @@ struct EditorSession: Codable {
         // Sessions written before per-tab previews omit this field.
         var previewMode: EditorTab.PreviewMode?
         var origin: RemoteOrigin?
+        var explicitSyntax: Bool?
 
         static func capture(_ tab: EditorTab, draft: Document.Draft? = nil) -> Entry {
             let doc = tab.document
@@ -54,7 +55,8 @@ struct EditorSession: Codable {
                          explicitEncoding: doc.explicitEncoding?.rawValue, draft: draft, selections: selections,
                          primary: doc.selections.primaryIndex,
                          scrollY: tab.pendingScrollY ?? tab.scrollView?.contentView.bounds.minY ?? tab.loadedEditor?.scrollY ?? tab.scrollY,
-                         previewMode: tab.previewMode, origin: draft == nil ? nil : doc.remote.map(RemoteOrigin.init))
+                         previewMode: tab.previewMode, origin: draft == nil ? nil : doc.remote.map(RemoteOrigin.init),
+                         explicitSyntax: doc.hasExplicitSyntax ? true : nil)
         }
 
         func makeTab(host: MainWindowController, loaded: Document? = nil) throws -> EditorTab? {
@@ -79,13 +81,17 @@ struct EditorSession: Codable {
             if let draft {
                 doc = try Document(draft: draft, url: url, preferred: preferred)
                 if url == nil { doc.remote = origin?.file }
-                doc.syntax = SyntaxRegistry.syntax(named: syntax)
             } else if let loaded { doc = loaded }
             else if let url {
                 guard let loaded = try? Document.load(url: url, asHex: hex, encoding: preferred) else { return nil }
                 doc = loaded
             } else {
                 return nil
+            }
+            if explicitSyntax == true {
+                doc.selectSyntax(named: syntax)
+            } else if draft != nil {
+                doc.syntax = SyntaxRegistry.syntax(named: syntax)
             }
             if let binary = doc.binary {
                 binary.select(selections.first ?? .caret(0))

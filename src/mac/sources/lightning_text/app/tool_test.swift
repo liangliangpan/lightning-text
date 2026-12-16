@@ -119,13 +119,17 @@ enum ToolTest {
             c.undo(nil)
             check(text(query) == "A " + sql + " B", "undo SQL")
 
-            func contextSQL(column: Int) -> NSMenuItem? {
+            func editorMenu(column: Int) -> NSMenu? {
                 let view = c.activeEditorForPreview
                 let point = view.convert(view.pointFor(line: 0, column: column), to: nil)
                 guard let window = c.window, let click = NSEvent.mouseEvent(with: .rightMouseDown,
                     location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1),
-                    let context = view.menu(for: click), let item = context.item(withTitle: L("Format SQL")) else { return nil }
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return nil }
+                return view.menu(for: click)
+            }
+            func contextSQL(column: Int) -> NSMenuItem? {
+                guard let context = editorMenu(column: column),
+                      let item = context.item(withTitle: L("Format SQL")) else { return nil }
                 let index = context.index(of: item)
                 check(index >= 2 && context.item(at: index - 2)?.title == L("Format JSON") &&
                       context.item(at: index - 1)?.title == L("Format XML"), "context format group")
@@ -138,8 +142,42 @@ enum ToolTest {
                   text(query).contains("\nfrom t") && text(query).hasSuffix("; B"), "context SQL formats selection")
             c.undo(nil)
             check(text(query) == "A " + sql + " B", "context SQL undo")
-            let fullQuery = add("select id from users where id=1")
+            let rawSQL = "select id from users where id=1"
+            let fullQuery = add(rawSQL)
+            guard let formats = editorMenu(column: 1), let json = formats.item(withTitle: L("Format JSON")) else { return 1 }
+            check(json.action == #selector(MainWindowController.formatJSON(_:)), "context JSON uses the JSON formatter")
+            json.target = c
+            formats.performActionForItem(at: formats.index(of: json))
+            check(text(fullQuery) == rawSQL && fullQuery.syntax.name == "Plain Text", "failed JSON format preserves SQL text and syntax")
             check(contextSQL(column: 1) != nil && text(fullQuery).contains("\nfrom users\nwhere"), "context SQL formats document")
+            check(fullQuery.syntax.name == "SQL", "formatted query has SQL syntax")
+            c.selectAll(nil)
+            c.copy(nil)
+            c.newDocument()
+            c.paste(nil)
+            let pasted = c.activeDocument
+            let pastedRevision = pasted.generation
+            check(pasted !== fullQuery && text(pasted) == text(fullQuery) && pasted.syntax.name == "Plain Text" &&
+                  pasted.tokens(forLine: 0).tokens.isEmpty, "copy formatted SQL into a new plain text tab")
+            check(contextSQL(column: 1) != nil && pasted.syntax.name == "SQL" &&
+                  c.statusBarForTesting.syntaxName == "SQL", "unchanged SQL updates syntax and status")
+            check(pasted.tokens(forLine: 0).tokens.contains { $0.role == .keyword && $0.start == 0 && $0.end == 6 },
+                  "highlight SELECT even when formatting produces no edits")
+            check(pasted.generation == pastedRevision && text(pasted) == text(fullQuery), "highlighting does not rewrite pasted SQL")
+            c.undo(nil)
+            check(pasted.length == 0 && !pasted.isDirty, "one undo removes the paste")
+            let clean = Document(string: String(repeating: "select 1;\n", count: 7000))
+            c.addTab(document: clean)
+            c.runTool(.sql)
+            check(c.toolBusy && wait { !c.toolBusy } && clean.syntax.name == "SQL" &&
+                  !clean.isDirty && !clean.canUndoContent, "background SQL highlighting leaves clean text and history intact")
+            let other = add(text(fullQuery))
+            other.syntax = SyntaxRegistry.syntax(named: "Markdown")
+            c.runTool(.sql)
+            check(other.syntax.name == "Markdown", "SQL formatting preserves an existing syntax")
+            other.selectSyntax(named: "Plain Text")
+            c.runTool(.sql)
+            check(other.syntax.name == "Plain Text", "respect a manual choice to turn highlighting off")
             let language = SettingsStore.shared.settings.language
             SettingsStore.shared.mutate { $0.language = "zh-Hans" }
             _ = add("")

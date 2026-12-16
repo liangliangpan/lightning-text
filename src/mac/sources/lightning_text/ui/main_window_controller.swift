@@ -235,6 +235,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     private let rootView = RootView()
     private let tabBar = TabBarView()
     let statusBar = StatusBarView()
+    lazy var syntaxMenu = SyntaxMenu(owner: self)
     var upload: FolderUpload?
     private(set) var console: ConsolePanel?
     var consoleUsesSSH = false
@@ -358,6 +359,11 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         button.target = self
         button.action = #selector(toggleConsole(_:))
         statusBar.addSubview(button)
+        let syntax = statusBar.syntaxButton
+        syntax.isBordered = false
+        syntax.target = self
+        syntax.action = #selector(showSyntaxMenu(_:))
+        statusBar.addSubview(syntax)
         rootView.addSubview(sidebar)
         sidebar.isHidden = true
         sidebar.list.fileClipboard = pasteboard
@@ -1108,8 +1114,24 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         notifyPluginEnvironment()
     }
 
+    @objc private func showSyntaxMenu(_ sender: NSButton) {
+        guard !tabs.isEmpty, isTextEditor else { return }
+        syntaxMenu.popUp(positioning: nil, at: .zero, in: sender)
+    }
+
+    @objc func chooseSyntax(_ sender: NSMenuItem) {
+        guard !tabs.isEmpty, isTextEditor, let name = sender.representedObject as? String,
+              name != activeDocument.syntax.name else { return }
+        activeDocument.selectSyntax(named: name)
+        activeEditor.syntaxDidChange()
+        updateStatusBar()
+        updatePreviewButton()
+        scheduleRecovery()
+    }
+
     func updateStatusBar() {
         guard !tabs.isEmpty else { return }
+        statusBar.syntaxName = isTextEditor ? activeDocument.syntax.name : nil
         if let diff = activeTab.gitDiff {
             statusBar.leftText = "Git · " + T("Read-only", "只读") + " · " + diff.path
             statusBar.compactText = diff.tabTitle
@@ -1187,7 +1209,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         statusBar.compactText = summary
         statusBar.leftText = summary + " · \(document.lineCount) lines · Ln \(line), Col \(column)"
         statusBar.toolTip = L("Characters include spaces and line breaks. Emoji and composed characters count as one. All selections are included.\n") + statusBar.leftText
-        statusBar.items = [document.syntax.name, document.lineEndingName, document.encodingName]
+        statusBar.items = [document.lineEndingName, document.encodingName]
+        if statusBar.syntaxName == nil { statusBar.items.insert(document.syntax.name, at: 0) }
         if let file = document.remote {
             let state = document.savingRemote ? T("Saving…", "保存中…") :
                 (sshFolder?.session.profile == file.profile ? "SSH" : T("Offline", "已断开"))
@@ -2108,9 +2131,9 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             let changes = try result.get()
             let selected = document.selections.items.filter { !$0.isEmpty }
             let whole = selected.isEmpty || selected.first?.length == document.length
-            if whole && document.url == nil && document.syntax.name == "Plain Text" {
+            if whole && document.canInferSyntax {
                 document.syntax = SyntaxRegistry.syntax(named: format.rawValue)
-                activeEditor.invalidateAll()
+                activeEditor.syntaxDidChange()
             }
             if !changes.edits.isEmpty {
                 document.perform(changes.edits, selectionAfter: changes.selections)
@@ -3190,6 +3213,10 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         }
         let settings = SettingsStore.shared.settings
         switch item.action {
+        case #selector(chooseSyntax(_:)):
+            let available = !tabs.isEmpty && isTextEditor
+            item.state = available && (item.representedObject as? String) == activeDocument.syntax.name ? .on : .off
+            return available
         case #selector(toggleLogMonitor(_:)):
             let active = activeLogMonitor != nil
             item.state = active ? .on : .off
