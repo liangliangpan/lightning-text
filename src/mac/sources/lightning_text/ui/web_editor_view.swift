@@ -403,7 +403,7 @@ final class WebEditorView: NSView {
               plugin.manifest.apiVersion == 2 else { reply(nil, "PERMISSION_DENIED"); return }
         let op = request["op"] as? String
         if op == "mapExport" {
-            guard plugin.isBuiltIn, plugin.id == PluginLibrary.mapID, ready,
+            guard plugin.isMindMap, ready,
                   let host, host.activeWebEditor === self else { reply(nil, "PERMISSION_DENIED"); return }
             exportMap(request, reply: reply)
             return
@@ -465,7 +465,7 @@ final class WebEditorView: NSView {
                   "dark": interface.dark, "theme": interface.json]
             if plugin.isSuperQ { options["progress"] = GameProgress.current }
             if plugin.isConverter { options["selectedMode"] = ConverterMode.selected.rawValue }
-            if plugin.isBuiltIn && plugin.id == PluginLibrary.mapID { options["mindMap"] = true }
+            if plugin.isMindMap { options["mindMap"] = true }
             send(options)
         case "islandProgress":
             guard ready, buffer.plugin.isSuperQ else { return }
@@ -535,9 +535,9 @@ final class WebEditorView: NSView {
                 if releaseAfterFlush { releaseIfHidden() }
             }
         case "save":
-            // Only the bundled canvas has an embedded Save command. Never
-            // allow a hidden page or a ZIP to initiate a write on its own.
-            guard ready, buffer.plugin.isDrawIO, !presenting, pendingFlush == nil, window != nil,
+            // Only the two bundled editors may request a native save.
+            guard ready, buffer.plugin.isDrawIO || buffer.plugin.isMindMap,
+                  !presenting, pendingFlush == nil, window != nil,
                   host?.activeDocument === document else { return }
             // Saving synchronously waits for another message from this web
             // process. Let WebKit finish delivering the request before flushing.

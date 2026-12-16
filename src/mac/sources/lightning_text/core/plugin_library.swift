@@ -85,6 +85,7 @@ struct InstalledPlugin: Codable {
     var cliApprovals: [String: CLIApproval]?
     var hashes: [String: Data]?
     var isBuiltIn: Bool { builtIn == true }
+    var isMindMap: Bool { isBuiltIn && id == PluginLibrary.mapID }
     var isDrawIO: Bool { isBuiltIn && id == PluginLibrary.drawIOID }
     var isPostman: Bool { isBuiltIn && id == PluginLibrary.postmanID }
     var isSuperQ: Bool { isBuiltIn && id == PluginLibrary.superQID }
@@ -203,7 +204,7 @@ final class PluginLibrary {
     func image(_ plugin: InstalledPlugin) -> NSImage? {
         if plugin.manifest.isText { return nil }
         if plugin.isDrawIO { return PluginIcons.diagram }
-        if plugin.isBuiltIn && plugin.id == Self.mapID { return PluginIcons.mindMap }
+        if plugin.isMindMap { return PluginIcons.mindMap }
         if let file = plugin.manifest.icon?.file, let root = try? verifiedFolder(plugin) {
             let url = root.appendingPathComponent(file)
             guard url.resolvingSymlinksInPath().path.hasPrefix(root.resolvingSymlinksInPath().path + "/"),

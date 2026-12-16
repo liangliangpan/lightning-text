@@ -16,6 +16,14 @@ document.addEventListener('focusout', event => {
 document.addEventListener('compositionstart', () => { composing = true }, true)
 document.addEventListener('compositionend', () => { composing = false }, true)
 
+// Capture before the canvas consumes shortcuts or the label stops propagation.
+document.addEventListener('keydown', event => {
+  if (!event.metaKey || event.shiftKey || event.altKey || event.ctrlKey || event.key.toLowerCase() !== 's') return
+  event.preventDefault()
+  event.stopPropagation()
+  if (!event.repeat && !event.isComposing && !composing) LT.requestSave()
+}, true)
+
 function commitLabel() {
   if (composing) throw Error('IME_BUSY')
   document.querySelector('#map #input-box')?.blur()
@@ -179,6 +187,7 @@ const editor = {
   async open({mode,text,locale,dark,settings = {},exportMap}) {
     const cn = locale?.startsWith('zh')
     const data = mode === 'new' ? MindElixir.new(settings.centralTopic?.trim() || (cn ? '中心主题' : 'Central topic')) : decode(text)
+    if (mode === 'new') data.direction = MindElixir.RIGHT
     // Keep the serialized palette stable across appearance changes and undo.
     documentTheme = data.theme || (dark ? MindElixir.DARK_THEME : MindElixir.THEME)
     delete data.theme

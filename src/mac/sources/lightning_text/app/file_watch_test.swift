@@ -252,6 +252,8 @@ enum FileWatchTest {
         win.open(urls: [file])
         func call(_ script: String) -> String { evaluate(win.activeWebEditor?.webView, script) }
         check(wait { win.activeWebEditor?.ready == true }, "loaded API v2 document")
+        check(call("(() => {try {LT.requestSave()} catch(e) {return e.message}})()") == "PERMISSION_DENIED",
+              "ordinary editors cannot request a host write")
         _ = call("note='edited';LT.changed();'done'")
         check(wait { win.tabBarForPreview.tabs.last?.isDirty == true }, "changed signals dirty immediately")
         win.saveDocument(nil)

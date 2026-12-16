@@ -365,7 +365,7 @@ On ⌘S the host normally requests `snapshot({reason: "save"})`, resolves the de
 
 `save` requests complete content. Save As, close confirmation or session recovery at quit can request it even if the user later cancels. Keep snapshot generation free of file writes and remote commits. Hidden or evicted editors may use cached snapshots.
 
-The SDK calls optional `saved({revision})` after a successful disk write if the editor is still running at the same revision. Cancellation, failure and session-only writes skip it. Ordinary plug-ins use host menus and shortcuts without separate failure or cancellation callbacks. Section 7.1 covers the built-in diagram toolbar.
+The SDK calls optional `saved({revision})` after a successful disk write if the editor is still running at the same revision. Cancellation, failure and session-only writes skip it. Ordinary plug-ins use host menus and shortcuts without separate failure or cancellation callbacks. Sections 7 and 7.1 cover save requests from Mind Map and draw.io.
 
 ## 7. Distribution and compatibility
 
@@ -373,7 +373,11 @@ Official manifests live in `plugins/<name>/manifest.json`. The build packages th
 
 The bundled `plugins/mind_map` uses Mind Elixir 6.0.3 (MIT). It supports `.mindmap` and `.mindmap.json` with configurable root topic and starting zoom. Double-click to edit, Tab to add a child, Return to add a sibling and ⌘S to save. Limits are 10,000 nodes and depth 128. Embedded HTML, external links and images are unsupported.
 
-Built-in Mind Map 1.4.0 (API v2) offers PNG, SVG, single-page PDF, Markdown outlines and **Copy as image**. Create a map, press Tab to add a topic, then choose **Export → PNG image** to preview the dimensions and choose a destination in the system panel. Exports include collapsed branches and preserve the document and its undo history.
+In Build 22, bundled Mind Map 1.7.0 defaults to **Left to right** for new maps. Existing maps and restored drafts retain their layout. Older files without a direction still use **Balanced**.
+
+Press ⌘S on the canvas or while editing a topic to call `LT.requestSave()`. The host prompts for a destination on first save. Only the active, ready built-in Mind Map and draw.io editors may call this method. Other calls throw `PERMISSION_DENIED` synchronously. The host rechecks the source and active tab and ignores requests from hidden pages or during a pending snapshot. The call takes no path or content. Use `saved({revision})` to confirm the write. The API version, manifest permissions and document format are unchanged.
+
+Since version 1.4.0, built-in Mind Map (API v2) has offered PNG, SVG, single-page PDF, Markdown outlines and **Copy as image**. Create a map, press Tab to add a topic, then choose **Export → PNG image** to preview the dimensions and choose a destination in the system panel. Exports include collapsed branches and preserve the document and its undo history.
 
 Only the built-in map receives `exportMap(format, content)` in `open`. The host requires the active map tab. Pass text for `md` and `svg`, SVG for native `pdf` rendering, or Base64 PNG for `png` and `copy`. The content limit is 32 MiB. The promise resolves to true on success or false on cancellation. Rejections include `PERMISSION_DENIED`, `INVALID_REQUEST`, `REQUEST_TOO_LARGE`, `DOCUMENT_CONFLICT` (open file), `INVALID_CONTENT` (decoding or rendering), `WRITE_FAILED` and `COPY_FAILED`. The plug-in cannot supply a destination path. The manifest retains `permissions: []`. Third-party SDK permissions and the version 1 document format are unchanged.
 

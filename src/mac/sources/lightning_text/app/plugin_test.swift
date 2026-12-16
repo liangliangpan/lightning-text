@@ -294,10 +294,13 @@ enum PluginTest {
             }
             print("ready_ms", Int(Date().timeIntervalSince(start) * 1000))
             check(evaluate("location.protocol") == "slplugin:", "private scheme")
-            check(evaluate("(() => {try {LT.requestSave()} catch(e) {return e.message}})()") == "PERMISSION_DENIED",
-                  "ordinary editors cannot request a host write")
             check(!plugin.acceptsSnapshot(String(repeating: "x", count: PluginArchive.fileLimit + 1)),
                   "ordinary snapshot limit remains enforced")
+            let selectedLayout = "document.querySelector('#layouts [aria-checked=true]')?.dataset.layout"
+            check(evaluate(selectedLayout) == "right" &&
+                  evaluate("document.querySelector('#layouts button:nth-child(2)').getAttribute('aria-checked')") == "true" &&
+                  evaluate("document.getElementById('undo').disabled.toString()") == "true",
+                  "new map starts on the second, left-to-right preset with no undo step")
             check(!buffer.isNew && !buffer.isDirty && buffer.content.contains("nodeData"), "initialized map")
             check((try? library.uninstall(id)) == nil, "cannot remove live version")
             stage("active")
@@ -371,15 +374,28 @@ enum PluginTest {
                   document.querySelector('.me-epd')?.title==='Collapse branch')
                 """) == "true" }, "switch back during a live edit without losing text")
             check(wait { buffer.content.contains("中文测试") && !buffer.pending }, "inline checkpoint")
+            func labelCommandS(extra: String = "") -> String {
+                evaluate("""
+                    String(document.querySelector('#input-box').dispatchEvent(new KeyboardEvent('keydown',
+                        {key:'s', metaKey:true, bubbles:true, cancelable:true, \(extra)})))
+                    """)
+            }
+            check(labelCommandS(extra: "shiftKey:true") == "true", "leave Save As to the host")
             _ = evaluate("document.dispatchEvent(new Event('compositionstart'))")
+            _ = labelCommandS()
             check((try? web.flush()) == nil && doc.isDirty, "IME rejects premature save")
             check(try Data(contentsOf: name) == initial, "no overwrite")
             _ = evaluate("document.dispatchEvent(new Event('compositionend'))")
-            controller.saveDocument(nil)
+            _ = labelCommandS()
+            guard wait({ !doc.isDirty }) else { print("plugin FAIL Command-S during inline edit"); return 1 }
             let saved = try String(contentsOf: name, encoding: .utf8)
             check(saved.contains("中文测试") && !doc.isDirty, "save commits inline edit")
             check(wait { evaluate(plusVisible) == "true" }, "child button follows new selection after inline edit")
             check(!saved.contains("add-child"), "node control is not serialized")
+            check(evaluate("""
+                String(document.querySelector('.me-main .me-tpc').getBoundingClientRect().left >
+                       document.querySelector('.me-root .me-tpc').getBoundingClientRect().right)
+                """) == "true", "first child appears to the right of the root")
             checkEditExit("Escape")
             checkEditExit("Enter")
             check(!doc.isDirty, "unchanged child edit keeps the file clean")
@@ -392,14 +408,14 @@ enum PluginTest {
             check(!doc.isDirty && buffer.content.contains("中文测试"), "redo to saved state")
             _ = evaluate("""
                 document.querySelector('.map-container').dispatchEvent(new KeyboardEvent('keydown',
-                    {key:'ArrowRight',ctrlKey:true,bubbles:true,cancelable:true}))
+                    {key:'ArrowLeft',ctrlKey:true,bubbles:true,cancelable:true}))
                 """)
             try web.flush()
-            check(doc.isDirty && evaluate("document.querySelector('#layouts [aria-checked=true]').dataset.layout") == "right",
+            check(doc.isDirty && evaluate(selectedLayout) == "left",
                   "keyboard direction changes use layout history")
             controller.undo(nil)
             try web.flush()
-            check(!doc.isDirty && buffer.content == saved, "undo layout restores saved node edit")
+            check(!doc.isDirty && buffer.content == saved && evaluate(selectedLayout) == "right", "undo layout restores saved node edit")
             let loaded = try Document.load(url: name)
             check(loaded.webDocument?.content == saved, "read native format")
             controller.undo(nil)
@@ -436,7 +452,7 @@ enum PluginTest {
             stage("evicted")
             let reload = Date()
             controller.tabBar(didSelect: 1)
-            check(wait { web.ready } && evaluate("document.body.innerText").contains("中文测试"), "reopen in WebKit")
+            check(wait { web.ready } && evaluate(selectedLayout) == "right" && evaluate("document.body.innerText").contains("中文测试"), "reopen in WebKit")
             print("reload_ms", Int(Date().timeIntervalSince(reload) * 1000))
             let regexp = try NSRegularExpression(pattern: "中文测试")
             let excluded = ProjectSearch.search(root: home, snapshots: [], expression: regexp,
@@ -468,7 +484,6 @@ enum PluginTest {
                 "version": 1, "data": ["nodeData": tree]]).write(to: sample)
             controller.open(urls: [sample])
             guard wait({ controller.activeWebEditor?.ready == true }), let map = controller.activeWebEditor else { return 1 }
-            let selectedLayout = "document.querySelector('#layouts [aria-checked=true]')?.dataset.layout"
             func chooseLayout(_ layout: String) {
                 _ = evaluate("document.querySelector('#layouts [data-layout=\(layout)]').click()")
             }
@@ -522,7 +537,13 @@ enum PluginTest {
             controller.redo(nil)
             try map.flush()
             check(evaluate(selectedLayout) == "down", "redo layout change")
-            controller.saveDocument(nil)
+            guard let window = controller.window, let canvas = map.webView,
+                  let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                      context: nil, characters: "s", charactersIgnoringModifiers: "s", isARepeat: false, keyCode: 1) else { return 1 }
+            window.makeFirstResponder(canvas)
+            canvas.keyDown(with: key)
+            guard wait({ !controller.activeDocument.isDirty }) else { print("plugin FAIL Command-S on canvas"); return 1 }
             controller.closeTabAction(nil)
             controller.open(urls: [sample])
             check(wait { controller.activeWebEditor?.ready == true } && evaluate(selectedLayout) == "down" &&

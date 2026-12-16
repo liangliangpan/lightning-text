@@ -3,6 +3,7 @@
   'use strict'
   const post = message => window.webkit.messageHandlers.diagram.postMessage(message)
   let islands = false, api, revision = 0, checkpoint, active = false, tool = false, embedded = false, postman = false
+  let mindMap = false
   let queue = Promise.resolve()
   const enqueue = work => { queue = queue.then(work).catch(() => post({event: 'error'})) }
   async function snapshot(reason) {
@@ -213,7 +214,7 @@
       post({event: 'init'})
     },
     requestSave() {
-      if (!embedded || !active || !current()) throw Error('PERMISSION_DENIED')
+      if (!(embedded || mindMap) || !active || !current()) throw Error('PERMISSION_DENIED')
       post({event: 'save'})
     },
     changed
@@ -241,7 +242,8 @@
           command.copyResult = text => request({op: 'copyResult', text})
           command.rememberMode = mode => post({event: 'converterMode', mode})
         }
-        if (command.mindMap) {
+        mindMap = command.mindMap === true
+        if (mindMap) {
           command.exportMap = (format, content) => request({op: 'mapExport', format, content})
         }
         await api.open(command)
