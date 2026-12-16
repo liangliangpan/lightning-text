@@ -33,9 +33,28 @@ enum GameProgress {
         let existing = previous["shards"] as? [Int] ?? empty
         let merged = existing.count == 32 ? zip(existing, stars).map { $0 | $1 } : stars
         let highest = max(level, previous["open"] as? Int ?? 0)
-        let records = Set(done + (previous["done"] as? [Int] ?? [])).sorted()
-        UserDefaults.standard.set(["open": highest, "done": records, "muted": muted, "shards": merged,
-                                   "hi": max(score, previous["hi"] as? Int ?? 0)], forKey: key)
+        let completed = Set(done + (previous["done"] as? [Int] ?? [])).sorted()
+        guard let language = (data["language"] ?? previous["language"] ?? "zh") as? String,
+              language == "zh" || language == "en" else { return }
+        var progress: [String: Any] = ["open": highest, "done": completed, "muted": muted, "shards": merged,
+                                       "language": language, "hi": max(score, previous["hi"] as? Int ?? 0)]
+        // Merge the two personal bests independently. A stale or legacy tab
+        // must not erase a faster time or a higher score from another window.
+        var best = previous["records"] as? [[String: Int]] ?? []
+        if data["records"] != nil {
+            guard let incoming = data["records"] as? [[String: Int]], incoming.count == 32 else { return }
+            if best.count != 32 { best = Array(repeating: ["cs": 0, "score": 0], count: 32) }
+            for (i, item) in incoming.enumerated() {
+                guard let cs = item["cs"], (0..<100_000_000).contains(cs),
+                      let points = item["score"], (0...Int(Int32.max)).contains(points),
+                      cs > 0 || points == 0 else { return }
+                if cs == 0 { continue }
+                let old = best[i]["cs"] ?? 0
+                best[i] = ["cs": old == 0 ? cs : min(old, cs), "score": max(points, best[i]["score"] ?? 0)]
+            }
+        }
+        if !best.isEmpty { progress["records"] = best }
+        UserDefaults.standard.set(progress, forKey: key)
     }
 }
 

@@ -1,15 +1,30 @@
 // Campaign, local progress, controls and camera. All coordinates use tile units.
 (function(){
-  const SM=window.SM, {W,E,T,audio:A}=SM;
+  const SM=window.SM, {W,E,T,t,audio:A}=SM;
   const $=id=>document.getElementById(id);
   const G=SM.G={state:'boot',level:0,score:0,coins:0,lives:3,time:400,hi:0,camMode:0,
     timer:0,clearCam:null,musicSpd:1,hurried:false,checkpoint:0,unlocked:0,finished:new Set()};
   const IDLE={up:false,left:false,right:false,jump:false,run:false,down:false,jumpPressed:false,firePressed:false};
   const inp=SM.input={...IDLE}, held=new Map();
-  const titleOf=i=>SM.levelNames[i].slice(6)+'　'+SM.routes[i][0];
+  const titleOf=i=>SM.levelNames[i].slice(6)+'　'+t(SM.routes[i][0]);
   let L,camX=8,camY=6.3,save,entry,returnState='title',last=0;
   const storage='sm3d_v2';
   const valid=i=>Number.isInteger(i)&&i>=0&&i<SM.levels.length;
+  G.records=Array(32).fill(null);
+  const duration=cs=>Math.floor(cs/6000)+t('分',':')+(cs%6000/100).toFixed(2).padStart(5,'0')+t('秒','');
+  function restoreRecords(list){
+    if(!Array.isArray(list))return;
+    for(const [i,r] of list.slice(0,32).entries()){
+      if(Number.isSafeInteger(r?.cs)&&r.cs>0&&r.cs<1e8&&Number.isSafeInteger(r.score)&&r.score>=0)
+        G.records[i]={cs:r.cs,score:r.score};
+    }
+  }
+  function finishRecord(){
+    const last=G.records[G.level],score=G.score-entry.score,cs=Math.max(1,Math.round(G.elapsed*100));
+    G.result={score,cs,fast:!last||cs<last.cs,high:!last||score>last.score};
+    G.records[G.level]={cs:Math.min(last?.cs??Infinity,cs),score:Math.max(last?.score??0,score)};
+  }
+  G.runMask=0;
   G.shards=Array(32).fill(0);
   const marks=Array.from({length:8},(_,mask)=>[1,2,4].map(bit=>mask&bit?'✦':'✧').join(''));
   const badges=marks.map(row=>row.replaceAll('✧','<span class="empty">✧</span>'));
@@ -22,23 +37,30 @@
   function restore(){
     if(host){
       const {hi,open,done,muted}=host.progress;
-      restoreShards(host.progress.shards);
+      SM.lang=host.progress.language==='en'?'en':'zh';
+      restoreShards(host.progress.shards);restoreRecords(host.progress.records);
       G.hi=hi; G.unlocked=open; G.finished=new Set(done.filter(valid)); A.setMuted(muted);
       return;
     }
     try {
       G.hi=Number(localStorage.getItem('sm3d_hi'))||0;
       const data=JSON.parse(localStorage.getItem(storage)||'{}');
-      restoreShards(data.shards);
+      SM.lang=data.language==='en'?'en':'zh';
+      restoreShards(data.shards);restoreRecords(data.records);
       if(valid(data.open)) G.unlocked=data.open;
       if(Array.isArray(data.done)) G.finished=new Set(data.done.filter(valid));
       A.setMuted(!!data.muted);
     } catch {}
   }
-  function remember(){
+  function remember(languageChanged=false){
     const data={open:G.unlocked,done:[...G.finished],muted:A.muted,shards:G.shards};
-    if(host)host.saveProgress({...data,hi:G.hi});
-    else try { localStorage.setItem(storage,JSON.stringify(data)); } catch {}
+    if(host){
+      // Background saves from a second window must not revert an explicit language choice.
+      if(languageChanged)data.language=SM.lang;
+      host.saveProgress({...data,hi:G.hi,records:G.records.map(r=>r||{cs:0,score:0})});
+    }else try {
+      localStorage.setItem(storage,JSON.stringify({...data,language:SM.lang,records:G.records}));
+    }catch{}
   }
   G.addScore=n=>{
     G.score+=n;
@@ -46,14 +68,16 @@
   };
   G.takeShard=it=>{
     const bit=1<<it.slot;
-    if(G.shards[G.level]&bit)return;
-    G.shards[G.level]|=bit;
-    const full=G.shards[G.level]===7,points=full?3600:1200;
-    G.addScore(points);remember();
+    if(G.runMask&bit)return;
+    G.runMask|=bit;
+    const fresh=!(G.shards[G.level]&bit);
+    if(fresh){G.shards[G.level]|=bit;remember();}
+    const full=G.runMask===7,points=full?3600:1200;
+    G.addScore(points);
     if(full)W.ribbons(it.x,it.y);
     A.sfx.shard(full); W.spark(it.x,it.y,0xffdc73,16,5);
     W.popup(it.x,it.y+1,'+'+points,'#ffe06a');
-    notice(total()===96?'星芒收集完成　96 / 96':full?'本关星芒已集齐！':'星芒　'+marks[G.shards[G.level]],1.5);
+    notice(fresh&&total()===96?t('星芒收集完成　96 / 96','All stars collected · 96 / 96'):full?t('本轮星芒已集齐！','All three stars this run!'):(fresh?t('新星芒','New star'):t('重拾','Star reclaimed'))+'　'+marks[G.runMask],1.5);
   };
   G.addCoin=()=>{if(++G.coins===100){G.coins=0;G.addLife();A.sfx.oneup();}};
   G.addLife=()=>G.lives++;
@@ -61,16 +85,18 @@
     ({snow:'sky',storm:'sky',dusk:'sky',shore:'over'})[L.theme]||L.theme;
   G.musicSpeed=()=>G.musicSpd;
   G.playMusic=()=>A.music(E.p.star>0?'star':G.themeMusic(),G.musicSpd);
-  const snapshot=x=>({x,score:G.score,coins:G.coins,lives:G.lives,power:E.p.power});
+  const snapshot=x=>({x,mask:G.runMask,score:G.score,coins:G.coins,lives:G.lives,power:E.p.power});
   G.savePoint=x=>{
     if(x<=G.checkpoint)return;
     save=snapshot(x); G.checkpoint=x;
-    notice('复活灯已点亮',1.7);
+    notice(t('复活灯已点亮','Checkpoint reached'),1.7);
   };
   function loadLevel(i,resume=false) {
     G.level=i; L=SM.levels[i]();
+    G.runMask=resume?save.mask:0;
     W.buildLevel(L); E.loadLevel(L);
     if(!resume) {
+      G.elapsed=0;G.result=null;
       G.checkpoint=0; entry=save=snapshot(L.startX);
     } else {
       G.score=save.score; G.coins=save.coins; G.lives=Math.min(G.lives,save.lives);
@@ -123,6 +149,21 @@
     returnState=G.state;state('map');
   }
   function mute(){ A.setMuted(!A.muted);remember();hud(); }
+  function languageLabels(){
+    document.documentElement.lang=t('zh-CN','en');
+    document.title=t('超级小Q','Super Q');
+    text('language',t('English','简体中文'));
+    text('bLang',t('EN','中'));
+    $('bLang').title=$('language').textContent;
+    text('bestLabel',t('最高','Best'));text('timerLabel',t('时间','Time'));
+    text('bMap',t('选关','Map'));text('bCam',t('视角','View'));text('bPause',t('暂停','Pause'));
+    text('runLabel',t('跑','Run'));text('jumpLabel',t('跳','Jump'));
+    $('shards').title=t('本轮星芒','Stars this run');
+  }
+  function language(){
+    SM.lang=SM.lang==='zh'?'en':'zh';
+    languageLabels();notice('',0);overlay();hud();remember(true);
+  }
   function restart(){
     if(!['play','paused'].includes(G.state))return;
     G.score=entry.score; G.coins=entry.coins; G.lives=Math.min(entry.lives,G.lives);
@@ -139,34 +180,34 @@
   function hud(){
     text('score',String(G.score).padStart(6,'0'));text('hi',String(G.hi).padStart(6,'0'));
     text('world',L?titleOf(G.level):'');text('coins',String(G.coins).padStart(2,'0'));
-    const collected=G.shards[G.level];
+    const collected=G.runMask;
     if(shownMask!==collected){
       shownMask=collected;
       $('shards').innerHTML=badges[collected];
     }
     text('lives','× '+G.lives);text('time',String(Math.ceil(G.time)));
-    text('bMute',A.muted?'声音关':'声音开');
+    text('bMute',A.muted?t('声音关','Sound off'):t('声音开','Sound on'));
     $('time').classList.toggle('hurry',G.hurried);
     if(!L) return;
     const b=E.boss;
-    const tell={dash:'冲刺',leap:'跳砸',pulse:'脉冲',pair:'双脉冲'};
-    text('guard', b?.hp ? SM.guardNames[b.rank]+'   '+'◆'.repeat(b.hp)+'◇'.repeat(b.max-b.hp)
-      +(b.phase==='warn'?'　⚠ '+tell[b.attack]:''):'');
+    const tell=SM.attacks;
+    text('guard', b?.hp ? t(SM.guardNames[b.rank])+(b.final?' Ⅱ  ':'   ')+'◆'.repeat(b.hp)+'◇'.repeat(b.max-b.hp)
+      +(b.phase==='warn'?'　⚠ '+t(tell[b.attack]):''):'');
     const p=E.p;
     let tip='';
     if(G.state==='play'&&!b?.hp){
       const gate=E.portalAt();
       if(p.transit)tip='';
-      else if(p.climb||gate?.vine)tip='↑ 攀爬　↓ 下滑　← → 离开';
-      else if(gate?.side)tip='按住 → 进入横管';
-      else if(gate)tip=gate.kind==='in'?'↓ 进入密室':gate.kind==='skip'?'↓ 跳关至 '+titleOf(gate.to):'↓ 返回主路';
-      else if(p.onGround && L.portals.some(a=>!a.side&&!a.vine&&Math.abs(p.x-a.x)<1.4&&Math.abs(p.y-a.y)<0.03))tip='移到管口中心';
-      else if(E.inRoom()) tip=L.cloud?'云顶花园 · 沿浮台收集金币，右侧返回':'密室　·　沿金币向右找到出口';
-      else tip=L.intro.find(h=>p.x>=h.x-1.6 && p.x<h.x+5.6)?.text||'';
+      else if(p.climb||gate?.vine)tip=t('↑ 攀爬　↓ 下滑　← → 离开','↑ Climb　↓ Slide　← → Leave');
+      else if(gate?.side)tip=t('按住 → 进入横管','Hold → to enter the side pipe');
+      else if(gate)tip=gate.kind==='in'?t('↓ 进入密室','↓ Enter bonus room'):gate.kind==='skip'?t('↓ 跳关至 ','↓ Warp to ')+titleOf(gate.to):t('↓ 返回主路','↓ Return to the main route');
+      else if(p.onGround && L.portals.some(a=>!a.side&&!a.vine&&Math.abs(p.x-a.x)<1.4&&Math.abs(p.y-a.y)<0.03))tip=t('移到管口中心','Stand in the middle of the pipe');
+      else if(E.inRoom()) tip=L.cloud?t('云顶花园 · 沿浮台收集金币，右侧返回','Sky Garden · Follow the coins to the right exit'):t('密室　·　沿金币向右找到出口','Bonus room · Follow the coins to the right');
+      else tip=t(L.intro.find(h=>p.x>=h.x-1.6 && p.x<h.x+5.6)?.text||'');
     }
     if(G.state==='play' && b?.hp){
       const node=E.liveSwitch(b);
-      tip=node?'踩核心或跳碰青色晶体　'+(node.x>p.x?'→':'←')+'  '+b.circuit+'/'+b.nodes.length:'跳踩发光核心 · 首轮攻击后晶体亮起';
+      tip=node?t('踩核心或跳碰青色晶体　','Stomp the core or touch the crystal ')+(node.x>p.x?'→':'←')+'  '+b.circuit+'/'+b.nodes.length:t('跳踩发光核心 · 首轮攻击后晶体亮起','Stomp the core · Crystals light up after the first attack');
     }
     text('tip',tip);
     const ratio=E.inRoom()?L.portals[0].x:p.x;
@@ -175,39 +216,49 @@
   const button=(what,label,cls='')=>'<button class="'+cls+'" data-do="'+what+'">'+label+'</button>';
   function overlay(){
     const o=$('overlay'), s=G.state;
+    $('language').hidden=!['title','paused','cleared','win','gameover'].includes(s);
     let h='';
     const primary=label=>button('go',label,'primary');
-    const levels=button('map','选关　'+G.finished.size+' / 32');
+    const levels=button('map',t('选关　','Courses ')+G.finished.size+' / 32');
     if(s==='title') {
-      h='<div class="cover"><div class="wordmark">8 个世界 <b>32 关</b></div>'+
-        '<h1>超级<span>小Q</span></h1><div class="strap">越过浮岛，潜入深海，点亮八座星炉。</div>'+
-        '<div class="actions">'+primary(G.unlocked?'继续　'+titleOf(G.unlocked):'开始冒险　▶')+levels+'</div>'+
-        '<div class="shortcuts"><kbd>←</kbd><kbd>→</kbd> 移动　<kbd>空格</kbd> 跳跃　<kbd>Shift</kbd> 奔跑 / 火球　<kbd>↓</kbd> 下蹲 / 钻管　<kbd>↑</kbd> 攀爬</div></div>';
+      h='<div class="cover"><div class="wordmark">'+t('8 个世界','8 WORLDS')+' <b>'+t('32 关','32 COURSES')+'</b></div>'+
+        '<h1>'+t('超级','Super ')+'<span>'+t('小Q','Q')+'</span></h1><div class="strap">'+
+        t('越过浮岛，潜入深海，点亮八座星炉。','Cross the sky, dive deep and light the eight star forges.')+'</div>'+
+        '<div class="actions">'+primary(G.unlocked?t('继续　','Continue ')+titleOf(G.unlocked):t('开始冒险　▶','Start　▶'))+levels+'</div>'+
+        '<div class="shortcuts"><kbd>←</kbd><kbd>→</kbd> '+t('移动','Move')+'　<kbd>'+t('空格','Space')+
+        '</kbd> '+t('跳跃','Jump')+'　<kbd>Shift</kbd> '+t('奔跑','Run')+'　<kbd>J</kbd> '+t('火球','Fire')+
+        '　<kbd>↓</kbd> '+t('下蹲 / 钻管','Duck / Enter pipe')+'　<kbd>↑</kbd> '+t('攀爬','Climb')+'</div></div>';
     } else if(s==='map'){
-      h='<div class="atlas"><header><strong>选择关卡</strong><span>通关 '+G.finished.size+'/32　✦ '+total()+'/96</span>'+button('back','返回　×')+'</header><div class="grid">';
+      h='<div class="atlas"><header><strong>'+t('选择关卡','Courses')+'</strong><span>'+t('通关 ','Cleared ')+G.finished.size+'/32　✦ '+total()+'/96</span>'+button('language',t('EN','中'))+button('back',t('返回　×','Back ×'))+'</header><div class="grid">';
       for(let w=0;w<8;w++){
-        h+='<section><div class="region">0'+(w+1)+'　'+SM.regions[w]+'</div>';
+        h+='<section><div class="region">0'+(w+1)+'　'+t(SM.regions[w])+'</div>';
         for(let j=0;j<4;j++){
           const i=w*4+j, open=i<=G.unlocked;
-          h+='<button data-level="'+i+'" '+(open?'':'disabled')+' class="'+(i===G.unlocked?'here':'')+'">'+titleOf(i)+'<i class="gems">'+(open?badges[G.shards[i]]:'')+'</i><b>'+(G.finished.has(i)?'✓':open?'›':'·')+'</b></button>';
+          const r=open&&G.records[i];
+          const record=r?'<span class="record">'+duration(r.cs)+'　'+r.score+t(' 分',' pts')+'</span>':'';
+          h+='<button data-level="'+i+'" '+(open?'':'disabled')+' class="'+(i===G.unlocked?'here':'')+'">'+titleOf(i)+'<i class="gems">'+(open?badges[G.shards[i]]:'')+'</i><b>'+(G.finished.has(i)?'✓':open?'›':'·')+'</b>'+record+'</button>';
         }
         h+='</section>';
       }
-      h+='</div><p>每关三枚星芒，金色代表已收集。选关会开始新一局，保留进度。</p></div>';
+      h+='</div><p>'+t('金色星芒代表已收藏。下方为最快用时和单关最高分。选关会开始新一局。',
+        'Gold stars are yours to keep. Times and scores show personal bests. Picking a course starts a new run.')+'</p></div>';
     } else if (s==='intro'){
-      h='<div class="intro"><small>'+SM.regions[G.level>>2]+'</small><strong>'+titleOf(G.level)+'</strong></div>';
+      h='<div class="intro"><small>'+t(SM.regions[G.level>>2])+'</small><strong>'+titleOf(G.level)+'</strong></div>';
     } else if(['paused','cleared','win','gameover'].includes(s)){
-      const labels={paused:['暂停','继续'],cleared:['关卡完成',G.level===31?'查看结局':'下一关'],win:['抵达星核王庭！','返回标题'],gameover:['旅程结束','重试本关']};
+      const labels={paused:[t('暂停','Paused'),t('继续','Resume')],cleared:[t('关卡完成','Course clear'),G.level===31?t('查看结局','See finale'):t('下一关','Next course')],win:[t('抵达星核王庭！','Star Citadel reached!'),t('返回标题','Title screen')],gameover:[t('旅程结束','Game over'),t('重试本关','Retry')]};
       const [title,action]=labels[s];
-      h='<div class="card"><small>'+titleOf(G.level)+'</small><h2>'+title+'</h2><p>得分 '+G.score+'　·　最高分 '+G.hi+'</p>'+
-        '<p class="gems">'+(s==='win'?'星芒 '+total()+' / 96':badges[G.shards[G.level]])+'</p>'+
+      const r=G.result;
+      const result=s==='cleared'&&r?'<p class="result">'+t('单关 ','Course ')+r.score+t(' 分',' pts')+(r.high?' <b>'+t('新高','New best')+'</b>':'')+
+        '　'+duration(r.cs)+(r.fast?' <b>'+t('最快','Fastest')+'</b>':'')+'</p>':'';
+      h='<div class="card"><small>'+titleOf(G.level)+'</small><h2>'+title+'</h2><p>'+t('得分 ','Score ')+G.score+'　·　'+t('最高分 ','Best ')+G.hi+'</p>'+result+
+        '<p class="gems">'+(s==='win'?t('星芒 ','Stars ')+total()+' / 96':t('本轮 ','This run ')+badges[G.runMask]+t('　收藏 ','　Saved ')+badges[G.shards[G.level]])+'</p>'+
         '<div class="actions">'+primary(action)+levels+'</div>'+
-        (s==='paused'?'<div class="actions">'+button('restart','重开本关')+button('home','返回标题')+'</div>':'')+'</div>';
+        (s==='paused'?'<div class="actions">'+button('restart',t('重开本关','Restart'))+button('home',t('返回标题','Title screen'))+'</div>':'')+'</div>';
     }
     o.innerHTML=h; o.hidden=!h;
   }
   function cam(){G.camMode=1-G.camMode;}
-  const actions={go:confirm,back:confirm,map,restart,home};
+  const actions={go:confirm,back:confirm,map,restart,home,language};
   $('overlay').addEventListener('click',e=>{
     const btn=e.target.closest('button');
     if(!btn)return;
@@ -243,7 +294,14 @@
       if(!e.repeat)confirm();e.preventDefault();return;
     }
     const k=keys[e.code];
-    if(k){e.preventDefault();if(e.repeat)return;if(['play','intro'].includes(G.state))down(k,e.code);return;}
+    if(k){
+      e.preventDefault();if(e.repeat)return;
+      if(['play','intro'].includes(G.state)){
+        if(e.code==='KeyJ')inp.firePressed=true;
+        down(k,e.code);
+      }
+      return;
+    }
     if(e.repeat)return;
     if(e.code==='KeyP'||e.code==='Escape')pause();
     if(e.code==='KeyL')map();
@@ -259,7 +317,7 @@
   }
   window.addEventListener('blur',suspend);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)suspend();});
-  for (const [id,fn] of Object.entries({bCam:cam,bMute:mute,bPause:pause,bMap:map})) {
+  for (const [id,fn] of Object.entries({language,bLang:language,bCam:cam,bMute:mute,bPause:pause,bMap:map})) {
     $(id).addEventListener('click',e=>{e.currentTarget.blur();fn();});
   }
   for(const el of document.querySelectorAll('#touch button')){
@@ -298,6 +356,7 @@
     if(G.state==='play'){
       const n=Math.max(1,Math.ceil(dt*120));
       for(let i=0;i<n && G.state==='play';i++){
+        G.elapsed+=dt/n;
         E.step(dt/n,input);input.jumpPressed=input.firePressed=false;
       }
       if(G.state==='play'){
@@ -318,6 +377,7 @@
       if(G.time>0) {
         const n=Math.min(Math.ceil(G.time),Math.ceil(dt*320));G.time=Math.max(0,G.time-n);G.addScore(n*20);A.sfx.tick();
       } else if((G.timer-=dt)<=0){
+        finishRecord();
         G.finished.add(G.level);G.unlocked=Math.max(G.unlocked,Math.min(31,G.level+1));remember();state('cleared');
       }
     }
@@ -347,9 +407,10 @@
   };
   function boot(){
     if(G.state!=='boot')return;
+    restore();languageLabels();
     try{T.init();W.init($('c'));}
-    catch(error){$('overlay').textContent='无法启动 WebGL，请使用支持硬件加速的浏览器。';console.error(error);return;}
-    E.init();restore();home();G.tick(0);
+    catch(error){$('overlay').textContent=t('无法启动 WebGL，请使用支持硬件加速的浏览器。','WebGL could not start. Please enable hardware acceleration.');console.error(error);return;}
+    E.init();home();G.tick(0);
   }
   if(window.LT?.register){
     LT.register({open(options){host=options;boot();},suspend,dispose(){suspend();A.stopMusic();}});

@@ -42,60 +42,37 @@ export function setLayoutStyle(map, {direction = SIDE, compact = false}) {
 }
 
 export function installLayouts(map, cn, isComposing) {
-  const trigger = document.getElementById('layout')
-  const menu = document.getElementById('layouts')
-  const label = cn ? '布局风格' : 'Layout'
-  menu.setAttribute('aria-label', label)
-  menu.replaceChildren()
+  const group = document.getElementById('layouts')
+  group.setAttribute('aria-label', cn ? '布局风格' : 'Layout')
+  group.replaceChildren()
   for (const layout of layouts) {
     const item = document.createElement('button')
     item.dataset.layout = layout.id
-    item.setAttribute('role', 'menuitemradio')
-    item.innerHTML = preview(layout) + (cn ? layout.zh : layout.en)
-    item.tabIndex = -1
+    item.title = cn ? layout.zh : layout.en
+    item.setAttribute('aria-label', item.title)
+    item.setAttribute('role', 'radio')
+    item.innerHTML = preview(layout)
     item.onclick = () => choose(layout)
-    menu.append(item)
+    group.append(item)
   }
   function sync() {
     const layout = setLayoutStyle(map, map)
-    const name = cn ? layout.zh : layout.en
-    trigger.innerHTML = preview(layout) + '<span>' + name + '</span>'
-    trigger.title = label
-    trigger.setAttribute('aria-label', label + ' · ' + name)
-    for (const item of menu.children)
-      item.setAttribute('aria-checked', String(item.dataset.layout === layout.id))
+    for (const item of group.children) {
+      const active = item.dataset.layout === layout.id
+      item.setAttribute('aria-checked', String(active))
+      item.tabIndex = active ? 0 : -1
+    }
   }
-  function close() {
-    menu.hidden = true
-    trigger.setAttribute('aria-expanded', 'false')
-  }
-  function open() {
-    if (isComposing()) return
-    document.getElementById('input-box')?.blur()
-    const rect = trigger.getBoundingClientRect()
-    menu.hidden = false
-    menu.style.left = Math.max(5, Math.min(rect.left, innerWidth - menu.offsetWidth - 5)) + 'px'
-    menu.style.top = rect.bottom + 5 + 'px'
-    trigger.setAttribute('aria-expanded', 'true')
-    menu.querySelector('[aria-checked=true]').focus()
-  }
-  trigger.onclick = () => menu.hidden ? open() : close()
-  menu.onkeydown = event => {
-    const items = [...menu.children]
-    const i = items.indexOf(document.activeElement)
-    const next = {ArrowDown:(i+1)%items.length, ArrowUp:(i+items.length-1)%items.length, Home:0, End:items.length-1}
-    if (event.key === 'Escape') { close(); trigger.focus() }
-    else if (event.key in next) items[next[event.key]].focus()
-    else return
+  group.onkeydown = event => {
+    if (isComposing() || event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return
+    if (event.key === 'Escape') { map.container.focus(); return }
+    const n = layouts.length, i = [...group.children].indexOf(event.target)
+    const next = {ArrowLeft:i+n-1, ArrowUp:i+n-1, ArrowRight:i+1, ArrowDown:i+1, Home:0, End:n-1}[event.key]
+    if (next === undefined || i < 0) return
     event.preventDefault()
+    choose(layouts[next % n], true)
+    group.children[next % n].focus()
   }
-  function outside(event) {
-    if (!menu.hidden && !menu.contains(event.target) && !trigger.contains(event.target)) close()
-  }
-  document.addEventListener('pointerdown', outside, true)
-  document.addEventListener('focusin', outside)
-  window.addEventListener('resize', close)
-  window.addEventListener('blur', close)
 
   // The engine's node diff omits map-wide layout changes. Record those as
   // small, independent steps in the same undo stack, without cloning the tree.
@@ -115,10 +92,11 @@ export function installLayouts(map, cn, isComposing) {
       map.scrollIntoView(map.currentNode)
     }
   }
-  function choose({direction, compact = false}) {
-    close()
-    map.container.focus()
-    if (isComposing() || map.isFocusMode || (direction === map.direction && compact === map.compact)) return
+  function choose({direction, compact = false}, keyboard = false) {
+    if (isComposing() || map.isFocusMode) return
+    document.getElementById('input-box')?.blur()
+    if (!keyboard) map.container.focus()
+    if (direction === map.direction && compact === !!map.compact) return
     const before = {direction:map.direction, compact:map.compact}
     if (direction === SIDE && map.direction !== SIDE) {
       before.unassigned = []
@@ -140,20 +118,17 @@ export function installLayouts(map, cn, isComposing) {
     event.stopImmediatePropagation()
     choose(layouts[index])
   }, true)
-  trigger.disabled = false
-  map.bus.addListener('linkDiv', () => {
-    // Focus mode temporarily forces one branch to the right.
-    if (trigger.disabled !== !!map.isFocusMode) trigger.disabled = !!map.isFocusMode
-  })
-  close()
+  function availability() {
+    const disabled = !!map.isFocusMode
+    if (group.firstElementChild.disabled !== disabled)
+      for (const item of group.children) item.disabled = disabled
+  }
+  map.bus.addListener('linkDiv', availability)
+  availability()
   sync()
   return () => {
-    close()
-    document.removeEventListener('pointerdown', outside, true)
-    document.removeEventListener('focusin', outside)
-    window.removeEventListener('resize', close)
-    window.removeEventListener('blur', close)
-    trigger.onclick = menu.onkeydown = null
-    menu.replaceChildren()
+    map.bus.removeListener('linkDiv', availability)
+    group.onkeydown = null
+    group.replaceChildren()
   }
 }

@@ -64,7 +64,7 @@
   M.drone = function(kind, rank=0) {
     const g=new THREE.Group(), b=new THREE.Group(); g.add(b);
     const palette=[0xff743d,0x61bfdb,0x93cf60,0xffb742,0xca7dff,0x6cead9,0xff85ac,0xff4339];
-    const color={drum:0x13afb4,seeker:0xde69cf,tosser:0x3389c7,sprout:0xfd482c,hopper:0xef5c36,fly:0x7460ef,jelly:0xff5286,ray:0x32afcc,
+    const color={shield:0x3557be,drum:0x13afb4,seeker:0xde69cf,tosser:0x3389c7,sprout:0xfd482c,hopper:0xef5c36,fly:0x7460ef,jelly:0xff5286,ray:0x32afcc,
                  shell:0x50bb7c,walker:0xb46431,guard:palette[rank]};
     const main=std(color[kind]), ink=std(0x21213b), brass=std(0xffbe49), white=std(0xfff5d4),
       glow=std(0x82fffa,{emissive:0x21bfd9,emissiveIntensity:0.85});
@@ -74,7 +74,7 @@
     add(soft,G.sphere,ink,0,0.44,0.236,0.407,0.21,0.198);
     for(const s of [-1,1]){
       add(soft,G.sphere,kind==='guard'?glow:white,0.15*s,0.46,0.42,0.06,0.093,0.03);
-      if (['walker','shell','hopper','guard','tosser'].includes(kind))
+      if (['walker','shield','shell','hopper','guard','tosser'].includes(kind))
         feet.push(add(soft,G.sphere,ink,s*0.208,0.08,0.04,0.16,0.091,0.2));
       if (kind==='ray'||kind==='fly'||kind==='seeker')
         fins.push(add(b,G.sphere,kind==='ray'?main:white,s*0.435,0.52,0,0.28,0.07,0.18));
@@ -85,9 +85,14 @@
         fins.push(add(b,G.cyl,main,s*0.22,0.1,0,0.057,0.41,0.057));
       }
     }
+    if(kind==='shield'){
+      add(b,G.box,brass,0,0.4,0.46,0.66,0.78,0.14);
+      add(b,G.box,main,0,0.4,0.55,0.54,0.64,0.07);
+      add(b,G.box,glow,0,0.4,0.6,0.24,0.24,0.05).rotation.z=0.785;
+    }
     if(kind==='drum'){
-      add(b,G.cyl,brass,0,0.75,0,0.43,0.09,0.43);
-      add(b,G.cyl,glow,0,0.8,0,0.31,0.05,0.31);
+      add(b,G.cyl,brass,0,0.75,0,0.78,0.12,0.46);
+      add(b,G.cyl,glow,0,0.8,0,0.66,0.06,0.32);
     }
     if(kind==='sprout'){
       for(let j=-1;j<=1;j++)add(b,G.cone,white,j*0.22,0.8,0,0.115,0.36,0.115).rotation.z=-j*0.36;
@@ -177,9 +182,15 @@
   };
 
   // ---------- 场景物件 ----------
-  M.shard=function(){
+  M.shard=function(echo){
     const g=new THREE.Group(),gold=std(0xffc132,{emissive:0xff8610,emissiveIntensity:0.55});
     const white=new THREE.MeshBasicMaterial({color:0xfff7b3});
+    if(echo){
+      const pale=new THREE.MeshBasicMaterial({color:0xffeda5,transparent:true,opacity:0.56,depthWrite:false});
+      add(g,G.torus,pale,0,0,0,0.44);
+      add(g,G.box,pale,0,0,0,0.24,0.24,0.12).rotation.z=Math.PI/4;
+      return g;
+    }
     add(g,G.torus,std(0x974100),0,0,-0.08,0.47);
     add(g,G.torus,gold,0,0,0,0.44);
     for(let i=0;i<4;i++){
@@ -242,8 +253,15 @@
     return g;
   };
   M.platform = function (w,mode) {
-    const g = new THREE.Group(), m = std(({fall:0xfb6027,spring:0x29e2bc,slide:0xecc567,lift:0xa290ff})[mode]||0xf2c14e, { roughness: 0.5, metalness: 0.1 }), d = std(0xb8791a, { roughness: 0.6 });
+    const g = new THREE.Group(), m = std(({cart:0x24d5c9,chain:0xf45735,fall:0xfb6027,spring:0x29e2bc,slide:0xecc567,lift:0xa290ff})[mode]||0xf2c14e, { roughness: 0.5, metalness: 0.1 }), d = std(0xb8791a, { roughness: 0.6 });
     add(g, G.box, m, 0, -0.12, 0, w, 0.24, 1);
+    if(mode==='cart'){
+      add(g,G.box,d,0,-0.38,0,w-0.32,0.44,0.85);
+      for(const side of [-1,1]){
+        add(g,G.cyl,std(0x233753),side*1.25,-0.62,0,0.32,1,0.32).rotation.x=1.57;
+        add(g,G.torus,m,side*1.25,-0.62,0.51,0.18);
+      }
+    }
     if(mode==='spring') {
       for (const s of [-1,1]) add(g,G.box,std(0xffffff),s*0.2,-0.12,0.51,0.46,0.065,0.04).rotation.z=-s*0.37;
       for(let i=0;i<3;i++)add(g,G.cyl,d,0,-0.26-i*0.06,0,0.46,0.035,0.46);

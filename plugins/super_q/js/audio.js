@@ -38,7 +38,7 @@
     bell() { seq('sine',[587,880,1175,1760],0.10,0.24); },
     clang() { noise(0.14,0.25,1350,1.1); tone('triangle',490,130,0.26,0.35); },
     alarm(attack) {
-      if(attack==='leap'){tone('triangle',360,1100,0.4,0.16);return;}
+      if(attack==='leap'||attack==='slam'||attack==='storm'||attack==='eclipse'){tone('triangle',360,1100,0.4,0.16);return;}
       if(attack==='pair'||attack==='pulse'){
         seq('sine',attack==='pair'?[880,660,880,660]:[880,660],0.095,0.16);return;
       }

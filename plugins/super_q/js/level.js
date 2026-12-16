@@ -55,34 +55,34 @@
     ['薄云踏板','sky',  'FAoW|MCRSI'],
     ['空中熔炉','keep', 'WTVB|ZnHS'],
 
-    ['铜轨隧道','under','NGDC|QTYDK'],
-    ['支流迷宫','sea',  'ecuw|afbez'],
-    ['断桥快车','over', 'TDms|BQDCM'],
+    ['铜轨隧道','under','NGiC|QTYyK'],
+    ['支流迷宫','sea',  'ecuw|axbez'],
+    ['断桥快车','over', 'TDms|BQqCM'],
     ['焰轮工坊','keep', 'VZGL|tXDv'],
 
-    ['落日飞渡','shore','AWkHU|KMDI'],
-    ['沉船航道','sea',  'cfwub|gazdf'],
-    ['塔顶来信','dusk', 'IMDJl|PRsKF'],
+    ['落日飞渡','shore','AWkHU|KMyI'],
+    ['沉船航道','sea',  'cxwub|gazdf'],
+    ['塔顶来信','dusk', 'IMpJl|PRsKF'],
     ['晚钟堡垒','keep', 'GZXD|QHVoJ'],
 
     ['星霜雪坡','snow', 'BASPU|InHDF'],
     ['极夜洋流','sea',  'dhgfw|bzuah'],
-    ['水晶天井','under','CNklD|FYKJS'],
+    ['水晶天井','under','CNkly|FYKJS'],
     ['冰火之门','keep', 'ToJZ|sXLVH'],
 
     ['天际浮标','sky',  'mDMFR|CJWnI'],
-    ['回声钟楼','dusk', 'JHSQC|BRDlMH'],
-    ['雷云接力','storm','FJRWn|MDIFST'],
+    ['回声钟楼','dusk', 'JHSyC|BRplMH'],
+    ['雷云接力','storm','FJRWn|MqIFST'],
     ['脉冲要塞','keep', 'LZXD|FoKvB'],
 
-    ['逆流海沟','sea',  'ghwue|czhfgb'],
-    ['悬日天梯','storm','slkMF|DJRCJK'],
-    ['最后一班车','dusk','IQDUHK|MoJslF'],
+    ['逆流海沟','sea',  'ghwue|czhxgb'],
+    ['悬日天梯','storm','slkMF|yJRCJK'],
+    ['最后一班车','dusk','IQiUHK|MoJslF'],
     ['星核王庭','keep', 'XZKLD|FCvXJH'],
   ];
   SM.levelNames = routes.map((_,i) => 'WORLD ' + (1 + (i >> 2)) + '-' + (1 + i % 4));
   SM.routes = routes;
-  const spans = { m:35, k:28, W:22, D:22, C:18, F:21, J:22, L:20, S:20, K:21, G:16, V:18, P:19, a:16, u:16 };
+  const spans = { x:24, y:24, i:24, p:26, q:24, m:35, k:28, W:22, D:22, C:18, F:21, J:22, L:20, S:20, K:21, G:16, V:18, P:19, a:16, u:16 };
   const span = ch => ch === '|' ? 13 : (spans[ch] || 18);
 
   function course(index) {
@@ -153,17 +153,28 @@
         default:stack(10,2,1);stack(13,2,2);arch(10,5,3);
       }
     }
+    const bloom=d=>b.items.push({kind:'flower',x:x+d,y:G+0.08,ready:true});
+    if([1,12,22,25,30].includes(index)){
+      bloom(5.1);
+      hint(4,'拾取火花 · 奔跑时轻点 J 也能发射');
+    }
     x=16;
     for (const ch of route) {
       switch (ch) {
         case '|':
-          checkpoint(3); block(7,3,'power'); coins(9,3,sea ? 3 : 1); break;
-        case 'm': // Six tuned rebounds at walking speed.
-          for(let i=0;i<6;i++){
-            mob(5+i*5,'drum');
-            if(i<5)arch(6+i*5,4,3);
+          checkpoint(3);
+          if([2,6,9,14,16,20,24,28].includes(index)){
+            bloom(5.25);hint(x+4,'火花补给 · 点按 J 发射');
           }
-          hint(x,'松开奔跑 · 向右按住跳跃，连踩六次加命');break;
+          block(7,3,'power'); coins(9,3,sea ? 3 : 1); break;
+        case 'm': { // A regular beat, then syncopated and accelerating phrases.
+          const beats=region===1?[5,10,15,20,25,30]:region===3?[5,9.5,15,19.5,25,30]:[5,10.5,16,21,25.5,30];
+          for(const [i,d] of beats.entries()){
+            mob(d,'drum');
+            if(i<5)arch(Math.floor(d)+1,4,3);
+          }
+          hint(x,'踩鼓后按住方向和跳跃 · 连踩六次加命');break;
+        }
         case 'k':
           mob(5,'koopa',0,0.28);
           for(let i=0;i<5;i++)mob(10+i*3,'goomba',0,0.42);
@@ -242,6 +253,41 @@
           pad(6,2.3,3,'wheel',1.55,1.28+region*0.05);
           pad(12,2.3,3,'wheel',1.55,-1.28-region*0.05);
           arch(7,8,3);hint(x,'跟着轮台移动 · 在高点跳向对岸');break;
+        case 'x': // The roof separates the fast current from the treasure hold.
+          b.wreck=x+12;
+          stack(5,14,2,4);
+          b.flows.push({x:x+5,w:14,vx:2.6,sink:0,top:true});
+          coins(5,14,1);coins(8,3,7);
+          mob(12,'jelly',1.8,1.12);
+          hint(x,'上方顺流穿越 · 舱底藏着整排金币');break;
+        case 'y':
+          b.lock=x+8;
+          for(let j=0;j<3;j++)b.set(b.lock,G+j,{type:'gate'});
+          b.row('hard',b.lock,x+19,3);stack(13,2,2,4);
+          coins(10,9,0);coins(10,2,5);coins(13,2,7);
+          mob(4,'koopa',0,0.42);
+          if(region>=5)mob(16,'shield',0,1);
+          hint(x,'火球或滚壳开闸 · 也可以跳上屋顶');break;
+        case 'i': // Boarding starts a round trip. Waiting on either bank is safe.
+          hole(4,16);pad(4,0.72,4,'cart',12,region<6?4.7:6.1);
+          coins(6,4,1);arch(10,5,3);coins(15,4,1);
+          if(region>5)mob(12,'fly',2.35,2.5);
+          hint(x,'登车后松开方向 · 到站再跳下');break;
+        case 'p':
+          b.dial=x+12;
+          stack(3,3,2);pad(7,4,3,'lift',1.45,1.32);
+          stack(11,3,7);coins(11,3,8);
+          pad(15,6,3,region>5?'fall':'slide');stack(19,3,3);
+          coins(4,2,3);arch(16,5,6);
+          hint(x,'借升降台登上钟楼 · 高处有金币');break;
+        case 'q':
+          hole(3,18);
+          for(let j=0;j<6;j++){
+            pad(3+j*3,0.35+(j%3)*0.45,2.92,'chain');
+            Object.assign(b.plats.at(-1),{trigger:x+2,delay:0.8+j*(region>4?0.45:0.6)});
+            coins(4+j*3,1,j%3===2?2:1);
+          }
+          hint(x,'红桥会从左向右坍塌 · 保持速度');break;
         case 'D':
           hole(4,14); pad(5,1.7,3,'lift',1.25,1.4); pad(10,2.2,3,'lift',1.25,-1.55);
           pad(15,1,2,'slide',0.8,1.7); coins(8,6,4); break;
@@ -252,7 +298,8 @@
           stack(3,2,1); hole(5,region<5?4:5); stack(9,3,1); hole(12,gap); arch(4,6,3);
           arch(11,gap+2,2); hint(x,'按住奔跑起跳 · 越过长缺口'); break;
         case 'H':
-          mob(5,'hopper'); stack(9,2,2); block(10,5,'power'); mob(14,'hopper');
+          mob(5,region>=2?'shield':'hopper'); stack(9,2,2); block(10,5,'power'); mob(14,'hopper');
+          if(region>=2)hint(x,'蓝盾会挡住正面火球 · 跳踩或趁转身追击');
           arch(6,5,3); break;
         case 'Z':
           b.rotors.push({x:x+9,y:G+1.05,length:region>=4?5:4,speed:(index%3?-1:1)*(1.55+region*0.12)});

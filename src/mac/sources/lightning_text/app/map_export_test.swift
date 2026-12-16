@@ -188,7 +188,7 @@ enum MapExportTest {
             js("topFold().click(); expandAll()")
             check(js("String(visibleCount()===33 && !document.querySelector('.me-epd:not(.minus)'))") == "true", "command expands subtree")
             for layout in ["left", "compact", "balanced", "down"] {
-                js("byID('layout').click();document.querySelector('#layouts [data-layout=\(layout)]').click()")
+                js("document.querySelector('#layouts [data-layout=\(layout)]').click()")
                 choose("svg")
                 let vector = String(decoding: try file("svg"), as: UTF8.self)
                 check(vector.components(separatedBy: "<text ").count == 34 && vector.contains("交付 8") &&

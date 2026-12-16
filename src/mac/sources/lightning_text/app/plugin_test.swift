@@ -327,6 +327,21 @@ enum PluginTest {
                 """
             check(evaluate(plusVisible) == "true", "single selected root has an accessible add button at startup")
             capture(controller.window, "-root")
+            func checkEditExit(_ key: String) {
+                _ = evaluate("""
+                    document.querySelector('.map-container').dispatchEvent(
+                        new KeyboardEvent('keydown',{key:'F2',bubbles:true,cancelable:true}))
+                    """)
+                check(evaluate("String(!!document.getElementById('input-box') && document.getElementById('add-child').hidden)") == "true",
+                      "editing hides the plus")
+                _ = evaluate("""
+                    document.getElementById('input-box').dispatchEvent(
+                        new KeyboardEvent('keydown',{key:'\(key)',bubbles:true,cancelable:true}))
+                    """)
+                check(evaluate(plusVisible) == "true", "plus restored after unchanged edit with \(key)")
+            }
+            checkEditExit("Escape")
+            checkEditExit("Enter")
             _ = evaluate("document.getElementById('larger').click()")
             check(wait { evaluate(plusVisible) == "true" }, "node button stays aligned after zoom")
             _ = evaluate("document.getElementById('center').click();document.getElementById('add-child').click()")
@@ -344,6 +359,9 @@ enum PluginTest {
             check(saved.contains("中文测试") && !doc.isDirty, "save commits inline edit")
             check(wait { evaluate(plusVisible) == "true" }, "child button follows new selection after inline edit")
             check(!saved.contains("add-child"), "node control is not serialized")
+            checkEditExit("Escape")
+            checkEditExit("Enter")
+            check(!doc.isDirty, "unchanged child edit keeps the file clean")
             capture(controller.window, "-map")
             controller.undo(nil)
             try web.flush()
@@ -431,18 +449,30 @@ enum PluginTest {
             guard wait({ controller.activeWebEditor?.ready == true }), let map = controller.activeWebEditor else { return 1 }
             let selectedLayout = "document.querySelector('#layouts [aria-checked=true]')?.dataset.layout"
             func chooseLayout(_ layout: String) {
-                _ = evaluate("document.getElementById('layout').click(); document.querySelector('#layouts [data-layout=\(layout)]').click()")
+                _ = evaluate("document.querySelector('#layouts [data-layout=\(layout)]').click()")
             }
-            check(evaluate(selectedLayout) == "balanced" && evaluate("document.querySelector('#layout span').textContent") == "双向展开",
+            check(evaluate(selectedLayout) == "balanced" && evaluate("document.querySelector('#layouts [aria-checked=true]').title") == "双向展开",
                   "localized default layout for old files")
             let balancedHeight = evaluate("String(document.querySelector('.me-nodes').offsetHeight)")
-            _ = evaluate("document.getElementById('layout').click()")
-            check(evaluate("String(!document.getElementById('layouts').hidden && document.querySelectorAll('#layouts svg').length === 5)") == "true",
-                  "layout picker opens with five previews")
+            check(evaluate("""
+                String((() => {
+                  const group = document.querySelector('#redo + #layouts[role=radiogroup]')
+                  const items = [...group.querySelectorAll('button[role=radio]')]
+                  return items.length === 5 && items.filter(b=>b.tabIndex===0).length===1 &&
+                    items.every(b=>b.title && b.querySelector('svg') && b.offsetWidth>0 &&
+                      b.offsetTop===items[0].offsetTop && b.title===b.getAttribute('aria-label'))
+                })())
+                """) == "true", "five labeled inline layout icons beside redo")
             capture(controller.window, "-layouts")
-            _ = evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
-            check(evaluate("String(document.getElementById('layouts').hidden)") == "true" && !controller.activeDocument.isDirty,
-                  "dismissing the layout picker leaves the file clean")
+            chooseLayout("balanced")
+            check(!controller.activeDocument.isDirty, "reselecting current layout leaves document clean")
+            _ = evaluate("""
+              document.querySelector('#layouts [aria-checked=true]').dispatchEvent(
+                new KeyboardEvent('keydown',{key:'ArrowRight', bubbles:true, cancelable:true}))
+              """)
+            check(evaluate(selectedLayout) == "right", "keyboard selects next layout")
+            controller.undo(nil)
+            check(wait { evaluate(selectedLayout) == "balanced" }, "keyboard layout changes undo")
             for layout in ["right", "left", "compact", "balanced", "down"] {
                 chooseLayout(layout)
                 let geometry = evaluate("""

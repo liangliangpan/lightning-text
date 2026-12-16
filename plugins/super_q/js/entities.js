@@ -26,7 +26,7 @@
   E.resetPlayer = function (x, y) {
     p.x = x; p.y = y; p.vx = p.vy = 0; p.dir = 1; p.onGround = false; p.state = 'play'; p.invuln = 0; p.star = 0;
     p.squash = 0; p.phase = 0; p.t = 0; p.done = false; p.combo = 0; p.jumpBuf = 0; p.coyote = 0;
-    Object.assign(p,{swim:0, duck:false, climb:null, entering:0, cut:false, skid:false, sprint:0, fireCd:0, transit:null, portalLock:false, boost:0, riding:null, groundY:y, wasY:y});
+    Object.assign(p,{unlockedGate:false, swim:0, duck:false, climb:null, entering:0, cut:false, skid:false, sprint:0, fireCd:0, transit:null, portalLock:false, boost:0, riding:null, groundY:y, wasY:y});
     p.h=p.power?1.62:0.9;
     p.mesh.position.set(x,y,0);
     p.mesh.userData.body.scale.setScalar(p.h/1.1);
@@ -36,13 +36,13 @@
     for (const list of [enemies, items, balls, plats]) { for (const o of list) W.release(o.mesh); list.length = 0; }
     for (const d of L.enemies) spawnEnemy(d);
     for (const d of L.items){
-      if(d.kind==='shard'&&(SM.G.shards[L.index]&(1<<d.slot)))continue;
+      if(d.kind==='shard'&&(SM.G.runMask&(1<<d.slot)))continue;
       E.spawnItem(d);
     }
     for (const d of L.plats) {
       const mesh = M.platform(d.w,d.mode); W.scene.add(mesh); mesh.position.set(d.x+d.w/2,d.y,0);
       if(d.mode==='wheel')mesh.position.x+=d.range;
-      plats.push({...d,x:d.x+(d.mode==='wheel'?d.range:0), x0:d.x, y0:d.y, dx:0, dy:0, t:0, drop:0, mesh});
+      plats.push({...d,x:d.x+(d.mode==='wheel'?d.range:0), x0:d.x, y0:d.y, dx:0, dy:0, t:0, drop:0, trip:0, mesh});
     }
     E.resetPlayer(L.startX, L.G);
     E.clock=0; E.boss=null; E.bolts=[];
@@ -55,6 +55,7 @@
     const k = d.kind, mesh = k === 'koopa' ? M.koopa() : k === 'goomba' ? M.goomba() : M.drone(k);
     W.scene.add(mesh);
     const e = { kind: k, home:d.x, base:d.y, range:d.range || 2, x: d.x, y: d.y, vx: 0, vy: 0, w: 0.72, h: 0.8, dir: -1, state: 'walk', t: 0, active: false, mesh, speed: k === 'koopa' ? 1.0 : 1.25, anim: Math.random() * 6 };
+    if(k==='drum')e.w=1.56;
     if(k==='tosser'){
       e.orb=M.fireball(); e.orb.visible=false;
       e.aim=0; e.spent=false; W.lg.add(e.orb);
@@ -65,11 +66,11 @@
   }
   E.spawnItem = function (d) {
     const k = d.kind === 'power' ? (p.power === 0 ? 'mushroom' : 'flower') : d.kind;
-    const mesh = k==='shard'?M.shard():k === 'coin' || k === 'popcoin' ? M.coin() : k === 'mushroom' ? M.mushroom(0xe8232b) : k === '1up' ? M.mushroom(0x2fae3c) : k === 'flower' ? M.flower() : M.star();
+    const mesh = k==='shard'?M.shard(SM.G.shards[SM.G.level]&(1<<d.slot)):k === 'coin' || k === 'popcoin' ? M.coin() : k === 'mushroom' ? M.mushroom(0xe8232b) : k === '1up' ? M.mushroom(0x2fae3c) : k === 'flower' ? M.flower() : M.star();
     W.scene.add(mesh);
     const isCoin = k==='shard' || k === 'coin' || k === 'popcoin';
     const it = { kind: k, slot:d.slot, x: d.x, y: isCoin ? d.y + 0.2 : d.y, vx: d.starter ? 3.6 : k === 'star' ? 2.4 : 1.5, vy: k === 'popcoin' ? 11 : 0, w: isCoin ? 0.5 : 0.7, h: isCoin ? 0.6 : 0.7,
-      state: isCoin ? 'move' : 'emerge', t: 0, y1: d.y + 1, mesh };
+      state: isCoin || d.ready ? 'move' : 'emerge', t: 0, y1: d.y + 1, mesh };
     mesh.position.set(it.x, isCoin ? it.y + 0.3 : it.y, 0);
     items.push(it);
     return it;
@@ -128,6 +129,27 @@
     return true;
   }
 
+  function openGate(o,dt){
+    const {lock,G}=W.level;
+    if(!lock||p.unlockedGate||o.y>=G+3||o.y+o.h<=G)return false;
+    if(Math.abs(o.x+o.vx*dt-lock-0.5)>0.51+o.w/2)return false;
+    p.unlockedGate=true;
+    W.spark(lock+0.5,G+1.4,0x59ffe2,18,4);A.sfx.bell();
+    return true;
+  }
+
+  function rebound(e){
+    if(!p.holding)return 11.5;
+    if(e.kind!=='drum'||Math.abs(p.vx)<4.9)return 16.5;
+    const dir=Math.sign(p.vx);
+    const next=enemies.find(o=>o.kind==='drum'&&o.state==='walk'&&(o.x-e.x)*dir>0&&Math.abs(o.x-e.x)<6);
+    if(!next)return 16.5;
+    // Vary the rebound height, never move the player sideways. Two gravity values
+    // give time of flight v * (1/gUp + 1/sqrt(gUp*gDown)) at equal heights.
+    const flight=(next.x-p.x)/(dir*Math.max(WALK,Math.abs(p.vx)));
+    return THREE.MathUtils.clamp((flight+0.005)/(1/GRAV_UP+1/Math.sqrt(GRAV_UP*GRAV_DOWN)),10,19.3);
+  }
+
   function updateEnemy(e, dt) {
     if(e.orb)e.orb.visible=false;
     if (e.state === 'dead') { e.t += dt; e.vy -= 36 * dt; e.y += e.vy * dt; e.mesh.position.y = e.y; e.mesh.rotation.x += dt * 9; return e.y > -6; }
@@ -174,10 +196,12 @@
       e.dir = Math.cos(e.t*1.45)<0 ? -1 : 1;
     } else {
     if (e.kind==='hopper' && e.vy===0 && e.t>1.6) { e.vy=12; e.t=0; }
-    if (e.state==='walk' && !e.vy &&
+    if(e.stun>0)e.stun-=dt;
+    if (e.state==='walk' && !e.vy && !(e.stun>0) &&
         ((e.x-e.home)*e.dir>e.range+0.65 || !W.solidAt(Math.floor(e.x+e.dir*0.48),Math.floor(e.y-0.08)))) e.dir*=-1;
     e.vy = Math.max(-20,e.vy-40*dt);
-    e.vx = e.state==='shell' ? 0 : e.dir * (e.state === 'shellMove' ? 10 : e.speed);
+    e.vx = e.state==='shell'||e.stun>0 ? 0 : e.dir * (e.state === 'shellMove' ? 10 : e.speed);
+    if(e.state==='shellMove')openGate(e,dt);
     if (W.moveX(e, e.vx * dt)) { e.dir = -e.dir; if (e.state === 'shellMove') A.sfx.bump(); }
     if (W.moveY(e, e.vy * dt)) e.vy = 0;
     if (e.y < -5) return false;
@@ -189,7 +213,8 @@
       ud.feet[0].position.y = 0.08 + Math.max(0, Math.cos(e.anim)) * 0.07; ud.feet[1].position.y = 0.08 + Math.max(0, -Math.cos(e.anim)) * 0.07;
       ud.body.rotation.z = Math.sin(e.anim) * 0.07; e.mesh.rotation.y = e.dir * 0.75;
     } else if (e.kind!=='koopa') {
-      e.mesh.rotation.y = e.dir*0.6;
+      e.mesh.rotation.y = e.dir*(e.kind==='shield'?1.06:0.6);
+      if(e.kind==='shield')ud.main.emissive.set(e.stun>0?0x794318:0);
       ud.body.scale.y = e.kind==='hopper' && e.t>1.3 ? 0.65 : 1 + Math.sin(e.anim)*0.07;
       ud.body.rotation.z=Math.sin(e.t*5)*0.1;
       for (const [i,fin] of ud.fins.entries()) fin.rotation.z=(i?1:-1)*Math.sin(e.t*14)*0.6;
@@ -207,10 +232,11 @@
       if (p.star > 0) { A.sfx.kick(); killEnemy(e, 200); }
       else if (e.state === 'shell') { e.state = 'shellMove'; e.dir = p.x < e.x ? 1 : -1; A.sfx.kick(); p.invuln = Math.max(p.invuln, 0.12); }
       else if (e.kind !== 'jelly' && e.kind !== 'sprout' && p.vy < 0 && p.wasY >= e.y + e.h - 0.24) {
-        A.sfx.stomp(p.combo); p.vy = p.holding ? 16.5 : 11.5; p.onGround = false; p.coyote = 0; p.riding = null; p.boost=0.12;
+        A.sfx.stomp(p.combo); p.vy=rebound(e);
+        if(e.kind==='drum')W.spark(e.x,e.y+0.8,0x82ffea,9,4); p.onGround = false; p.coyote = 0; p.riding = null; p.boost=0.12;
         const sc=100*2**Math.min(p.combo,4); p.cut=false;p.combo++;
         if(p.combo===6){SM.G.addLife(); A.sfx.oneup();W.popup(e.x,e.y+1.2,'1UP','#94ff74');}
-        else{SM.G.addScore(sc);W.popup(e.x,e.y+1.2,String(sc));}
+        else{SM.G.addScore(sc);W.popup(e.x,e.y+1.2,(p.combo>1?p.combo+SM.t('连踩  ','x  '):'')+sc);}
         if (e.kind === 'koopa') { e.state = 'shell'; e.chain=0; e.h = 0.55; } else { e.state = 'squash'; e.t = 0; }
       } else hurt();
     }
@@ -225,12 +251,17 @@
   function updateBall(b, dt) {
     b.t += dt; b.vy -= 34 * dt;
     let dead = false;
-    if (W.moveX(b, b.vx * dt)) dead = true;
+    if (openGate(b,dt)||W.moveX(b, b.vx * dt)) dead = true;
     else if (W.moveY(b, b.vy * dt)) { if (b.vy < 0) b.vy = 7.5; else dead = true; }
     if (b.y < -3 || b.t > 2.2) dead = true;
     if (!dead) for (const e of enemies) {
       if (!e.mesh.visible || e.state === 'dead' || e.state === 'squash') continue;
-      if (W.overlap(b, e)) { A.sfx.kick(); killEnemy(e, 200); dead = true; break; }
+      if (W.overlap(b, e)) {
+        if(e.kind==='shield'&&e.dir*b.vx<0){
+          e.dir*=-1;e.stun=0.85;A.sfx.clang();W.spark(e.x,e.y+0.6,0x70eeff,8,3);
+        }else{A.sfx.kick();killEnemy(e,200);}
+        dead=true;break;
+      }
     }
     if (!dead && E.boss && E.boss.hp>0 && W.overlap(b,E.boss)) { E.hitBoss(); dead=true; }
     if (dead) { W.spark(b.x, b.y + 0.15, 0xff9a2a, 6, 3); W.release(b.mesh); return false; }
@@ -334,7 +365,7 @@
     p.jumpBuf=inp.jumpPressed?0.14:Math.max(0,p.jumpBuf-dt);
     p.coyote=p.onGround?0.105:Math.max(0,p.coyote-dt);
     p.boost=Math.max(0,p.boost-dt);
-    const flow=water&&W.level.flows.find(a=>p.x>=a.x&&p.x<a.x+a.w);
+    const flow=water&&W.level.flows.find(a=>p.x>=a.x&&p.x<a.x+a.w&&(!a.top||p.y>=W.level.G+6));
     if (water) {
       p.swim=Math.max(0,p.swim-dt);
       if (p.jumpBuf>0 && p.swim===0) {
@@ -345,6 +376,7 @@
       p.vy=Math.max(inp.down?-5.5:-2.3-sink*0.5,p.vy-((inp.down?23:9.6)+sink)*dt);
     } else {
       if (p.jumpBuf>0 && p.coyote>0) {
+        if(p.riding?.mode==='cart')p.vx=THREE.MathUtils.clamp(p.vx+p.riding.dx/dt,-RUN,RUN);
         p.cut=false; p.vy=JUMP_V+Math.max(0,Math.abs(p.vx)-WALK)*0.19;
         p.onGround=false; p.coyote=0; p.jumpBuf=0; p.riding=null; A.sfx.jump(p.power>0);
       }
@@ -374,6 +406,7 @@
       const launch=f.mode==='spring' && p.onGround && p.y<=f.y && p.y>=f.y-0.5;
       if (launch || (py>=f.y-f.dy-0.045 && p.y<=f.y+Math.max(0,-f.dy)+0.001 && p.vy<=0)) {
         p.y=f.y; p.vy=0; p.onGround=true; p.riding=f; W.moveX(p,f.dx);
+        if(f.mode==='cart'&&!f.trip)f.trip=dt;
         if(f.mode==='fall' && !f.drop) f.drop=dt;
         if(f.mode==='spring') {
           p.vy=22.7; p.boost=0.74; p.onGround=false; p.riding=null; p.coyote=p.jumpBuf=0;
@@ -407,6 +440,24 @@
         f.y=f.y0+Math.sin(f.t*f.speed)*f.range;
       }
       if(f.mode==='lift') f.y=f.y0+Math.sin(f.t*f.speed)*f.range;
+      if(f.mode==='cart'&&f.trip){
+        f.trip+=dt;
+        const duration=f.range/f.speed;
+        const offset=Math.min(duration,f.trip-0.35,2*duration+2-f.trip);
+        f.x=f.x0+Math.max(0,offset)*f.speed;
+        if(f.trip>=2*duration+2)f.trip=0;
+      }
+      if(f.mode==='chain'){
+        if(!f.trip&&p.x>=f.trigger&&p.x<f.trigger+19)f.trip=dt;
+        if(f.trip){
+          f.trip+=dt;
+          const age=f.trip-f.delay;
+          f.mesh.rotation.z=age>-0.45&&age<0?Math.sin(62*age)*0.075:0;
+          f.y=f.y0-18*Math.max(0,age)**2;
+          f.mesh.visible=f.y>0;
+          if(f.trip>5.5){f.trip=0;oldY=f.y=f.y0;f.mesh.visible=true;}
+        }
+      }
       if(f.drop) {
         f.drop+=dt;
         // Respawn must not sweep through the pit.

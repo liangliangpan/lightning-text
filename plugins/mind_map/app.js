@@ -102,13 +102,19 @@ function installChildButton(map, cn) {
     add.hidden = true
     editor.addChild()
   }
-  map.container.addEventListener('focusout', update)
+  // MindElixir removes the editor inside its blur handler. WebKit then
+  // skips focusout, and an unchanged label emits no finishEdit operation.
+  // Watch only the immediate editor host, never the topic subtree.
+  const editors = new MutationObserver(update)
+  editors.observe(map.nodes, {childList:true})
+  map.container.addEventListener('blur', update, true)
   map.map.addEventListener('transitionend', update)
   document.addEventListener('visibilitychange', update)
   update()
   return () => {
     for (const name of events) map.bus.removeListener(name, update)
-    map.container.removeEventListener('focusout', update)
+    editors.disconnect()
+    map.container.removeEventListener('blur', update, true)
     map.map.removeEventListener('transitionend', update)
     document.removeEventListener('visibilitychange', update)
     add.remove()

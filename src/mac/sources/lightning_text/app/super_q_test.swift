@@ -52,7 +52,7 @@ enum SuperQTest {
             }
         }
         guard let game = lib.plugins.first(where: { $0.id == id }) else { print("superq FAIL missing"); return 1 }
-        check(game.title == "超级小Q" && Set(game.manifest.name.values) == ["超级小Q"], "localized title")
+        check(game.manifest.name["zh-Hans"] == "超级小Q" && game.manifest.name["en"] == "Super Q", "localized title")
         check(game.isSuperQ && !game.pinned && !game.enabled && game.manifest.defaultEnabled == false &&
               game.manifest.isTool && game.manifest.permissions == [], "default off and no grants")
         controller.newPlugin(id)
@@ -74,6 +74,9 @@ enum SuperQTest {
         js("window.advanceHidden = dt => {if(document.hidden) SM.G.tick(dt)}")
         test("return document.title==='超级小Q' && document.querySelector('h1').textContent===document.title", "matching page title")
         capture("title")
+        test("document.getElementById('language').click();return document.documentElement.lang==='en' && document.title==='Super Q' && document.getElementById('bPause').textContent==='Pause'", "English title and HUD")
+        check(wait { GameProgress.current["language"] as? String == "en" }, "persist English")
+        capture("english")
         test("document.querySelector('[data-do=map]').click(); return document.querySelectorAll('[data-level]:disabled').length===31", "map locks")
         capture("map")
         js("document.querySelector('[data-level]').click();advanceHidden(1.1)")
@@ -105,9 +108,20 @@ enum SuperQTest {
         stars[0] = 2
         saveStars(stars)
         check((GameProgress.current["shards"] as? [Int])?.first == 3, "merge per-course collections")
+        func saveBest(_ cs: Int, _ score: Int) {
+            var records = Array(repeating: ["cs":0, "score":0], count: 32)
+            records[0] = ["cs":cs, "score":score]
+            GameProgress.save(["open":5, "done":[0], "hi":250, "muted":true, "records":records])
+        }
+        saveBest(2500, 120)
+        saveBest(2600, 240)
+        saveBest(-1, 250)
+        GameProgress.save(["open":6, "done":[0], "hi":300, "muted":false, "language":"bad"])
         controller.closeTab()
         controller.newPlugin(id)
         guard wait({ controller.activeWebEditor?.ready == true }) else { return 1 }
+        test("return document.title==='Super Q' && SM.G.records[0].score===240 && SM.G.records[0].cs===2500", "language and independent bests restored")
+        test("document.getElementById('language').click();return document.title==='超级小Q'", "switch back to Chinese")
         test("return SM.G.unlocked===5 && SM.audio.muted && SM.G.hi===250", "restore after reopening")
         test("return SM.G.shards[0]===3 && SM.G.shards[1]===0", "restore collected stars")
         // Optional full campaign. The recording contains only counts and button
@@ -166,6 +180,10 @@ enum SuperQTest {
                 let mask = GameProgress.current["shards"] as? [Int] ?? []
                 return mask.count == 32 && mask.dropFirst().contains { $0 != 0 }
             }, "collectibles persisted via the SDK")
+            check(wait {
+                guard let records = GameProgress.current["records"] as? [[String: Int]] else { return false }
+                return records.count == 32 && records.allSatisfy { ($0["score"] ?? 0) > 0 && ($0["cs"] ?? 0) > 0 }
+            }, "all course records persisted via SDK")
             capture("win")
             print("campaign", js("String([SM.G.score,SM.G.lives,SM.G.coins,SM.G.shards.join('')])"))
             js("document.querySelector('[data-do=map]').click()")

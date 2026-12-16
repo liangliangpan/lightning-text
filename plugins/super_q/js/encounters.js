@@ -62,12 +62,21 @@
     ['leap','pulse','dash'], ['pair','leap','dash'], ['leap','dash','pair','pulse'],
     ['dash','pair','leap','dash','leap']
   ];
+  const finales=[
+    ['rush'],['wave','dash'],['slam','leap'],['cross','dash'],
+    ['return','leap'],['fan','pair'],['storm','rush'],['eclipse','slam','return']
+  ];
+  SM.attacks={dash:'冲刺',leap:'跳砸',pulse:'脉冲',pair:'双脉冲',rush:'疾冲',
+    wave:'波浪',slam:'震地',cross:'双层脉冲',return:'回旋',fan:'扇形波',storm:'落雷',eclipse:'日蚀落雷'};
+  E.aimed=a=>['storm','eclipse','leap','slam'].includes(a);
+  E.dashes=a=>a==='dash'||a==='rush';
+  E.leaps=a=>a==='leap'||a==='slam';
   SM.guardNames=['铜铃','涡轮','飞岩','双炬','晚星','霜刃','雷鸣','日蚀'];
   function startGuard(a){
     const mesh=M.drone('guard',a.rank);
     W.lg.add(mesh);
     E.boss={...a,mesh,x:a.right-3,y:W.level.G,w:1.95,h:1.85,dir:-1,phase:'rest',
-      count:0,remaining:1.1,shield:0,max:a.hp,attack:'', flash:0,circuit:0};
+      count:0,finalStep:0,remaining:1.1,shield:0,max:a.hp,attack:'', flash:0,circuit:0};
     A.sfx.alarm(); SM.G.playMusic();
   }
   function removeBolts() {
@@ -85,45 +94,62 @@
       b.mesh.visible=false; removeBolts(); W.firework(b.x,b.y+2); SM.G.playMusic();
     }
   };
-  function fire(b) {
+  function fire(b,kind='',dir=b.dir,dy=0,vy=0) {
     const mesh=M.fireball(); mesh.scale.setScalar(1.55); W.lg.add(mesh);
-    E.bolts.push({x:b.x,y:b.y+0.48,vx:b.dir*(4.3+b.rank*0.29),w:0.46,h:0.43,mesh});
+    const drop=kind==='drop';
+    E.bolts.push({x:drop?b.target:b.x+(dy?dir*1.35:0),y:drop?13:b.y+0.48+dy,
+      vx:drop?0:dir*(4.3+b.rank*0.29),vy:drop?-13:vy,kind,t:0,w:0.46,h:0.43,mesh});
     A.sfx.fire();
   }
   function guardStep(b,dt) {
     const p=E.p;
     p.x=THREE.MathUtils.clamp(p.x,b.left,b.right); p.mesh.position.x=p.x;
+    if(!b.final&&(b.hp*2<=b.max||b.circuit)){
+      b.final=true;W.spark(b.x,b.y+1.8,0xff9647,16,5);A.sfx.clang();
+      if(b.phase==='rest')b.remaining=Math.min(0.38,b.remaining);
+    }
     b.remaining-=dt; b.shield=Math.max(0,b.shield-dt); b.flash=Math.max(0,b.flash-dt);
     if(b.remaining<=0) {
       if(b.phase==='rest'){
         b.phase='warn'; b.remaining=0.96-b.rank*0.045;
-        const list=patterns[b.rank]; b.attack=list[b.count++%list.length];
+        const list=(b.final?finales:patterns)[b.rank];
+        b.attack=list[(b.final?b.finalStep++:b.count)%list.length];b.count++;
+        if(b.final)b.remaining=Math.max(b.remaining,E.aimed(b.attack)?1:0.82);
         b.dir=b.x>p.x?-1:1;
-        if(b.attack==='dash') b.dir=b.x>(b.left+b.right)/2?-1:1;
+        if(E.dashes(b.attack)) b.dir=b.x>(b.left+b.right)/2?-1:1;
         b.target=THREE.MathUtils.clamp(p.x,b.left+1.2,b.right-1.2);
         A.sfx.alarm(b.attack);
       } else if(b.phase==='warn') {
         b.phase='move'; b.from=b.x;
-        if(b.attack==='dash') b.target=b.dir===1?b.right-1.3:b.left+1.3;
-        b.duration=b.remaining=b.attack==='dash'?2.25-b.rank*0.13:b.attack==='leap'?1.15:1.04;
-        if(b.attack==='pulse'||b.attack==='pair') fire(b);
-        b.second=b.attack==='pair';
+        if(E.dashes(b.attack)) b.target=b.dir===1?b.right-1.3:b.left+1.3;
+        b.duration=b.remaining=b.attack==='rush'?1.27:b.attack==='dash'?2.25-b.rank*0.13:E.leaps(b.attack)?1.15:1.04;
+        const a=b.attack;
+        if(a==='wave'||a==='return')fire(b,a);
+        if(a==='pulse'||a==='pair'||a==='fan'||a==='cross'||a==='eclipse')fire(b);
+        if(a==='cross')fire(b,'',b.dir,3.25);
+        if(a==='fan')for(const rise of [1.75,3.5])fire(b,'',b.dir,0,rise);
+        if(a==='storm'||a==='eclipse')fire(b,'drop');
+        b.second=a==='pair';
       } else {
-        if(b.attack==='leap') { W.dust(b.x,b.y); A.sfx.bump(); }
-        b.y=W.level.G; b.phase='rest'; b.remaining=1.46-b.rank*0.08;
+        b.y=W.level.G;
+        if(E.leaps(b.attack)){
+          W.dust(b.x,b.y); A.sfx.bump();
+          if(b.attack==='slam')for(const d of [-1,1])fire(b,'',d);
+        }
+        b.phase='rest'; b.remaining=b.final?0.68:1.46-b.rank*0.08;
       }
     }
     if(b.phase==='move'){
       const t=1-b.remaining/b.duration;
-      if(b.attack==='dash'||b.attack==='leap') b.x=b.from+(b.target-b.from)*t;
-      if(b.attack==='leap') b.y=W.level.G+Math.sin(t*Math.PI)*4.2;
+      if(E.dashes(b.attack)||E.leaps(b.attack)) b.x=b.from+(b.target-b.from)*t;
+      if(E.leaps(b.attack)) b.y=W.level.G+Math.sin(t*Math.PI)*4.2;
       if(b.second&&t>0.83){fire(b); b.second=false;}
     }
     const m=b.mesh, warn=b.phase==='warn';
     m.position.set(b.x,b.y,0);
     m.rotation.y=b.dir*0.67;
     m.userData.body.scale.y=warn?0.88+Math.sin(E.clock*32)*0.05:1;
-    m.userData.glow.emissive.set(warn?0xff3b05:0x19e9ff);
+    m.userData.glow.emissive.set(warn?0xff3b05:b.final?0xff9d21:0x19e9ff);
     m.userData.main.emissive.set(b.flash?0xfff4aa:warn?0x852312:0);
     const node=E.liveSwitch(b);
     if(node && Math.abs(p.x-node.x)<0.77 && p.y+p.h>=node.y-0.4 && p.y<node.y+0.4){
@@ -137,9 +163,15 @@
       } else if (b.flash<=0) E.hurt();
     }
     for(let i=E.bolts.length-1;i>=0;i--){
-      const o=E.bolts[i]; o.x+=o.vx*dt; o.mesh.position.set(o.x,o.y+0.19,0);
+      const o=E.bolts[i];
+      o.t+=dt;o.x+=o.vx*dt;o.y+=o.vy*dt;
+      if(o.kind==='wave')o.y=W.level.G+0.35+1.55*Math.sin(4*o.t)**2;
+      if(o.kind==='return'&&!o.turned&&(o.t>1.3||o.x<=b.left+0.2||o.x>=b.right-0.2)){
+        o.vx*=-1;o.turned=true;W.spark(o.x,o.y,0xffb944,6,3);
+      }
+      o.mesh.position.set(o.x,o.y+0.19,0);
       const hit=W.overlap(p,o);
-      if(hit || o.x<b.left || o.x>b.right){
+      if(hit || o.y<W.level.G || o.y>14 || o.x<b.left || o.x>b.right){
         if(hit) E.hurt();
         W.release(o.mesh); E.bolts.splice(i,1);
       }

@@ -39,7 +39,9 @@ p{font-size:14px;color:#c1dbe9;margin:1em 0 0}
 .atlas header button{margin-left:auto}
 .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:1.35em;margin-top:1.2em}
 .region{font-size:1.04em;color:var(--amber);margin:.45em 0}
-.grid button{display:flex;align-items:center;justify-content:space-between;width:100%;margin:4px 0;font-size:clamp(12px,1.25vw,16px);padding:.5em .7em;border-radius:9px;white-space:nowrap}
+.grid button{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;width:100%;margin:4px 0;font-size:clamp(12px,1.25vw,16px);padding:.5em .7em;border-radius:9px;white-space:nowrap}
+.record{flex:0 0 100%;color:#99ebdb;font-size:.85em;font-weight:500;text-align:left;line-height:1.4;font-variant-numeric:tabular-nums}
+.result b{color:#68ffcf}
 .grid button.here{border-color:var(--amber)}
 .grid button:disabled{background:#061b321f;border-color:transparent;color:#93acc0}
 .grid b{color:#65e5c5;min-width:1em}
@@ -47,7 +49,7 @@ p{font-size:14px;color:#c1dbe9;margin:1em 0 0}
 .grid .gems{margin-left:auto;margin-right:.35em;font-size:1em}
 .gems .empty,#stats #shards .empty{font-size:1em;color:#7594a9}
 p.gems{font-size:20px;margin:.3em 0}
-@media(max-width:975px){#stats .best{display:none}.grid button{font-size:12px}}
+@media(max-width:975px){.grid{grid-template-columns:repeat(3,1fr)}#stats .best{display:none}.grid button{font-size:12px}}
 @media(max-width:430px){#stats{font-size:11px;gap:.45em}.grid button{font-size:11px}.atlas header span{font-size:11px}}
 body[data-state=intro] #overlay{background:linear-gradient(transparent 15%,#0820399c,transparent 85%)}
 .intro{text-align:center;text-shadow:0 4px 9px #092438}
@@ -88,28 +90,43 @@ body[data-state=intro] #overlay{background:linear-gradient(transparent 15%,#0820
  body[data-state=title] #overlay{place-items:end center;padding:0 0 8vh;background:linear-gradient(transparent 25%,#081d38fa 78%)}
  .cover{text-align:center}.wordmark,.cover .actions{justify-content:center}h1{font-size:15vw}.shortcuts{display:none}
 }
+@media(max-width:660px){.grid{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:392px){.grid{grid-template-columns:1fr}.atlas{width:100%}}
+body[data-state=map] #overlay{align-items:safe center;padding:10px}
+#language{position:fixed;top:max(16px,env(safe-area-inset-top));right:3%;z-index:3;font-size:14px;letter-spacing:.02em;background:#102e4add;padding:.5em 1em}
+#language:focus-visible,#language:hover{background:#256375}
+#btns #bLang{color:#9df6df;font-weight:800}
+#stats #bestLabel,#stats #timerLabel{font-size:inherit}
+#guard,#tip,#notice{max-width:95%;white-space:normal;text-wrap:balance}
+:lang(en) .atlas{width:min(1160px,96vw)}
+:lang(en) .grid button{font-size:clamp(11px,1.1vw,15px);padding-inline:.44em}
+:lang(en) .shortcuts{max-width:92vw;line-height:2}
+@media(max-width:900px){#top{flex-wrap:wrap;gap:5px}}
+@media(max-height:490px){#language{top:6px;right:8px;font-size:12px}}
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
 <div id="hud">
   <div id="top">
-    <div id="stats"><b id="world"></b><b id="shards" title="本关星芒"></b><b id="score"></b><span class="best">最高 <b id="hi"></b></span>
-      <span class="gold">● <b id="coins"></b></span><span>♥ <b id="lives"></b></span><span>时间 <b id="time"></b></span><div id="bar"></div>
+    <div id="stats"><b id="world"></b><b id="shards" title="本关星芒"></b><b id="score"></b><span class="best"><span id="bestLabel">最高</span> <b id="hi"></b></span>
+      <span class="gold">● <b id="coins"></b></span><span>♥ <b id="lives"></b></span><span><span id="timerLabel">时间</span> <b id="time"></b></span><div id="bar"></div>
     </div>
-    <div id="btns"><button id="bMap" title="L">选关</button><button id="bCam" title="C">视角</button><button id="bMute" title="M"></button><button id="bPause" title="P">暂停</button></div>
+    <div id="btns"><button id="bLang"></button><button id="bMap" title="L">选关</button><button id="bCam" title="C">视角</button><button id="bMute" title="M"></button><button id="bPause" title="P">暂停</button></div>
   </div>
   <div id="tip"></div><div id="notice"></div><div id="guard"></div>
 </div>
+<button id="language" hidden></button>
 <div id="overlay"></div>
 <div id="touch">
   <div><button data-k="left">◀</button> <button data-k="right">▶</button> <button data-k="up">↑</button> <button data-k="down">↓</button></div>
-  <div><button data-k="run">跑</button> <button data-k="jump">跳</button></div>
+  <div><button id="runLabel" data-k="run">跑</button> <button id="jumpLabel" data-k="jump">跳</button></div>
 </div>
 <script src="vendor/three.min.js"></script>
 <script src="js/textures.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/models.js"></script>
+<script src="js/language.js"></script>
 <script src="js/level.js"></script>
 <script src="js/world.js"></script>
 <script src="js/scenery.js"></script>

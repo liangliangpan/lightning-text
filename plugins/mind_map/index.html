@@ -17,20 +17,15 @@
     button:disabled { opacity:.38 }
     i { height:16px; border-left:1px solid var(--edge); margin:0 5px }
     #smaller { margin-left:auto }
-    #layout, #layouts button { display:flex; align-items:center; gap:7px; cursor:pointer }
-    #layout { padding:3px 8px; background:color-mix(in srgb, currentColor 5%, transparent); border:1px solid var(--edge) }
-    #layout::after { content:""; width:5px; height:5px; border:solid currentColor; border-width:0 1.5px 1.5px 0;
-      transform:translateY(-1px) rotate(45deg); margin:0 2px 0 3px }
-    #layout svg { width:26px; height:18px }
-    #layout[aria-expanded=true] { color:var(--brand); border-color:var(--brand) }
-    #layouts { position:fixed; z-index:100; padding:5px; border:1px solid var(--edge); border-radius:11px;
-      background:var(--surface); box-shadow:0 6px 24px #10182a26; max-height:calc(100vh - 58px); overflow:auto;
-      width:min(188px, 100vw - 24px); user-select:none }
-    #layouts button { width:100%; padding:7px 10px; border-radius:7px; gap:12px }
-    #layouts button[aria-checked=true] { color:var(--brand); background:color-mix(in srgb,var(--brand) 11%,transparent) }
-    #layouts button[aria-checked=true]::after { content:"✓"; margin-left:auto; font-weight:600 }
-    #layouts button:focus-visible { outline:2px solid var(--brand); outline-offset:-2px }
-    #layouts svg { width:40px; height:26px }
+    #layouts { display:flex; flex:none; gap:2px; padding:2px; margin:0 4px;
+      border:1px solid var(--edge); border-radius:9px; background:color-mix(in srgb,currentColor 4%,transparent) }
+    #layouts button { display:grid; place-items:center; cursor:pointer; padding:3px clamp(3px,.65vw,8px);
+      border-radius:6px; color:color-mix(in srgb,currentColor 80%,transparent) }
+    #layouts button:disabled { cursor:default }
+    #layouts button[aria-checked=true] { color:var(--brand); background:color-mix(in srgb,var(--brand) 14%,var(--surface));
+      box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--brand) 55%,transparent) }
+    #layouts button:focus-visible { outline:2px solid var(--brand); outline-offset:-1px }
+    #layouts svg { width:clamp(23px,3.4vw,32px); height:20px; pointer-events:none }
     #export { display:flex; gap:5px; align-items:center; color:var(--brand); font-weight:500 }
     #export[hidden] { display:none }
     #export svg { width:16px }
@@ -64,7 +59,12 @@
     #png footer { display:flex; justify-content:flex-end; gap:8px; border-top:1px solid var(--edge); padding-top:13px }
     #png button { background:var(--edge); padding:6px 16px }
     #png-confirm { background:#1469c7 !important; color:white }
-    @media (max-width:570px) { #layout span { display:none } nav { gap:1px; padding-inline:5px } nav button { padding-inline:5px } }
+    @media (max-width:760px) { nav { gap:1px; padding-inline:5px } nav button { padding-inline:5px } }
+    @media (max-width:615px) {
+      nav { flex-wrap:wrap; row-gap:4px }
+      #layouts { order:1; margin:auto; flex:1 0 92%; justify-content:center }
+      #layouts button { flex:1; max-width:64px }
+    }
     #map { flex:1; min-height:0; width:100%; overflow:hidden }
     #map .map-container { background-image:none }
     /* Presets live on the canvas so they don't overwrite saved node styles. */
@@ -123,14 +123,13 @@
   <nav>
     <button id="child"></button><button id="sibling"></button><i></i>
     <button id="undo" disabled></button><button id="redo" disabled></button>
-    <button id="layout" aria-haspopup="menu" aria-controls="layouts" aria-expanded="false"></button>
+    <div id="layouts" role="radiogroup"></div>
     <button id="smaller">−</button><button id="center"></button><button id="larger">＋</button>
     <i></i><button id="export" aria-haspopup="dialog" hidden>
       <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true">
         <path d="M10 12V2m-4 4 4-4 4 4M5 9H3v8h14V9h-2"/>
       </svg><span></span></button>
   </nav>
-  <div id="layouts" role="menu" hidden></div>
   <div id="map"></div>
   <dialog id="formats"></dialog>
   <dialog id="png" aria-labelledby="png-title">

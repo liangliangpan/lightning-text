@@ -97,6 +97,7 @@
     const mills=[];
     if(!mine&&!sea&&!keep){
       for(let x=8;x<L.w+12;x+=23+random()*18){
+        if(L.plats.some(f=>f.mode==='chain'&&Math.abs(x-f.x)<7))continue;
         if(high||ocean) {
           put(low,kind==='dusk'?0xffcd73:0xff825f,x,7.6,-14,1.36,1.62,1.36);
           put(low,0xffedb2,x,7.6,-14,1.37,0.59,1.37);
@@ -109,6 +110,67 @@
           put(low,0x915f41,x,5.3,-6.74,0.26);
         }
       }
+    }
+    // A landmark is part of the background batch. Only the hands, flywheel
+    // and lanterns have their own transforms, and only animate when nearby.
+    const props=[];
+    function prop(x,y,z,kind){
+      const m=new THREE.Group();g.add(m);m.position.set(x,y,z);
+      m.name=kind;props.push(m);return m;
+    }
+    if(L.dial){
+      const x=L.dial-5.65;
+      put(box,0x574769,x,5,-8,6.5,17,2);
+      put(cone,0x38405f,x,15,-8,5,5,4);
+      put(low,0x343459,x,9,-6.8,2.96,2.96,0.28);
+      put(torus,0xda9863,x,9,-6.45,2.83,2.83,0.65);
+      for(let j=0;j<12;j++){
+        const a=j*Math.PI/6;
+        put(box,0xffdb93,x+2.27*Math.sin(a),9+2.27*Math.cos(a),-6.3,
+          0.13,j%3?0.34:0.63,0.18,-a,true);
+      }
+      const hands=prop(x,9,-6.1,'clock'),gold=light(0xffcf76);
+      add(hands,box,gold,0,0.94,0,0.12,2.16,0.12);
+      const hour=prop(x,9,-6.12,'hour');
+      add(hour,box,gold,0.68,0,0,1.48,0.22,0.13);
+      add(hands,sphere,solid(0xda704a),0,0,0.12,0.25);
+    }
+    if(L.wreck){
+      const x=L.wreck;
+      for(let i=0;i<4;i++)
+        put(box,i%2?0x514469:0x654b63,x,2+i*0.78,-6,10+i*2,0.81,0.95,-0.13);
+      for(let j=-3;j<=3;j++)put(torus,0xf7ba65,x+2*j,3.77-j*0.26,-5.3,0.34);
+      put(box,0x613958,x+0.52,7.6,-6,0.34,9,0.46,-0.13);
+      put(box,0x875563,x+1,10.4,-6,7,0.16,0.28,-0.13);
+      for(let j=0;j<5;j++)put(box,0x85bac0,x+1.3+j*0.19,10-j*0.78,-5.72,5-j*0.5,0.8,0.24,-0.13);
+      const lightbox=prop(x-5.8,5.8,-5,'wreck');
+      add(lightbox,sphere,light(0xfcd991),0,0,0,0.32,0.49,0.32);
+      add(lightbox,torus,solid(0x99685e),0,0,0,0.46,0.66,0.36);
+    }
+    const bridge=L.plats.find(f=>f.mode==='chain');
+    if(bridge){
+      const x=bridge.x+9;
+      for(const side of [-1,1]){
+        put(box,near,x+side*9,4,-7,1.5,15,1.8);
+        put(cone,0xcf635b,x+side*9,12,-7,1.46,2.4,1.46);
+      }
+      for(let j=-8;j<=8;j++){
+        const y=6+j*j*0.06;
+        put(box,near,x+j,y,-7,1.49,0.2,0.26,Math.atan(j*0.12));
+        put(box,far,x+j,y/2,-7,0.095,y,0.1);
+        put(low,0xffbc82,x+j,y,-6.72,0.14,0.14,0.14,0,true);
+      }
+    }
+    for(const f of L.plats)if(f.mode==='cart'){
+      const x=f.x+8;
+      const wheel=prop(x,6.4,-5.2,'wheel'),brass=solid(0xad6541);
+      add(wheel,torus,brass,0,0,0,3.25,3.25,1.7);
+      add(wheel,torus,light(0x6098ac),0,0,0.24,2.86,2.86,0.5);
+      add(wheel,sphere,brass,0,0,0.1,0.8,0.8,0.47);
+      for(let i=0;i<4;i++)add(wheel,box,brass,0,0,0,0.28,6.4,0.35).rotation.z=i*0.785;
+      for(const d of [-1,1])put(box,near,x+2*d,2.4,-5.6,1.1,10,0.85,d*0.45);
+      put(box,0xd18957,f.x+8,f.y-1.04,0,16,0.19,1);
+      for(let j=0;j<16;j++)put(box,0x653a43,f.x+j+0.5,f.y-1.22,0,0.28,0.22,1.42);
     }
     const tmp=new THREE.Object3D(), color=new THREE.Color();
     for(const {geo,glow,entries} of batches.values()){
@@ -188,15 +250,24 @@
           add(g,box,color,x+dx,y+(pass?s*0.14:0),-0.41,pass?0.46:0.88,0.11,0.12).rotation.z=-s*0.78;
       }
     }
+    const bars=L.lock?new THREE.Group():null;
+    if(bars){
+      g.add(bars);bars.position.set(L.lock+0.5,L.G,0);
+      const bronze=solid(0x9d5141),gold=light(0xffb637);
+      for(const x of [-0.36,0,0.36])add(bars,cyl,bronze,x,1.5,0,0.11,3,0.11);
+      for(const y of [0.15,2.85])add(bars,box,gold,0,y,0,1,0.18,0.6);
+      add(bars,torus,gold,0,1.35,0.32,0.41);
+      add(bars,box,light(0xff6948),0,1.35,0.32,0.35,0.35,0.23).rotation.z=0.785;
+    }
     const currents=L.flows.map(a=>{
       const bubbles=new THREE.Group();g.add(bubbles);
       const foam=light(0x8ee1fc);
       for(let k=0;k<18;k++){
-        const droplet=add(bubbles,torus,foam,a.x+random()*a.w,L.G+random()*9,-1.1,0.07+random()*0.085);
+        const droplet=add(bubbles,torus,foam,a.x+random()*a.w,L.G+(a.top?6+random()*3:random()*9),-1.1,0.07+random()*0.085);
         droplet.userData.start=droplet.position.clone();
       }
       for(let j=0;j<3;j++)for(const s of [-1,1]){
-        add(g,box,foam,a.x+1+j*3,L.G+6+s*0.19,-1,0.62,0.085,0.09).rotation.z=-s*Math.sign(a.vx)*0.72;
+        add(g,box,foam,a.x+1+j*3,L.G+(a.top?8:6)+s*0.19,-1,0.62,0.085,0.09).rotation.z=-s*Math.sign(a.vx)*0.72;
       }
       return bubbles;
     });
@@ -247,6 +318,7 @@
     }
     const danger=add(g,torus,light(0xff5535),0,2.1,0,1.18,0.51,0.38);
     danger.rotation.x=Math.PI/2;
+    const guide=L.arena?add(g,box,light(0xffb552),0,7.55,-0.55,0.09,11,0.09):null;
     const shadow=add(g,new THREE.PlaneGeometry(1.3,0.78),
       new THREE.MeshBasicMaterial({map:T.k.shadowBlob,transparent:true,depthWrite:false}));
     shadow.rotation.x=-Math.PI/2;shadow.castShadow=false;
@@ -255,6 +327,12 @@
       const {E,G}=SM, p=E.p, b=E.boss;
       const home=W.cover.visible;
       atmosphere(t,home?7:W.camera.position.x);
+      for(const m of props){
+        m.visible=Math.abs(m.position.x-W.camera.position.x)<W.halfW*1.7+10;
+        if(!m.visible)continue;
+        if(m.name==='wreck')m.position.y=5.8+0.25*Math.sin(t*2);
+        else m.rotation.z=E.clock*(m.name==='wheel'?-0.61:m.name==='hour'?-0.019:-0.23);
+      }
       for(const {rim,a} of wheels)rim.rotation.z=E.clock*a.speed;
       beams.forEach((o,i)=>o.rotation.z=E.rotorAngle(L.rotors[i]));
       for(const {node,ring,crystal} of switches){
@@ -264,6 +342,7 @@
         crystal.material.color.set(active?0x49ffe1:0x665778);
         crystal.rotation.set(0,E.clock*1.7,Math.PI/4);
       }
+      if(bars)bars.visible=!p.unlockedGate;
       currents.forEach((group,i)=>{
         const a=L.flows[i];
         for(const bubble of group.children){
@@ -298,14 +377,18 @@
         grate.material.color.set(v.warning?(Math.sin(t*32)>0?0xff4d15:0xffde5a):0x311b34);
       }
       if(warning){
-        warning.visible=!!b?.hp&&b.phase==='warn'&&b.attack!=='leap';
+        warning.visible=!!b?.hp&&b.phase==='warn'&&!E.aimed(b.attack);
         if(warning.visible){
-          warning.position.set(b.x,L.G+(b.attack==='dash'?0.28:0.69),0.52);
+          warning.position.set(b.x,L.G+(E.dashes(b.attack)?0.28:0.69),0.52);
           warning.scale.x=b.dir*(0.95+Math.sin(E.clock*18)*0.08);
         }
       }
-      danger.visible=!!b?.hp && b.attack==='leap' && b.phase!=='rest';
+      danger.visible=!!b?.hp && E.aimed(b.attack) && b.phase!=='rest';
       if(danger.visible)danger.position.x=b.target;
+      if(guide){
+        guide.visible=danger.visible&&!E.leaps(b.attack)&&b.phase==='warn';
+        if(guide.visible){guide.position.x=b.target;guide.scale.x=0.1+0.06*Math.sin(E.clock*32);}
+      }
       let floor=-1;
       for(let y=Math.floor(p.y)-1;y>=0;y--)if(W.tileAt(Math.floor(p.x),y)){floor=y+1;break;}
       for(const f of E.lists.plats)if(f.mesh.visible&&f.x<=p.x&&p.x<=f.x+f.w&&f.y<=p.y+0.01)floor=Math.max(floor,f.y);

@@ -118,8 +118,11 @@
   };
 
   // ---------- 碰撞 ----------
-  W.tileAt = function (c, ty) { return c < 0 || c >= W.w || ty < 0 || ty >= W.H ? null : W.tiles[ty * W.w + c]; };
-  W.solidAt = function (c, ty) { if (c < 0 || c >= W.w) return true; if (ty < 0 || ty >= W.H) return false; return !!W.tiles[ty * W.w + c]; };
+  W.tileAt = function (c, ty) {
+    const tile=c < 0 || c >= W.w || ty < 0 || ty >= W.H ? null : W.tiles[ty * W.w + c];
+    return tile?.type==='gate'&&SM.E.p.unlockedGate?null:tile;
+  };
+  W.solidAt = function (c, ty) { if (c < 0 || c >= W.w) return true; if (ty < 0 || ty >= W.H) return false; return !!W.tileAt(c,ty); };
   function hits(x, y, w, h) {
     const x0 = Math.floor(x - w / 2 + EPS), x1 = Math.floor(x + w / 2 - EPS), y0 = Math.floor(y + EPS), y1 = Math.floor(y + h - EPS);
     for (let r = y0; r <= y1; r++) for (let c = x0; c <= x1; c++) if (W.solidAt(c, r)) return true;
