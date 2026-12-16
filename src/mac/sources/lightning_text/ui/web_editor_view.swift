@@ -69,6 +69,14 @@ final class WebEditorView: NSView {
     private(set) var presenting = false
     var canPresent: Bool { ready && buffer.plugin.isDrawIO }
     private let requests = PluginRequests()
+    private struct Interface: Equatable {
+        let locale = Localizer.chinese ? "zh-Hans" : "en"
+        let name = SettingsStore.shared.settings.colorScheme
+        let theme = SettingsStore.shared.settings.currentTheme
+        var dark: Bool { theme.base != "Light" }
+        var json: [String: Any] { ["name": name, "dark": dark, "colors": theme.colors] }
+    }
+    private var lastInterface: Interface?
     private var environment: PluginEnvironment?
     private var previousValues: [String: PluginValue] = [:]
     private var authorized: Set<String> = []
@@ -97,6 +105,8 @@ final class WebEditorView: NSView {
         super.init(frame: .zero)
         NotificationCenter.default.addObserver(self, selector: #selector(pluginChanged),
                                                name: .pluginsChanged, object: PluginLibrary.shared)
+        NotificationCenter.default.addObserver(self, selector: #selector(syncInterface),
+                                               name: .lightningTextSettingsChanged, object: SettingsStore.shared)
         message.alignment = .center
         message.lineBreakMode = .byWordWrapping
         message.maximumNumberOfLines = 3
@@ -120,7 +130,7 @@ final class WebEditorView: NSView {
         hiddenAt = nil
         releaseAfterFlush = false
         if window != nil {
-            if webView == nil { reload() }
+            if webView == nil { reload() } else { syncInterface() }
             requests.setFilesActive(environment?.activeTab["id"] == document.pluginTabID)
         } else if webView != nil {
             requests.setFilesActive(false)
@@ -203,6 +213,7 @@ final class WebEditorView: NSView {
         requests.resetFiles()
         requests.cancel()
         environment = nil
+        lastInterface = nil
         if ready { send(["action": "dispose"]) }
         timeout?.invalidate()
         eviction?.invalidate()
@@ -289,6 +300,18 @@ final class WebEditorView: NSView {
         return PluginLibrary.shared.plugins.first { $0.id == plugin.id && $0.manifest.version == plugin.manifest.version }
     }
 
+    // A detached page catches up once on reattachment. During open the SDK
+    // queues this command behind the initial snapshot.
+    @objc private func syncInterface() {
+        guard window != nil, let previous = lastInterface else { return }
+        let next = Interface()
+        guard previous != next, registered?.canOpen == true else { return }
+        lastInterface = next
+        var update: [String: Any] = ["action": "interface", "locale": next.locale]
+        if previous.name != next.name || previous.theme != next.theme { update["theme"] = next.json }
+        send(update)
+    }
+
     @objc private func pluginChanged() {
         guard webView != nil, environment != nil else { return }
         guard let current = registered, current.canOpen else {
@@ -306,6 +329,7 @@ final class WebEditorView: NSView {
         if authorized != next || cliApprovals != current.cliApprovals { requests.cancel() }
         cliApprovals = current.cliApprovals
         authorized = next
+        syncInterface()
         if let host { updateEnvironment(host.pluginEnvironment()) }
         if current.effectiveValues != previousValues {
             previousValues = current.effectiveValues
@@ -432,11 +456,13 @@ final class WebEditorView: NSView {
             previousValues = current.effectiveValues
             authorized = current.canOpen ? current.grants ?? [] : []
             cliApprovals = current.cliApprovals
+            let interface = Interface()
+            lastInterface = interface
             var options: [String: Any] = ["action": "load", "settings": previousValues.mapValues(\.object), "environment": context.json,
                   "tabId": document.pluginTabID, "mode": buffer.isNew ? "new" : (buffer.isDirty ? "restore" : "open"),
                   "text": postmanSession ?? buffer.content, "postman": plugin.isPostman, "converter": plugin.isConverter,
-                  "embeddedEditor": plugin.isDrawIO, "tool": plugin.manifest.isTool, "locale": Localizer.chinese ? "zh-Hans" : "en",
-                  "dark": SettingsStore.shared.settings.currentTheme.base != "Light"]
+                  "embeddedEditor": plugin.isDrawIO, "tool": plugin.manifest.isTool, "locale": interface.locale,
+                  "dark": interface.dark, "theme": interface.json]
             if plugin.isSuperQ { options["progress"] = GameProgress.current }
             if plugin.isConverter { options["selectedMode"] = ConverterMode.selected.rawValue }
             if plugin.isBuiltIn && plugin.id == PluginLibrary.mapID { options["mindMap"] = true }

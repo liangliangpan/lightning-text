@@ -18,6 +18,15 @@ for manifest in sorted(source.glob("*/manifest.json")):
     if manifest.parent.is_symlink() or any(f.is_symlink() for f in manifest.parent.rglob("*")):
         raise SystemExit("Links are not supported inside plug-ins")
     shutil.copytree(manifest.parent, target / plugin_id, ignore=shutil.ignore_patterns(".*"))
+    # Use draw.io's App.main callback in the signed copy only. The embed
+    # protocol has no command for changing the live interface language.
+    if plugin_id == "org.lightningtext.drawio":
+        bootstrap = target / plugin_id / "vendor/js/bootstrap.js.deflate"
+        script = zlib.decompress(bootstrap.read_bytes(), -15)
+        if script.count(b"App.main();") != 1:
+            raise SystemExit("Review draw.io bootstrap callback after upstream change")
+        script = script.replace(b"App.main();", b"App.main(ui => { window.diagramUI = ui; });")
+        bootstrap.write_bytes(zlib.compress(script, 9)[2:-4])
     # Keep the game sources readable in Git. The signed tool loads these
     # raw DEFLATE streams through the existing offline URL scheme.
     if plugin_id == "org.lightningtext.superq":

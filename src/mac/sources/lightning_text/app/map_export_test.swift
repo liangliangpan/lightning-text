@@ -99,6 +99,13 @@ enum MapExportTest {
             guard openPNG() else { print("map export FAIL PNG dialog", js("byID('notice').textContent")); return 1 }
             check(js("document.querySelector('#scales input:checked').value") == "2", "default 2x scale")
             capture("png")
+            let language = SettingsStore.shared.settings.language
+            js("byID('background').value='white'")
+            SettingsStore.shared.mutate { $0.language = language == "en" ? "zh-Hans" : "en" }
+            check(wait { js("byID('png-title').textContent") == (language == "en" ? "导出 PNG 图片" : "Export PNG") },
+                  "language follows settings in an open export dialog")
+            check(js("byID('background').value") == "white", "language switch retains export choices")
+            SettingsStore.shared.mutate { $0.language = language }
             js("byID('png-cancel').click()")
             check(wait { js("String(!byID('export').disabled)") == "true" } && !names.contains("计划.png"),
                   "PNG cancel before save")

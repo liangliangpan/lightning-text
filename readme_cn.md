@@ -16,7 +16,7 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 ![LightningText 编辑 Swift 文件](screenshots/editor.png)
 <!-- /online-only -->
 
-按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 **1.0 构建号 18**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
+按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 **1.0 构建号 19**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
 
 ## 快速上手
 
@@ -206,6 +206,8 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 **两篇文档**　选中第一篇，右键另一标签并选择在右侧打开。两侧独立维护选区、滚动和撤销。保存、查找与撤销作用于当前焦点所在一侧。双击分隔线可以平分宽度。
 
 **图片**　用 ⌘V 粘贴截图。保存 Markdown 时，图片写入同目录的 `assets/`，正文保存相对链接。移动文档时请带上该目录。删除正文链接不会自动删除图片文件。
+
+切换界面语言或主题时，已打开的流程图和脑图会同步更新，保留未保存的编辑和撤销记录。
 
 **流程图**　打开 `.drawio`、`.drawio.xml` 或新建流程图。画布加载后，点击眼睛图标进入只读演示模式，可查看尚未保存的改动、切换页面和缩放。Esc 返回编辑。切换标签或重启后会恢复该图的演示模式，无需额外分栏。
 

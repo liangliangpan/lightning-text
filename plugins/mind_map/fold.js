@@ -10,7 +10,7 @@ export async function initWithFolding(map, data, cn, isComposing) {
     try { layout() } finally { root.children = children }
   }
 
-  function decorate() {
+  function decorate(force = false) {
     const root = map.nodes.querySelector('.me-root')
     let control = root.querySelector('.me-epd')
     if (map.nodeData.children?.length) {
@@ -25,7 +25,7 @@ export async function initWithFolding(map, data, cn, isComposing) {
     for (const button of map.nodes.querySelectorAll('.me-epd')) {
       const open = button.classList.contains('minus')
       const count = open ? '' : String(button.previousElementSibling.nodeObj.children.length)
-      if (button.dataset.count === count) continue
+      if (!force && button.dataset.count === count) continue
       button.dataset.count = count
       button.setAttribute('role', 'button')
       button.setAttribute('aria-expanded', String(open))
@@ -34,7 +34,11 @@ export async function initWithFolding(map, data, cn, isComposing) {
       button.setAttribute('aria-label', button.title)
     }
   }
-  map.bus.addListener('linkDiv', decorate)
+  map.bus.addListener('linkDiv', () => decorate())
+  LT.on('languageChanged', locale => {
+    cn = locale === 'zh-Hans'
+    decorate(true)
+  })
 
   // Layout can change both the size and the transform origin of the canvas.
   // Anchor the topic across a rebuild, including consecutive undo/redo steps.

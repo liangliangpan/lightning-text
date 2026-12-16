@@ -5,6 +5,7 @@ import {initWithFolding} from './fold.js'
 import {installExport} from './export.js'
 
 let view, unsubscribe, removeChildButton, removeLayouts, composing = false, editingID
+let documentTheme
 const button = id => document.getElementById(id)
 document.addEventListener('input', event => {
   if (event.target.id === 'input-box') LT.changed()
@@ -59,12 +60,10 @@ function setupToolbar(cn) {
 
 // Keep the button out of the topic DOM. It follows the canvas when panning
 // and stays the same size at every zoom without modifying the saved map.
-function installChildButton(map, cn) {
+function installChildButton(map) {
   const add = document.createElement('button')
   add.id = 'add-child'
   add.hidden = true
-  add.title = cn ? '添加子主题 (Tab)' : 'Add child (Tab)'
-  add.setAttribute('aria-label', add.title)
   map.map.appendChild(add)
   let pending = false
   function place() {
@@ -143,20 +142,54 @@ function historyChanged() {
   LT.changed()
 }
 
+// MindElixir captures the locale object and renders its menu only once.
+function updateLanguage(locale, exportMap) {
+  const cn = locale === 'zh-Hans'
+  setupToolbar(cn)
+  installExport(view, cn, commitLabel, exportMap)
+  view.newTopicName = cn ? '新主题' : 'New topic'
+  const labels = Object.assign(view.contextMenu.locale, cn ? zh_CN : en)
+  const keys = {add_child:'addChild', add_parent:'addParent', add_sibling:'addSibling',
+    remove_child:'removeNode', fucus:'focus', unfucus:'cancelFocus', up:'moveUp', down:'moveDown',
+    link:'link', 'link-bidirectional':'linkBidirectional', summary:'summary'}
+  for (const [id, key] of Object.entries(keys)) {
+    const item = button('cm-' + id)
+    if (item) item.firstElementChild.textContent = labels[key]
+  }
+  const tip = view.container.querySelector('.tips')
+  if (tip) tip.textContent = labels.clickTips
+  const add = button('add-child')
+  add.title = cn ? '添加子主题 (Tab)' : 'Add child (Tab)'
+  add.setAttribute('aria-label', add.title)
+}
+
+function displayTheme({dark, colors}) {
+  const root = document.documentElement
+  root.classList.toggle('dark', dark)
+  root.style.setProperty('--brand', colors.accent || '')
+  root.style.setProperty('--surface', colors.panelBackground || '')
+  const base = dark ? MindElixir.DARK_THEME : MindElixir.THEME
+  const cssVar = {...base.cssVar}
+  if (colors.background) cssVar['--bgcolor'] = colors.background
+  if (colors.foreground) cssVar['--color'] = colors.foreground
+  return {...base, cssVar}
+}
+
 const editor = {
   async open({mode,text,locale,dark,settings = {},exportMap}) {
     const cn = locale?.startsWith('zh')
-    document.documentElement.classList.toggle('dark', dark)
-    setupToolbar(cn)
     const data = mode === 'new' ? MindElixir.new(settings.centralTopic?.trim() || (cn ? '中心主题' : 'Central topic')) : decode(text)
+    // Keep the serialized palette stable across appearance changes and undo.
+    documentTheme = data.theme || (dark ? MindElixir.DARK_THEME : MindElixir.THEME)
+    delete data.theme
     unsubscribe?.()
     removeChildButton?.()
     removeLayouts?.()
     view?.destroy()
     view = new MindElixir({
       el: '#map', direction: MindElixir.SIDE, editable: true, allowUndo: true, toolBar: false,
-      theme: dark ? MindElixir.DARK_THEME : MindElixir.THEME,
-      contextMenu: {locale: cn ? zh_CN : en}, newTopicName: cn ? '新主题' : 'New topic'
+      theme: displayTheme(LT.theme),
+      contextMenu: {locale: {...(cn ? zh_CN : en)}}
     })
     setLayoutStyle(view, data)
     await initWithFolding(view, data, cn, () => composing)
@@ -166,8 +199,14 @@ const editor = {
     })
     unsubscribe = view.historyStack.subscribe(historyChanged)
     removeLayouts = installLayouts(view, cn, () => composing)
-    installExport(view, cn, commitLabel, exportMap)
-    removeChildButton = installChildButton(view, cn)
+    removeChildButton = installChildButton(view)
+    updateLanguage(locale, exportMap)
+    LT.on('languageChanged', next => updateLanguage(next, exportMap))
+    LT.on('themeChanged', theme => {
+      // Redraw the connectors without recreating topics or blurring the IME.
+      view.changeTheme(displayTheme(theme), false)
+      view.linkDiv()
+    })
     view.selectNode(view.findEle(view.nodeData.id))
     view.container.focus()
   },
@@ -175,6 +214,7 @@ const editor = {
     if (reason !== 'checkpoint') commitLabel()
     if (composing) throw Error('IME_BUSY')
     const data = view.getData()
+    data.theme = documentTheme
     const input = document.getElementById('input-box')
     if (input) {
       // Preserve the active label for crash recovery without blurring the IME.

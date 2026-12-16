@@ -69,6 +69,12 @@ LT.register({
   open({ settings, environment, tabId, locale, dark }) {
     document.documentElement.lang = locale
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+    if ('theme' in LT) {
+      unsubscribe.push(LT.on('languageChanged', value => { document.documentElement.lang = value }))
+      unsubscribe.push(LT.on('themeChanged', value => {
+        document.documentElement.style.colorScheme = value.dark ? 'dark' : 'light'
+      }))
+    }
     render()
     for (const event of ['tabsChanged', 'activeTabChanged', 'activeTabTitleChanged', 'settingsChanged']) {
       unsubscribe.push(LT.on(event, render))
@@ -154,6 +160,10 @@ Every web plug-in sees `LT.environment.project`. It is `null` until a folder ope
 | `activeTabTitleChanged` | Tab objects | Display title changes on switch, first-line edit or Save As |
 | `projectChanged` | Project objects or `null` | Path changes, even without a tab switch |
 | `settingsChanged` | Effective settings | Saved values change |
+| `languageChanged` | Locale string | The interface switches between `en` and `zh-Hans` |
+| `themeChanged` | Theme object | The selected theme, its base or color overrides change |
+
+Since Build 19, web tools and editors can read `LT.locale` and `LT.theme` without new permissions or manifest fields. The frozen theme has `name`, `dark` (true for Monokai-based themes) and `colors` (frozen custom hex overrides, possibly empty). The initial `open` snapshot includes `theme` alongside `locale` and `dark`. Both getters update before either event fires. Opening does not emit events. Detached pages catch up on return. On earlier hosts, check `'theme' in LT` before subscribing to avoid `INVALID_EVENT`.
 
 ```js
 const stop = LT.on('activeTabTitleChanged', (current, previous) => {

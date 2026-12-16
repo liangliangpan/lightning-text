@@ -157,12 +157,24 @@ function dimensions(graphic, scale, pad) {
 
 function options(graphic, cn) {
   const dialog = $('png'), preview = $('png-preview'), bg = $('background'), margin = $('margin')
-  $('png-title').textContent = cn ? '导出 PNG 图片' : 'Export PNG'
-  $('scale-label').textContent = cn ? '分辨率' : 'Scale'
-  bg.labels[0].textContent = cn ? '背景' : 'Background'
-  margin.nextElementSibling.textContent = cn ? '保留边距' : 'Include margins'
-  $('png-cancel').textContent = cn ? '取消' : 'Cancel'
-  $('png-confirm').textContent = cn ? '导出…' : 'Export…'
+  function translate() {
+    $('png-title').textContent = cn ? '导出 PNG 图片' : 'Export PNG'
+    $('scale-label').textContent = cn ? '分辨率' : 'Scale'
+    bg.labels[0].textContent = cn ? '背景' : 'Background'
+    margin.nextElementSibling.textContent = cn ? '保留边距' : 'Include margins'
+    $('png-cancel').textContent = cn ? '取消' : 'Cancel'
+    $('png-confirm').textContent = cn ? '导出…' : 'Export…'
+    const choice = bg.value
+    bg.replaceChildren(new Option(cn ? '当前主题' : 'Current theme', 'theme'),
+      new Option(cn ? '白色' : 'White', 'white'), new Option(cn ? '透明' : 'Transparent', 'none'))
+    if (choice) bg.value = choice
+  }
+  translate()
+  const stop = LT.on('languageChanged', locale => {
+    cn = locale === 'zh-Hans'
+    translate()
+    update()
+  })
   $('png-cancel').onclick = () => dialog.close('cancel')
   $('scales').replaceChildren()
   for (const n of [1,2,3,4]) {
@@ -171,8 +183,6 @@ function options(graphic, cn) {
     label.firstChild.checked = n === 2
     $('scales').append(label)
   }
-  bg.replaceChildren(new Option(cn ? '当前主题' : 'Current theme', 'theme'),
-    new Option(cn ? '白色' : 'White', 'white'), new Option(cn ? '透明' : 'Transparent', 'none'))
   margin.checked = true
   let settings
   function update() {
@@ -195,6 +205,7 @@ function options(graphic, cn) {
   dialog.returnValue = ''
   return new Promise(resolve => {
     dialog.onclose = () => {
+      stop()
       dialog.onchange = dialog.onclose = null
       preview.replaceChildren()
       resolve(dialog.returnValue === 'export' ? settings : null)

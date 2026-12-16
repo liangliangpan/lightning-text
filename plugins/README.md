@@ -69,6 +69,12 @@ LT.register({
   open({ settings, environment, tabId, locale, dark }) {
     document.documentElement.lang = locale
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+    if ('theme' in LT) {
+      unsubscribe.push(LT.on('languageChanged', value => { document.documentElement.lang = value }))
+      unsubscribe.push(LT.on('themeChanged', value => {
+        document.documentElement.style.colorScheme = value.dark ? 'dark' : 'light'
+      }))
+    }
     render()
     for (const event of ['tabsChanged', 'activeTabChanged', 'activeTabTitleChanged', 'settingsChanged']) {
       unsubscribe.push(LT.on(event, render))
@@ -154,6 +160,10 @@ python3 src/mac/tools/pack_plugin.py /path/to/TabInfo /tmp/TabInfo.ltplugin.zip
 | `activeTabTitleChanged` | 标签对象 | 当前显示的标题变化，包括切换、首行编辑、另存为 |
 | `projectChanged` | 目录对象或 `null` | 项目路径变化，即使活动标签不变也触发 |
 | `settingsChanged` | 有效配置对象 | 用户保存后配置值改变 |
+| `languageChanged` | 语言字符串 | 界面语言在 `en` 和 `zh-Hans` 之间切换 |
+| `themeChanged` | 主题对象 | 当前主题名称、基础主题或自定义颜色变化 |
+
+从 Build 19 起，网页工具和编辑器可直接读取 `LT.locale`、`LT.theme`，无需新增权限或清单字段。只读主题包含 `name`、`dark`（以 Monokai 为基础时为真）和 `colors`（只读的自定义十六进制颜色覆盖项，可为空对象）。`open` 初始快照保留 `locale` 和 `dark`，另含 `theme`。两个属性在通知前一起更新。首次打开不触发事件，已隐藏的页面重新显示时合并同步。兼容旧版宿主时，请先判断 `'theme' in LT` 再订阅，避免 `INVALID_EVENT`。
 
 ```js
 const stop = LT.on('activeTabTitleChanged', (current, previous) => {

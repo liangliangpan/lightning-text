@@ -17,7 +17,11 @@ event, so the adapter watches the dialog's insertion and removal under
 the dialog's close button all return to the editor in both languages.
 
 The vendored files come from the [draw.io v32.8.3 release](https://github.com/jgraph/drawio/releases/tag/v32.8.3).
-The JavaScript, stylesheet, image and language resources are unmodified.
+The checked-in vendor streams are unmodified. During packaging, `bundle_plugins.py`
+adds an `App.main` callback in the bundled bootstrap to expose the editor instance
+inside its own frame. The wrapper uses it for live theme and language changes.
+No SDK is injected into the frame. When updating draw.io, test both directions
+with a pending label, undo history and presentation mode.
 The [upstream README](vendor/README.md), [Apache 2.0 license](vendor/LICENSE)
 and [icon and stencil terms](vendor/STENCILS-LICENSE) ship with the bundle.
 The latter restrict use of those assets with Atlassian products. See the

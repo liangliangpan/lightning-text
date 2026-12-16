@@ -135,20 +135,56 @@ enum DiagramTest {
                 })
                 """)
                 let original = editor.webView
+                let defaults = SettingsStore.shared.settings
+                let appearance = """
+                    (() => {
+                      const w = frame.contentWindow
+                      return [w.mxResources.get('save'), w.Editor.isDarkMode(),
+                        w.document.body.classList.contains('geDarkMode'),
+                        w.document.body.innerText.includes(w.mxResources.get('general'))].join('/')
+                    })()
+                    """
+                SettingsStore.shared.mutate { $0.language = "zh-Hans"; $0.colorScheme = "Light" }
+                check(wait { evaluate(appearance) == "保存/false/false/true" },
+                      "localized live panels and light canvas: " + evaluate(appearance))
+                check(!blank.isDirty && editor.webView === original, "switching appearance keeps clean canvas")
+                SettingsStore.shared.mutate { $0 = defaults }
+                check(wait { evaluate(appearance) == "Save/true/true/true" },
+                      "restore dark English editor: " + evaluate(appearance))
                 showPresentation()
                 check(controller.preview == nil && controller.split == nil, "presentation needs no additional pane")
+                SettingsStore.shared.mutate { $0.language = "zh-Hans"; $0.colorScheme = "Light" }
+                check(wait { editor.presenting && evaluate("""
+                    String(\(dialog)?.getAttribute('aria-label')==='演示模式' &&
+                      !!\(dialog)?.querySelector('button[title="关闭 (Escape)"]') &&
+                      !frame.contentWindow.Editor.isDarkMode())
+                    """) == "true" }, "update presentation in place")
                 bar.previewButton?.performClick(nil)
                 checkDismissed()
+                SettingsStore.shared.mutate { $0 = defaults }
+                check(wait { evaluate(appearance) == "Save/true/true/true" }, "restore after presentation")
                 check(!blank.isDirty && editor.webView === original, "preview keeps the clean editor alive")
                 editor.invoke("insertRectangle")
                 check(wait { blank.pending && blank.isDirty }, "mark modified before coalesced snapshot")
                 check(wait { blank.isDirty && blank.content.contains("vertex=\"1\"") }, "insert rectangle on canvas")
                 check(evaluate("String(exportsSeen)") == "0", "checkpoint reuses draw.io autosave XML")
                 let rectangle = blank.content
+                SettingsStore.shared.mutate { $0.language = "zh-Hans" }
+                check(wait { evaluate(appearance) == "保存/true/true/true" }, "language only")
+                check(blank.content == rectangle && blank.isDirty, "keep unsaved edits through language change")
+                SettingsStore.shared.mutate { $0 = defaults }
+                check(wait { evaluate(appearance) == "Save/true/true/true" }, "restore before undo")
                 controller.undo(nil)
                 check(wait { !blank.isDirty }, "undo restores clean diagram")
                 controller.redo(nil)
                 check(wait { blank.isDirty && blank.content == rectangle }, "redo restores vertex")
+                controller.selectTab(at: 0)
+                SettingsStore.shared.mutate { $0.language = "zh-Hans"; $0.colorScheme = "Light" }
+                controller.selectTab(at: 1)
+                check(wait { evaluate(appearance) == "保存/false/false/true" }, "retained canvas catches up on return")
+                check(editor.webView === original && blank.content == rectangle, "retained unsaved diagram")
+                SettingsStore.shared.mutate { $0 = defaults }
+                check(wait { evaluate(appearance) == "Save/true/true/true" }, "restore after tab switch")
                 try controller.saveSession(to: session)
                 let drafts = try EditorSession.read(from: session)
                 check(drafts.entries.last?.draft?.pluginID == id && drafts.entries.last?.draft?.diagram == nil,
@@ -184,6 +220,12 @@ enum DiagramTest {
                     check(edit == "edited", "inline label editor " + edit)
                 }
                 editLabel("外部修改前")
+                SettingsStore.shared.mutate { $0.colorScheme = "Light"; $0.language = "zh-Hans" }
+                check(wait { evaluate(appearance) == "保存/false/false/true" }, "switch with a pending label")
+                check(evaluate("frame.contentWindow.document.activeElement.textContent") == "外部修改前",
+                      "live label stays editable")
+                SettingsStore.shared.mutate { $0 = defaults }
+                check(wait { evaluate(appearance) == "Save/true/true/true" }, "restore with a pending label")
                 try editor.flush(reason: "checkpoint")
                 check(blank.isDirty && blank.content.contains("外部修改前"),
                       "pre-reload check commits an unreported inline label")

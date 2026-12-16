@@ -304,6 +304,19 @@ enum PluginTest {
             let doc = controller.activeDocument
             try doc.save(to: name)
             let initial = try Data(contentsOf: name)
+            let startupSettings = SettingsStore.shared.settings
+            SettingsStore.shared.mutate { $0.language = "zh-Hans"; $0.colorScheme = "Light" }
+            check(wait { evaluate("""
+                String(document.documentElement.lang==='zh-Hans' && !document.documentElement.classList.contains('dark') &&
+                  document.querySelector('#child').textContent.includes('子主题') &&
+                  document.querySelector('#layouts button').title==='双向展开' &&
+                  document.querySelector('#export span').textContent==='导出' &&
+                  document.querySelector('#cm-add_child span').textContent==='插入子节点' &&
+                  document.querySelector('#add-child').title.includes('添加') &&
+                  document.querySelector('.map-container').style.getPropertyValue('--bgcolor')==='#f6f6f6')
+                """) == "true" }, "live map toolbar, context menu and canvas")
+            try web.flush()
+            check(!doc.isDirty && Data(buffer.content.utf8) == initial, "appearance is not a map edit")
             let edit = """
                 (() => {
                     const input = document.getElementById('input-box')
@@ -348,7 +361,15 @@ enum PluginTest {
             guard wait({ evaluate("String(!!document.getElementById('input-box'))") == "true" }) else {
                 print("plugin FAIL missing input", evaluate("document.body.innerText")); return 1
             }
+            check(evaluate("document.getElementById('input-box').textContent") == "新主题", "new topics follow language")
             check(evaluate(edit) == "ok", "inline edit")
+            SettingsStore.shared.mutate { $0 = startupSettings }
+            check(wait { evaluate("""
+                String(document.documentElement.classList.contains('dark') &&
+                  document.querySelector('#undo').textContent==='Undo' &&
+                  document.querySelector('#input-box')?.textContent==='中文测试 🌿' &&
+                  document.querySelector('.me-epd')?.title==='Collapse branch')
+                """) == "true" }, "switch back during a live edit without losing text")
             check(wait { buffer.content.contains("中文测试") && !buffer.pending }, "inline checkpoint")
             _ = evaluate("document.dispatchEvent(new Event('compositionstart'))")
             check((try? web.flush()) == nil && doc.isDirty, "IME rejects premature save")

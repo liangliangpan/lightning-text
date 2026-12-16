@@ -45,9 +45,21 @@
     scheduleCheckpoint()
   }
   let serial = 0, settings = Object.freeze({}), environment, tabId
+  let locale, theme
+  function setInterface(next) {
+    const oldLocale = locale, oldTheme = theme
+    locale = next.locale
+    if (next.theme) {
+      Object.freeze(next.theme.colors)
+      theme = Object.freeze(next.theme)
+    }
+    if (!oldTheme) return
+    if (locale !== oldLocale) emit('languageChanged', locale, oldLocale)
+    if (theme !== oldTheme) emit('themeChanged', theme, oldTheme)
+  }
   const listeners = new Map()
   function on(event, callback) {
-    if (!['settingsChanged', 'tabsChanged', 'activeTabChanged', 'activeTabTitleChanged', 'projectChanged'].includes(event) ||
+    if (!['languageChanged', 'themeChanged', 'settingsChanged', 'tabsChanged', 'activeTabChanged', 'activeTabTitleChanged', 'projectChanged'].includes(event) ||
         typeof callback !== 'function') throw Error('INVALID_EVENT')
     if (!listeners.has(event)) listeners.set(event, new Set())
     const list = listeners.get(event)
@@ -180,6 +192,8 @@
     log: Object.freeze({
       debug: logger('debug'), info: logger('info'), warn: logger('warn'), error: logger('error')
     }),
+    get locale() { return locale },
+    get theme() { return theme },
     get settings() { return settings },
     get environment() { return environment },
     get tabId() { return tabId },
@@ -209,6 +223,7 @@
   window.dispatchDiagram = command => enqueue(async () => {
     switch (command.action) {
       case 'load': {
+        setInterface(command)
         tabId = command.tabId
         settings = Object.freeze(command.settings)
         setEnvironment(command.environment)
@@ -235,6 +250,9 @@
         post({event: 'ready', text, revision})
         break
       }
+      case 'interface':
+        setInterface(command)
+        break
       case 'environment': {
         const wasCurrent = current()
         setEnvironment(command.environment)

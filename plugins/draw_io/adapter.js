@@ -5,6 +5,53 @@ const invoke = actionName => send({action: 'invokeAction', actionName})
 let opening, commit, lastXML, justCommitted = false
 let presentation
 
+function applyTheme({dark, colors}) {
+  const win = frame.contentWindow
+  const ui = win.diagramUI
+  win.urlParams.dark = String(Number(dark))
+  const style = win.document.body.style
+  style.setProperty('--workspace-color', colors.background || '')
+  style.setProperty('--ge-panel-color', colors.panelBackground || '')
+  style.setProperty('--accent-color', colors.accent || '')
+  if (win.Editor.isDarkMode() !== dark) {
+    ui.setDarkMode(dark)
+    ui.presentation?.ui.setDarkMode(dark)
+  }
+}
+
+// Presentation controls are created once, outside draw.io's panel rebuild.
+function presentationLabels(resources) {
+  return ['pages', 'explore', 'close', 'zoomIn', 'zoomOut', 'fit'].map(key =>
+    resources.get(key) + (key === 'close' ? ' (Escape)' : ''))
+}
+
+function applyLanguage(locale) {
+  const win = frame.contentWindow
+  const lang = locale === 'zh-Hans' ? 'zh' : 'en'
+  if (win.urlParams.lang === lang) return
+  // Only read the packaged dictionary. Unlike setAndPersistLanguage this
+  // path does not touch localStorage, close dialogs or reset the editor.
+  win.mxUtils.get(lang === 'zh' ? 'resources/dia_zh.txt' : 'resources/dia.txt', response => {
+    if (LT.locale !== locale || win.urlParams.lang === lang) return
+    const before = presentation && presentationLabels(win.mxResources)
+    win.mxResources.parse(response.getText())
+    win.urlParams.lang = win.mxLanguage = win.mxClient.language = lang
+    win.document.documentElement.lang = locale
+    win.EditorUi.uiLogKeys = null
+    win.diagramUI.fireEvent(new win.mxEventObject('languageChanged'))
+    if (presentation && before) {
+      const after = presentationLabels(win.mxResources)
+      presentation.setAttribute('aria-label', win.mxResources.get('presentationMode'))
+      for (const button of presentation.querySelectorAll('button[title]')) {
+        const i = before.indexOf(button.title)
+        if (i < 0) continue
+        button.title = after[i]
+        button.setAttribute('aria-label', after[i])
+      }
+    }
+  })
+}
+
 // draw.io 32.8.3 opens an in-frame dialog but sends no embed event on
 // dismissal. Observe only direct body children, never the diagram's SVG.
 async function togglePresentation(report) {
@@ -12,9 +59,7 @@ async function togglePresentation(report) {
   const doc = win.document
   if (!win.mxResources || !doc.body) return
   if (presentation) {
-    const label = win.mxResources.get('close') + ' (Escape)'
-    const close = [...presentation.querySelectorAll('button')].find(button => button.title === label)
-    close?.click()
+    win.diagramUI.presentation.close()
     return
   }
   // Finish a label through the normal snapshot path before the viewer
@@ -101,14 +146,18 @@ window.addEventListener('message', event => {
 })
 
 LT.register({
-  open({mode, text, settings, locale, dark}) {
+  async open({mode, text, settings, locale, dark}) {
     const zh = locale === 'zh-Hans'
     const xml = mode === 'new' ? blank(settings.pageName.trim() || (zh ? '第 1 页' : 'Page-1')) : text
-    return new Promise((resolve, reject) => {
+    await new Promise((resolve, reject) => {
       opening = {xml, resolve, reject}
       frame.src = 'index.html?lang=' + (zh ? 'zh' : 'en') + '&dark=' + Number(dark) +
         '&embed=1&proto=json&offline=1&local=1&stealth=1&plugins=0&noExitBtn=1&saveAndExit=0&modified=0'
     })
+    frame.contentWindow.document.documentElement.lang = locale
+    applyTheme(LT.theme)
+    LT.on('themeChanged', applyTheme)
+    LT.on('languageChanged', applyLanguage)
   },
   snapshot({reason}) {
     // Presentation Mode creates another draw.io UI in the same frame. A

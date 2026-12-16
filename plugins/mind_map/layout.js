@@ -43,18 +43,25 @@ export function setLayoutStyle(map, {direction = SIDE, compact = false}) {
 
 export function installLayouts(map, cn, isComposing) {
   const group = document.getElementById('layouts')
-  group.setAttribute('aria-label', cn ? '布局风格' : 'Layout')
+  function translate(cn) {
+    group.setAttribute('aria-label', cn ? '布局风格' : 'Layout')
+    layouts.forEach((layout, index) => {
+      const item = group.children[index]
+      item.title = cn ? layout.zh : layout.en
+      item.setAttribute('aria-label', item.title)
+    })
+  }
   group.replaceChildren()
   for (const layout of layouts) {
     const item = document.createElement('button')
     item.dataset.layout = layout.id
-    item.title = cn ? layout.zh : layout.en
-    item.setAttribute('aria-label', item.title)
     item.setAttribute('role', 'radio')
     item.innerHTML = preview(layout)
     item.onclick = () => choose(layout)
     group.append(item)
   }
+  translate(cn)
+  const stop = LT.on('languageChanged', locale => translate(locale === 'zh-Hans'))
   function sync() {
     const layout = setLayoutStyle(map, map)
     for (const item of group.children) {
@@ -128,6 +135,7 @@ export function installLayouts(map, cn, isComposing) {
   sync()
   return () => {
     map.bus.removeListener('linkDiv', availability)
+    stop()
     group.onkeydown = null
     group.replaceChildren()
   }

@@ -73,6 +73,10 @@ enum PluginV2Test {
             let js = #"""
             LT.register({open({settings,environment,tabId}){
               window.events = []
+              window.updates = []
+              LT.on('languageChanged', (now, old) => updates.push([old,now,LT.theme.name].join('/')))
+              window.stopTheme = LT.on('themeChanged', (now, old) =>
+                updates.push([old.name,now.name,now.dark,LT.locale,Object.isFrozen(now.colors)].join('/')))
               window.firstProject = environment.project
               LT.on('projectChanged', (value, old) => events.push('project:' + old?.name + ':' + value?.name))
               window.initial = [settings.title,settings.count,settings.mode,settings.details,settings.scale,
@@ -254,6 +258,20 @@ enum PluginV2Test {
             check(wait { results.count == 105 } && results.filter({ $0 }).count == 100, "bounded log rate")
             let initial = eval("initial")
             check(initial == "Alpha/12/last/false/1.5/2/true", "open settings and environment: " + initial)
+            check(eval("LT.locale + '/' + LT.theme.name + '/' + updates.length") == "en/Monokai/0", "initial interface")
+            let initialSettings = SettingsStore.shared.settings
+            SettingsStore.shared.mutate { $0.language = "zh-Hans"; $0.colorScheme = "Light" }
+            SettingsStore.shared.mutate { $0.lineNumbers.toggle() }
+            SettingsStore.shared.mutate {
+                $0.customThemes["Paper"] = CustomTheme(base: "Light", colors: ["background":"#fafafa"])
+                $0.colorScheme = "Paper"
+            }
+            check(wait { eval("updates.join(',')") == "en/zh-Hans/Light,Monokai/Light/false/zh-Hans/true,Light/Paper/false/zh-Hans/true" },
+                  "atomic interface events including a same-base theme, without unrelated updates")
+            _ = eval("stopTheme()")
+            SettingsStore.shared.mutate { $0 = initialSettings }
+            check(wait { eval("updates.length + '/' + LT.locale + '/' + LT.theme.name") == "4/en/Monokai" },
+                  "unsubscribed listener and current interface")
             let wc = #"LT.commands.run('count',{}, {stdin:'a\nb\n'}).then(v=>v.stdout.trim())"#
             check(promise(wc).contains("PERMISSION_DENIED"), "CLI requires consent")
             check(promise("LT.http.get('http://localhost:1')").contains("PERMISSION_DENIED"), "HTTP requires consent")
