@@ -94,7 +94,10 @@
 @property(nonatomic, weak) NSTextField *errorLabel;
 @end
 
-@implementation LTDocumentPreview
+@implementation LTDocumentPreview {
+    BOOL _folderDrag;
+}
+#include "../folder_drop.inc"
 
 // The host loads this principal class only when a preview becomes visible.
 + (instancetype)previewWithOptions:(NSDictionary *)options {

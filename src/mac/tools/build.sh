@@ -80,7 +80,7 @@ cat > "${OUT}/Contents/Info.plist" <<PLIST
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>1.0</string>
-    <key>CFBundleVersion</key><string>19</string>
+    <key>CFBundleVersion</key><string>20</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSAppTransportSecurity</key>
@@ -143,6 +143,13 @@ cat > "${OUT}/Contents/Info.plist" <<PLIST
     </array>
     <key>CFBundleDocumentTypes</key>
     <array>
+        <dict>
+            <key>CFBundleTypeName</key><string>Project Folder</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array><string>public.folder</string></array>
+        </dict>
         <dict>
             <key>CFBundleTypeName</key><string>LightningText Mind Map</string>
             <key>CFBundleTypeRole</key><string>Editor</string>

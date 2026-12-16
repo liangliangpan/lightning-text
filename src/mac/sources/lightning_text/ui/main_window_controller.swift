@@ -137,6 +137,32 @@ final class FlippedContainer: NSView {
 final class RootView: NSView {
     weak var controller: MainWindowController?
 
+    // Finder file URLs need not have a trailing slash. Check the actual
+    // folder again on drop, since it may have disappeared during the drag.
+    private func droppedFolder(_ sender: NSDraggingInfo) -> URL? {
+        guard sender.draggingSourceOperationMask.contains(.copy),
+              sender.draggingPasteboard.availableType(from: [.fileURL]) != nil,
+              let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+                  options: [.urlReadingFileURLsOnly: true]) as? [URL] else { return nil }
+        for url in urls {
+            var directory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: url.path, isDirectory: &directory), directory.boolValue {
+                return URL(fileURLWithPath: url.path, isDirectory: true)
+            }
+        }
+        return nil
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        droppedFolder(sender) == nil ? [] : .copy
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let controller, let folder = droppedFolder(sender) else { return false }
+        controller.open(urls: [folder])
+        return true
+    }
+
     override var isFlipped: Bool { true }
 
     /// Splice the window controller into the responder chain so menu actions
@@ -312,6 +338,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         window.didFocusEditor = { [weak self] view in self?.didFocusEditor(view) }
         window.contentView = rootView
         rootView.controller = self
+        rootView.registerForDraggedTypes([.fileURL])
         rootView.wantsLayer = true
 
         bindRecentMenu()
@@ -690,7 +717,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             syncConsole()
             sidebar.showFiles()
             projectSearch?.root = directory
-            refreshProjectFiles()
+            refreshProjectFiles(revealRoot: true)
             if !sidebarVisible { SettingsStore.shared.mutate { $0.showSidebar = true } }
             layoutChrome()
             scheduleRecovery()
@@ -3065,7 +3092,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     }
 
 
-    private func refreshProjectFiles() {
+    private func refreshProjectFiles(revealRoot: Bool = false) {
         guard let root = projectRoot else { return }
         scanTask?.cancel()
         projectTree = nil
@@ -3077,9 +3104,13 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
                 self.projectTree = tree
                 self.scanningProject = false
                 self.sidebar.reload(tabs: self.tabs, activeIndex: self.activeIndex, tree: tree)
-                if self.sidebarVisible, self.sidebar.showingFiles, self.window?.firstResponder === self.sidebar.list,
-                   let file = self.projectFileIndex(for: self.activeDocument) {
-                    self.sidebar.scrollToFile(file)
+                if self.sidebarVisible, self.sidebar.showingFiles {
+                    if revealRoot {
+                        self.sidebar.revealRoot()
+                    } else if self.window?.firstResponder === self.sidebar.list,
+                              let file = self.projectFileIndex(for: self.activeDocument) {
+                        self.sidebar.scrollToFile(file)
+                    }
                 }
                 if self.overlayPanel != nil, self.overlayMode == .files {
                     self.rebuildOverlayItems(query: self.overlayQuery)

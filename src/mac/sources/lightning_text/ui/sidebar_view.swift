@@ -89,6 +89,18 @@ final class SidebarList: NSView, NSMenuDelegate, NSTextFieldDelegate {
         onResize?()
     }
 
+    // An explicit open should reveal even a previously collapsed root.
+    // Preserve descendant disclosure state and any SSH tree above it.
+    func expandRoot() -> NSRect? {
+        guard let root = tree?.root else { return nil }
+        if expanded.insert(root.url).inserted { rebuildTree() }
+        guard let index = items.firstIndex(where: {
+            if case .folder(let folder) = $0 { return folder === root }
+            return false
+        }) else { return nil }
+        return rect(for: tabRows + index)
+    }
+
     func expandToFile(_ index: Int) -> NSRect? {
         guard let tree, tree.files.indices.contains(index) else { return nil }
         let file = tree.files[index]
@@ -606,6 +618,15 @@ final class SidebarView: NSView {
     func reveal(file index: Int) {
         showFiles()
         scrollToFile(index)
+    }
+
+    func revealRoot() {
+        guard let row = list.expandRoot() else { return }
+        layoutSubtreeIfNeeded()
+        // Keep the open tabs visible when the folder and first entries fit.
+        if !list.visibleRect.contains(row) || row.maxY + 2 * row.height > list.visibleRect.maxY {
+            list.scroll(NSPoint(x: 0, y: row.minY))
+        }
     }
 
     func scrollToFile(_ index: Int) {

@@ -40,6 +40,33 @@ enum DividerHoverTest {
     }
 }
 
+#if DEBUG || LIGHTNINGTEXT_TESTS
+private final class FolderDrag: NSObject, NSDraggingInfo {
+    let draggingPasteboard = NSPasteboard.withUniqueName()
+    var draggingSourceOperationMask: NSDragOperation = .copy
+    weak var draggingDestinationWindow: NSWindow?
+    var draggingLocation = NSPoint.zero
+    var draggedImageLocation = NSPoint.zero
+    var draggedImage: NSImage? { nil }
+    var draggingSource: Any? { nil }
+    var draggingSequenceNumber = 1
+    var draggingFormation: NSDraggingFormation = .default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    var springLoadingHighlight: NSSpringLoadingHighlight = .none
+    func resetSpringLoading() {}
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    override func namesOfPromisedFilesDropped(atDestination dropDestination: URL) -> [String]? { nil }
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions = [], for view: NSView?,
+                                classes: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+                                using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+    func set(_ url: URL) {
+        draggingPasteboard.clearContents()
+        draggingPasteboard.writeObjects([url as NSURL])
+    }
+}
+#endif
+
 enum SidebarTest {
     static func run() -> Int32 {
         let app = NSApplication.shared
@@ -506,6 +533,75 @@ enum SidebarTest {
             controller.open(urls: [child])
             rootMenu.performActionForItem(at: rootMenu.index(of: close))
             check(wait { !controller.scanningProject } && controller.projectRoot == child, "stale menu cannot close another root")
+            #if DEBUG || LIGHTNINGTEXT_TESTS
+            let drag = FolderDrag()
+            defer { drag.draggingPasteboard.releaseGlobally() }
+            drag.draggingDestinationWindow = window
+            guard let target = window.contentView else { return 1 }
+            let types = Bundle.main.object(forInfoDictionaryKey: "CFBundleDocumentTypes") as? [[String: Any]]
+            check(types?.contains { ($0["LSItemContentTypes"] as? [String]) == ["public.folder"] &&
+                $0["LSHandlerRank"] as? String == "Alternate" } == true, "Dock accepts project folders")
+            check(target.registeredDraggedTypes.contains(.fileURL), "window accepts Finder drags")
+            controller.toggleSidebar()
+            let beforeDrop = controller.activeDocument, count = controller.tabs.count
+            drag.set(readme)
+            check(target.draggingEntered(drag).isEmpty && !target.performDragOperation(drag) &&
+                  controller.projectRoot == child && sidebar.isHidden, "ignore regular files")
+            drag.set(URL(string: "https://example.org/folder/")!)
+            check(target.draggingEntered(drag).isEmpty, "ignore remote URLs")
+            drag.set(URL(fileURLWithPath: root.path, isDirectory: false))
+            drag.draggingSourceOperationMask = .move
+            check(target.draggingEntered(drag).isEmpty, "never accept a move")
+            drag.draggingSourceOperationMask = .copy
+            check(target.draggingEntered(drag) == .copy && sidebar.isHidden && controller.projectRoot == child,
+                  "hover does not open a project")
+            check(target.performDragOperation(drag) && !sidebar.isHidden && sidebar.showingFiles &&
+                  controller.projectRoot == root && wait { !controller.scanningProject && visible("README.md") },
+                  "drop opens hidden Files panel and expands project")
+            expand("Notebook")
+            check(!visible("README.md"), "collapse dropped project")
+            controller.showSearchPanel(nil)
+            check(target.performDragOperation(drag) && sidebar.showingFiles &&
+                  wait { !controller.scanningProject && visible("README.md") }, "drop same folder from Search expands it again")
+            controller.showGitPanel(nil)
+            drag.set(child)
+            check(target.performDragOperation(drag) && sidebar.showingFiles && controller.projectRoot == child &&
+                  wait { !controller.scanningProject && visible("Store.swift") }, "drop replaces Git with Files")
+            check(controller.activeDocument === beforeDrop && controller.tabs.count == count &&
+                  controller.tabs.contains { $0.document.url == store && $0.document.isDirty }, "drop preserves tabs and edits")
+            let rich = Document(string: "draft")
+            rich.enterRichText()
+            controller.addTab(document: rich)
+            drag.set(root)
+            func drop(over view: NSView?, direct: Bool = false) -> Bool {
+                var destination = view
+                while !direct, let candidate = destination, candidate !== target,
+                      drag.draggingPasteboard.availableType(from: candidate.registeredDraggedTypes) == nil {
+                    destination = candidate.superview
+                }
+                guard let destination, destination.draggingEntered(drag) == .copy,
+                      // NSView's inherited draggingUpdated uses AppKit's private session state.
+                      destination === target || destination.draggingUpdated(drag).contains(.copy),
+                      destination.prepareForDragOperation(drag), destination.performDragOperation(drag) else { return false }
+                destination.concludeDragOperation(drag)
+                return true
+            }
+            check(drop(over: controller.activeRich) && controller.projectRoot == root &&
+                  controller.activeRich?.string == "draft", "drop over rich text preserves content")
+            controller.open(urls: [readme], allowPreview: false)
+            controller.tabBarDidTogglePreview()
+            drag.set(child)
+            check(drop(over: controller.preview?.view, direct: true) && controller.projectRoot == child &&
+                  controller.preview != nil && wait { !controller.scanningProject && visible("Store.swift") },
+                  "drop over WebKit leaves the preview in place")
+            let transient = root.appendingPathComponent("临时 文件夹", isDirectory: true)
+            try fm.createDirectory(at: transient, withIntermediateDirectories: false)
+            drag.set(transient)
+            check(target.draggingEntered(drag) == .copy, "folder with spaces and Unicode")
+            try fm.removeItem(at: transient)
+            check(!target.performDragOperation(drag) && controller.projectRoot == child,
+                  "ignore a folder removed during the drag")
+            #endif
         } catch {
             print("sidebar FAIL \(error)")
             return 1

@@ -57,7 +57,11 @@
 - (void)diagramCommand:(NSDictionary *)command;
 @end
 
-@implementation LTDiagramWebView
+@implementation LTDiagramWebView {
+    BOOL _folderDrag;
+}
+#include "../folder_drop.inc"
+
 - (void)renderMapPDF:(NSString *)svg reply:(void (^)(NSData *))reply {
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
     config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
