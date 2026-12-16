@@ -94,6 +94,7 @@
         }
       }
     }
+    const mills=[];
     if(!mine&&!sea&&!keep){
       for(let x=8;x<L.w+12;x+=23+random()*18){
         if(high||ocean) {
@@ -104,10 +105,7 @@
         } else {
           put(cyl,0xffedbe,x,2.8,-8,1.03,4.8,1.03);
           put(cone,snow?0x329bb9:0xe36742,x,6,-8,1.38,1.95,1.38);
-          for(let j=0;j<4;j++){
-            const a=j*Math.PI/2+0.5;
-            put(box,0xffffe7,x-Math.sin(a)*1.42,5.3+Math.cos(a)*1.42,-6.88,0.43,2.6,0.14,a);
-          }
+          mills.push(x);
           put(low,0x915f41,x,5.3,-6.74,0.26);
         }
       }
@@ -120,6 +118,41 @@
         batch.setMatrixAt(i,tmp.matrix);batch.setColorAt(i,color.set(c));
       });
       batch.receiveShadow=geo===box&&!glow;g.add(batch);
+    }
+    // One small draw for weather, one for the nearby turning blades.
+    const blades=mills.length?new THREE.InstancedMesh(box,solid(0xfff5d7),mills.length*4):null;
+    if(blades){blades.frustumCulled=false;g.add(blades);}
+    const rain=kind==='storm', night=kind==='dusk'||mine;
+    const drift=snow||rain||keep||night||sea;
+    const motes=drift?new THREE.InstancedMesh(box,light(keep?0xffb854:night?0xffef86:0xcaf9ff),32):null;
+    if(motes){motes.frustumCulled=false;g.add(motes);}
+    function atmosphere(t,focus){
+      if(blades){
+        let n=0;
+        tmp.scale.set(0.43,2.6,0.14);
+        for(const x of mills){
+          if(Math.abs(x-focus)>W.halfW*2+8)continue;
+          for(let j=0;j<4;j++){
+            const a=j*Math.PI/2+0.5+t*0.45;
+            tmp.position.set(x-Math.sin(a)*1.42,5.3+Math.cos(a)*1.42,-6.88);
+            tmp.rotation.z=a;tmp.updateMatrix();blades.setMatrixAt(n++,tmp.matrix);
+          }
+        }
+        blades.count=n;blades.instanceMatrix.needsUpdate=true;
+      }
+      if(!motes)return;
+      const span=W.halfW*3.6;
+      for(let i=0;i<32;i++){
+        const phase=i*6.51+t,fall=rain?9:snow?1.25:keep?-1.6:sea?-0.82:-0.21;
+        const size=rain?0.035:0.064+0.032*Math.sin(phase*2);
+        const y=((i*4.93-t*fall*(1+i%4*0.09))%14+14)%14;
+        let x=i*17.34+Math.sin(phase)*0.48-(rain?2.7*t:0);
+        x+=span*Math.round((focus-x)/span);
+        tmp.position.set(x,y,-3-i%5);
+        tmp.scale.set(size,rain?0.42:size,size);
+        tmp.rotation.z=rain?-0.28:phase;tmp.updateMatrix();motes.setMatrixAt(i,tmp.matrix);
+      }
+      motes.instanceMatrix.needsUpdate=true;
     }
     const wheels=L.plats.filter(a=>a.mode==='wheel').map(a=>{
       const rim=new THREE.Group();g.add(rim);
@@ -205,6 +238,13 @@
       add(fire,cone,light(0xffed6d),0,0.34,0.23,0.28,0.68,0.26);
       return {v,grate,fire};
     });
+    const warning=L.arena?new THREE.Group():null;
+    if(warning){
+      g.add(warning);
+      const amber=light(0xffbc3f);
+      for(let i=0;i<4;i++)for(const s of [-1,1])
+        add(warning,box,amber,1.5+i*0.82,s*0.14,0,0.45,0.09,0.1).rotation.z=-s*0.73;
+    }
     const danger=add(g,torus,light(0xff5535),0,2.1,0,1.18,0.51,0.38);
     danger.rotation.x=Math.PI/2;
     const shadow=add(g,new THREE.PlaneGeometry(1.3,0.78),
@@ -214,6 +254,7 @@
     return t=>{
       const {E,G}=SM, p=E.p, b=E.boss;
       const home=W.cover.visible;
+      atmosphere(t,home?7:W.camera.position.x);
       for(const {rim,a} of wheels)rim.rotation.z=E.clock*a.speed;
       beams.forEach((o,i)=>o.rotation.z=E.rotorAngle(L.rotors[i]));
       for(const {node,ring,crystal} of switches){
@@ -255,6 +296,13 @@
         fire.visible=v.height>0;
         fire.scale.y=v.height||0.001;
         grate.material.color.set(v.warning?(Math.sin(t*32)>0?0xff4d15:0xffde5a):0x311b34);
+      }
+      if(warning){
+        warning.visible=!!b?.hp&&b.phase==='warn'&&b.attack!=='leap';
+        if(warning.visible){
+          warning.position.set(b.x,L.G+(b.attack==='dash'?0.28:0.69),0.52);
+          warning.scale.x=b.dir*(0.95+Math.sin(E.clock*18)*0.08);
+        }
       }
       danger.visible=!!b?.hp && b.attack==='leap' && b.phase!=='rest';
       if(danger.visible)danger.position.x=b.target;

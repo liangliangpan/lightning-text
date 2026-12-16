@@ -158,22 +158,22 @@
     const t = W.tileAt(c, ty); if (!t) return;
     const x = c + 0.5, A = SM.audio;
     if (t.type === 'brick') {
-      if (t.content) { t.type = 'used'; t.mesh.material = T.mat.used; W.bump(t); SM.E.spawnItem({ kind: t.content, x, y: ty }); A.sfx.bump(); }
+      if (t.content) { t.type = 'used'; t.mesh.material = T.mat.used; W.bump(t); SM.E.spawnItem({ kind: t.content, x, y: ty, starter:t.starter }); A.sfx.bump(); }
       else if(!SM.E.p.power){ W.bump(t); A.sfx.bump(); }
       else { W.tiles[ty * W.w + c] = null; W.lg.remove(t.mesh); W.debris(x, ty + 0.5); A.sfx.break(); SM.G.addScore(50); }
     } else if (t.type === 'q') {
       t.type = 'used'; t.mesh.material = T.mat.used; W.bump(t);
       if (t.content === 'coin') { SM.E.spawnItem({ kind: 'popcoin', x, y: ty + 1 }); A.sfx.coin(); SM.G.addCoin(); SM.G.addScore(200); }
-      else { SM.E.spawnItem({ kind: t.content, x, y: ty }); A.sfx.bump(); }
+      else { SM.E.spawnItem({ kind: t.content, x, y: ty, starter:t.starter }); A.sfx.bump(); }
     } else A.sfx.bump();
     SM.E.bumpAbove(c, ty);
   };
   W.bump = function (t) { if (t.mesh && !bumps.some(b => b.t === t)) bumps.push({ t, time: 0 }); };
 
   // ---------- 粒子与飘字 ----------
-  function part(x, y, z, vx, vy, vz, life, geo, color, grav, spin) {
+  function part(x, y, z, vx, vy, vz, life, geo, color, grav, spin, ribbon=false) {
     const m = new THREE.Mesh(geo, pmat(color)); m.position.set(x, y, z); scene.add(m);
-    parts.push({ m, vx, vy, vz, life, max: life, grav, spin });
+    parts.push({ m, vx, vy, vz, life, max: life, grav, spin, ribbon });
   }
   W.debris = function (x, y) {
     const cols = [0xd86420, 0xb4480e, 0xe88038, 0x7a2c08];
@@ -183,6 +183,14 @@
     for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, s = (sp || 3) * (0.5 + Math.random()); part(x, y, 0.6, Math.cos(a) * s, Math.sin(a) * s + 1, Math.random() * 2, 0.45, PG.sph, color, 6, 0); }
   };
   W.dust = function (x, y) { for (let i = 0; i < 4; i++) part(x + (Math.random() - 0.5) * 0.4, y + 0.05, 0.55, (Math.random() - 0.5) * 2, 0.6 + Math.random(), 0, 0.32, PG.sph, 0xffffff, 0, 0); };
+  W.ribbons=function(x,y){
+    const colors=[0xffd344,0x4cffff,0xff6a80,0x9cff75];
+    for(let i=0;i<20;i++){
+      const side=i%2?-1:1;
+      part(x+side*0.8,y,0.6,side*(1.5+Math.random()*4),3+Math.random()*4,0.5,
+        1.15,PG.box,colors[i%4],13,side*9,true);
+    }
+  };
   W.firework = function (x, y) {
     const cols = [0xff4a4a, 0xffd23a, 0x4ad0ff, 0x7dff6a, 0xff7ae0, 0xffffff], col = cols[(Math.random() * cols.length) | 0];
     for (let i = 0; i < 28; i++) { const a = Math.random() * Math.PI * 2, b = (Math.random() - 0.5) * 1.2, s = 5 + Math.random() * 4; part(x, y, -1, Math.cos(a) * Math.cos(b) * s, Math.sin(a) * Math.cos(b) * s, Math.sin(b) * s, 0.9, PG.sph, col, 5, 0); }
@@ -208,7 +216,9 @@
       p.vy -= p.grav * dt; const m = p.m;
       m.position.x += p.vx * dt; m.position.y += p.vy * dt; m.position.z += p.vz * dt;
       if (p.spin) { m.rotation.x += p.spin * dt; m.rotation.z += p.spin * 0.7 * dt; }
-      m.scale.setScalar(Math.max(0.01, Math.min(1, (p.life / p.max) * 1.6)));
+      const size=Math.max(0.01,Math.min(1,p.life/p.max*1.6));
+      if(p.ribbon)m.scale.set(size*0.36,size*1.2,size*0.1);
+      else m.scale.setScalar(size);
     }
     for (let i = pops.length - 1; i >= 0; i--) {
       const p = pops[i]; p.life -= dt; p.s.position.y += dt * 1.3; p.s.material.opacity = Math.min(1, p.life * 2.5);

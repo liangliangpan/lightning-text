@@ -16,7 +16,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
 <!-- /online-only -->
 
-Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 16**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
+Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 17**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
 
 ## Try it on a real request
 
@@ -162,7 +162,7 @@ See the [full comparison](report/sublime_text_comparison.en.md) for ranges, key-
 
 ## Extend and test
 
-**超级小Q** is an optional offline platform game with 32 courses in eight regions. It starts disabled. Enable it in **Settings → Plug-ins** and open it from **…** on the tab bar. Use ← → to move, Space to jump or swim, Shift to run or fire, and ↓ to crouch, dive or enter a marked pipe. Hold → against a side pipe or ↑ at a vine to find bonus rooms. Defeat each guardian by jumping on its core, using fireballs or touching the lit crystals in order. Press P to pause and L to choose an unlocked course. The game loads only when opened and saves progress locally.
+**超级小Q** is an optional offline platform game with 32 courses in eight regions. It starts disabled. Enable it in **Settings → Plug-ins** and open it from **…** on the tab bar. Use ← → to move, Space to jump or swim, Shift to run or fire, and ↓ to crouch, dive or enter a marked pipe. Hold → against a side pipe or ↑ at a vine to find bonus rooms. Defeat each guardian by jumping on its core, using fireballs or touching the lit crystals in order. Press P to pause and L to choose an unlocked course. Each course has three collectible stars, including stars in bonus rooms. The course map shows which of the 96 stars you have collected. The game loads only when opened and saves progress locally.
 
 Install trusted ZIPs from **Settings → Plug-ins**. To try the optional [Markdown Polish example](plugins/examples/markdown_polish/), install `markdown_polish.zip` from the DMG and review the requested text permissions. Right-click a selection for formatting commands or insert a table of contents from Tools. JavaScript text commands can appear in Tools, shortcuts and the context menu. Web plug-ins can provide document editors or tool tabs. Review the requested permissions before enabling them.
 

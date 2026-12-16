@@ -426,7 +426,7 @@ SDK 只给该内置工具的 `open` 传入内部 `workspace` 方法。它支持�
 
 `org.lightningtext.superq` 是离线 API v2 工具，清单使用 `kind: "tool"`、`entry: "index.html"`、`defaultEnabled: false`、`defaultPinned: false` 和 `permissions: []`。在「设置 → 插件」显式启用后，从标签栏「…」打开。跟随默认或停用都会关闭入口。只有打开工具时才加载压缩脚本和 WebGL 场景。
 
-宿主仅向此内置工具的 `open` 提供 `progress` 和 `saveProgress({open, done, hi, muted})`。关卡编号从 0 到 31，`open` 是最远解锁关，`done` 是已通关编号数组，`hi` 是非负 32 位有符号整数最高分，`muted` 是静音布尔值。记录保存在本机，重复写入时合并已通关关卡并保留最高分和最远进度。隐藏标签时 SDK 调用本工具的 `suspend()` 暂停游戏。其他插件的同名事件和无效进度被忽略。没有新增公开清单字段、权限、错误码或 ZIP 插件接口。
+宿主仅向此内置工具的 `open` 提供 `progress` 和 `saveProgress({open, done, hi, muted, shards})`。关卡编号从 0 到 31，`open` 是最远解锁关，`done` 是已通关编号数组，`hi` 是非负 32 位有符号整数最高分，`muted` 是静音布尔值。可选的 `shards` 是长度为 32 的整数数组，每项取值 0 至 7，低三位从左到右依次对应关内三枚星芒。例如 `[5, ...Array(31).fill(0)]` 表示第一关已取得第一和第三枚。旧存档缺省时按全零读取，省略此字段的写入保留已有收藏。记录保存在本机，重复写入时按位合并星芒、合并已通关关卡并保留最高分和最远进度。隐藏标签时 SDK 调用本工具的 `suspend()` 暂停游戏。其他插件的同名事件和无效进度被忽略。没有新增公开清单字段、权限、错误码或 ZIP 插件接口。
 
 ## 8. 插件调试日志
 

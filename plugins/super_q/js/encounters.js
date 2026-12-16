@@ -101,7 +101,7 @@
         b.dir=b.x>p.x?-1:1;
         if(b.attack==='dash') b.dir=b.x>(b.left+b.right)/2?-1:1;
         b.target=THREE.MathUtils.clamp(p.x,b.left+1.2,b.right-1.2);
-        A.sfx.alarm();
+        A.sfx.alarm(b.attack);
       } else if(b.phase==='warn') {
         b.phase='move'; b.from=b.x;
         if(b.attack==='dash') b.target=b.dir===1?b.right-1.3:b.left+1.3;

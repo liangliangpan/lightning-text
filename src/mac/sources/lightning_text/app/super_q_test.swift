@@ -91,10 +91,25 @@ enum SuperQTest {
         check(GameProgress.current["open"] as? Int == 0, "reject invalid progress")
         js("SM.G.addScore(250); SM.G.warpTo(5)")
         check(wait { GameProgress.current["open"] as? Int == 5 }, "write progress")
+        test("return SM.G.shards.length===32 && SM.G.shards.every(x=>x===0)", "legacy progress")
+        var stars = Array(repeating: 0, count: 32)
+        func saveStars(_ values: [Int]) {
+            GameProgress.save(["open": 5, "done": [Int](), "muted": true, "hi": 250, "shards": values])
+        }
+        stars[0] = 8
+        saveStars(stars)
+        saveStars([1])
+        check((GameProgress.current["shards"] as? [Int])?.first == 0, "malformed collections ignored")
+        stars[0] = 1
+        saveStars(stars)
+        stars[0] = 2
+        saveStars(stars)
+        check((GameProgress.current["shards"] as? [Int])?.first == 3, "merge per-course collections")
         controller.closeTab()
         controller.newPlugin(id)
         guard wait({ controller.activeWebEditor?.ready == true }) else { return 1 }
         test("return SM.G.unlocked===5 && SM.audio.muted && SM.G.hi===250", "restore after reopening")
+        test("return SM.G.shards[0]===3 && SM.G.shards[1]===0", "restore collected stars")
         // Optional full campaign. The recording contains only counts and button
         // masks. Keep input, timers and collisions live, sampling one draw per
         // simulated second so WebKit can replay an entire course in one call.
@@ -102,6 +117,12 @@ enum SuperQTest {
             guard let data = fm.contents(atPath: file),
                   let courses = try? JSONDecoder().decode([[[Int]]].self, from: data),
                   courses.count == 32 else { print("superq FAIL invalid recording"); return 1 }
+            controller.closeTab()
+            defaults.removeObject(forKey: GameProgress.key)
+            GameProgress.save(["open": 0, "done": [Int](), "muted": true, "hi": 0])
+            controller.newPlugin(id)
+            guard wait({ controller.activeWebEditor?.ready == true }) else { return 1 }
+            test("return SM.G.unlocked===0 && !SM.G.finished.size && SM.G.shards.every(x=>x===0)", "fresh campaign")
             for (level, events) in courses.enumerated() {
                 let result = js("""
                     (()=>{
@@ -141,18 +162,29 @@ enum SuperQTest {
                 }
             }
             test("return SM.G.state==='win' && SM.G.finished.size===32 && !SM.W.renderer.getContext().isContextLost()", "all 32 flags")
+            check(wait {
+                let mask = GameProgress.current["shards"] as? [Int] ?? []
+                return mask.count == 32 && mask.dropFirst().contains { $0 != 0 }
+            }, "collectibles persisted via the SDK")
             capture("win")
+            print("campaign", js("String([SM.G.score,SM.G.lives,SM.G.coins,SM.G.shards.join('')])"))
+            js("document.querySelector('[data-do=map]').click()")
+            test("return document.querySelectorAll('.grid .gems').length===32", "collection map")
+            capture("collection")
+            js("document.querySelector('[data-do=back]').click()")
         }
         if ProcessInfo.processInfo.environment["LT_GAME_PREVIEW"] != nil {
             let scenes = [(2, "plats.find(p=>p.mode==='wheel').x-3"), (3, "arena.left+2"),
                           (5, "flows[0].x-4"), (8, "portals[0].x-4"), (9, "portals[0].x-4"),
-                          (31, "rotors[0].x-6")]
+                          (4, "enemies.find(e=>e.kind==='drum').x-4"), (15, "arena.left+2"),
+                          (20, "startX"), (31, "rotors[0].x-6")]
             for (level, target) in scenes {
                 js("SM.G.warpTo(\(level)); if(document.hidden) SM.G.tick(1.1)")
                 guard wait({ js("SM.G.state") == "play" }) else { return 1 }
                 capture("level-\(level)")
                 js("SM.E.p.x=SM.W.level.\(target); SM.G.focus(); SM.G.tick(0.02)")
                 if level == 3 { js("SM.G.tick(2.1)") }
+                if level == 15 { js("SM.G.tick(1.35)") }
                 capture("detail-\(level)")
             }
         }

@@ -1,6 +1,6 @@
 {
   "id": "org.lightningtext.superq",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "apiVersion": 2,
   "name": {"en": "超级小Q", "zh-Hans": "超级小Q"},
   "kind": "tool",

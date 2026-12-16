@@ -3,7 +3,7 @@
   const SM = (window.SM = window.SM || {}), W = SM.W, M = SM.M, A = SM.audio;
   const E = (SM.E = {});
   const enemies = [], items = [], balls = [], plats = [];
-  const GRAV_UP = 32, GRAV_DOWN = 44, JUMP_V = 16.85, WALK = 5.3, RUN = 8.65;
+  const GRAV_UP = 32, GRAV_DOWN = 47, JUMP_V = 16.85, WALK = 5.3, RUN = 7.9;
   const tmpC = new THREE.Color();
   let p;
 
@@ -35,7 +35,10 @@
   E.loadLevel = function (L) {
     for (const list of [enemies, items, balls, plats]) { for (const o of list) W.release(o.mesh); list.length = 0; }
     for (const d of L.enemies) spawnEnemy(d);
-    for (const d of L.items) E.spawnItem(d);
+    for (const d of L.items){
+      if(d.kind==='shard'&&(SM.G.shards[L.index]&(1<<d.slot)))continue;
+      E.spawnItem(d);
+    }
     for (const d of L.plats) {
       const mesh = M.platform(d.w,d.mode); W.scene.add(mesh); mesh.position.set(d.x+d.w/2,d.y,0);
       if(d.mode==='wheel')mesh.position.x+=d.range;
@@ -62,11 +65,11 @@
   }
   E.spawnItem = function (d) {
     const k = d.kind === 'power' ? (p.power === 0 ? 'mushroom' : 'flower') : d.kind;
-    const mesh = k === 'coin' || k === 'popcoin' ? M.coin() : k === 'mushroom' ? M.mushroom(0xe8232b) : k === '1up' ? M.mushroom(0x2fae3c) : k === 'flower' ? M.flower() : M.star();
+    const mesh = k==='shard'?M.shard():k === 'coin' || k === 'popcoin' ? M.coin() : k === 'mushroom' ? M.mushroom(0xe8232b) : k === '1up' ? M.mushroom(0x2fae3c) : k === 'flower' ? M.flower() : M.star();
     W.scene.add(mesh);
-    const isCoin = k === 'coin' || k === 'popcoin';
-    const it = { kind: k, x: d.x, y: isCoin ? d.y + 0.2 : d.y, vx: k === 'star' ? 2.4 : 1.5, vy: k === 'popcoin' ? 11 : 0, w: isCoin ? 0.5 : 0.7, h: isCoin ? 0.6 : 0.7,
-      state: k === 'coin' || k === 'popcoin' ? 'move' : 'emerge', t: 0, y1: d.y + 1, mesh };
+    const isCoin = k==='shard' || k === 'coin' || k === 'popcoin';
+    const it = { kind: k, slot:d.slot, x: d.x, y: isCoin ? d.y + 0.2 : d.y, vx: d.starter ? 3.6 : k === 'star' ? 2.4 : 1.5, vy: k === 'popcoin' ? 11 : 0, w: isCoin ? 0.5 : 0.7, h: isCoin ? 0.6 : 0.7,
+      state: isCoin ? 'move' : 'emerge', t: 0, y1: d.y + 1, mesh };
     mesh.position.set(it.x, isCoin ? it.y + 0.3 : it.y, 0);
     items.push(it);
     return it;
@@ -89,12 +92,13 @@
       if (!e.mesh.visible || e.state === 'dead' || e.state === 'squash') continue;
       if (Math.abs(e.x - (c + 0.5)) < 0.8 && Math.abs(e.y - (ty + 1)) < 0.2) { A.sfx.kick(); killEnemy(e, 100); }
     }
-    for (const it of items) if (it.state === 'move' && it.kind !== 'coin' && Math.abs(it.x - (c + 0.5)) < 0.8 && Math.abs(it.y - (ty + 1)) < 0.2) it.vy = 8;
+    for (const it of items) if (it.state === 'move' && it.kind !== 'coin' && it.kind!=='shard' && Math.abs(it.x - (c + 0.5)) < 0.8 && Math.abs(it.y - (ty + 1)) < 0.2) it.vy = 8;
   };
 
   function collect(it) {
     const G = SM.G;
-    if (it.kind === 'coin') { G.addCoin(); G.addScore(200); A.sfx.coin(); W.spark(it.x, it.y + 0.3, 0xffe27a, 6, 3); }
+    if(it.kind==='shard')G.takeShard(it);
+    else if (it.kind === 'coin') { G.addCoin(); G.addScore(200); A.sfx.coin(); W.spark(it.x, it.y + 0.3, 0xffe27a, 6, 3); }
     else if (it.kind === 'mushroom') { if (p.power === 0) E.setPower(1); G.addScore(1000); A.sfx.powerup(); W.popup(it.x, it.y + 1.1, '1000'); }
     else if (it.kind === '1up') { G.addLife(); A.sfx.oneup(); W.popup(it.x, it.y + 1.1, '1UP', '#7dff6a'); }
     else if (it.kind === 'flower') { E.setPower(2); G.addScore(1000); A.sfx.powerup(); W.popup(it.x, it.y + 1.1, '1000'); }
@@ -103,6 +107,10 @@
 
   function updateItem(it, dt) {
     it.t += dt;
+    if(it.kind==='shard'){
+      it.mesh.rotation.y=Math.sin(it.t*2)*0.58;
+      it.mesh.position.y=it.y+0.3+Math.sin(it.t*3)*0.065;return true;
+    }
     if (it.kind === 'coin') { it.mesh.rotation.y += dt * 4; return true; }
     if (it.kind === 'popcoin') { it.vy -= 30 * dt; it.y += it.vy * dt; it.mesh.position.y = it.y + 0.3; it.mesh.rotation.y += dt * 16; return it.t < 0.5; }
     if (it.state === 'emerge') {
@@ -128,7 +136,9 @@
     if (!e.active) { if (e.x < p.x + 12) e.active = true; else return true; }
     e.t += dt;
     const air = ['ray','jelly','fly'].includes(e.kind);
-    if(e.kind==='sprout'){
+    if(e.kind==='drum'){
+      e.dir=0;
+    }else if(e.kind==='sprout'){
       // Don't emerge under a player already standing on the rim.
       if(!e.mesh.visible&&Math.abs(p.x-e.x)<1.4)e.t=0;
       const phase=e.t%3.7;
@@ -189,17 +199,19 @@
     }
     e.mesh.position.set(e.x, e.y, 0);
     if (e.state === 'shellMove') {
-      for (const o of enemies) { if (o !== e && o.mesh.visible && o.state !== 'dead' && o.state !== 'squash' && W.overlap(e, o)) { A.sfx.kick(); killEnemy(o, 500); } }
+      for (const o of enemies) { if (o !== e && o.mesh.visible && o.state !== 'dead' && o.state !== 'squash' && W.overlap(e, o)) { e.chain=(e.chain||0)+1;
+          A.sfx.kick(e.chain);killEnemy(o,500*Math.min(5,e.chain));
+          if(e.chain===5){SM.G.addLife();A.sfx.oneup();W.popup(o.x,o.y+2,'1UP','#94ff74');} } }
     }
     if (p.state === 'play' && W.overlap(p, e)) {
       if (p.star > 0) { A.sfx.kick(); killEnemy(e, 200); }
       else if (e.state === 'shell') { e.state = 'shellMove'; e.dir = p.x < e.x ? 1 : -1; A.sfx.kick(); p.invuln = Math.max(p.invuln, 0.12); }
       else if (e.kind !== 'jelly' && e.kind !== 'sprout' && p.vy < 0 && p.wasY >= e.y + e.h - 0.24) {
-        A.sfx.stomp(); p.vy = p.holding ? 16.5 : 11.5; p.onGround = false; p.coyote = 0; p.riding = null; p.boost=0.12;
+        A.sfx.stomp(p.combo); p.vy = p.holding ? 16.5 : 11.5; p.onGround = false; p.coyote = 0; p.riding = null; p.boost=0.12;
         const sc=100*2**Math.min(p.combo,4); p.cut=false;p.combo++;
         if(p.combo===6){SM.G.addLife(); A.sfx.oneup();W.popup(e.x,e.y+1.2,'1UP','#94ff74');}
         else{SM.G.addScore(sc);W.popup(e.x,e.y+1.2,String(sc));}
-        if (e.kind === 'koopa') { e.state = 'shell'; e.h = 0.55; } else { e.state = 'squash'; e.t = 0; }
+        if (e.kind === 'koopa') { e.state = 'shell'; e.chain=0; e.h = 0.55; } else { e.state = 'squash'; e.t = 0; }
       } else hurt();
     }
     return true;
@@ -232,6 +244,7 @@
     p.state = 'clear'; p.phase = 0; p.vx = 0; p.vy = 0; p.clearFrom = p.y; p.dir = 1;
     p.x = L.flagX + 0.5 - 0.36; p.mesh.rotation.set(0, 0.8, 0);
     if (p.y < L.G + 0.9) { p.y=L.G+1; p.phase = 1; W.pole.userData.flag.position.y = 1.2; }
+    W.ribbons(p.x,Math.max(L.G+2,p.y));
     A.stopMusic(); A.sfx.flag(); SM.G.addScore(bonus); W.popup(p.x + 0.9, p.y + 1, String(bonus)); SM.G.onClearStart();
   }
   function updateClear(dt) {
@@ -311,8 +324,8 @@
     const reversing=dir*p.vx<0, factor=p.star>0?1.14:1;
     const max=p.duck?2.8:water?(inp.run?5.2:3.35):p.onGround?(p.sprint?RUN:WALK)*factor:
       Math.max(WALK*factor,dir*p.vx);
-    const accel=water?16:p.onGround?(reversing?31:!dir?18:p.sprint?15.6:13)*(ice?0.56:1):
-      !dir?1.5:reversing?18:11.8;
+    const accel=water?16:p.onGround?(reversing?32:!dir?20:p.sprint?15:13)*(ice?0.56:1):
+      !dir?4.8:reversing?23:13.2;
     const skid=!water && p.onGround && reversing && Math.abs(p.vx)>3;
     if(skid&&!p.skid)W.dust(p.x,p.y);
     p.skid=skid;
@@ -332,7 +345,7 @@
       p.vy=Math.max(inp.down?-5.5:-2.3-sink*0.5,p.vy-((inp.down?23:9.6)+sink)*dt);
     } else {
       if (p.jumpBuf>0 && p.coyote>0) {
-        p.cut=false; p.vy=JUMP_V+Math.max(0,Math.abs(p.vx)-WALK)*0.38;
+        p.cut=false; p.vy=JUMP_V+Math.max(0,Math.abs(p.vx)-WALK)*0.19;
         p.onGround=false; p.coyote=0; p.jumpBuf=0; p.riding=null; A.sfx.jump(p.power>0);
       }
       if(!inp.jump && p.vy>0 && !p.boost)p.cut=true;

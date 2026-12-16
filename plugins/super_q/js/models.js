@@ -64,7 +64,7 @@
   M.drone = function(kind, rank=0) {
     const g=new THREE.Group(), b=new THREE.Group(); g.add(b);
     const palette=[0xff743d,0x61bfdb,0x93cf60,0xffb742,0xca7dff,0x6cead9,0xff85ac,0xff4339];
-    const color={seeker:0xde69cf,tosser:0x3389c7,sprout:0xfd482c,hopper:0xef5c36,fly:0x7460ef,jelly:0xff5286,ray:0x32afcc,
+    const color={drum:0x13afb4,seeker:0xde69cf,tosser:0x3389c7,sprout:0xfd482c,hopper:0xef5c36,fly:0x7460ef,jelly:0xff5286,ray:0x32afcc,
                  shell:0x50bb7c,walker:0xb46431,guard:palette[rank]};
     const main=std(color[kind]), ink=std(0x21213b), brass=std(0xffbe49), white=std(0xfff5d4),
       glow=std(0x82fffa,{emissive:0x21bfd9,emissiveIntensity:0.85});
@@ -85,6 +85,10 @@
         fins.push(add(b,G.cyl,main,s*0.22,0.1,0,0.057,0.41,0.057));
       }
     }
+    if(kind==='drum'){
+      add(b,G.cyl,brass,0,0.75,0,0.43,0.09,0.43);
+      add(b,G.cyl,glow,0,0.8,0,0.31,0.05,0.31);
+    }
     if(kind==='sprout'){
       for(let j=-1;j<=1;j++)add(b,G.cone,white,j*0.22,0.8,0,0.115,0.36,0.115).rotation.z=-j*0.36;
       add(b,G.cyl,std(0x2bb370),0,-0.23,0,0.106,0.85,0.106);
@@ -99,6 +103,17 @@
       if(kind==='guard') {
         for(const s of [-1,1]) add(b,G.sphere,ink,s*0.51,0.35,0,0.16,0.19,0.16);
         add(b,G.cyl,glow,0,0.778,0,0.225,0.104,0.225);
+        // Readable crests even when the core flashes to signal an attack.
+        for(const side of [-1,1]){
+          if(rank===1||rank===4)add(b,G.torus,brass,side*0.5,0.4,0.04,0.18).rotation.y=side*0.55;
+          if(rank===2||rank===5)add(b,G.box,white,side*0.49,0.62,0,0.19,0.4,0.28).rotation.z=-side*0.6;
+          if(rank===3||rank===6)add(b,G.cone,glow,side*0.52,0.34,0.13,0.12,0.42,0.12).rotation.z=side*1.3;
+        }
+        if(rank>=4)add(b,G.torus,rank===7?glow:brass,0,0.43,-0.38,0.63).rotation.z=0.65;
+        if(rank===7)for(let i=-2;i<=2;i++){
+          const a=i*0.65;
+          add(b,G.cone,brass,Math.sin(a)*0.75,0.43+Math.cos(a)*0.75,-0.39,0.093,0.31,0.08).rotation.z=-a;
+        }
         g.scale.setScalar(2.23);
       }
     } else if(kind==='walker') add(b,G.cyl,brass,0,0.75,0,0.15,0.1,0.15);
@@ -162,6 +177,18 @@
   };
 
   // ---------- 场景物件 ----------
+  M.shard=function(){
+    const g=new THREE.Group(),gold=std(0xffc132,{emissive:0xff8610,emissiveIntensity:0.55});
+    const white=new THREE.MeshBasicMaterial({color:0xfff7b3});
+    add(g,G.torus,std(0x974100),0,0,-0.08,0.47);
+    add(g,G.torus,gold,0,0,0,0.44);
+    for(let i=0;i<4;i++){
+      const a=Math.PI/2*i;
+      add(g,G.cone,white,0.23*Math.sin(a),0.23*Math.cos(a),0.05,0.17,0.46,0.15).rotation.z=-a;
+    }
+    add(g,G.box,gold,0,0,0.12,0.24,0.24,0.18).rotation.z=Math.PI/4;
+    return g;
+  };
   M.pipe = function (h) {
     const g = new THREE.Group(), side = SM.T.mat.pipeSide, top = SM.T.mat.pipeTop, lh = 0.5;
     const body = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, h - lh, 48, 1, true), side);

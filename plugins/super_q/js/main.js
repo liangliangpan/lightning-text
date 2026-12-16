@@ -10,29 +10,50 @@
   let L,camX=8,camY=6.3,save,entry,returnState='title',last=0;
   const storage='sm3d_v2';
   const valid=i=>Number.isInteger(i)&&i>=0&&i<SM.levels.length;
+  G.shards=Array(32).fill(0);
+  const marks=Array.from({length:8},(_,mask)=>[1,2,4].map(bit=>mask&bit?'✦':'✧').join(''));
+  const badges=marks.map(row=>row.replaceAll('✧','<span class="empty">✧</span>'));
+  const total=()=>G.shards.reduce((n,m)=>n+(m&1)+(m>>1&1)+(m>>2&1),0);
+  function restoreShards(list){
+    if(Array.isArray(list)&&list.length===32&&list.every(n=>Number.isInteger(n)&&n>=0&&n<=7))
+      G.shards=list.slice();
+  }
   let host;
   function restore(){
     if(host){
       const {hi,open,done,muted}=host.progress;
+      restoreShards(host.progress.shards);
       G.hi=hi; G.unlocked=open; G.finished=new Set(done.filter(valid)); A.setMuted(muted);
       return;
     }
     try {
       G.hi=Number(localStorage.getItem('sm3d_hi'))||0;
       const data=JSON.parse(localStorage.getItem(storage)||'{}');
+      restoreShards(data.shards);
       if(valid(data.open)) G.unlocked=data.open;
       if(Array.isArray(data.done)) G.finished=new Set(data.done.filter(valid));
       A.setMuted(!!data.muted);
     } catch {}
   }
   function remember(){
-    const data={open:G.unlocked,done:[...G.finished],muted:A.muted};
+    const data={open:G.unlocked,done:[...G.finished],muted:A.muted,shards:G.shards};
     if(host)host.saveProgress({...data,hi:G.hi});
     else try { localStorage.setItem(storage,JSON.stringify(data)); } catch {}
   }
   G.addScore=n=>{
     G.score+=n;
     if(G.score>G.hi){ G.hi=G.score;if(host)return;try{localStorage.setItem('sm3d_hi',String(G.hi));}catch{} }
+  };
+  G.takeShard=it=>{
+    const bit=1<<it.slot;
+    if(G.shards[G.level]&bit)return;
+    G.shards[G.level]|=bit;
+    const full=G.shards[G.level]===7,points=full?3600:1200;
+    G.addScore(points);remember();
+    if(full)W.ribbons(it.x,it.y);
+    A.sfx.shard(full); W.spark(it.x,it.y,0xffdc73,16,5);
+    W.popup(it.x,it.y+1,'+'+points,'#ffe06a');
+    notice(total()===96?'星芒收集完成　96 / 96':full?'本关星芒已集齐！':'星芒　'+marks[G.shards[G.level]],1.5);
   };
   G.addCoin=()=>{if(++G.coins===100){G.coins=0;G.addLife();A.sfx.oneup();}};
   G.addLife=()=>G.lives++;
@@ -113,11 +134,16 @@
 
   // Keep frequently refreshed HUD fields out of the menu DOM.
   function text(id,v){const el=$(id); if(el.textContent!==v) el.textContent=v;}
-  let noticeTime=0;
+  let noticeTime=0,shownMask=-1;
   function notice(v,duration){text('notice',v);noticeTime=duration;}
   function hud(){
     text('score',String(G.score).padStart(6,'0'));text('hi',String(G.hi).padStart(6,'0'));
     text('world',L?titleOf(G.level):'');text('coins',String(G.coins).padStart(2,'0'));
+    const collected=G.shards[G.level];
+    if(shownMask!==collected){
+      shownMask=collected;
+      $('shards').innerHTML=badges[collected];
+    }
     text('lives','× '+G.lives);text('time',String(Math.ceil(G.time)));
     text('bMute',A.muted?'声音关':'声音开');
     $('time').classList.toggle('hurry',G.hurried);
@@ -158,22 +184,23 @@
         '<div class="actions">'+primary(G.unlocked?'继续　'+titleOf(G.unlocked):'开始冒险　▶')+levels+'</div>'+
         '<div class="shortcuts"><kbd>←</kbd><kbd>→</kbd> 移动　<kbd>空格</kbd> 跳跃　<kbd>Shift</kbd> 奔跑 / 火球　<kbd>↓</kbd> 下蹲 / 钻管　<kbd>↑</kbd> 攀爬</div></div>';
     } else if(s==='map'){
-      h='<div class="atlas"><header><strong>选择关卡</strong><span>已通过 '+G.finished.size+' / 32</span>'+button('back','返回　×')+'</header><div class="grid">';
+      h='<div class="atlas"><header><strong>选择关卡</strong><span>通关 '+G.finished.size+'/32　✦ '+total()+'/96</span>'+button('back','返回　×')+'</header><div class="grid">';
       for(let w=0;w<8;w++){
         h+='<section><div class="region">0'+(w+1)+'　'+SM.regions[w]+'</div>';
         for(let j=0;j<4;j++){
           const i=w*4+j, open=i<=G.unlocked;
-          h+='<button data-level="'+i+'" '+(open?'':'disabled')+' class="'+(i===G.unlocked?'here':'')+'">'+titleOf(i)+'<b>'+(G.finished.has(i)?'✓':open?'›':'·')+'</b></button>';
+          h+='<button data-level="'+i+'" '+(open?'':'disabled')+' class="'+(i===G.unlocked?'here':'')+'">'+titleOf(i)+'<i class="gems">'+(open?badges[G.shards[i]]:'')+'</i><b>'+(G.finished.has(i)?'✓':open?'›':'·')+'</b></button>';
         }
         h+='</section>';
       }
-      h+='</div><p>选择关卡会从该关开始新一局，保留已解锁航线。</p></div>';
+      h+='</div><p>每关三枚星芒，金色代表已收集。选关会开始新一局，保留进度。</p></div>';
     } else if (s==='intro'){
       h='<div class="intro"><small>'+SM.regions[G.level>>2]+'</small><strong>'+titleOf(G.level)+'</strong></div>';
     } else if(['paused','cleared','win','gameover'].includes(s)){
       const labels={paused:['暂停','继续'],cleared:['关卡完成',G.level===31?'查看结局':'下一关'],win:['抵达星核王庭！','返回标题'],gameover:['旅程结束','重试本关']};
       const [title,action]=labels[s];
       h='<div class="card"><small>'+titleOf(G.level)+'</small><h2>'+title+'</h2><p>得分 '+G.score+'　·　最高分 '+G.hi+'</p>'+
+        '<p class="gems">'+(s==='win'?'星芒 '+total()+' / 96':badges[G.shards[G.level]])+'</p>'+
         '<div class="actions">'+primary(action)+levels+'</div>'+
         (s==='paused'?'<div class="actions">'+button('restart','重开本关')+button('home','返回标题')+'</div>':'')+'</div>';
     }
@@ -289,7 +316,7 @@
       G.timer-=dt;if(G.timer<=0){state('play');G.playMusic();}
     } else if(G.state==='tally'){
       if(G.time>0) {
-        const n=Math.min(Math.ceil(G.time),Math.ceil(dt*320));G.time=Math.max(0,G.time-n);G.addScore(n*50);A.sfx.tick();
+        const n=Math.min(Math.ceil(G.time),Math.ceil(dt*320));G.time=Math.max(0,G.time-n);G.addScore(n*20);A.sfx.tick();
       } else if((G.timer-=dt)<=0){
         G.finished.add(G.level);G.unlocked=Math.max(G.unlocked,Math.min(31,G.level+1));remember();state('cleared');
       }

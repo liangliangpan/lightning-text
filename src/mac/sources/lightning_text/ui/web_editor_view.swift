@@ -24,10 +24,17 @@ enum GameProgress {
               (0..<32).contains(level), let done = data["done"] as? [Int], done.count <= 32,
               done.allSatisfy({ (0...level).contains($0) }), let muted = data["muted"] as? Bool,
               let score = data["hi"] as? Int, (0...Int(Int32.max)).contains(score) else { return }
+        // Each course owns three bits. Older saves lack this field, and
+        // two game tabs may have collected different stars on the same course.
+        let empty = Array(repeating: 0, count: 32)
+        guard let stars = (data["shards"] ?? empty) as? [Int],
+              stars.count == 32, stars.allSatisfy({ (0...7).contains($0) }) else { return }
         let previous = current
+        let existing = previous["shards"] as? [Int] ?? empty
+        let merged = existing.count == 32 ? zip(existing, stars).map { $0 | $1 } : stars
         let highest = max(level, previous["open"] as? Int ?? 0)
         let records = Set(done + (previous["done"] as? [Int] ?? [])).sorted()
-        UserDefaults.standard.set(["open": highest, "done": records, "muted": muted,
+        UserDefaults.standard.set(["open": highest, "done": records, "muted": muted, "shards": merged,
                                    "hi": max(score, previous["hi"] as? Int ?? 0)], forKey: key)
     }
 }

@@ -42,7 +42,13 @@ p{font-size:14px;color:#c1dbe9;margin:1em 0 0}
 .grid button{display:flex;align-items:center;justify-content:space-between;width:100%;margin:4px 0;font-size:clamp(12px,1.25vw,16px);padding:.5em .7em;border-radius:9px;white-space:nowrap}
 .grid button.here{border-color:var(--amber)}
 .grid button:disabled{background:#061b321f;border-color:transparent;color:#93acc0}
-.grid b{color:#65e5c5}
+.grid b{color:#65e5c5;min-width:1em}
+.gems,#stats #shards{color:#ffd878;font-style:normal;letter-spacing:.07em}
+.grid .gems{margin-left:auto;margin-right:.35em;font-size:1em}
+.gems .empty,#stats #shards .empty{font-size:1em;color:#7594a9}
+p.gems{font-size:20px;margin:.3em 0}
+@media(max-width:975px){#stats .best{display:none}.grid button{font-size:12px}}
+@media(max-width:430px){#stats{font-size:11px;gap:.45em}.grid button{font-size:11px}.atlas header span{font-size:11px}}
 body[data-state=intro] #overlay{background:linear-gradient(transparent 15%,#0820399c,transparent 85%)}
 .intro{text-align:center;text-shadow:0 4px 9px #092438}
 .intro strong{display:block;font-size:clamp(28px,4vw,60px)}
@@ -88,7 +94,7 @@ body[data-state=intro] #overlay{background:linear-gradient(transparent 15%,#0820
 <canvas id="c"></canvas>
 <div id="hud">
   <div id="top">
-    <div id="stats"><b id="world"></b><b id="score"></b><span class="best">最高 <b id="hi"></b></span>
+    <div id="stats"><b id="world"></b><b id="shards" title="本关星芒"></b><b id="score"></b><span class="best">最高 <b id="hi"></b></span>
       <span class="gold">● <b id="coins"></b></span><span>♥ <b id="lives"></b></span><span>时间 <b id="time"></b></span><div id="bar"></div>
     </div>
     <div id="btns"><button id="bMap" title="L">选关</button><button id="bCam" title="C">视角</button><button id="bMute" title="M"></button><button id="bPause" title="P">暂停</button></div>

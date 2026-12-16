@@ -17,7 +17,7 @@
   A.setMuted = function (m) { A.muted = m; if (master) master.gain.value = m ? 0 : 0.5; };
 
   function tone(type, f0, f1, dur, vol, delay) {
-    if (!ctx) return;
+    if (!ctx||A.muted) return;
     const t = ctx.currentTime + (delay || 0), o = ctx.createOscillator(), g = ctx.createGain();
     o.type = type; o.frequency.setValueAtTime(f0, t);
     if (f1 && f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
@@ -25,7 +25,7 @@
     o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + 0.03);
   }
   function noise(dur, vol, freq, q, delay) {
-    if (!ctx) return;
+    if (!ctx||A.muted) return;
     const t = ctx.currentTime + (delay || 0), s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
     s.buffer = noiseBuf; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q || 1;
     g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
@@ -37,13 +37,26 @@
     pipe() { seq('triangle',[658,494,370,247,165],0.065,0.23); },
     bell() { seq('sine',[587,880,1175,1760],0.10,0.24); },
     clang() { noise(0.14,0.25,1350,1.1); tone('triangle',490,130,0.26,0.35); },
-    alarm() { tone('sawtooth',218,342,0.19,0.05); tone('sine',438,650,0.22,0.11,0.19); },
+    alarm(attack) {
+      if(attack==='leap'){tone('triangle',360,1100,0.4,0.16);return;}
+      if(attack==='pair'||attack==='pulse'){
+        seq('sine',attack==='pair'?[880,660,880,660]:[880,660],0.095,0.16);return;
+      }
+      tone('sawtooth',218,342,0.19,0.05);tone('sine',438,650,0.22,0.11,0.19);
+    },
     swim() { tone("sine",270,540,0.18,0.12); },
     spring() { tone("triangle",175,1280,0.35,0.22); },
     jump(big) { tone('square', big ? 240 : 330, big ? 700 : 820, 0.2, 0.11); },
+    shard(full) {
+      seq('sine',full?[659,988,1319,1760,1976,2637]:[659,988,1319],0.075,0.19);
+      tone('triangle',330,660,0.32,0.1);
+    },
     coin() { tone('square', 988, 988, 0.08, 0.1); tone('square', 1319, 1319, 0.32, 0.1, 0.075); },
-    stomp() { tone('square', 520, 140, 0.13, 0.13); },
-    kick() { tone('square', 760, 180, 0.16, 0.13); },
+    stomp(n=0) {
+      tone('square',520,140,0.13,0.12);
+      if(n)tone('triangle',[523,659,784,988,1175,1568][Math.min(n,5)],0,0.19,0.26,0.025);
+    },
+    kick(n=0) { tone('square',760+Math.min(n,5)*180,180+100*Math.min(n,5),0.16,0.11); },
     bump() { tone('triangle', 170, 80, 0.11, 0.35); },
     break() { noise(0.28, 0.4, 900, 0.7); tone('square', 220, 70, 0.18, 0.1); },
     powerup() { seq('square', [392, 494, 587, 784, 988, 1175, 1568], 0.065, 0.1); },
