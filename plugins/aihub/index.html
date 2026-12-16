@@ -6,6 +6,7 @@
   <title>AI Hub</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="markdown.js"></script>
+  <script defer src="agents.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body hidden>
@@ -22,6 +23,7 @@
       </div>
       <div id="stats"></div>
     </section>
+    <button id="hubSettings" data-icon="settings"><span></span><small></small></button>
   </aside>
   <main>
     <header class="bar">
@@ -68,15 +70,26 @@
           </div>
         </div>
       </div>
-      <div id="hint"></div>
+      <div id="collaboration">
+        <label><input type="checkbox" id="useTeam"><span></span></label>
+        <button id="teamPick"></button><button id="jobStatus" hidden></button>
+        <div id="hint"></div>
+      </div>
     </footer>
   </main>
   <aside id="preview" hidden>
     <header class="bar" id="panelTabs">
       <button id="filesTab" data-icon="file" data-label="preview"></button>
       <button id="memoryTab" data-icon="book" data-label="memory"></button>
+      <button id="tasksTab" aria-pressed="false"></button>
       <button id="closePreview" data-icon="close" data-tip="close"></button>
     </header>
+    <section id="tasksView" hidden>
+      <section id="taskRows"></section>
+      <section id="taskHead"></section>
+      <section id="taskBody"></section>
+      <section id="taskApproval" hidden></section>
+    </section>
     <section id="memoryTree" hidden>
       <div class="heading"><b>aihub</b><button id="reloadMemory" data-icon="refresh" data-tip="reloadMemory"></button></div>
       <nav id="memoryList"></nav>
@@ -90,6 +103,24 @@
     </div>
     <div id="previewBody"></div>
   </aside>
+  <dialog id="teamDialog" aria-labelledby="teamTitle">
+    <strong id="teamTitle"></strong>
+    <p id="teamWarning"></p>
+    <section id="teamRows"></section>
+    <p id="teamQuery" hidden></p>
+    <section class="agentButtons">
+      <button id="teamManage"></button><button id="teamCancel" data-label="cancel"></button>
+      <button id="teamOK" class="primary"></button>
+    </section>
+  </dialog>
+  <dialog id="agentSettings" aria-labelledby="settingsTitle">
+    <header class="bar"><strong id="settingsTitle"></strong><button id="exitSettings" data-icon="close" data-tip="close"></button></header>
+    <section id="settingsPage">
+      <nav><button id="manageAgents" data-icon="team"></button><button id="manageLimits" data-icon="sliders"></button></nav>
+      <section id="settingsContent"></section>
+    </section>
+    <p id="agentError" role="alert" hidden></p>
+  </dialog>
   <div id="menu" role="menu" hidden></div>
   <dialog id="dialog">
     <strong id="dialogTitle"></strong>

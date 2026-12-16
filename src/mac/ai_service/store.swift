@@ -2,6 +2,7 @@ import Foundation
 import SQLite3
 
 enum WorkspaceError: String, LocalizedError {
+    case forbidden = "AI_COLLAB_DENIED", duplicate = "AI_AGENT_EXISTS", timeout = "AI_TIMEOUT"
     case memory = "AI_MEMORY_ERROR"
     case invalid = "AI_INVALID_REQUEST", missing = "AI_NOT_FOUND", busy = "AI_BUSY"
     case directory = "AI_DIRECTORY_REQUIRED", unavailable = "AI_PROVIDER_UNAVAILABLE"
@@ -74,6 +75,26 @@ final class WorkspaceStore {
             if try !run("PRAGMA table_info(sessions)").contains(where: { $0["name"] as? String == "unread" }) {
                 try run("ALTER TABLE sessions ADD COLUMN unread INTEGER NOT NULL DEFAULT 0")
             }
+            if try !run("PRAGMA table_info(sessions)").contains(where: { $0["name"] as? String == "parentId" }) {
+                try run("ALTER TABLE sessions ADD COLUMN parentId TEXT REFERENCES sessions(id) ON DELETE CASCADE")
+                try run("ALTER TABLE sessions ADD COLUMN team TEXT NOT NULL DEFAULT ''")
+            }
+            try run("CREATE INDEX IF NOT EXISTS byParent ON sessions(parentId)")
+            try run("""
+                CREATE TABLE IF NOT EXISTS agents (
+                    id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL COLLATE NOCASE,
+                    description TEXT NOT NULL, prompt TEXT NOT NULL, provider TEXT NOT NULL,
+                    model TEXT NOT NULL, effort TEXT NOT NULL, access TEXT NOT NULL, enabled INTEGER NOT NULL)
+                """)
+            try run("""
+                CREATE TABLE IF NOT EXISTS agent_tasks (
+                    id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+                    turnSeq INTEGER NOT NULL, agentId TEXT NOT NULL, snapshot TEXT NOT NULL,
+                    created REAL NOT NULL, started REAL, ended REAL, reason TEXT)
+                """)
+            try run("CREATE TABLE IF NOT EXISTS agent_limits (key TEXT PRIMARY KEY, value INTEGER NOT NULL)")
+            try run("UPDATE agent_tasks SET ended=?,reason='interrupted' WHERE ended IS NULL", [Date().timeIntervalSince1970])
+            try run("UPDATE sessions SET status='interrupted' WHERE status='queued'")
             try run("CREATE INDEX IF NOT EXISTS bySession ON messages(sessionId, seq)")
             try run("UPDATE sessions SET status = 'interrupted' WHERE status IN ('running', 'waiting')")
         }
@@ -158,7 +179,7 @@ final class WorkspaceStore {
                 switch sqlite3_column_type(stmt, i) {
                 case SQLITE_INTEGER:
                     let number = Int(sqlite3_column_int64(stmt, i))
-                    if key == "pinned" || key == "archived" || key == "resumable" {
+                    if key == "pinned" || key == "archived" || key == "resumable" || key == "enabled" {
                         row[key] = number != 0
                     } else {
                         row[key] = number
@@ -178,18 +199,21 @@ final class WorkspaceStore {
     }
 
     func checkCapacity(_ table: String, max: Int) throws {
-        let count = try run("SELECT count(*) AS n FROM \(table)").first?["n"] as? Int ?? 0
+        let scope = table == "sessions" ? " WHERE parentId IS NULL" : ""
+        let count = try run("SELECT count(*) AS n FROM \(table)\(scope)").first?["n"] as? Int ?? 0
         guard count < max else { throw WorkspaceError.limit }
     }
 
     func sessions(query: String) throws -> [[String: Any]] {
         let sql = """
             SELECT id,title,groupId,pinned,archived,provider,cwd,model,effort,mode,
-                   updated,status,used,size,resumable,unread FROM sessions
+                   updated,status,used,size,resumable,unread,length(team) AS teamed,
+                   (SELECT count(*) FROM sessions c WHERE c.parentId=sessions.id AND c.status IN ('queued','running','waiting')) AS jobs
+            FROM sessions WHERE parentId IS NULL
             """
         let search = """
-             WHERE instr(lower(title),lower(?)) OR EXISTS
-                (SELECT 1 FROM messages WHERE sessionId=sessions.id AND instr(lower(text),lower(?)))
+             AND (instr(lower(title),lower(?)) OR EXISTS
+                (SELECT 1 FROM messages WHERE sessionId=sessions.id AND instr(lower(text),lower(?))))
             """
         return try run(sql + (query.isEmpty ? "" : search) + " ORDER BY updated DESC",
                        query.isEmpty ? [] : [query, query])

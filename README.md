@@ -16,7 +16,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
 <!-- /online-only -->
 
-Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 26**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
+Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 27**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
 
 ## Try it on a real request
 
@@ -182,6 +182,18 @@ The selector and usage panel show installed CLIs only. After installing a CLI, c
 AI Hub looks for [Antigravity CLI](https://antigravity.google/docs/cli/acp/) on your PATH and in standard locations such as `~/.local/bin` and `~/.gemini/bin` first. It also checks desktop apps in `/Applications` and `~/Applications` for a bundled `agy`. An editor launcher alone does not enable Antigravity. AI Hub starts `agy acp` on demand and reuses the CLI’s sign-in. You can also click **Sign in to Antigravity** to continue with Google.
 
 Each window can have one AI Hub tab. LightningText processes using the same profile share one local connection manager. Closing the tab keeps running and pending turns alive. Reopen AI Hub to rejoin a live chat. The helper exits after the last client disconnects and the last task ends.
+
+### Multi-agent collaboration
+
+Open **Settings → Agents** at the bottom of AI Hub. Add a role named `Review`, describe when to use it and choose an installed harness, model and reasoning level. The role prompt is optional. Model and reasoning selectors can follow the CLI defaults.
+
+- **Direct tasks**. Type `/Review Check the current changes` or use `/all Check the current changes` to pick several agents. Review the recipients before running. **Save & test** also asks before sending.
+- **Automatic delegation**. Each chat starts with **Multi-agent** off. Enable it and select the agents the lead may call. The lead gets their names, descriptions and instructions for calling them. Turning it off blocks new requests. You can stop existing tasks individually.
+- **Progress and results**. Expand the task card or open **Agents** in the right panel to inspect output, approvals, usage and elapsed time. Closing the tab leaves tasks running. Stopping the lead also cancels its children. You can move a finished task to its own conversation. Resuming depends on harness support.
+
+Each child receives its task, working directory and shared memory. This can share information across providers and consume quota. Use trusted projects and keep secrets out of prompts. Read-only mode restricts direct writes to the project by the child process. External services and tools can have independent permissions. Edits remain subject to the harness's permissions. Keep the lead and child agents from editing the same files.
+
+**Collaboration** settings default to three parallel tasks per chat, four globally, eight per turn and a 900-second timeout. Only the lead can delegate via AI Hub. If a harness restricts command or socket access, use the direct task picker.
 
 ### Shared memory
 

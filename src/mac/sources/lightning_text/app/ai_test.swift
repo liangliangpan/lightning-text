@@ -114,7 +114,56 @@ enum AIWorkspaceTest {
                 if m=='session/prompt':
                     context, user = r['params']['prompt']
                     import time, os, pathlib
-                    if user['text'].startswith('hold-'):
+                    if user['text']=='lead-task':
+                        import subprocess
+                        assert 'AI Hub collaboration' in context['text'] and 'child-role' not in context['text']
+                        def invoke(*args,text=None,success=True,env=None):
+                            p=subprocess.run(['aihub',*args,'--json'],input=text,text=True,capture_output=True,timeout=6,env=env)
+                            assert (p.returncode==0)==success,(args,p.stderr,p.stdout)
+                            return json.loads(p.stdout)
+                        assert invoke('agents')['agents'][0]['name']=='Review'
+                        tool=dict(jsonrpc='2.0',id=1,method='tools/call',params=dict(name='aihub',arguments=dict(op='agents')))
+                        bridge=subprocess.run(['aihub','--codex-tools'],input=json.dumps(tool)+'\n',text=True,capture_output=True,timeout=4)
+                        assert 'Review' in json.loads(bridge.stdout)['result']['content'][0]['text']
+                        assert invoke('agents',env=dict(os.environ,AIHUB_GRANT='invalid'),success=False)['error']=='AI_COLLAB_DENIED'
+                        assert invoke('run','Unknown','query',success=False)['error']=='AI_COLLAB_DENIED'
+                        assert invoke('run','Review','query','--cwd','/',success=False)['error']=='AI_COLLAB_DENIED'
+                        assert 'child answer' in invoke('run','Review','--stdin',text='审核')['text']
+                        job=invoke('run','Review','审核','--async')['taskId']
+                        assert invoke('status',job)['id']==job
+                        assert len(invoke('tasks')['tasks'])==2
+                        assert 'child answer' in invoke('wait',job)['text']
+                        assert invoke('result',job)['status']=='idle'
+                        cancel=invoke('run','Review','hold-cancel','--async')['taskId']
+                        invoke('cancel',cancel)
+                        assert invoke('wait',cancel,success=False)['status']=='cancelled'
+                        mark=pathlib.Path(__file__).parent / 'agent-returned'
+                        mark.touch()
+                    elif user['text']=='revoke-task':
+                        import subprocess
+                        marker=pathlib.Path(__file__).parent / 'revoke'
+                        marker.with_suffix('.ready').touch()
+                        until=time.monotonic()+8
+                        while not marker.exists() and time.monotonic()<until: time.sleep(.03)
+                        p=subprocess.run(['aihub','agents','--json'],capture_output=True,text=True,timeout=3)
+                        assert p.returncode==1 and json.loads(p.stdout)['error']=='AI_COLLAB_DENIED'
+                        marker.with_suffix('.denied').touch()
+                    elif user['text']=='批复':
+                        perm=dict(sessionId='demo',toolCall=dict(title='Approve child',toolCallId='x'),options=[dict(optionId='reject',name='Reject',kind='reject_once')])
+                        print(json.dumps(dict(id=999,method='session/request_permission',params=perm)),flush=True)
+                        decision=json.loads(next(sys.stdin))
+                        assert decision['result']['outcome']['optionId']=='reject'
+                        print(json.dumps(dict(id=r['id'],result=dict(stopReason='end_turn'))),flush=True)
+                        continue
+                    elif user['text']=='审核':
+                        assert 'child-role' in context['text'] and 'AIHUB_GRANT' not in os.environ
+                        time.sleep(.15)
+                        answer={'stopReason':'end_turn'}
+                        update={'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'child answer'}}
+                        print(json.dumps(dict(method='session/update',params=dict(sessionId='demo',update=update))),flush=True)
+                        print(json.dumps(dict(id=r['id'],result=answer)),flush=True)
+                        continue
+                    elif user['text'].startswith('hold-'):
                         key = pathlib.Path(__file__).parent / user['text']
                         key.with_suffix('.pid').write_text(str(os.getpid()))
                         partial={'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'In progress '}}
@@ -366,6 +415,62 @@ enum AIWorkspaceTest {
                 let path = home.appendingPathComponent(label + ".pid")
                 return (try? String(contentsOf: path, encoding: .utf8)).flatMap(Int32.init) ?? 0
             }
+            js("window.q=id=>document.getElementById(id);q('newSession').click()")
+            expect("!q('provider').disabled && !q('useTeam').checked","collaboration defaults off")
+            js("q('provider').value='dsh';q('provider').dispatchEvent(new Event('change'));q('hubSettings').click()")
+            expect("q('agentSettings').open && document.querySelector('#settingsContent .primary')","agent settings")
+            js("document.querySelector('#settingsContent .primary').click()")
+            expect("q('agentName') && q('agentPrompt').value==='' && q('agentAccess').value==='read-only'","new role defaults")
+            js("q('agentName').value='Review';q('agentDesc').value='Review the patch';q('agentPrompt').value='child-role';q('agentProvider').value='dsh';q('agentProvider').dispatchEvent(new Event('change'))")
+            screenshot("-edit-agent")
+            js("document.querySelector('#settingsContent .primary').click()")
+            expect("document.querySelector('.agentInfo')?.innerText.includes('Review')","agent registered")
+            js("q('exitSettings').click();q('useTeam').click()")
+            expect("q('teamDialog').open && document.querySelector('#teamRows input:checked')","opt in to collaboration")
+            js("q('teamOK').click()")
+            expect("q('useTeam').checked","per-session team enabled")
+            js("q('prompt').value='lead-task';q('prompt').dispatchEvent(new Event('input'));q('send').click()")
+            guard wait({ fm.fileExists(atPath: home.appendingPathComponent("agent-returned").path) }) else {
+                print("AI FAIL shared CLI",js("document.body.innerText.slice(-650)"))
+                return 1
+            }
+            expect("!busy(current) && document.querySelectorAll('.jobCard .jobRow.idle').length===2","CLI sync and async results in one card")
+            js("document.querySelector('.jobCard .jobRow').click()")
+            expect("!q('tasksView').hidden && q('taskBody').innerText.includes('child answer')","child output panel")
+            screenshot("-agent-tasks")
+            js("q('prompt').value='revoke-task';q('prompt').dispatchEvent(new Event('input'));q('send').click()")
+            guard wait({ fm.fileExists(atPath:home.appendingPathComponent("revoke.ready").path) }) else { print("AI FAIL revoke fixture"); return 1 }
+            js("q('useTeam').click()")
+            expect("!q('useTeam').checked && !(current.team||'').length","disable during active turn")
+            try Data().write(to:home.appendingPathComponent("revoke"))
+            check(wait { fm.fileExists(atPath:home.appendingPathComponent("revoke.denied").path) },"live CLI grant revoked")
+            expect("!busy(current) && !q('useTeam').checked","disable collaboration")
+            js("q('prompt').value='/';q('prompt').dispatchEvent(new Event('input'))")
+            expect("!q('menu').hidden && q('menu').innerText.includes('/Review')","slash agent picker")
+            js("q('menu').firstChild.click()")
+            expect("q('prompt').value==='/Review '","slash picker inserts name")
+            js("q('prompt').value='/Review 审核';q('prompt').dispatchEvent(new Event('input'));q('send').click()")
+            expect("q('teamDialog').open && q('teamQuery').innerText.includes('审核')","confirm manual delegation")
+            js("q('teamOK').click()")
+            expect("document.querySelectorAll('.jobCard .jobRow.idle').length===3 && !q('useTeam').checked","manual task does not enable automatic delegation")
+            js("q('prompt').value='/all 批复';q('prompt').dispatchEvent(new Event('input'));q('send').click()")
+            expect("q('teamDialog').open && q('teamRows').children.length===1","confirm /all scope")
+            js("q('teamOK').click()")
+            expect("!q('taskApproval').hidden && q('taskApproval').querySelector('button')","child approval shown in task panel")
+            js("q('taskApproval').querySelector('button')?.click()")
+            expect("q('taskApproval').hidden && document.querySelectorAll('.jobCard .jobRow.idle').length===4","child approval routed to owning task")
+            js("q('prompt').value='/Review hold-child';q('prompt').dispatchEvent(new Event('input'));q('send').click()")
+            expect("q('teamDialog').open","start independent task")
+            js("q('teamOK').click()")
+            expect("q('taskBody').innerText.includes('In progress')","live output isolated in child panel")
+            let childManager = AIWorkspace.shared.pidForTest
+            controller.closeTab()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.65))
+            check(childManager > 0 && kill(childManager,0) == 0,"child alone keeps helper alive")
+            controller.newPlugin(ai)
+            expect("document.querySelector('.jobCard .running') && document.getElementById('title').textContent==='lead-task'","reattach to child without a running lead")
+            try Data().write(to:home.appendingPathComponent("hold-child"))
+            expect("document.querySelectorAll('.jobCard .jobRow.idle').length===5 && !document.querySelector('.spinner')","reattached child completes once")
             let agent = beginHold("hold-reconnect")
             let manager = AIWorkspace.shared.pidForTest
             guard agent > 0, manager > 0 else { print("AI FAIL missing child"); return 1 }

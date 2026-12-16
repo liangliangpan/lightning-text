@@ -127,6 +127,7 @@ final class AIWorkspace {
         } else if let event = packet["event"] as? Object {
             if let id = event["id"] as? String {
                 switch event["type"] as? String {
+                case "task": running.insert(id); updateActivity()
                 case "permission": waiting.insert(id); updateActivity()
                 case "done": running.remove(id); waiting.remove(id); updateActivity()
                 default: break
@@ -170,7 +171,8 @@ final class AIWorkspace {
         let text = options["text"] as? String ?? ""
         guard text.utf8.count <= 2 << 20 else { reply(nil, "REQUEST_TOO_LARGE"); return }
         switch action {
-        case "state", "create", "history", "markRead", "send", "cancel", "approve", "update", "delete", "group", "deleteGroup", "stats", "qoderLogin", "antigravityLogin":
+        case "agentList", "agentSave", "agentDelete", "agentLimits", "team", "agentRun", "taskList", "promoteTask",
+             "state", "create", "history", "markRead", "send", "cancel", "approve", "update", "delete", "group", "deleteGroup", "stats", "qoderLogin", "antigravityLogin":
             if action == "state" { fields["project"] = host.projectRoot?.path }
             request(action, fields) { value, error in
                 if value != nil, action == "qoderLogin" || action == "antigravityLogin" { self.logins.insert(action) }

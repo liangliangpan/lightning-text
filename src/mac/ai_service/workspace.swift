@@ -1,9 +1,9 @@
 import Foundation
 
-private typealias Object = [String: Any]
+typealias Object = [String: Any]
 private let messageBytes = 512 * 1024
 
-private func string(_ object: Object, _ key: String, default fallback: String? = nil,
+func string(_ object: Object, _ key: String, default fallback: String? = nil,
                     max: Int = 256) throws -> String {
     if object[key] == nil || object[key] is NSNull, let fallback { return fallback }
     guard let value = object[key] as? String,
@@ -12,19 +12,19 @@ private func string(_ object: Object, _ key: String, default fallback: String? =
     return value
 }
 
-private func label(_ object: Object, _ key: String) throws -> String {
+func label(_ object: Object, _ key: String) throws -> String {
     let text = try string(object, key, max: 512).trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { throw WorkspaceError.invalid }
     return text
 }
 
-private func content(_ object: Object, _ key: String) throws -> String {
+func content(_ object: Object, _ key: String) throws -> String {
     guard let text = object[key] as? String else { throw WorkspaceError.invalid }
     guard text.utf8.count <= messageBytes else { throw WorkspaceError.limit }
     return text
 }
 
-private func canonicalDirectory(_ path: String) throws -> String {
+func canonicalDirectory(_ path: String) throws -> String {
     var directory: ObjCBool = false
     guard path.hasPrefix("/"), path.utf8.count <= 1024, !path.contains("\0"),
           FileManager.default.fileExists(atPath: path, isDirectory: &directory), directory.boolValue else {
@@ -33,7 +33,10 @@ private func canonicalDirectory(_ path: String) throws -> String {
     return URL(fileURLWithPath: path).resolvingSymlinksInPath().path
 }
 
-private final class Turn {
+final class Turn {
+    var submitted = 0
+    var revoked = false
+    var requestSeq = 0
     var seq: Int?
     var role = ""
     var buffer = ""
@@ -45,14 +48,19 @@ private final class Turn {
 }
 
 final class AIWorkspace {
-    private let store: WorkspaceStore
-    private let memory: HubMemory
-    private let notify: (Object) -> Void
-    private lazy var providers = AIProviders { [weak self] id, event in
+    let store: WorkspaceStore
+    let memory: HubMemory
+    let notify: (Object) -> Void
+    var jobs = [AgentTask]()
+    var draining = false
+    lazy var providers = AIProviders(home: memory.directory, delegate: { [weak self] parent, options, reply in
+        self?.delegate(parent, options, complete: reply)
+    }) { [weak self] id, event in
         self?.receive(id, event)
     }
-    private var turns = [String: Turn]()
-    var busy: Bool { !turns.isEmpty || providers.signingIn }
+    var limits = AIWorkspace.defaults
+    var turns = [String: Turn]()
+    var busy: Bool { !jobs.isEmpty || !turns.isEmpty || providers.signingIn }
     private var cachedChoices = [String: Object]()
 
     init(directory: String, notify: @escaping ([String: Any]) -> Void) throws {
@@ -62,6 +70,11 @@ final class AIWorkspace {
         try? memory.ensureFile()
         _ = try? memory.prompt("")
         self.notify = notify
+        for item in try store.run("SELECT * FROM agent_limits") {
+            if let key = item["key"] as? String, let value = item["value"] as? Int, Self.bounds[key]?.contains(value) == true {
+                limits[key] = value
+            }
+        }
         for row in try store.run("SELECT provider,payload FROM capabilities") {
             guard let id = row["provider"] as? String, let payload = row["payload"] as? String,
                   let saved = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? Object else { continue }
@@ -69,7 +82,7 @@ final class AIWorkspace {
         }
     }
 
-    private func changed() { notify(["type": "state"]) }
+    func changed() { notify(["type": "state"]) }
 
     // Only negotiated selectors survive a restart. Never cache process state, quota or account data.
     private func choices(_ details: Object) -> Object {
@@ -93,7 +106,7 @@ final class AIWorkspace {
             """, [id, String(decoding: data, as: UTF8.self)])
     }
 
-    private func providerList() -> [Object] {
+    func providerList() -> [Object] {
         providers.list().compactMap { provider in
             guard provider["available"] as? Bool == true else { return nil }
             guard let id = provider["id"] as? String, let prior = cachedChoices[id] else { return provider }
@@ -110,7 +123,7 @@ final class AIWorkspace {
         return cwd
     }
 
-    private func validateDirectory(_ path: String) throws {
+    func validateDirectory(_ path: String) throws {
         guard try canonicalDirectory(path) == path,
               try !store.run("SELECT 1 FROM directories WHERE path=?", [path]).isEmpty else {
             throw WorkspaceError.directory
@@ -128,6 +141,12 @@ final class AIWorkspace {
 
     func request(_ action: String, _ options: [String: Any]) throws -> [String: Any] {
         switch action {
+        case "agentRun": return try manual(options)
+        case "taskList":
+            let parent = try string(options,"id")
+            return ["tasks": try taskRows(parent), "team": try store.session(parent)["team"] as? String ?? ""]
+        case "promoteTask": return try promoteTask(string(options,"id"))
+        case "agentList", "agentLimits", "agentSave", "agentDelete", "team": return try registry(action, options)
         case "state":
             var state = Object()
             if let project = options["project"] as? String { state["project"] = try? addDirectory(project) }
@@ -185,11 +204,12 @@ final class AIWorkspace {
             let title = try options["title"] == nil ? provider : label(options, "title")
             try store.checkCapacity("sessions", max: 2000)
             try store.run("""
-                INSERT INTO sessions(id,title,groupId,provider,cwd,model,effort,mode,updated,draft)
-                VALUES(?,?,?,?,?,?,?,?,?,?)
+                INSERT INTO sessions(id,title,groupId,provider,cwd,model,effort,mode,updated,draft,team)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?)
                 """, [id, title, groupID(options), provider, cwd, string(options, "model", default: ""),
                       string(options, "effort", default: ""), string(options, "mode", default: ""),
-                      Date().timeIntervalSince1970, options["draft"] == nil ? "" : content(options, "draft")])
+                      Date().timeIntervalSince1970, options["draft"] == nil ? "" : content(options, "draft"),
+                      options["agents"] == nil ? "" : checkedTeam(options)])
             changed()
             return try store.session(id)
         case "markRead":
@@ -235,13 +255,18 @@ final class AIWorkspace {
             if fields.count != draftFields { changed() }
         case "delete":
             let id = try string(options, "id")
-            guard turns[id] == nil else { throw WorkspaceError.busy }
+            guard turns[id] == nil, !jobs.contains(where: { $0.parent == id || $0.id == id }) else { throw WorkspaceError.busy }
             try store.run("DELETE FROM sessions WHERE id=?", [id])
             providers.close(id)
             changed()
         case "send": try start(options)
         case "cancel":
             let id = try string(options, "id")
+            if let job = jobs.first(where:{ $0.id == id }) {
+                stopTask(job,"cancelled")
+                return [:]
+            }
+            cancelChildren(id)
             if let turn = turns[id], !turn.cancelling {
                 turn.cancelling = true
                 turn.permissions.removeAll()
@@ -277,19 +302,26 @@ final class AIWorkspace {
         return [:]
     }
 
-    private func start(_ options: Object) throws {
+    func start(_ options: Object, child: AgentTask? = nil) throws {
         let id = try string(options, "id")
         guard turns[id] == nil, turns.count < 8 else { throw WorkspaceError.busy }
         let text = try content(options, "text")
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw WorkspaceError.invalid }
         var session = try store.session(id)
+        guard (session["parentId"] == nil) == (child == nil) else { throw WorkspaceError.forbidden }
         try validateDirectory(session["cwd"] as? String ?? "")
         for key in ["model", "effort", "mode"] where options[key] != nil {
             session[key] = try string(options, key)
         }
         let typed = options["typed"] as? String
         if let typed, !text.hasPrefix(typed) { throw WorkspaceError.invalid }
-        let prompt = try memory.prompt(text, referenceText: typed)
+        var prompt = try memory.prompt(text, referenceText: child == nil ? typed : "")
+        if let child {
+            prompt.guidance = try childPolicy(child.agent)
+            session["childAccess"] = child.agent["access"]
+        } else {
+            prompt.guidance = try parentPolicy(session)
+        }
         let now = Date().timeIntervalSince1970
         var seq = 0
         var started = false
@@ -298,7 +330,7 @@ final class AIWorkspace {
                 try store.run("""
                     UPDATE sessions SET model=?, effort=?, mode=?, updated=?, status='running', unread=0, draft='' WHERE id=?
                     """, [session["model"], session["effort"], session["mode"], now, id])
-                seq = try store.append(id, "user", text)
+                if child == nil { seq = try store.append(id, "user", text) }
                 try providers.send(session: session, prompt: prompt)
                 started = true
             }
@@ -308,11 +340,12 @@ final class AIWorkspace {
             throw error
         }
         turns[id] = Turn()
-        message(id, seq, "user", text)
+        turns[id]?.requestSeq = seq
+        if child == nil { message(id, seq, "user", text) }
         changed()
     }
 
-    private func message(_ id: String, _ seq: Int, _ role: String, _ text: String) {
+    func message(_ id: String, _ seq: Int, _ role: String, _ text: String) {
         notify(["type": "message", "id": id, "message": ["seq": seq, "role": role, "text": text]])
     }
 
@@ -413,7 +446,7 @@ final class AIWorkspace {
         } catch { fail(id, error) }
     }
 
-    private func finish(_ id: String, _ status: String) throws {
+    func finish(_ id: String, _ status: String) throws {
         var unread = 0
         if status == "idle" || status == "error" {
             let row = try store.run("SELECT max(seq) AS last FROM messages WHERE sessionId=?", [id]).first
@@ -426,11 +459,12 @@ final class AIWorkspace {
 
     private func completed(_ id: String, _ status: String, _ unread: Int = 0) {
         turns.removeValue(forKey: id)
+        taskFinished(id,status)
         notify(["type": "done", "id": id, "status": status, "unread": unread])
         changed()
     }
 
-    private func fail(_ id: String, _ error: Error) {
+    func fail(_ id: String, _ error: Error) {
         // Preserve the tail of an otherwise valid stream when a later chunk exceeds its limit.
         if let turn = turns.removeValue(forKey: id) { try? flush(id, turn) }
         providers.close(id)

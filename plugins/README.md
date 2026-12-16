@@ -739,3 +739,12 @@ AI Hub 是随应用签名分发的 API v2 工具，默认停用。清单使用 `
 - 会话执行或等待授权时显示旋转图标，未读结果显示圆点。会话字段 `unread` 为最后一条未读消息的序号，已读时为零。页面显示结果后调用 `markRead`，传入 `{id,through}`。旧的已读通知、翻页和导出均不会清除新回复的未读状态。
 
 同一窗口只保留一个 AI Hub 标签。相同用户和配置目录下的多个 LightningText 进程通过本机 Unix 域套接字连接同一助手。文件锁覆盖助手的整个生命周期。请求按连接返回，会话事件在各个客户端同步。关闭标签不会取消执行中或等待授权的回合。新标签会优先恢复本窗口上次使用的活动会话，其次是等待授权或其他运行中的会话。最后一个客户端断开且所有任务结束后，助手和受管 CLI 自动退出。第三方插件没有套接字或新的 SDK 权限。
+
+### 11.2 AI Hub 1.3 协作接口
+
+仅限随应用签名的 `org.lightningtext.ai`。清单继续使用 API 2、`permissions: []` 和 `defaultEnabled: false`，不向第三方插件公开 `LT.ai` 或后台连接。已有会话升级后协作默认关闭。SQLite 在原库内增加智能体、限制、任务快照与会话关联，子会话默认不出现在主列表。
+
+- 页面通过 `LT.ai.request` 调用 `agentList`、`agentSave`、`agentDelete`、`agentLimits`。保存字段为可选的 `id`、唯一的 `name`、`description`、`prompt`、`provider`、`model`、`effort`、`access`（`read-only` 或 `workspace-write`）和 `enabled`。模型、强度和 Prompt 可为空字符串。限制字段为 `parallel`、`global`、`perTurn`、`timeout`（秒）。
+- `create` 可带 `agents` ID 数组。`team` 用 `{id,agents}` 更新会话，空数组禁止新委派。`agentRun` 用 `{id,agents,query}` 提交用户确认的任务，返回 `ids`。`taskList` 按父会话 ID 返回最近 512 项。按子会话 ID 使用 `history`、`approve`、`cancel` 或 `promoteTask`。新增 `agents`、`task`、`taskFinished` 事件，沿用消息和授权事件。进程异常终止时，重启将未完成任务标记为中断，不重发。
+- 可在设置中建立 `Review` 角色，选择工作目录后输入 `/Review 审查改动`，确认后在右侧查看结果。勾选协作后，主智能体可在获准执行命令的环境中运行 `aihub run Review '审查改动'`。支持 `--stdin`、`--async`、`--timeout`、`--json`，`--cwd` 必须指向当前工作目录。`agents`、`tasks` 列出允许范围，`status ID`、`wait ID`、`result ID`、`cancel ID` 操作本会话任务。CLI 不安装到系统 PATH，普通终端没有会话授权。
+- 仅持有当前主进程会话凭据的活动轮次可调用受限接口。Codex 新线程支持动态工具，旧线程按需连接本地标准输入输出适配器。ACP 通过上下文块携带协作指令。任务接收角色 Prompt、任务内容、工作目录及全局记忆，可能跨服务商耗费额度。只读保护约束子进程在本地工作目录的直接写入，不承诺隔离外部服务。无权委派返回 `AI_COLLAB_DENIED`，重名返回 `AI_AGENT_EXISTS`，等待超时返回 `AI_TIMEOUT`。队列与每轮上限沿用 `AI_LIMIT`。

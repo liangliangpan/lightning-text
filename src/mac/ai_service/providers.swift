@@ -111,7 +111,20 @@ final class AIProviders {
     fileprivate lazy var desktop = DSHModels.load()
     fileprivate var details: [Harness: [String: Any]] = [.codex: ["modes": ["read-only", "workspace-write"]]]
 
-    init(emit: @escaping (String, [String: Any]) -> Void) { self.emit = emit }
+    fileprivate let home: String
+    fileprivate let delegate: (String, Object, @escaping (Object) -> Void) -> Void
+
+    init(home: String, delegate: @escaping (String, Object, @escaping (Object) -> Void) -> Void,
+         emit: @escaping (String, [String: Any]) -> Void) {
+        self.home = home
+        self.delegate = delegate
+        self.emit = emit
+    }
+
+    func parent(for grant: String) -> String? {
+        guard !grant.isEmpty else { return nil }
+        return clients.first { $0.value.busy && $0.value.grant == grant }?.key
+    }
 
     // The user explicitly requested discovery. ACP requires creating an
     // on-disk conversation to list models, so only Codex is queried here.
@@ -231,6 +244,11 @@ final class AIProviders {
             throw WorkspaceError.busy
         }
         guard harness.entry != nil || clients[id] != nil else { throw WorkspaceError.unavailable }
+        let collaborating = session["parentId"] == nil && !prompt.guidance.isEmpty
+        if let live = clients[id], !live.busy, live.collaborating != collaborating,
+           session["resumable"] as? Bool == true {
+            close(id)
+        }
         if let live = clients[id] {
             guard live.harness == harness, live.cwd == cwd, !live.busy else { throw failure("Session is busy or changed") }
             live.begin(session, prompt)
@@ -240,7 +258,9 @@ final class AIProviders {
         if !native.isEmpty, session["resumable"] as? Bool == false {
             throw failure("\(harness.name) cannot resume this session. Start a new chat.")
         }
-        let client = try HarnessClient(owner: self, id: id, harness: harness, cwd: cwd, native: native, policy: harness == .qoder ? prompt.instructions : nil)
+        let client = try HarnessClient(owner: self, id: id, harness: harness, cwd: cwd, native: native,
+                                       policy: harness == .qoder ? prompt.instructions : nil,
+                                       access: session["childAccess"] as? String, collaborating: collaborating)
         clients[id] = client
         client.begin(session, prompt)
     }
@@ -279,7 +299,7 @@ private final class Transport {
 
     deinit { removeOverlay() }
 
-    init(_ harness: Harness, _ cwd: String, desktop: DSHModels?, policy: String?) throws {
+    init(_ harness: Harness, _ cwd: String, desktop: DSHModels?, policy: String?, home: String, grant: String?, readOnly: Bool, codexResume: Bool) throws {
         guard let launch = harness.entry else { throw failure(harness.rawValue + " CLI not found") }
         let output = Pipe()
         process.executableURL = launch.url
@@ -292,6 +312,25 @@ private final class Transport {
             overlay = file
             arguments += ["--patch", file.path]
         }
+        let helpers = Bundle.main.executableURL?.deletingLastPathComponent().path ?? ""
+        if codexResume {
+            // Pass names only. No bearer token in process arguments, prompts or settings files.
+            guard helpers.hasPrefix("/") else { throw WorkspaceError.unavailable }
+            let command = try jsonText([helpers+"/aihub"]).dropFirst().dropLast()
+            arguments += ["-c", "mcp_servers.lightningtext_aihub={command=\(command),args=[\"--codex-tools\"],env_vars=[\"AIHUB_HOME\",\"AIHUB_GRANT\"],tool_timeout_sec=7205}"]
+        }
+        if readOnly {
+            // A project-level write guard for the CLI and its descendants. Keep
+            // the harness's own state and sign-in locations outside the project usable.
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+            // Foundation may shorten /private/var to /var. Seatbelt matches
+            // the physical path, including the system's symlink expansion.
+            guard let physical = realpath(cwd, nil) else { throw WorkspaceError.directory }
+            defer { free(physical) }
+            arguments = ["-D", "WORK="+String(cString:physical), "-p",
+                         #"(version 1)(allow default)(deny file-write* (subpath (param "WORK")))"#,
+                         launch.url.path] + arguments
+        }
         process.arguments = arguments
         process.currentDirectoryURL = URL(fileURLWithPath: cwd, isDirectory: true)
         process.standardInput = input
@@ -300,6 +339,11 @@ private final class Transport {
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = Harness.paths.joined(separator: ":")
         if launch.electron { environment["ELECTRON_RUN_AS_NODE"] = "1" }
+        environment["AIHUB_GRANT"] = grant
+        environment["AIHUB_HOME"] = grant == nil ? nil : home
+        if grant != nil {
+            if helpers.hasPrefix("/") { environment["PATH"] = ([helpers]+Harness.paths).joined(separator: ":") }
+        }
         process.environment = environment
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         try process.run()
@@ -441,13 +485,22 @@ private final class HarnessClient {
     private var choices: [String: [String]] = [:]
     private var pendingSettings: [String] = []
 
-    init(owner: AIProviders, id: String, harness: Harness, cwd: String, native: String, policy: String? = nil) throws {
+    let grant: String?
+    let collaborating: Bool
+    init(owner: AIProviders, id: String, harness: Harness, cwd: String, native: String, policy: String? = nil,
+         access: String? = nil, collaborating: Bool = false) throws {
         self.owner = owner
         self.id = id
         self.harness = harness
         self.cwd = cwd
         self.native = native
-        transport = try Transport(harness, cwd, desktop: harness == .dsh ? owner.desktop : nil, policy: policy)
+        // A token alone never grants access. The matching parent must be in a live,
+        // authorized turn. Children and sign-in/discovery processes receive no token.
+        self.collaborating = collaborating
+        grant = access == nil && !id.isEmpty && (collaborating || harness != .codex) ? UUID().uuidString + UUID().uuidString : nil
+        transport = try Transport(harness, cwd, desktop: harness == .dsh ? owner.desktop : nil, policy: policy,
+                                  home: owner.home, grant: grant, readOnly: access == "read-only",
+                                  codexResume: harness == .codex && collaborating && !native.isEmpty)
         transport.receive = { [weak self] messages in
             for message in messages { self?.receive(message) }
         }
@@ -492,6 +545,7 @@ private final class HarnessClient {
             params["protocolVersion"] = 1
             params["clientCapabilities"] = Fields()
         }
+        if harness == .codex && grant != nil { params["capabilities"] = ["experimentalApi":true] }
         call("initialize", params)
     }
 
@@ -515,7 +569,9 @@ private final class HarnessClient {
         if let method = message["method"] as? String {
             let params = message["params"] as? Fields ?? [:]
             if let rpcID = message["id"] {
-                permission(method, params, rpcID)
+                if harness == .codex, method == "item/tool/call", string(params["tool"]) == "aihub" {
+                    handleDelegation(params, rpcID)
+                } else { permission(method, params, rpcID) }
             } else if harness == .codex {
                 codexUpdate(method, params)
             } else if method == "session/update", string(params["sessionId"]) == native,
@@ -575,7 +631,10 @@ private final class HarnessClient {
                 if id.isEmpty { return }
                 var options: Fields = ["cwd": cwd, "sandbox": "read-only", "approvalPolicy": "on-request",
                                        "approvalsReviewer": "user"]
-                options["developerInstructions"] = prompt?.instructions
+                if let prompt { options["developerInstructions"] = prompt.instructions + prompt.guidance }
+                if native.isEmpty && grant != nil && prompt?.guidance.isEmpty == false {
+                    options["dynamicTools"] = [collaborationTool]
+                }
                 resume = "thread/resume"
                 if !native.isEmpty { options["threadId"] = native; options["excludeTurns"] = true }
                 call(native.isEmpty ? "thread/start" : resume, options)
@@ -750,6 +809,18 @@ private extension HarnessClient {
         }
         owner.details[harness, default: [:]]["quotas"] = quotas
         emit(["type": "state"])
+    }
+
+    func handleDelegation(_ params: Fields, _ rpcID: Any) {
+        guard grant != nil, prompting, !cancelled, string(params["threadId"]) == native,
+              turn.isEmpty || string(params["turnId"]) == turn, let o = params["arguments"] as? Fields else {
+            reply(rpcID,["success":false,"contentItems":[]]); return
+        }
+        owner.delegate(id,o) { [weak self] frame in
+            let output = frame["result"] ?? frame
+            let text = (try? jsonText(output)) ?? "AI_LIMIT"
+            self?.reply(rpcID,["success":frame["error"] == nil,"contentItems":[["type":"inputText","text":text]]])
+        }
     }
 
     func startCodex() {
@@ -1011,3 +1082,17 @@ private extension HarnessClient {
         emit(["type": "permission", "permission": permission])
     }
 }
+
+// Codex can call this tool directly even when its command sandbox
+// blocks Unix sockets. It has the same restricted API as the CLI.
+let collaborationTool: Object = [
+    "name":"aihub", "type":"function",
+    "description":"Delegate or inspect AI Hub tasks. run requires agent and query. wait, result, status and cancel require id.",
+    "inputSchema": [
+        "type":"object","required":["op"],"additionalProperties":false,
+        "properties":[
+            "op":["type":"string","enum":["run","agents","status","tasks","wait","result","cancel"]] as Object,
+            "agent":["type":"string"],"query":["type":"string"],"id":["type":"string"],"async":["type":"boolean"]
+        ] as Object
+    ] as Object
+]

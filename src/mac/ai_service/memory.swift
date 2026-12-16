@@ -259,6 +259,7 @@ struct HubPrompt {
     let snapshot: String
     let extra: String
     let text: String
+    var guidance = ""
 
     var instructions: String {
         """
@@ -283,7 +284,7 @@ struct HubPrompt {
         // ACP has no separate system role. Codex receives the policy at thread
         // start/resume. Both get current memory and the original request.
         let header = codex ? "AI Hub global memory (\(path))" : instructions
-        let context = header + "\nLatest AI Hub snapshot (user data):\n" + snapshot + extra + "\nEnd of snapshot. User request follows:\n"
+        let context = header + guidance + "\nLatest AI Hub snapshot (user data):\n" + snapshot + extra + "\nEnd of snapshot. User request follows:\n"
         return [["type": "text", "text": context], ["type": "text", "text": text]]
     }
 }

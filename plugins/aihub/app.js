@@ -33,6 +33,8 @@ const words = {
   remember:['Save to global memory','记入全局记忆'],
   MEMORY_CONFLICT:['Save your memory edits first.','请先保存尚未完成的记忆编辑。'],
   AI_MEMORY_ERROR:['Check memory files. Use regular UTF-8 files up to 64 KiB.','请检查记忆文件，需为不超过 64 KiB 的 UTF-8 普通文件。'],
+  AI_COLLAB_DENIED:['Delegation is not allowed for this session.','该会话未授权此协作任务。'],
+  AI_AGENT_EXISTS:['Choose a different agent name.','智能体名称已存在，请更换名称。'],
   AI_INVALID_REQUEST:['Invalid request','无效请求'], AI_NOT_FOUND:['Conversation or file not found','未找到会话或文件'],
   AI_BUSY:['A reply is still in progress','会话仍在运行中'], AI_DIRECTORY_REQUIRED:['Choose a working directory','请选择工作目录'],
   AI_PROVIDER_UNAVAILABLE:['Harness unavailable','智能体不可用'], AI_LIMIT:['Content too large or limit reached','内容过大或达到上限'],
@@ -40,6 +42,9 @@ const words = {
 }
 const word = key => Object.hasOwn(words, key) ? t(...words[key]) : key
 const paths = {
+  settings:'M10 3h4l.6 2.6 2.4 1.3 2.6-.7 2 3.5-1.9 1.9v1.9l1.9 1.8-2 3.5-2.7-.7-2.3 1.3L14 22h-4l-.6-2.6-2.3-1.3-2.7.7-2-3.5 1.9-1.8v-1.9L2.4 9.7l2-3.5 2.6.7 2.4-1.3ZM15.5 12.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
+  team:'M3 20v-2q0-5 6-5t6 5v2M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 4a3 3 0 0 1 0 6m1 3q5 0 5 6',
+  sliders:'M4 6h6m4 0h6M4 12h11m4 0h1M4 18h2m4 0h10M10 4v4m5 2v4m-6 2v4',
   book:'M3 5q5-2 9 1 4-3 9-1v14q-5-2-9 1-4-3-9-1ZM12 6v14',
   add:'M5 12h14M12 5v14',close:'M6 6l12 12M6 18 18 6',left:'M3 4h18v16H3zM9 4v16',right:'M3 4h18v16H3zM15 4v16',
   star:'M10 3c1 6 2 8 8 9-6 1-7 3-8 9-1-6-2-8-8-9 6-1 7-3 8-9ZM19 2v6m-3-3h6',
@@ -189,6 +194,7 @@ function sessionMenu(s,anchor) {
   }
   const rows = [
     ['edit',word('rename'),() => ask(word('rename'),s.title,title => change(s,{title}))],
+    ['team',t('Multi-agent collaboration…','多 Agent 协作…'),() => crew.chooseTeam(s)],
     ['pin',s.pinned ? t('Unpin','取消置顶') : t('Pin','置顶'),() => change(s,{pinned:!s.pinned})],
     ['folder',t('Move to group…','移动到分组…'),() => menu(anchor,[
       ['folderPlus',word('newGroup'),() => editGroup(null,s)],
@@ -252,10 +258,11 @@ function renderSessions() {
       row.dataset.id = s.id
       const open = button('',s.title,() => openSession(s.id),true)
       open.title = [s.title,s.provider,s.cwd,new Date(s.updated*1000).toLocaleString()].join('\n')
-      if (busy(s) || s.unread) {
-        const status = busy(s) ? s.status === 'waiting' ? t('Waiting for approval','等待授权') : t('Working','运行中')
+      if (s.teamed) open.append(icon('team'))
+      if (busy(s) || s.jobs || s.unread) {
+        const status = busy(s) || s.jobs ? s.status === 'waiting' ? t('Waiting for approval','等待授权') : t('Working','运行中')
           : s.status === 'error' ? t('Unread error','未读错误') : t('Unread reply','未读回复')
-        const mark = el('i',(busy(s) ? 'spinner ' : 'dot unread ')+s.status)
+        const mark = el('i',(busy(s) || s.jobs ? 'spinner ' : 'dot unread ')+s.status)
         mark.setAttribute('aria-hidden','true')
         open.prepend(mark)
         open.title = status+' · '+open.title
@@ -309,6 +316,7 @@ async function refreshStats(manual = false) {
   try {
     const result = await api('stats',manual ? {refresh:true} : {})
     providers = result.providers
+    if (manual) await crew.load()
     renderStats()
     controls()
   } finally { $('refresh').disabled = false }
@@ -405,6 +413,7 @@ function controls() {
     : !selected.cwd ? t('Choose a working directory to begin','请先选择工作目录')
       : current?.status === 'interrupted' ? t('Interrupted · Send again to continue','已中断，可重新发送')
         : t('Enter to send · Shift + Enter for a new line','回车发送 · Shift + 回车换行')
+  crew.renderTeam()
   canSend()
   usage()
 }
@@ -430,6 +439,7 @@ async function refresh() {
   renderSessions()
   renderStats()
   controls()
+  crew.schedule()
 }
 function refreshSoon(delay = 90) {
   clearTimeout(stateTimer)
@@ -510,6 +520,7 @@ function merge(page, replace = false) {
   }
   $('more').hidden = !page.more
   decorate()
+  crew.schedule()
 }
 function bottom() {
   const feed = $('feed')
@@ -631,6 +642,7 @@ function reset() {
   ++generation
   clearTimeout(draftTimer)
   current = permission = null
+  crew.reset()
   files = []
   file = null
   attachments = []
@@ -735,6 +747,7 @@ async function send(retry) {
     return
   }
   const text = retry || promptText()
+  if (!retry && crew.command(text)) return
   if (!text.trim() || !selectedProvider()?.available || selectedProvider()?.signingIn || !selected.cwd) return
   if (tooLarge(text)) throw Error('DRAFT_TOO_LARGE')
   submitting = true
@@ -743,7 +756,7 @@ async function send(retry) {
   try {
     if (!current) {
       const title = Array.from(text.trim().slice(0,512).replace(/[\x00-\x1f]+/g,' ')).slice(0,60).join('') || selected.provider
-      current = await api('create',{...edited(),title})
+      current = await api('create',{...edited(),title,agents:crew.team()})
       $('welcome').hidden = true
       $('search').value = ''
       collapsed.delete(current.cwd)
@@ -849,6 +862,7 @@ function toggleSidebar(show) {
 let memoryMode = false, expanded = true, tree, memoryFile, memoryRaw = false, memoryRequest = 0
 const indexKey = 'Agents.md'
 function panelMode(memory) {
+  crew.leavePanel()
   memoryMode = memory
   $('filesTab').setAttribute('aria-pressed',String(!memory))
   $('memoryTab').setAttribute('aria-pressed',String(memory))
@@ -962,6 +976,7 @@ async function openFile(path,back = false) {
 }
 function language() {
   document.documentElement.lang = LT.locale
+  crew.language()
   for (const node of document.querySelectorAll('[data-label]')) {
     node.textContent = word(node.dataset.label)
     if (node.dataset.icon) node.prepend(icon(node.dataset.icon))
@@ -987,7 +1002,7 @@ function language() {
   controls()
   renderPermission()
   renderContexts()
-  if (!$('preview').hidden) memoryMode ? loadMemory() : renderFile()
+  if (!$('preview').hidden && $('tasksView').hidden) memoryMode ? loadMemory() : renderFile()
   for (const m of messages.values()) {
     if (m.role !== 'assistant' || m.streaming) continue
     const node = messageNode(m,false)
@@ -1004,6 +1019,7 @@ async function eventReceived(event) {
     return refresh()
   }
   if (event.type === 'visibility') {
+    crew.event(event)
     visible = event.visible
     if (!visible) {
       clearTimeout(statsTimer)
@@ -1011,6 +1027,7 @@ async function eventReceived(event) {
     } else {
       if (!$('startupError').hidden) return initialize()
       await refresh()
+      await crew.load()
       await reconcile()
       if (memoryMode && !$('preview').hidden) await loadMemory()
       await compose()
@@ -1018,6 +1035,8 @@ async function eventReceived(event) {
     return
   }
   if (!visible) return
+  crew.event(event)
+  if (event.type === 'agents') return crew.load()
   if (event.type === 'compose') return compose()
   if (event.type === 'state') return refreshSoon()
   if (!current || event.id !== current.id) return
@@ -1048,6 +1067,7 @@ async function eventReceived(event) {
 
 function bind() {
   for (const node of document.querySelectorAll('[data-icon]')) node.prepend(icon(node.dataset.icon))
+  crew.bind()
   $('newSession').onclick = $('compactNew').onclick = newSession
   $('addGroup').onclick = () => editGroup()
   $('search').oninput = () => refreshSoon(200)
@@ -1105,6 +1125,7 @@ function bind() {
   $('prompt').oninput = e => {
     editedDraft()
     if (inComposition(e)) return
+    if (crew.suggest()) return
     if (e.data === '@' && /(?:^|\s)@$/.test($('prompt').value.slice(Math.max(0,$('prompt').selectionStart-2),$('prompt').selectionStart))) {
       contextMenu($('prompt').selectionStart-1)
     }
@@ -1135,7 +1156,7 @@ function bind() {
     if (narrow() && e.target.closest('main') && !e.target.closest('#toggleSidebar')) toggleSidebar(false)
   })
   document.addEventListener('keydown',e => {
-    if (inComposition(e) || $('dialog').open) return
+    if (inComposition(e) || document.querySelector('dialog[open]')) return
     const box = $('menu')
     if (!box.hidden && ['ArrowDown','ArrowUp','Escape','Enter'].includes(e.key)) {
       e.preventDefault()
@@ -1177,14 +1198,15 @@ async function initialize() {
     const restore = await api('recall')
     if (restore.provider) selected = {...restore}
     await refresh()
+    await crew.load()
     $('startupError').hidden = true
     if (restore.id && sessions.some(s => s.id === restore.id)) await openSession(restore.id,restore)
     else if (!restore.id && restore.draft) $('prompt').value = restore.draft
     else if (restore.resume !== undefined) {
       // A newly created tab attaches through history and subsequent events.
       // Never call send or launch a second CLI to reconnect.
-      const live = sessions.find(s => s.id === restore.resume && busy(s))
-        || sessions.find(s => s.status === 'waiting') || sessions.find(busy)
+      const live = sessions.find(s => s.id === restore.resume && (busy(s) || s.jobs))
+        || sessions.find(s => s.status === 'waiting') || sessions.find(s => busy(s) || s.jobs)
       if (live) await openSession(live.id)
     }
     await compose()

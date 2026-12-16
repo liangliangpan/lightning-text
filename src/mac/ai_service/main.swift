@@ -3,6 +3,10 @@ import Darwin
 
 signal(SIGPIPE, SIG_IGN)
 let arguments = CommandLine.arguments
+if (arguments[0] as NSString).lastPathComponent == "aihub" ||
+    (arguments.count > 1 && !arguments[1].hasPrefix("/")) {
+    AgentCLI.run(Array(arguments.dropFirst()))
+}
 private let shared = arguments.count == 3 && arguments[2] == "--serve"
 guard shared || arguments.count == 2 else { exit(2) }
 private var workspace: AIWorkspace?
@@ -44,7 +48,7 @@ private func packet(_ object: [String: Any]) -> Data? {
 private func publish(_ event: [String: Any]) {
     guard !stopping else { return }
     if !peers.isEmpty, let data = packet(["event": event]) {
-        for peer in peers.values { peer.write(data) }
+        for peer in peers.values where !peer.cli { peer.write(data) }
     }
     if let type = event["type"] as? String, ["done", "qoderLogin", "antigravityLogin"].contains(type) { checkIdle() }
 }
@@ -56,7 +60,9 @@ private final class Peer {
     private let writer = DispatchQueue(label: "ai.output")
     private var queued = 0
 
-    init(_ handle: FileHandle) { input = handle }
+    let cli: Bool
+    private var called = false
+    init(_ handle: FileHandle, cli: Bool = false) { input = handle; self.cli = cli }
 
     func start() {
         let fd = input.fileDescriptor
@@ -93,6 +99,20 @@ private final class Peer {
         guard let frame = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let id = frame["request"] as? String, id.utf8.count <= 128,
               let action = frame["action"] as? String else { return }
+        // No subscription, history, settings or arbitrary workspace calls for CLI peers.
+        if cli {
+            guard !called else { return }
+            called = true
+            guard let workspace, action == "delegate", let grant = frame["grant"] as? String,
+                  let parent = workspace.providers.parent(for: grant) else {
+                if let data = packet(["request":id,"error":WorkspaceError.forbidden.rawValue]) { write(data) }
+                return
+            }
+            workspace.delegate(parent, frame["options"] as? Object ?? [:]) { [weak self] response in
+                if let data = packet(response.merging(["request":id]) { _, new in new }) { self?.write(data) }
+            }
+            return
+        }
         if !shared, action == "shutdown" {
             if let data = packet(["request": id, "result": [String: String]()]) { write(data) }
             stop()
@@ -131,12 +151,13 @@ if shared {
             guard fd >= 0 else { return }
             var pid: pid_t = 0
             var length = socklen_t(MemoryLayout.size(ofValue: pid))
-            guard peers.count < 32, getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) == 0,
-                  HubSocket.trusted(fd, peer: pid, executable: "LightningText") else { close(fd); continue }
+            guard peers.count < 32, getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) == 0 else { close(fd); continue }
+            let cli = HubSocket.trusted(fd, peer: pid, executable: "LightningTextAI")
+            guard cli || HubSocket.trusted(fd, peer: pid, executable: "LightningText") else { close(fd); continue }
             _ = fcntl(fd, F_SETFL, 0)
             _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
             _ = fcntl(fd, F_SETNOSIGPIPE, 1)
-            Peer(FileHandle(fileDescriptor: fd, closeOnDealloc: true)).start()
+            Peer(FileHandle(fileDescriptor: fd, closeOnDealloc: true), cli: cli).start()
         }
     }
     source = events

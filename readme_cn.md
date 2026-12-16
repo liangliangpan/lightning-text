@@ -16,7 +16,7 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 ![LightningText 编辑 Swift 文件](screenshots/editor.png)
 <!-- /online-only -->
 
-按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 **1.0 构建号 26**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
+按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 **1.0 构建号 27**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
 
 ## 快速上手
 
@@ -236,6 +236,18 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 AI Hub 优先在 PATH 和 `~/.local/bin`、`~/.gemini/bin` 等常用位置查找 [Antigravity CLI](https://antigravity.google/docs/cli/acp/)，也会检查 `/Applications` 和 `~/Applications` 下的桌面应用是否内置 `agy`。只有编辑器启动器时不会显示 Antigravity。AI Hub 按需启动 `agy acp`，可复用 CLI 登录状态，也可点击「连接 Antigravity」使用 Google 账号授权。
 
 每个窗口只打开一个 AI Hub 标签。使用同一配置的多个 LightningText 进程共用一个本地连接管理进程。关闭标签不会打断执行中或等待授权的会话，重开时会自动接回。最后一个客户端断开且任务全部结束后，管理进程自动退出。
+
+### 多 Agent 协作
+
+在 AI Hub 左下角打开 **设置 → 智能体管理**，新增一个名为 `Review` 的智能体。填写简介，选择本机 Harness、模型和思考强度，按需填写角色 Prompt。选项来自本机 CLI，支持沿用默认值。停用或卸载 Harness 后，原有任务仍可查阅。
+
+- **指定任务**。在输入框输入 `/Review 检查当前目录的改动`，确认后运行。输入 `/all 检查当前改动` 可在确认框选择多个角色。「保存并测试」同样会在调用前请求确认。
+- **自动协作**。每个会话默认关闭。勾选输入框下的「多 Agent 协作」，选择可调用的角色。主智能体会收到名称、简介与调用方法，自行决定是否委派。取消勾选会禁止新的委派。已提交的任务仍可单独停止。
+- **进度与结果**。展开对话里的任务卡片或右侧「子任务」，查看输出、授权请求、用量和耗时。关闭标签页不停止任务。停止主任务会一并取消其子任务。可将已结束任务移为独立会话，继续对话取决于 Harness 的恢复能力。
+
+每项委派都会把任务、工作目录和全局记忆交给对应 Harness，可能涉及其他服务商并产生费用。请仅使用可信项目，避免发送密钥。默认只读限制子进程直接写入工作目录，不能隔离所有外部工具或远程服务。允许修改时仍遵循 Harness 权限。主智能体和子任务应避免同时修改同一文件。
+
+默认每会话并行 3 项、全局并行 4 项、每轮最多 8 项、超时 900 秒，均可在「协作设置」调整。仅主智能体可通过 AI Hub 委派。不同 Harness 的命令执行和沙箱限制可能影响自动委派，此时可在输入框手动调用。
 
 ### 全局记忆
 

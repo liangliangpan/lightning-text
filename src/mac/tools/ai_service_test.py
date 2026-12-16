@@ -643,6 +643,7 @@ def check(binary, root):
         for (payload,) in database.execute('SELECT payload FROM capabilities'):
             assert set(json.loads(payload)) <= {'models', 'modes', 'efforts', 'modelEfforts', 'modelLabels'}
     database.close()
+    subprocess.run([sys.executable, '-B', Path(__file__).with_name('ai_collaboration_test.py'), binary], check=True, timeout=75)
     print('AI service passed: Codex, DSH, Qoder and Antigravity sign-in, ACP, shared memory, migration, SQLite, streams, approval, cancellation, recovery, pagination')
 
 
