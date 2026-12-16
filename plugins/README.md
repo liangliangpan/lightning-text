@@ -711,3 +711,15 @@ function quoteBlock(view) {
 - 最多 1024 个选区、1024 处编辑。选区模式的选区总长度或全文模式的文档长度上限为 2,097,152 个 UTF-16 码元。写入总长度也受同一上限约束。单向 JSON 消息不超过 10 MiB。大文件仍可对小选区执行命令。
 - 选区命令调用 `setText` 会抛出 `Document scope required`，无效选区索引会抛出 `Invalid selection`。未捕获异常会取消整批写入。入口脚本安装后被改动、命令未注册、返回非 undefined 值、结果格式错误、范围越界或编辑冲突均会拒绝整批结果。执行约 3 秒超时，宿主另有进程终止保护。状态栏提示失败、超时或超过限制，不把插件输出作为错误消息执行。
 - 同一窗口一次只运行一条文本命令。输入法组字、非文本视图或编辑器失焦时不能发起。等待期间可继续编辑，结果到达时若文档、版本、选区、焦点、语言模式或插件授权已变化，宿主丢弃结果。撤销权限、禁用、更新或卸载会同步刷新菜单。
+
+## 11. 内置 AI 工作台与权限边界
+
+AI 工作台是随应用签名分发的 API v2 工具，默认停用。清单使用 `id: org.lightningtext.ai`、`kind: tool`、`entry: index.html`、`defaultEnabled: false`、`defaultPinned: true`、`permissions: []`。安装 ZIP、复制清单或声明同名 ID 都不能获得内置权限。公共协议仍为 API v4，已有插件无须修改。
+
+仅启用并打开内置工作台时，宿主才为它的主页面提供 `LT.ai`。其他插件中该值为 `undefined`，伪造原生请求会收到 `PERMISSION_DENIED`。可在第 1 节的示例工具中用 `LT.log.info(String(typeof LT.ai))` 检查隔离效果。官方源码见 [ai_workspace](https://github.com/liangliangpan/lightning-text/blob/main/plugins/ai_workspace/manifest.json)。
+
+- `LT.ai.request(action, options)` 返回 Promise。`state`、`history` 和 `stats` 返回本地数据，`create`、`send`、`cancel`、`approve` 管理会话与授权。`LT.ai.on(callback)` 订阅消息、状态、用量、授权和可见性变化，返回取消订阅函数。该通道属于内置实现，不接受任意命令或 SQL。
+- 宿主只允许使用当前项目和用户通过 `pickDirectory` 选择的目录。点击本地链接后，`preview` 按会话目录读取不超过 1 MiB 的 UTF-8 文本，拒绝越界、符号链接和远程 URL。Markdown 转为页面节点，原始 HTML 按文本显示。用户还可以主动选择文件、附加编辑器内容或 Git 差异，在发送前查看和编辑。对比和新建标签都不改写源文档。
+- 工作目录约束用于工作台的预览和会话选择。外部 CLI 按自身配置执行，可能联网和访问文件。只在可信目录使用，逐项检查代理提出的授权。Codex 使用 app-server，DeepSeek Harness 和 Qoder 使用 ACP。登录与额度由各 CLI 管理。
+- 历史、会话标识、工作目录、分组、已建会话草稿和模型选项存入 `~/.lightning-text/ai/workspace.sqlite3`。本地数据库未加密。删除会话仅清理工作台副本。单条发送与草稿上限 512 KiB，默认每页 60 条，最多同时处理 8 个请求回合。
+- 失败时请求会拒绝并返回错误，例如 `AI_DIRECTORY_REQUIRED`（目录无效）、`AI_PROVIDER_UNAVAILABLE`（CLI 不可用）、`AI_BUSY`（忙）、`AI_PERMISSION_EXPIRED`（审批失效）、`AI_LIMIT`（超限）或 `AI_STORAGE_ERROR`（本地存储错误）。停用插件会终止服务，未完成的请求可收到 `SERVICE_CLOSED`。

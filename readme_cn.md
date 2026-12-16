@@ -16,7 +16,7 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 ![LightningText 编辑 Swift 文件](screenshots/editor.png)
 <!-- /online-only -->
 
-按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 **1.0 构建号 23**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
+按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 **1.0 构建号 24**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
 
 ## 快速上手
 
@@ -219,6 +219,14 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 选中父主题后，点击灰色 **−** 收起整个分支。箭头旁的数字表示直接子主题数。单击展开一级，按住 ⌘ 点击展开全部。蓝色 **＋** 用于新增子主题。
 
 点击脑图右上角的「导出」，可保存为 PNG、SVG、单页 PDF 或 Markdown 大纲，也可直接复制为图片。PNG 默认 2 倍清晰度，可选 1 至 4 倍、主题背景、白色或透明背景，并可关闭边距。导出包含折叠分支和屏幕外的节点。
+
+## AI 工作台
+
+在「设置 → 插件」中启用「AI 工作台」，点击标签栏的星光图标。工作台默认停用，打开时才启动。支持本机的 Codex、DeepSeek Harness 和 Qoder，可识别兼容的桌面应用内置 CLI。各 CLI 需自行登录或配置 API。请仅使用可信目录，并核对工具授权请求。
+
+1. 在输入框下选择智能体和工作目录。「新增目录…」会记住选择，下次可直接使用。首条消息发送后，这两项会锁定。模型和思考强度由 CLI 提供。点击资源区刷新可读取 Codex 模型，如果 DSH 的 ACP 配置没有指定模型，工作台会识别桌面版设置的自定义模型和默认选项。其他可用模型在建立会话后更新。
+2. 右键选择「发送到 AI」，或输入 **@** 附加上下文。核对草稿后再发送。点击回复中的本地 Markdown 链接可在右侧预览，面板可折叠。可用原生差异窗口比较建议，或把内容放到新标签页。
+3. 支持置顶、分组、改名、搜索和导出对话。圆环展示可用的上下文统计，资源区只统计工作台启动的 CLI 进程，额度以各 CLI 实际提供的数据为准。历史和目录保存在 `~/.lightning-text/ai/` 下的未加密 SQLite 数据库中。删除工作台会话会保留 CLI 原始记录。
 
 ## 插件
 

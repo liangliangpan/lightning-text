@@ -1,0 +1,871 @@
+import Foundation
+import Darwin
+
+private typealias Fields = [String: Any]
+
+private func failure(_ message: String) -> Error {
+    NSError(domain: "LightningText.AI", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+}
+
+private func string(_ value: Any?) -> String { value as? String ?? "" }
+
+// Discovery is deliberately passive. Never run a login shell, scan a project for
+// executables or start a CLI to populate the sidebar.
+private enum Harness: String, CaseIterable {
+    case codex, dsh, qoder
+
+    var name: String {
+        switch self {
+        case .codex: return "Codex"
+        case .dsh: return "DeepSeek Harness"
+        case .qoder: return "Qoder"
+        }
+    }
+    var arguments: [String] {
+        switch self {
+        case .codex: return ["app-server"]
+        case .dsh: return ["acp"]
+        case .qoder: return ["--acp"]
+        }
+    }
+    static let paths: [String] = {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let paths = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":")
+        return paths.filter { $0.hasPrefix("/") }.map(String.init) + [
+            home + "/.local/bin", home + "/.qoder/bin", home + "/.npm-global/bin", home + "/.bun/bin",
+            "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"
+        ]
+    }()
+
+    var entry: (url: URL, args: [String], electron: Bool)? {
+        let names = self == .qoder ? ["qodercli", "qoder"] : [rawValue]
+        var candidates = Self.paths.flatMap { path in names.map { path + "/" + $0 } }
+        switch self {
+        case .codex:
+            candidates += ["/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+                           "/Applications/Codex.app/Contents/Resources/codex"]
+        case .dsh:
+            candidates.append("/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh")
+        case .qoder: break
+        }
+        for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
+            var folder: ObjCBool = false
+            if FileManager.default.fileExists(atPath: path, isDirectory: &folder), !folder.boolValue {
+                return (URL(fileURLWithPath: path), arguments, false)
+            }
+        }
+        if self == .qoder {
+            let root = "/Applications/Qoder.app/Contents/"
+            let executable = root + "MacOS/Qoder"
+            let script = root + "Resources/app.asar.unpacked/node_modules/@qoder-ai/qoder-agent-sdk/dist/_worker/qoder-worker-runtime.obf.mjs"
+            if FileManager.default.isExecutableFile(atPath: executable), FileManager.default.isReadableFile(atPath: script) {
+                return (URL(fileURLWithPath: executable), [script] + arguments, true)
+            }
+        }
+        return nil
+    }
+}
+
+final class AIProviders {
+    fileprivate let emit: (String, [String: Any]) -> Void
+    private var clients: [String: HarnessClient] = [:]
+    private var refreshed: TimeInterval = -.infinity
+    fileprivate lazy var desktop = DSHModels.load()
+    fileprivate var details: [Harness: [String: Any]] = [.codex: ["modes": ["read-only", "workspace-write"]]]
+
+    init(emit: @escaping (String, [String: Any]) -> Void) { self.emit = emit }
+
+    // The user explicitly requested discovery. ACP requires creating an
+    // on-disk conversation to list models, so only Codex is queried here.
+    func refresh() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - refreshed >= 15, clients[""] == nil else { return }
+        refreshed = now
+        do {
+            let probe = try HarnessClient(owner: self, id: "", harness: .codex, cwd: "/", native: "")
+            clients[""] = probe
+            probe.discover()
+        } catch {
+            details[.codex, default: [:]]["reason"] = error.localizedDescription
+            emit("", ["type": "state"])
+        }
+    }
+
+    func list() -> [[String: Any]] {
+        Harness.allCases.map { harness in
+            var info = details[harness] ?? [:]
+            if let quotas = info["quotas"] as? [Fields] {
+                let now = Date().timeIntervalSince1970
+                info["quotas"] = quotas.filter { ($0["reset"] as? Int ?? Int.max) > Int(now) }
+            }
+            info["id"] = harness.rawValue
+            info["name"] = harness.name
+            let available = harness.entry != nil
+            info["available"] = available
+            if available, harness == .dsh, let desktop {
+                if info["models"] == nil {
+                    info["models"] = desktop.models
+                    info["modelLabels"] = desktop.labels
+                }
+                info["modelEfforts"] = desktop.efforts
+                info["preferredModel"] = desktop.preferred
+                info["preferredEffort"] = desktop.reasoning
+            }
+            if !available { info["reason"] = harness.rawValue + " CLI not found" }
+            var bytes: UInt64 = 0
+            var cpu = 0.0
+            for client in clients.values where client.harness == harness {
+                if let sample = client.transport.sample() {
+                    bytes += sample.memory
+                    cpu += sample.cpu
+                }
+            }
+            info["memory"] = bytes
+            info["cpu"] = cpu
+            return info
+        }
+    }
+
+    func send(session: [String: Any], text: String) throws {
+        let id = string(session["id"])
+        let cwd = string(session["cwd"])
+        guard !id.isEmpty, cwd.hasPrefix("/"), let harness = Harness(rawValue: string(session["provider"])) else {
+            throw failure("Invalid session")
+        }
+        if let live = clients[id] {
+            guard live.harness == harness, live.cwd == cwd, !live.busy else { throw failure("Session is busy or changed") }
+            live.begin(session, text)
+            return
+        }
+        let native = string(session["nativeId"])
+        if !native.isEmpty, session["resumable"] as? Bool == false {
+            throw failure("\(harness.name) cannot resume this session. Start a new chat.")
+        }
+        let client = try HarnessClient(owner: self, id: id, harness: harness, cwd: cwd, native: native)
+        clients[id] = client
+        client.begin(session, text)
+    }
+
+    func cancel(_ id: String) { clients[id]?.cancel() }
+
+    func approve(_ id: String, requestId: String, optionId: String) throws {
+        guard let client = clients[id] else { throw failure("Session closed") }
+        try client.approve(requestId, optionId)
+    }
+
+    func close(_ id: String) { clients.removeValue(forKey: id)?.close() }
+    func shutdown() {
+        for id in Array(clients.keys) { close(id) }
+        Transport.finishShutdown()
+    }
+}
+
+// One process per live native session. Parse off the main loop and bound the
+// queued batches so large tool output cannot block cancellation or flood RAM.
+private final class Transport {
+    private let process = Process()
+    private let input = Pipe()
+    private let writer = DispatchQueue(label: "ai.stdin")
+    private var lastSample: (time: TimeInterval, ticks: UInt64)?
+    var receive: (([Fields]) -> Void)?
+    var failed: ((String) -> Void)?
+
+    private var overlay: URL?
+    func removeOverlay() {
+        if let overlay { try? FileManager.default.removeItem(at: overlay); self.overlay = nil }
+    }
+
+    deinit { removeOverlay() }
+
+    init(_ harness: Harness, _ cwd: String, desktop: DSHModels?) throws {
+        guard let launch = harness.entry else { throw failure(harness.rawValue + " CLI not found") }
+        let output = Pipe()
+        process.executableURL = launch.url
+        var arguments = launch.args
+        if let desktop {
+            let file = try desktop.writeOverlay()
+            overlay = file
+            arguments += ["--patch", file.path]
+        }
+        process.arguments = arguments
+        process.currentDirectoryURL = URL(fileURLWithPath: cwd, isDirectory: true)
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = Harness.paths.joined(separator: ":")
+        if launch.electron { environment["ELECTRON_RUN_AS_NODE"] = "1" }
+        process.environment = environment
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        try process.run()
+        _ = sample()
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let slots = DispatchSemaphore(value: 4)
+            let error = Transport.read(output.fileHandleForReading) { batch in
+                slots.wait()
+                DispatchQueue.main.async { [weak self] in
+                    self?.receive?(batch)
+                    slots.signal()
+                }
+            }
+            DispatchQueue.main.async { [weak self] in self?.failed?(error) }
+        }
+    }
+
+    private static func read(_ pipe: FileHandle, _ dispatch: ([Fields]) -> Void) -> String {
+        let limit = 16 * 1024 * 1024
+        var line = Data()
+        while true {
+            // FileHandle.read(upToCount:) can wait for a full buffer on a pipe.
+            let chunk = autoreleasepool { pipe.availableData }
+            if chunk.isEmpty { break }
+            var start = chunk.startIndex
+            var batch: [Fields] = []
+            while start < chunk.endIndex {
+                let index = chunk[start...].firstIndex(of: 10) ?? chunk.endIndex
+                line.append(chunk[start..<index])
+                if line.count > limit { return "CLI message exceeds 16 MiB" }
+                if index < chunk.endIndex {
+                    if let message = autoreleasepool(invoking: { try? JSONSerialization.jsonObject(with: line) as? Fields }) {
+                        batch.append(message)
+                    }
+                    line = Data()
+                }
+                start = index + 1
+            }
+            if !batch.isEmpty { dispatch(batch) }
+        }
+        return "CLI disconnected. Check its installation and sign in from Terminal."
+    }
+
+    func write(_ message: Fields) {
+        let pipe = input.fileHandleForWriting
+        writer.async { [weak self] in
+            do {
+                var data = try JSONSerialization.data(withJSONObject: message)
+                data.append(10)
+                try pipe.write(contentsOf: data)
+            } catch {
+                DispatchQueue.main.async { [weak self] in self?.failed?("CLI input closed") }
+            }
+        }
+    }
+
+    func stop(graceful: Bool) {
+        removeOverlay()
+        receive = nil
+        failed = nil
+        let pipe = input.fileHandleForWriting
+        writer.async { try? pipe.close() }
+        guard process.isRunning else { return }
+        // The Electron ACP runtime may ignore EOF and SIGTERM. Track children
+        // until reaped, even after an individual session has been deleted.
+        let pid = process.processIdentifier
+        Self.stopping[pid] = process
+        if graceful {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                if let child = Self.stopping[pid], child.isRunning { child.terminate() }
+            }
+        } else { process.terminate() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Self.reap(pid) }
+    }
+
+    private static var stopping: [Int32: Process] = [:]
+
+    private static func reap(_ pid: Int32) {
+        if let child = stopping.removeValue(forKey: pid), child.isRunning { kill(pid, SIGKILL) }
+    }
+
+    static func finishShutdown() {
+        if stopping.values.contains(where: { $0.isRunning }) { usleep(150_000) }
+        for pid in Array(stopping.keys) { reap(pid) }
+    }
+
+    func sample() -> (memory: UInt64, cpu: Double)? {
+        guard process.isRunning else { return nil }
+        var task = proc_taskinfo()
+        let size = Int32(MemoryLayout<proc_taskinfo>.size)
+        guard proc_pidinfo(process.processIdentifier, PROC_PIDTASKINFO, 0, &task, size) == size else { return nil }
+        let now = ProcessInfo.processInfo.systemUptime
+        let ticks = task.pti_total_user + task.pti_total_system
+        let prior = lastSample
+        lastSample = (now, ticks)
+        guard let prior, ticks >= prior.ticks, now > prior.time else { return (task.pti_resident_size, 0) }
+        var ratio = mach_timebase_info_data_t()
+        mach_timebase_info(&ratio)
+        let nanos = Double(ticks - prior.ticks) * Double(ratio.numer) / Double(ratio.denom)
+        return (task.pti_resident_size, nanos / 10_000_000 / (now - prior.time))
+    }
+}
+
+private final class HarnessClient {
+    unowned let owner: AIProviders
+    let id: String
+    let harness: Harness
+    let cwd: String
+    let transport: Transport
+    private var native: String
+    private var resume = ""
+    private var supportsClose = false
+    private var serial = 0
+    private var requests: [Int: String] = [:]
+    private var permissions: [String: (rpcID: Any, choices: [String: Fields])] = [:]
+    private var tools: [String: String] = [:]
+    private var session: Fields = [:]
+    private var prompt = ""
+    private var generation = 0
+    private var connected = false
+    private var cancelled = false
+    private var prompting = false
+    private(set) var busy = false
+
+    // Codex
+    private var turn = ""
+    private var streamed: Set<String> = []
+    private var defaultModel = ""
+    private var defaultEffort: String?
+    private var defaultEfforts: [String: String] = [:]
+    // ACP session config
+    private var optionIDs: [String: String] = [:]
+    private var values: [String: String] = [:]
+    private var defaults: [String: String] = [:]
+    private var choices: [String: [String]] = [:]
+    private var pendingSettings: [String] = []
+
+    init(owner: AIProviders, id: String, harness: Harness, cwd: String, native: String) throws {
+        self.owner = owner
+        self.id = id
+        self.harness = harness
+        self.cwd = cwd
+        self.native = native
+        transport = try Transport(harness, cwd, desktop: harness == .dsh ? owner.desktop : nil)
+        transport.receive = { [weak self] messages in
+            for message in messages { self?.receive(message) }
+        }
+        transport.failed = { [weak self] reason in self?.abort(reason) }
+    }
+
+    func begin(_ session: Fields, _ text: String) {
+        generation += 1
+        busy = true
+        cancelled = false
+        self.session = session
+        prompt = text
+        // The service must persist its turn before any events are emitted.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.busy else { return }
+            if self.connected { self.start() }
+            else { self.initialize() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self, generation] in
+            if let self, generation == self.generation, self.busy, !self.prompting {
+                self.abort("CLI setup timed out. Check sign-in and network settings.")
+            }
+        }
+    }
+
+    func discover() {
+        busy = true
+        initialize()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+            self?.abort("Codex discovery timed out")
+        }
+    }
+
+    private func initialize() {
+        var params: Fields = ["clientInfo": ["name": "lightning_text", "version": "1"]]
+        if harness != .codex {
+            params["protocolVersion"] = 1
+            params["clientCapabilities"] = Fields()
+        }
+        call("initialize", params)
+    }
+
+    private func emit(_ event: Fields) { owner.emit(id, event) }
+
+    private func call(_ method: String, _ params: Fields = [:], notify: Bool = false) {
+        var message: Fields = ["jsonrpc": "2.0", "method": method, "params": params]
+        if !notify {
+            serial += 1
+            requests[serial] = method
+            message["id"] = serial
+        }
+        transport.write(message)
+    }
+
+    private func reply(_ rpcID: Any, _ result: Fields) {
+        transport.write(["jsonrpc": "2.0", "id": rpcID, "result": result])
+    }
+
+    private func receive(_ message: Fields) {
+        if let method = message["method"] as? String {
+            let params = message["params"] as? Fields ?? [:]
+            if let rpcID = message["id"] {
+                permission(method, params, rpcID)
+            } else if harness == .codex {
+                codexUpdate(method, params)
+            } else if method == "session/update", string(params["sessionId"]) == native,
+                      let update = params["update"] as? Fields {
+                acpUpdate(update)
+            }
+            return
+        }
+        guard let number = message["id"] as? Int, let method = requests.removeValue(forKey: number) else { return }
+        let result = message["result"] as? Fields ?? [:]
+        // Optional discovery must never block the user's first turn.
+        if method == "model/list" || method == "account/rateLimits/read" {
+            if method == "model/list" { models(result) } else { quota(result) }
+            if id.isEmpty && requests.isEmpty {
+                owner.close(id)
+                emit(["type": "state"])
+            }
+            return
+        }
+        if method == "turn/interrupt" || !busy { return }
+        if let error = message["error"] as? Fields {
+            let reason = string(error["message"])
+            let hint = harness == .qoder && (error["code"] as? Int == -32000 || reason.lowercased().contains("auth"))
+                ? " Sign in with qodercli login." : ""
+            abort("\(harness.name) \(method) · \(reason.prefix(1200))" + hint)
+            return
+        }
+        switch method {
+        case "initialize":
+            transport.removeOverlay()
+            if harness == .codex {
+                owner.details[harness, default: [:]]["reason"] = nil
+                call("initialized", notify: true)
+                call("model/list")
+                call("account/rateLimits/read")
+                if id.isEmpty { return }
+                var options: Fields = ["cwd": cwd, "sandbox": "read-only", "approvalPolicy": "on-request",
+                                       "approvalsReviewer": "user"]
+                resume = "thread/resume"
+                if !native.isEmpty { options["threadId"] = native; options["excludeTurns"] = true }
+                call(native.isEmpty ? "thread/start" : resume, options)
+            } else {
+                let caps = result["agentCapabilities"] as? Fields ?? [:]
+                let sessions = caps["sessionCapabilities"] as? Fields
+                supportsClose = sessions?["close"] is Fields
+                if sessions?["resume"] is Fields { resume = "session/resume" }
+                else if caps["loadSession"] as? Bool == true { resume = "session/load" }
+                var options: Fields = ["cwd": cwd, "mcpServers": []]
+                if !native.isEmpty {
+                    guard !resume.isEmpty else { abort("Agent cannot resume this session."); return }
+                    options["sessionId"] = native
+                }
+                call(native.isEmpty ? "session/new" : resume, options)
+            }
+        case "thread/start", "thread/resume":
+            let thread = result["thread"] as? Fields
+            // The thread reflects local configuration. The public catalog's
+            // default may differ and can arrive before or after this reply.
+            defaultModel = string(result["model"])
+            defaultEffort = result["reasoningEffort"] as? String
+            bind(string(thread?["id"]))
+        case "session/new", "session/resume", "session/load":
+            configure(result)
+            bind(result["sessionId"] as? String ?? native)
+        case "session/set_config_option", "session/set_mode", "session/set_model":
+            configure(result)
+            nextSetting()
+        case "turn/start":
+            turn = string((result["turn"] as? Fields)?["id"])
+            if turn.isEmpty { abort("Missing turn ID") }
+            else if cancelled { interrupt() }
+        case "session/prompt":
+            finish(string(result["stopReason"]) == "cancelled" ? "interrupted" : "idle")
+        default: break
+        }
+    }
+
+    private func bind(_ key: String) {
+        guard !key.isEmpty, native.isEmpty || key == native else { abort("Invalid native session ID"); return }
+        connected = true
+        native = key
+        emit(["type": "bound", "nativeId": key, "resumable": !resume.isEmpty])
+        start()
+    }
+
+    private func start() {
+        if harness == .codex { startCodex() }
+        else {
+            pendingSettings = ["mode", "model", "effort"]
+            nextSetting()
+        }
+    }
+
+    private func delta(_ text: String, _ role: String = "assistant") {
+        if !text.isEmpty { emit(["type": "delta", "role": role, "text": text]) }
+    }
+
+    private func usage(_ used: Any?, _ size: Any?) {
+        if let used = used as? Int, let size = size as? Int, used >= 0, size > 0 {
+            emit(["type": "usage", "used": used, "size": size])
+        }
+    }
+
+    private func finish(_ status: String, _ error: String? = nil) {
+        guard busy else { return }
+        busy = false
+        prompting = false
+        prompt = ""
+        session = [:]
+        turn = ""
+        streamed.removeAll()
+        permissions.removeAll()
+        tools.removeAll()
+        var event: Fields = ["type": "done", "status": cancelled ? "interrupted" : status]
+        if !cancelled { event["error"] = error }
+        emit(event)
+        if !resume.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 90) { [weak self, generation] in
+                if let self, !self.busy, self.generation == generation {
+                    self.owner.close(self.id)
+                    self.emit(["type": "state"])
+                }
+            }
+        }
+    }
+
+    private func abort(_ reason: String) {
+        owner.close(id)
+        if id.isEmpty {
+            owner.details[harness, default: [:]]["reason"] = reason
+            emit(["type": "state"])
+        } else if busy { finish("error", reason) }
+        else { emit(["type": "state"]) }
+    }
+
+    func close() {
+        // Finish an idle ACP session on the serial writer before sending EOF.
+        // This releases the process's handle without deleting native history.
+        let graceful = !busy && connected && supportsClose
+        if graceful { call("session/close", ["sessionId": native]) }
+        transport.stop(graceful: graceful)
+    }
+
+    func cancel() {
+        guard busy, !cancelled else { return }
+        cancelled = true
+        if !prompting { abort(""); return }
+        interrupt()
+        for pending in permissions.values {
+            if harness != .codex { reply(pending.rpcID, ["outcome": ["outcome": "cancelled"]]) }
+            else if let rejection = pending.choices["decline"] { reply(pending.rpcID, rejection) }
+        }
+        permissions.removeAll()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self, generation] in
+            if let self, self.busy, generation == self.generation { self.abort("") }
+        }
+    }
+
+    private func interrupt() {
+        if harness != .codex { call("session/cancel", ["sessionId": native], notify: true) }
+        else if !turn.isEmpty { call("turn/interrupt", ["threadId": native, "turnId": turn]) }
+    }
+
+    func approve(_ requestID: String, _ option: String) throws {
+        guard let pending = permissions[requestID], let result = pending.choices[option] else {
+            throw failure("Invalid or expired approval")
+        }
+        permissions.removeValue(forKey: requestID)
+        reply(pending.rpcID, result)
+    }
+}
+
+private extension HarnessClient {
+    func models(_ result: Fields) {
+        guard let data = result["data"] as? [Fields], !data.isEmpty else { return }
+        var models: [String] = []
+        var efforts: [String: [String]] = [:]
+        var catalogDefault = ""
+        for model in data where model["hidden"] as? Bool != true {
+            let key = string(model["model"])
+            guard !key.isEmpty else { continue }
+            models.append(key)
+            if model["isDefault"] as? Bool == true { catalogDefault = key }
+            defaultEfforts[key] = model["defaultReasoningEffort"] as? String
+            let levels = model["supportedReasoningEfforts"] as? [Fields] ?? []
+            efforts[key] = levels.compactMap { $0["reasoningEffort"] as? String }
+        }
+        owner.details[harness, default: [:]]["models"] = models
+        owner.details[harness, default: [:]]["modelEfforts"] = efforts
+        owner.details[harness, default: [:]]["efforts"] = efforts[defaultModel] ?? efforts[catalogDefault] ?? efforts[models.first ?? ""]
+        emit(["type": "state", "capabilities": harness.rawValue])
+    }
+
+    func quota(_ result: Fields) {
+        guard let limits = result["rateLimits"] as? Fields else { return }
+        var quotas: [Fields] = []
+        for key in ["primary", "secondary"] {
+            guard let window = limits[key] as? Fields, let used = window["usedPercent"] as? Int else { continue }
+            var label = key
+            if let n = window["windowDurationMins"] as? Int, n > 0 {
+                label = n % 1440 == 0 ? "\(n / 1440)d" : n % 60 == 0 ? "\(n / 60)h" : "\(n)m"
+            }
+            var quota: Fields = ["label": label, "remaining": 100 - max(0, min(100, used))]
+            quota["reset"] = window["resetsAt"] as? Int
+            quotas.append(quota)
+        }
+        owner.details[harness, default: [:]]["quotas"] = quotas
+        emit(["type": "state"])
+    }
+
+    func startCodex() {
+        let writable = string(session["mode"]) == "workspace-write"
+        var params: Fields = [
+            "threadId": native, "input": [["type": "text", "text": prompt]],
+            "sandboxPolicy": ["type": writable ? "workspaceWrite" : "readOnly", "networkAccess": false],
+            "approvalPolicy": "on-request", "approvalsReviewer": "user"
+        ]
+        var model = string(session["model"])
+        if model.isEmpty { model = defaultModel }
+        if !model.isEmpty { params["model"] = model }
+        let effort = string(session["effort"])
+        let configured = model == defaultModel ? defaultEffort : nil
+        params["effort"] = effort.isEmpty ? configured ?? defaultEfforts[model] : effort
+        prompting = true
+        call("turn/start", params)
+        prompt = ""
+    }
+
+    func codexUpdate(_ method: String, _ params: Fields) {
+        if method == "account/rateLimits/updated" { quota(params); return }
+        guard prompting, string(params["threadId"]) == native else { return }
+        let eventTurn = params["turn"] as? Fields
+        let reported = params["turnId"] as? String ?? string(eventTurn?["id"])
+        if !reported.isEmpty && !turn.isEmpty && reported != turn { return }
+        switch method {
+        case "item/agentMessage/delta":
+            let text = string(params["delta"])
+            if !text.isEmpty { streamed.insert(string(params["itemId"])); delta(text) }
+        case "item/started", "item/completed":
+            guard let item = params["item"] as? Fields else { return }
+            let key = string(item["id"])
+            let type = string(item["type"])
+            if method == "item/completed" {
+                if type == "agentMessage", !streamed.contains(key), !streamed.contains("") {
+                    delta(string(item["text"]))
+                }
+                if tools.removeValue(forKey: key) != nil, string(item["status"]) == "failed" {
+                    delta("✕ \(type)\n", "tool")
+                }
+                return
+            }
+            var summary: String
+            switch type {
+            case "commandExecution": summary = string(item["command"])
+            case "fileChange":
+                let paths = (item["changes"] as? [Fields] ?? []).compactMap { $0["path"] as? String }
+                summary = paths.joined(separator: "\n")
+            case "mcpToolCall": summary = string(item["server"]) + "/" + string(item["tool"])
+            case "webSearch": summary = string(item["query"])
+            case "dynamicToolCall": summary = string(item["tool"])
+            default: return
+            }
+            tools[key] = summary
+            delta("\(type) · \(summary.prefix(500))\n", "tool")
+        case "thread/tokenUsage/updated":
+            if let stats = params["tokenUsage"] as? Fields {
+                usage((stats["last"] as? Fields)?["totalTokens"], stats["modelContextWindow"])
+            }
+        case "turn/completed":
+            switch string(eventTurn?["status"]) {
+            case "completed": finish("idle")
+            case "interrupted": finish("interrupted")
+            default:
+                let detail = (eventTurn?["error"] as? Fields)?["message"] as? String
+                finish("error", detail ?? "Codex turn failed")
+            }
+        default: break
+        }
+    }
+}
+
+private extension HarnessClient {
+    // ACP v1 agents expose either category-based configOptions (potentially
+    // grouped) or the older session modes/models. IDs are opaque, even if
+    // the displayed names match. Apply the model before its reasoning level.
+    func configure(_ result: Fields) {
+        guard result["models"] != nil || result["modes"] != nil || result["configOptions"] != nil else { return }
+        var labels: [String: String] = [:]
+        func set(_ key: String, _ current: Any?, _ options: [String], _ optionID: String?) {
+            values[key] = current as? String
+            if defaults[key] == nil { defaults[key] = values[key] }
+            choices[key] = options
+            optionIDs[key] = optionID
+        }
+        if let models = result["models"] as? Fields, let options = models["availableModels"] as? [Fields] {
+            set("model", models["currentModelId"], options.compactMap { $0["modelId"] as? String }, nil)
+            for entry in options {
+                if let key = entry["modelId"] as? String { labels[key] = entry["name"] as? String }
+            }
+        }
+        if let modes = result["modes"] as? Fields, let options = modes["availableModes"] as? [Fields] {
+            set("mode", modes["currentModeId"], options.compactMap { $0["id"] as? String }, nil)
+        }
+        if let config = result["configOptions"] as? [Fields] {
+            for key in Array(optionIDs.keys) {
+                optionIDs[key] = nil
+                choices[key] = nil
+                values[key] = nil
+            }
+            for item in config {
+                guard let optionID = item["id"] as? String, let entries = item["options"] as? [Fields] else { continue }
+                let key: String
+                switch item["category"] as? String ?? optionID {
+                case "mode", "model": key = string(item["category"] ?? optionID)
+                case "thought_level", "reasoning_effort", "effort": key = "effort"
+                default: continue
+                }
+                let options = entries.flatMap { $0["options"] as? [Fields] ?? [$0] }
+                if key == "model" {
+                    for group in entries {
+                        let nested = group["options"] as? [Fields]
+                        let prefix = nested == nil ? "" : string(group["name"] ?? group["group"])
+                        for model in nested ?? [group] {
+                            guard let id = model["value"] as? String, let name = model["name"] as? String else { continue }
+                            labels[id] = prefix.isEmpty ? name : prefix + " · " + name
+                        }
+                    }
+                }
+                set(key, item["currentValue"], options.compactMap { $0["value"] as? String }, optionID)
+            }
+        }
+        for (key, field) in [("mode", "modes"), ("model", "models"), ("effort", "efforts")] {
+            owner.details[harness, default: [:]][field] = choices[key]?.filter { !$0.isEmpty }
+        }
+        if !labels.isEmpty { owner.details[harness, default: [:]]["modelLabels"] = labels }
+        emit(["type": "state", "capabilities": harness.rawValue])
+    }
+
+    func nextSetting() {
+        while !pendingSettings.isEmpty {
+            let key = pendingSettings.removeFirst()
+            var value = string(session[key])
+            if value.isEmpty, harness == .dsh, let desktop = owner.desktop, let preferred = desktop.preferred {
+                if key == "model" { value = preferred }
+                if key == "effort", values["model"] == preferred, let effort = desktop.reasoning,
+                   choices["effort"]?.contains(effort) == true { value = effort }
+            }
+            if value.isEmpty {
+                guard let initial = defaults[key], let options = choices[key] else { continue }
+                value = options.contains("") ? "" : initial
+                if !options.contains(value) { continue }
+            }
+            if values[key] == value { continue }
+            guard choices[key]?.contains(value) == true else {
+                finish("error", "\(harness.name) does not offer \(key) ‘\(value)’ for this session.")
+                return
+            }
+            values[key] = value
+            if let optionID = optionIDs[key] {
+                call("session/set_config_option", ["sessionId": native, "configId": optionID, "value": value])
+            } else {
+                call("session/set_" + key, ["sessionId": native, key + "Id": value])
+            }
+            return
+        }
+        prompting = true
+        call("session/prompt", ["sessionId": native, "prompt": [["type": "text", "text": prompt]]])
+        prompt = ""
+    }
+
+    func acpUpdate(_ update: Fields) {
+        // session/load may stream a full replay while this client is attaching.
+        guard prompting else { return }
+        let key = string(update["toolCallId"])
+        switch string(update["sessionUpdate"]) {
+        case "agent_message_chunk":
+            if let block = update["content"] as? Fields, string(block["type"]) == "text" {
+                delta(string(block["text"]))
+            }
+        case "tool_call", "tool_call_update":
+            if let title = update["title"] as? String, tools[key] == nil {
+                delta(title + "\n", "tool")
+                tools[key] = title
+            }
+            if let args = update["rawInput"] {
+                tools[key] = string(update["title"] ?? tools[key]) + "\n" + describe(args)
+            }
+            switch string(update["status"]) {
+            case "failed":
+                delta("✕ " + string(update["title"] ?? update["kind"]) + "\n", "tool")
+                tools[key] = nil
+            case "completed": tools[key] = nil
+            default: break
+            }
+        case "usage_update": usage(update["used"], update["size"])
+        case "config_option_update": configure(update)
+        case "current_mode_update": values["mode"] = update["currentModeId"] as? String
+        default: break
+        }
+    }
+
+    func describe(_ value: Any?) -> String {
+        guard let value else { return "" }
+        if let text = value as? String { return text }
+        guard let json = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed, .sortedKeys, .withoutEscapingSlashes])
+            else { return "" }
+        return String(decoding: json, as: UTF8.self)
+    }
+
+    func permission(_ method: String, _ params: Fields, _ rpcID: Any) {
+        func reject() {
+            if harness != .codex && method == "session/request_permission" {
+                reply(rpcID, ["outcome": ["outcome": "cancelled"]])
+            } else {
+                transport.write(["jsonrpc": "2.0", "id": rpcID, "error": ["code": -32601, "message": "Unsupported request"]])
+            }
+        }
+        guard prompting, !cancelled, permissions.count < 16 else { reject(); return }
+        var text: [String] = [cwd]
+        var responses: [String: Fields] = [:]
+        var options: [[String: String]] = []
+        if harness != .codex {
+            guard method == "session/request_permission", string(params["sessionId"]) == native,
+                  let tool = params["toolCall"] as? Fields, let list = params["options"] as? [Fields],
+                  list.count <= 100 else {
+                reject(); return
+            }
+            let previous = tools[string(tool["toolCallId"])]
+            text += [string(tool["title"]), describe(tool["rawInput"]), string(previous)]
+            for item in list {
+                guard let key = item["optionId"] as? String, !key.isEmpty, key.utf8.count <= 256,
+                      let label = item["name"] as? String, !label.isEmpty, label.utf8.count <= 1024,
+                      responses[key] == nil else { reject(); return }
+                responses[key] = ["outcome": ["outcome": "selected", "optionId": key]]
+                options.append(["id": key, "label": label])
+            }
+        } else {
+            guard string(params["threadId"]) == native, turn.isEmpty || string(params["turnId"]) == turn else {
+                reject(); return
+            }
+            let key = string(params["itemId"])
+            text += [string(params["reason"]), string(params["cwd"])]
+            switch method {
+            case "item/commandExecution/requestApproval":
+                text += [string(params["command"] ?? tools[key]), describe(params["networkApprovalContext"])]
+            case "item/fileChange/requestApproval":
+                text += ["File changes", string(tools[key]), string(params["grantRoot"])]
+            case "item/permissions/requestApproval":
+                text.append(describe(params["permissions"]))
+                responses["accept"] = ["scope": "turn", "permissions": params["permissions"] ?? Fields()]
+                responses["decline"] = ["scope": "turn", "permissions": Fields()]
+            default: reject(); return
+            }
+            if responses.isEmpty {
+                responses = ["accept": ["decision": "accept"], "decline": ["decision": "decline"]]
+            }
+            options = [["id": "decline", "label": "Decline"], ["id": "accept", "label": "Allow"]]
+        }
+        let detail = text.filter { !$0.isEmpty }.joined(separator: "\n")
+        // Do not allow an action whose details would be hidden by truncation.
+        guard !options.isEmpty, detail != cwd, detail.utf8.count <= 64 * 1024 else { reject(); return }
+        let key = UUID().uuidString
+        permissions[key] = (rpcID, responses)
+        let permission: Fields = ["id": key, "text": detail, "options": options]
+        emit(["type": "permission", "permission": permission])
+    }
+}

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AI Workspace</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="markdown.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body hidden>
+  <aside id="sidebar">
+    <div class="bar">
+      <button id="newSession" data-icon="add" data-label="start"></button>
+      <button id="addGroup" data-icon="folderPlus" data-tip="newGroup"></button>
+    </div>
+    <label class="search" data-icon="search"><input id="search" type="search" autocomplete="off"></label>
+    <nav id="sessions"></nav>
+    <section id="monitor">
+      <div class="heading"><span data-label="resources"></span>
+        <button id="refresh" data-icon="refresh" data-tip="refresh"></button>
+      </div>
+      <div id="stats"></div>
+    </section>
+  </aside>
+  <main>
+    <header class="bar">
+      <button id="toggleSidebar" data-icon="left" data-tip="conversations"></button>
+      <strong id="title"></strong>
+      <button id="compactNew" data-icon="add" data-tip="start"></button>
+      <button id="export" data-icon="export" data-tip="export"></button>
+      <button id="togglePreview" data-icon="right" data-tip="preview"></button>
+    </header>
+    <div id="startupError" role="alert" hidden>
+      <span></span>
+      <button id="reconnect" data-icon="refresh" data-label="reconnect"></button>
+    </div>
+    <section id="feed">
+      <div id="welcome">
+        <div class="brand" data-icon="star"></div>
+        <h1 data-label="welcome"></h1>
+        <div id="shortcuts"></div>
+      </div>
+      <div class="column">
+        <button id="more" data-label="older" hidden></button>
+        <div id="messages"></div>
+        <div id="progress" hidden><i></i><span></span></div>
+      </div>
+    </section>
+    <footer class="column">
+      <button id="latest" data-icon="down" data-tip="latest" hidden></button>
+      <div id="permission" hidden></div>
+      <div id="composer">
+        <div id="contexts"></div>
+        <textarea id="prompt" rows="2" spellcheck="false"></textarea>
+        <div id="controls">
+          <button id="context" data-icon="at" data-tip="attach"></button>
+          <label class="option" data-icon="chip"><span></span><select id="provider"></select></label>
+          <label class="option" data-icon="folder"><span></span><select id="cwd"></select></label>
+          <label class="option"><span></span><select id="model"></select></label>
+          <label class="option"><span></span><select id="effort"></select></label>
+          <label class="option"><span></span><select id="mode"></select></label>
+          <div class="actions">
+            <div id="usage" tabindex="0"><div role="tooltip"></div></div>
+            <button id="send"></button>
+          </div>
+        </div>
+      </div>
+      <div id="hint"></div>
+    </footer>
+  </main>
+  <aside id="preview" hidden>
+    <header class="bar">
+      <button id="back" data-icon="back" data-tip="back"></button>
+      <strong id="filename" data-label="preview"></strong>
+      <button id="source" data-icon="code" data-tip="source"></button>
+      <button id="closePreview" data-icon="close" data-tip="close"></button>
+    </header>
+    <div id="previewBody"></div>
+  </aside>
+  <div id="menu" role="menu" hidden></div>
+  <dialog id="dialog">
+    <strong id="dialogTitle"></strong>
+    <p id="question"></p>
+    <input id="entry" autocomplete="off" maxlength="120">
+    <textarea id="inspection" spellcheck="false" hidden></textarea>
+    <div><button id="dismiss" data-label="cancel"></button><button id="accept"></button></div>
+  </dialog>
+  <button id="notice" hidden role="alert"></button>
+</body>
+</html>

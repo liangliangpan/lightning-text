@@ -1,0 +1,1031 @@
+'use strict'
+
+const $ = id => document.getElementById(id)
+function api(action, options = {}) {
+  for (const key in options) if (options[key] === undefined) delete options[key]
+  return LT.ai.request(action, options)
+}
+const t = (en, cn) => LT.locale === 'zh-Hans' ? cn : en
+const words = {
+  start:['New chat','新建对话'], newGroup:['New group','新建分组'], conversations:['Conversations','会话列表'],
+  resources:['Usage & quota','资源与额度'], refresh:['Refresh usage','刷新用量'], export:['Export chat','导出会话'],
+  preview:['File preview','文件预览'], older:['Load earlier messages','加载更早的消息'], latest:['Jump to latest','回到最新消息'],
+  welcome:['What would you like to work on?','今天想做点什么？'], attach:['Add context','添加上下文'],
+  back:['Previous file','上一个文件'], source:['View source','查看源码'], close:['Close','关闭'], cancel:['Cancel','取消'],
+  provider:['Harness','智能体'], cwd:['Working directory','工作目录'], model:['Model','模型'], effort:['Reasoning','思考强度'],
+  mode:['Mode','运行模式'], copy:['Copy','复制'], insert:['Open in a new tab','在新标签页中打开'],
+  diff:['Compare with editor','与编辑器对比'], retry:['Send again','重新生成'], stop:['Stop','停止生成'],
+  send:['Send','发送'], rename:['Rename','重命名'], del:['Delete','删除'], ok:['Save','保存'],
+  file:['Current file','当前文件'], selection:['Selection','选中内容'], git:['Git changes','Git 更改'],
+  tabs:['Open tabs','已打开的标签页'], pick:['Choose file…','选择文件…'],
+  reconnect:['Try again','重试'], SERVICE_UNAVAILABLE:['Cannot start the AI service','无法启动 AI 服务'],
+  SERVICE_CLOSED:['The AI service has stopped','AI 服务已停止'],
+  NO_DOCUMENT:['Open a text document first','请先打开文本文档'], NO_SELECTION:['Select text in the editor first','请先在编辑器中选择文本'],
+  NO_GIT_DIFF:['No Git changes available','没有可用的 Git 更改'], NO_DIRECTORY:['Choose a working directory','请选择工作目录'],
+  INVALID_UTF8:['The file is binary or not UTF-8','文件是二进制或非 UTF-8 格式'], NOT_FOUND:['File not found','文件不存在'],
+  FILE_TOO_LARGE:['The file or selection is too large','文件或选区过大'], READ_FAILED:['Cannot read this file','无法读取文件'],
+  PERMISSION_DENIED:['Access denied. Preview is limited to files in the working directory.','无权访问。仅支持预览工作目录内的文件。'],
+  DOCUMENT_CONFLICT:['A tab already has that file open','此文件已在其他标签页打开'],
+  REQUEST_TOO_LARGE:['Content exceeds 2 MB','内容超过 2 MB'], DRAFT_TOO_LARGE:['Shorten the message or remove context to stay under 512 KB.','请精简消息或移除上下文，使总大小不超过 512 KB。'],
+  AI_INVALID_REQUEST:['Invalid request','无效请求'], AI_NOT_FOUND:['Conversation or file not found','未找到会话或文件'],
+  AI_BUSY:['A reply is still in progress','会话仍在运行中'], AI_DIRECTORY_REQUIRED:['Choose a working directory','请选择工作目录'],
+  AI_PROVIDER_UNAVAILABLE:['Harness unavailable','智能体不可用'], AI_LIMIT:['Content too large or limit reached','内容过大或达到上限'],
+  AI_PERMISSION_EXPIRED:['This permission request has expired','此授权请求已过期'], AI_STORAGE_ERROR:['Cannot access local history','无法访问本地历史记录']
+}
+const word = key => Object.hasOwn(words, key) ? t(...words[key]) : key
+const paths = {
+  add:'M5 12h14M12 5v14',close:'M6 6l12 12M6 18 18 6',left:'M3 4h18v16H3zM9 4v16',right:'M3 4h18v16H3zM15 4v16',
+  star:'M10 3c1 6 2 8 8 9-6 1-7 3-8 9-1-6-2-8-8-9 6-1 7-3 8-9ZM19 2v6m-3-3h6',
+  folder:'M3 5h7l2 3h9v11H3z',folderPlus:'M3 5h7l2 3h9v11H3zM12 11v5m-2.5-2.5h5',
+  file:'M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h6',tabs:'M3 4h18v16H3zM3 9h18M10 4v5',
+  chip:'M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3',
+  code:'m8 6-6 6 6 6m8-12 6 6-6 6',search:'M17 10A7 7 0 1 1 3 10a7 7 0 0 1 14 0Zm-2 5 6 6',
+  refresh:'M20 10a8 8 0 1 0-1 7M20 4v6h-6',export:'M5 10H3v11h18V10h-2M12 15V2m-5 5 5-5 5 5',
+  at:'M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0Zm0-4v6c0 5 5 1 5-2a9 9 0 1 0-4 7.5',
+  down:'M12 4v16m-6-6 6 6 6-6',up:'M12 20V4m-6 6 6-6 6 6',stop:'M6 6h12v12H6z',
+  selection:'M5 4H2v4m0 8v4h4m12 0h4v-4m0-8V4h-4M9 8h6m-3 0v8m-2 0h4',
+  back:'m15 6-6 6 6 6',next:'m9 6 6 6-6 6',menu:'M5 12h.4m6.4 0h.4m6.4 0h.4',
+  git:'M7 3v13M5 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0Zm2-4c0-6 10-1 10-7m-2-2a2 2 0 1 0 4 0 2 2 0 1 0-4 0Z',
+  copy:'M9 9h11v12H9zM5 15H3V3h11v2',diff:'M9 6h12m-4-4 4 4-4 4M15 18H3m4 4-4-4 4-4',
+  pin:'M7 4h10M9 4v6l-4 5h14l-4-5V4M12 15v6',edit:'M4 16 17 3l4 4L8 20l-5 1zm10-10 4 4',
+  del:'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+  archive:'M3 4h18v5H3zM5 9v11h14V9M10 13h4',check:'M4 12l5 5L20 6'
+}
+function el(tag, style, body) {
+  const node = document.createElement(tag)
+  if (style) node.className = style
+  if (body) node.textContent = body
+  return node
+}
+function icon(name) {
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns, 'svg')
+  svg.setAttribute('viewBox','0 0 24 24')
+  svg.setAttribute('aria-hidden','true')
+  const path = document.createElementNS(ns, 'path')
+  path.setAttribute('d',paths[name])
+  if (name === 'menu') path.setAttribute('stroke-width',3)
+  svg.append(path)
+  return svg
+}
+function tip(node, text) {
+  node.title = text
+  node.setAttribute('aria-label',text)
+}
+let notification
+function notify(message) {
+  $('notice').textContent = message
+  $('notice').hidden = false
+  clearTimeout(notification)
+  notification = setTimeout(() => $('notice').hidden = true,5000)
+}
+function report(error) { notify(word(error.message || String(error))) }
+const attempt = fn => (...args) => Promise.resolve().then(() => fn(...args)).catch(report)
+function button(symbol, label, run, show = false) {
+  const btn = el('button')
+  if (symbol) btn.append(icon(symbol))
+  if (show) btn.append(el('span','',label))
+  if (label) tip(btn,label)
+  btn.onclick = attempt(run)
+  return btn
+}
+function theme({dark, colors}) {
+  const root = document.documentElement
+  root.classList.toggle('dark',dark)
+  for (const [variable,key] of Object.entries({bg:'background',ink:'foreground',side:'panelBackground',accent:'accent'}))
+    root.style.setProperty('--'+variable, colors[key] || '')
+}
+
+let visible = true, sessions = [], groups = [], providers = [], directories = []
+let current = null, permission = null, selected = {}, loading = false, submitting = false
+let generation = 0, stateRequest = 0, stateTimer, statsTimer, draftTimer
+let permissionBusy = false, atIndex = null, composing = false, queuedCompose = false
+let messages = new Map(), attachments = [], files = [], file = null, raw = false, previewCounter = 0
+const settings = ['provider','cwd','model','effort','mode']
+const collapsed = new Set(['archived'])
+const narrow = () => window.innerWidth <= 680
+const nameOf = path => path?.split('/').filter(Boolean).pop() || path
+const busy = session => ['running','waiting'].includes(session?.status)
+const selectedProvider = () => providers.find(p => p.id === selected.provider)
+const edited = () => settings.reduce((a,k) => ({...a, [k]:selected[k]||''}), {})
+const modelOptions = () => ({model:selected.model||'',effort:selected.effort||'',mode:selected.mode||''})
+function closeMenu() {
+  $('menu').hidden = true
+  $('menu').replaceChildren()
+  atIndex = null
+}
+function menu(anchor, rows, keyboard = false) {
+  const box = $('menu')
+  closeMenu()
+  for (const [symbol,label,run] of rows) {
+    const item = button(symbol,label,() => {
+      const at = atIndex
+      closeMenu()
+      return run(at)
+    }, true)
+    if (symbol === 'del') item.className = 'error'
+    item.setAttribute('role','menuitem')
+    box.append(item)
+  }
+  box.hidden = false
+  const rect = anchor.getBoundingClientRect?.() || anchor
+  box.style.left = Math.max(4,Math.min(rect.left,innerWidth-box.offsetWidth-5))+'px'
+  const below = rect.bottom+4
+  const above = rect.top-box.offsetHeight-4
+  box.style.top = Math.max(4,below+box.offsetHeight < innerHeight ? below : above)+'px'
+  if (keyboard) box.firstElementChild.focus()
+}
+function ask(title, value, action, question = '', inspect = false) {
+  const remove = !!question
+  $('dialog').classList.toggle('edit', inspect)
+  $('inspection').hidden = !inspect
+  $('inspection').value = inspect ? value : ''
+  $('dialog').onclose = () => {
+    $('inspection').value = ''
+    $('accept').onclick = null
+  }
+  $('dialogTitle').textContent = title
+  $('question').hidden = !remove
+  $('question').textContent = question
+  $('entry').hidden = remove || inspect
+  $('entry').value = inspect ? '' : value
+  $('accept').textContent = word(remove ? 'del':'ok')
+  $('accept').onclick = attempt(() => {
+    const result = inspect ? $('inspection').value : $('entry').value.trim()
+    if (!remove && !result.trim()) return
+    $('dialog').close()
+    return action(result)
+  })
+  $('dialog').showModal()
+  if (remove) $('dismiss').focus()
+  else if (inspect) $('inspection').focus()
+  else $('entry').select()
+}
+function editGroup(group, session) {
+  ask(group ? word('rename') : word('newGroup'),group?.name||'',async name => {
+    const result = await api('group',{id:group?.id,name})
+    collapsed.delete('g'+result.id)
+    if (session) await change(session,{groupId:result.id})
+    else refreshSoon()
+  })
+}
+async function change(session, patch) {
+  await api('update',{id:session.id,...patch})
+  if (current?.id === session.id) Object.assign(current,patch)
+  refreshSoon()
+}
+function sessionMenu(s,anchor) {
+  const move = groupId => {
+    if (groupId) collapsed.delete('g'+groupId)
+    return change(s,{groupId})
+  }
+  const rows = [
+    ['edit',word('rename'),() => ask(word('rename'),s.title,title => change(s,{title}))],
+    ['pin',s.pinned ? t('Unpin','取消置顶') : t('Pin','置顶'),() => change(s,{pinned:!s.pinned})],
+    ['folder',t('Move to group…','移动到分组…'),() => menu(anchor,[
+      ['folderPlus',word('newGroup'),() => editGroup(null,s)],
+      ['folder',t('Group by directory','按工作目录分组'),() => move('')],
+      ...groups.map(g => [g.id === s.groupId ? 'check':'folder',g.name,() => move(g.id)])
+    ])],
+    ['archive',s.archived ? t('Restore','恢复') : t('Archive','归档'),() => change(s,{archived:!s.archived})],
+    ['del',word('del'),() => ask(word('del'),'',async () => {
+      await api('delete',{id:s.id})
+      if (current?.id === s.id) reset()
+      refreshSoon()
+    },t('Delete local chat history for ','删除此会话的本地历史记录 ')+'“'+s.title+'”？')]
+  ]
+  menu(anchor,rows)
+}
+function renderSessions() {
+  const list = $('sessions')
+  const sections = new Map()
+  const section = (key,title,symbol,group) => {
+    if (!sections.has(key)) sections.set(key,{title,symbol,group,items:[]})
+    return sections.get(key)
+  }
+  section('pinned',t('Pinned','置顶'),'pin')
+  for (const g of groups) section('g'+g.id,g.name,'folder',g)
+  for (const s of sessions) {
+    if (s.archived) continue
+    if (s.pinned) sections.get('pinned').items.push(s)
+    else (sections.get('g'+s.groupId) || section(s.cwd,nameOf(s.cwd),'folder')).items.push(s)
+  }
+  const archived = sessions.filter(s => s.archived)
+  if (archived.length) section('archived',t('Archived','归档'),'archive').items = archived
+  const body = document.createDocumentFragment()
+  for (const [key,part] of sections) {
+    const {group,items,title,symbol} = part
+    const head = el('div','heading')
+    const toggle = button('next',title,() => {
+      if (collapsed.has(key)) collapsed.delete(key)
+      else collapsed.add(key)
+      renderSessions()
+    })
+    if (key.startsWith('/')) toggle.title = key
+    toggle.setAttribute('aria-expanded',String(!collapsed.has(key)))
+    toggle.append(icon(symbol),el('span','',title))
+    head.append(toggle)
+    if (group) {
+      const actions = button('menu',word('rename'),() => menu(actions,[
+        ['edit',word('rename'),() => editGroup(group)],
+        ['del',word('del'),() => ask(word('del'),'',async () => {
+          await api('deleteGroup',{id:group.id})
+          refreshSoon()
+        },t('Remove this group and keep its chats?','移除此分组并保留会话？'))]
+      ]))
+      actions.className = 'menu'
+      head.append(actions)
+    }
+    body.append(head)
+    if (collapsed.has(key)) continue
+    if (!items.length) body.append(el('div','note',t('No conversations','暂无会话')))
+    for (const s of items) {
+      const row = el('div','row'+(s.id === current?.id?' active':''))
+      row.dataset.id = s.id
+      const open = button('',s.title,() => openSession(s.id),true)
+      open.title = [s.title,s.provider,s.cwd,new Date(s.updated*1000).toLocaleString()].join('\n')
+      if (busy(s) || s.status === 'error') open.prepend(el('i','dot '+s.status))
+      const more = button('menu',t('Chat actions','会话操作'),() => sessionMenu(s,more))
+      more.className = 'menu'
+      row.oncontextmenu = e => {
+        e.preventDefault()
+        sessionMenu(s,{left:e.clientX,top:e.clientY,bottom:e.clientY})
+      }
+      row.append(open,more)
+      body.append(row)
+    }
+  }
+  if (!sessions.length && $('search').value) body.append(el('div','note',t('No matches','无匹配结果')))
+  list.replaceChildren(body)
+}
+
+function renderStats() {
+  const stats = $('stats')
+  stats.replaceChildren()
+  for (const p of providers) {
+    const row = el('div','metrics'+(p.available ? ' ready' : ''))
+    row.title = p.reason || p.name
+    row.append(el('i','dot'),el('b','',p.name))
+    if (!p.available) row.append(el('span','',t('Unavailable','不可用')))
+    else {
+      const cpu = el('span','',p.cpu == null ? '—' : p.cpu.toFixed(1)+'%')
+      const memory = el('span','',p.memory == null ? '—' : Math.round(p.memory/1048576)+' MB')
+      cpu.title = 'CPU'
+      memory.title = t('Resident memory','驻留内存')
+      row.append(cpu,memory)
+    }
+    stats.append(row)
+    for (const item of p.quotas||[]) {
+      const line = el('div','quota')
+      const track = el('div','track')
+      const fill = el('div')
+      fill.style.width = Math.max(0,Math.min(100,item.remaining))+'%'
+      track.append(fill)
+      line.append(el('span','',item.label),track,el('span','',Math.round(item.remaining)+'%'))
+      line.title = t('Quota remaining','剩余额度') + (item.reset ? ' · '+t('Resets ','重置于 ')+new Date(item.reset*1000).toLocaleString() : '')
+      stats.append(line)
+    }
+    if (p.available && !p.quotas?.length) row.title += ' · '+t('Quota not reported','未报告剩余额度')
+  }
+  clearTimeout(statsTimer)
+  if (visible && (busy(current) || sessions.some(busy))) statsTimer = setTimeout(attempt(refreshStats),8000)
+}
+async function refreshStats(manual = false) {
+  if (!visible || $('refresh').disabled) return
+  $('refresh').disabled = true
+  try {
+    const result = await api('stats',manual ? {refresh:true} : {})
+    providers = result.providers
+    renderStats()
+    controls()
+  } finally { $('refresh').disabled = false }
+}
+function usage() {
+  const {used,size} = current || {}
+  const valid = size > 0 && used >= 0 && used != null
+  const percent = valid ? Math.min(100,100*used/size) : 0
+  const label = valid
+    ? t('Context used ','已用上下文 ')+percent.toFixed(1)+'%\n'+used.toLocaleString()+' / '+size.toLocaleString()+
+      ' tokens\n'+t('Remaining ','剩余 ')+Math.max(0,size-used).toLocaleString()+' tokens'
+    : t('No context usage reported','未报告上下文用量')
+  const ring = $('usage')
+  ring.style.setProperty('--fill',percent+'%')
+  ring.setAttribute('aria-label',label)
+  ring.firstElementChild.textContent = label
+}
+function choose(key, rows, disabled) {
+  const select = $(key)
+  const item = rows.find(([id]) => id === selected[key]) || rows[0]
+  if (!item) return
+  const signature = JSON.stringify(rows)
+  if (signature !== select.dataset.options) {
+    select.dataset.options = signature
+    select.replaceChildren(...rows.map(([id,name,,unavailable]) => {
+      const opt = new Option(name,id)
+      opt.disabled = !!unavailable
+      return opt
+    }))
+  }
+  select.value = item[0]
+  select.disabled = disabled
+  select.setAttribute('aria-label',word(key))
+  select.previousElementSibling.textContent = item[2] || item[1]
+  const parent = select.parentElement
+  parent.classList.toggle('locked',disabled)
+  parent.title = word(key)+' · '+item[1]+(disabled && current && (key === 'provider'||key === 'cwd')
+    ? t(' (locked for this chat)','（会话已绑定）') : '')
+}
+function controls() {
+  const p = selectedProvider()
+  const lock = submitting || loading
+  const running = busy(current)
+  const dirs = [...new Set([selected.cwd,...directories].filter(Boolean))]
+  const agents = providers.map(p => [p.id,p.name,'',!p.available])
+  if (!agents.length) agents.push(['',word('provider')])
+  choose('provider',agents,!!current || lock)
+  choose('cwd',[
+    ...(!selected.cwd ? [['',t('Choose folder','选择目录'),'',true]]:[]),
+    ...dirs.map(dir => [dir,dir,nameOf(dir)]),['+',t('Add directory…','新增目录…')]
+  ],!!current || lock)
+  for (const key of ['model','effort','mode']) {
+    const opts = key === 'effort' ? p?.modelEfforts?.[selected.model || p?.preferredModel] || p?.efforts : p?.[key+'s']
+    // A live capability refresh can retire a cached model or change its reasoning options.
+    if (opts?.length && selected[key] && !opts.includes(selected[key])) selected[key] = ''
+    const rows = [...new Set([...(opts||[]),selected[key]].filter(Boolean))]
+      .map(s => [s,key === 'model' && Object.hasOwn(p?.modelLabels || {},s) ? p.modelLabels[s] : s])
+    const preferred = key === 'model' ? p?.modelLabels?.[p?.preferredModel] :
+      key === 'effort' && (!selected.model || selected.model === p?.preferredModel) ? p?.preferredEffort : ''
+    const label = t('Default ','默认')+word(key)+(preferred ? ' · '+preferred : '')
+    choose(key,[['',label,preferred || word(key)],...rows],lock || running || !opts?.length)
+    if (!opts?.length) {
+      $(key).parentElement.title = t('Options are reported by the harness after the first message.','首次发送后，智能体会返回可用选项。') +
+        (p?.id === 'codex' ? t(' Refresh usage for Codex models.','刷新用量也可获取 Codex 模型。') : '')
+    }
+  }
+  const title = current?.title || word('start')
+  $('title').textContent = title
+  $('title').title = title
+  $('export').disabled = !current || lock
+  $('prompt').disabled = lock
+  $('context').disabled = lock
+  $('newSession').disabled = $('compactNew').disabled = lock
+  $('progress').hidden = !running
+  $('progress').lastElementChild.textContent = current?.status === 'waiting'
+    ? t('Waiting for approval','等待授权') : (p?.name||'')+t(' is working…',' 正在处理…')
+  $('send').classList.toggle('stop',running)
+  $('send').replaceChildren(icon(running ? 'stop':'up'))
+  tip($('send'),word(running ? 'stop':'send'))
+  $('hint').textContent = !p?.available ? (p?.reason || word('AI_PROVIDER_UNAVAILABLE'))
+    : !selected.cwd ? t('Choose a working directory to begin','请先选择工作目录')
+      : current?.status === 'interrupted' ? t('Interrupted · Send again to continue','已中断，可重新发送')
+        : t('Enter to send · Shift + Enter for a new line','回车发送 · Shift + 回车换行')
+  canSend()
+  usage()
+}
+function canSend() {
+  $('send').disabled = submitting || loading || (!busy(current) &&
+    (!selectedProvider()?.available || !selected.cwd || (!attachments.length && !$('prompt').value.trim())))
+}
+async function refresh() {
+  if (!visible) return
+  const request = ++stateRequest
+  const state = await api('state',{query:$('search').value.trim()})
+  if (request !== stateRequest) return
+  ;({groups,sessions,providers,directories} = state)
+  if (!current && !selectedProvider()) {
+    selected = {cwd:selected.cwd,provider:providers.find(p => p.available)?.id || providers[0]?.id}
+  }
+  if (!selected.cwd) selected.cwd = state.project || directories[0] || ''
+  const session = current && sessions.find(s => s.id === current.id)
+  if (session) Object.assign(current,session)
+  renderSessions()
+  renderStats()
+  controls()
+}
+function refreshSoon(delay = 90) {
+  clearTimeout(stateTimer)
+  if (visible) stateTimer = setTimeout(attempt(refresh),delay)
+}
+
+function actions(text) {
+  return ['copy','insert','diff'].map(op => button(op === 'insert'?'tabs':op,word(op),async () => {
+    await api(op,op === 'diff' ? {text,id:current?.id} : {text})
+    if (op === 'copy') notify(t('Copied','已复制'))
+  }))
+}
+function rich(text, base = '') { return markdown(text,{actions,open:attempt(openFile),base}) }
+function messageNode(m,streaming) {
+  const node = el('article',m.role)
+  node.dataset.seq = m.seq
+  if (m.role === 'assistant') {
+    const answer = el('div','answer')
+    if (streaming) {
+      answer.classList.add('plain')
+      answer.textContent = m.text
+    } else answer.append(rich(m.text))
+    node.append(answer)
+  } else if (m.role === 'tool') {
+    const info = el('details')
+    info.append(el('summary','',m.text.slice(0,180).split('\n',1)[0]||t('Tool','工具')),el('div','plain',m.text))
+    node.append(info)
+  } else node.textContent = m.text
+  return node
+}
+function decorate() {
+  const nodes = $('messages')
+  nodes.querySelectorAll('article>.tools .retry').forEach(node => node.remove())
+  let lastPrompt
+  for (const {role,text,node} of messages.values()) {
+    if (role === 'user') lastPrompt = text
+    if (role === 'assistant' && !node.querySelector(':scope > .tools')) {
+      const tools = el('div','tools')
+      tools.append(...actions(text))
+      node.append(tools)
+    }
+  }
+  if (lastPrompt && !busy(current)) {
+    const last = nodes.lastElementChild
+    let tools = last.querySelector(':scope > .tools')
+    if (!tools) last.append(tools = el('div','tools'))
+    const retry = button('refresh',word('retry'),() => send(lastPrompt))
+    retry.className = 'retry'
+    tools.append(retry)
+  }
+}
+function merge(page, replace = false) {
+  const body = document.createDocumentFragment()
+  const data = new Map()
+  for (const m of page.messages) {
+    const prev = messages.get(m.seq)
+    // Retain unchanged DOM (including expanded tools) on a page refresh.
+    const node = prev && prev.text === m.text && !prev.streaming ? prev.node : messageNode(m,false)
+    data.set(m.seq,{...m,node})
+    body.append(node)
+  }
+  if (replace) {
+    messages = data
+    $('messages').replaceChildren(body)
+  } else {
+    messages = new Map([...data,...messages])
+    $('messages').prepend(body)
+  }
+  $('more').hidden = !page.more
+  decorate()
+}
+function bottom() {
+  const feed = $('feed')
+  return feed.scrollHeight - feed.scrollTop - feed.clientHeight < 70
+}
+function scrollLatest() {
+  $('feed').scrollTop = $('feed').scrollHeight
+  $('latest').hidden = true
+}
+function upsert(m) {
+  const follow = bottom() || m.role === 'user'
+  const prev = messages.get(m.seq)
+  const streaming = m.role === 'assistant'
+  let node
+  if (prev && prev.streaming && m.text.startsWith(prev.text)) {
+    node = prev.node
+    const answer = node.firstChild
+    if (!answer.firstChild) answer.textContent = m.text
+    else answer.firstChild.appendData(m.text.slice(prev.text.length))
+  } else {
+    node = messageNode(m,streaming)
+    if (prev) prev.node.replaceWith(node)
+    else $('messages').append(node)
+  }
+  messages.set(m.seq,{...m,node,streaming})
+  if (follow) scrollLatest()
+}
+function finalize() {
+  const follow = bottom()
+  for (const m of messages.values()) {
+    if (!m.streaming) continue
+    const node = messageNode(m,false)
+    m.node.replaceWith(node)
+    m.node = node
+    m.streaming = false
+  }
+  decorate()
+  if (follow) scrollLatest()
+}
+function renderPermission() {
+  const panel = $('permission')
+  panel.replaceChildren()
+  panel.hidden = !permission
+  if (!permission) return
+  const id = current.id, requestId = permission.id
+  panel.append(el('b','',t('Permission requested','请求授权')),el('p','',permission.text))
+  for (const option of permission.options) {
+    const item = button('',option.label,async () => {
+      if (permissionBusy || current?.id !== id || permission?.id !== requestId) return
+      permissionBusy = true
+      try {
+        await api('approve',{id,requestId,optionId:option.id})
+        if (current?.id === id && permission?.id === requestId) {
+          permission = null
+          renderPermission()
+        }
+      } finally { permissionBusy = false }
+    },true)
+    panel.append(item)
+  }
+}
+async function older() {
+  if (!current || $('more').disabled) return
+  const token = generation, feed = $('feed')
+  $('more').disabled = true
+  try {
+    const page = await api('history',{id:current.id,before:messages.keys().next().value})
+    if (token !== generation) return
+    const height = feed.scrollHeight
+    merge(page)
+    feed.scrollTop += feed.scrollHeight-height
+  } finally { $('more').disabled = false }
+}
+async function exportChat() {
+  if (!current) return
+  const {id,title} = current
+  let before, page
+  const chunks = []
+  const encoder = new TextEncoder()
+  let bytes = encoder.encode('# '+title+'\n\n').length + 1
+  do {
+    page = await api('history',{id,before})
+    const chunk = page.messages.map(m => '## '+m.role+'\n\n'+m.text).join('\n\n')
+    bytes += encoder.encode(chunk).length + (chunks.length ? 2 : 0)
+    if (bytes > 2097152) throw Error('REQUEST_TOO_LARGE')
+    chunks.push(chunk)
+    before = page.messages[0]?.seq
+  } while (before && page.more)
+  await api('export',{text:'# '+title+'\n\n'+chunks.reverse().join('\n\n')+'\n'})
+}
+
+function resizePrompt() {
+  const input = $('prompt')
+  input.style.height = '0px'
+  input.style.height = input.scrollHeight+'px'
+  canSend()
+}
+function promptText() {
+  return [$('prompt').value,...attachments.map(a => a.text)].join('\n\n')
+}
+function tooLarge(text) { return text.length > 524288 || new TextEncoder().encode(text).length > 524288 }
+function remember() {
+  if (loading) return
+  api('remember',{...edited(),id:current?.id||'',draft:promptText()}).catch(report)
+}
+function save() {
+  clearTimeout(draftTimer)
+  if (loading) return
+  remember()
+  if (tooLarge(promptText())) notify(word('DRAFT_TOO_LARGE'))
+  else if (current) api('update',{id:current.id,draft:promptText()}).catch(report)
+}
+function editedDraft() {
+  resizePrompt()
+  clearTimeout(draftTimer)
+  draftTimer = setTimeout(save,500)
+}
+function reset() {
+  ++generation
+  clearTimeout(draftTimer)
+  current = permission = null
+  files = []
+  file = null
+  attachments = []
+  messages.clear()
+  $('contexts').replaceChildren()
+  $('messages').replaceChildren()
+  $('prompt').value = ''
+  $('welcome').hidden = false
+  $('latest').hidden = $('more').hidden = true
+  togglePreview(false)
+  $('previewBody').replaceChildren()
+  $('search').value = ''
+  if (narrow()) toggleSidebar(false)
+  renderPermission()
+  renderSessions()
+  resizePrompt()
+  controls()
+}
+function newSession() {
+  if (submitting || loading) return
+  save()
+  reset()
+  remember()
+  refreshSoon()
+  $('prompt').focus()
+}
+async function openSession(id, restore = null) {
+  if (submitting || loading) return
+  if (id === current?.id) {
+    if (narrow()) toggleSidebar(false)
+    return
+  }
+  save()
+  loading = true
+  controls()
+  try {
+    const page = await api('history',{id})
+    const query = $('search').value
+    reset()
+    $('search').value = query
+    $('welcome').hidden = true
+    current = page.session
+    selected = {provider:current.provider,cwd:current.cwd}
+    for (const key of ['model','effort','mode']) selected[key] = restore?.[key] ?? current[key]
+    patchProvider(page.provider)
+    $('prompt').value = restore?.draft ?? current.draft ?? ''
+    permission = page.permission
+    merge(page,true)
+    renderPermission()
+    renderSessions()
+    resizePrompt()
+  } finally {
+    loading = false
+    controls()
+    if (queuedCompose) attempt(compose)()
+  }
+  scrollLatest()
+  remember()
+}
+function patchProvider(provider) {
+  if (!provider) return
+  providers = providers.map(p => p.id === provider.id ? {...p,...provider} : p)
+}
+// While the WebKit view was hidden the host can have coalesced any number of events.
+async function reconcile() {
+  if (!current || !visible || loading) return
+  const token = generation
+  const page = await api('history',{id:current.id})
+  if (token !== generation) return
+  const follow = bottom()
+  current = page.session
+  patchProvider(page.provider)
+  permission = page.permission
+  merge(page,true)
+  renderPermission()
+  controls()
+  if (follow) scrollLatest()
+}
+async function send(retry) {
+  if (loading || submitting) return
+  if (busy(current)) {
+    if (retry) return
+    await api('cancel',{id:current.id})
+    return
+  }
+  const text = retry || promptText()
+  if (!text.trim() || !selectedProvider()?.available || !selected.cwd) return
+  if (tooLarge(text)) throw Error('DRAFT_TOO_LARGE')
+  submitting = true
+  clearTimeout(draftTimer)
+  controls()
+  try {
+    if (!current) {
+      const title = Array.from(text.trim().slice(0,512).replace(/[\x00-\x1f]+/g,' ')).slice(0,60).join('') || selected.provider
+      current = await api('create',{...edited(),title})
+      $('welcome').hidden = true
+      $('search').value = ''
+      collapsed.delete(current.cwd)
+      remember()
+    }
+    current.status = 'running'
+    controls()
+    await api('send',{id:current.id,text,...modelOptions()})
+    if (!retry) {
+      $('prompt').value = ''
+      attachments = []
+      renderContexts()
+      resizePrompt()
+    }
+    save()
+    scrollLatest()
+  } catch (error) {
+    if (current) {
+      current.status = 'error'
+      attempt(reconcile)()
+    }
+    throw error
+  } finally {
+    submitting = false
+    controls()
+    if (queuedCompose) attempt(compose)()
+    refreshSoon()
+    $('prompt').focus()
+  }
+}
+function renderContexts() {
+  function changed() {
+    renderContexts()
+    editedDraft()
+  }
+  const list = $('contexts')
+  list.replaceChildren(...attachments.map((a,i) => {
+    const chip = el('div','chip')
+    const item = button('file',a.name,() => ask(a.name,a.text,value => {
+      a.text = value
+      changed()
+    },'',true),true)
+    tip(item,t('Review before sending','发送前检查')+' · '+a.name+'\n'+a.text.slice(0,400))
+    chip.append(item,button('close',t('Remove ','移除 ')+a.name,() => {
+      attachments.splice(i,1)
+      changed()
+    }))
+    return chip
+  }))
+  if (attachments.length > 1) {
+    const clear = button('',t('Clear all','全部清空'),() => {
+      attachments = []
+      changed()
+    },true)
+    clear.className = 'clear'
+    list.append(clear)
+  }
+}
+async function context(source,at) {
+  const token = generation
+  const result = await api('context',{source,id:current?.id,cwd:selected.cwd})
+  if (generation !== token || !result.text) return
+  if (tooLarge(promptText()+'\n\n'+result.text)) throw Error('DRAFT_TOO_LARGE')
+  const prompt = $('prompt')
+  if (typeof at === 'number' && prompt.value[at] === '@') prompt.setRangeText('',at,at+1,'end')
+  attachments.push({name:result.name || word(source),text:result.text})
+  renderContexts()
+  editedDraft()
+  prompt.focus()
+}
+function contextMenu(index) {
+  const sources = {selection:'selection',file:'file',tabs:'tabs',git:'git',pick:'folder'}
+  menu($('context'),Object.entries(sources).map(([key,symbol]) => [symbol,word(key),at => context(key,at)]))
+  atIndex = index
+}
+async function compose() {
+  // The editor can request a draft while a history page or a send acknowledgement is in flight.
+  if (loading || submitting) {
+    if (!queuedCompose) queuedCompose = true
+    return
+  }
+  const deferred = queuedCompose
+  queuedCompose = false
+  const pending = deferred?.text ? deferred : await api('pending')
+  if (!pending.text) return
+  if (loading || submitting) {
+    queuedCompose = pending
+    return
+  }
+  if (pending.sessionId) await openSession(pending.sessionId)
+  else if (!pending.current && current) newSession()
+  if ($('prompt').value) $('prompt').value += '\n\n'
+  $('prompt').value += pending.text
+  editedDraft()
+  $('prompt').focus()
+}
+
+function toggleSidebar(show) {
+  $('sidebar').hidden = !show
+  $('toggleSidebar').setAttribute('aria-pressed',String(show))
+  if (show && narrow()) togglePreview(false)
+}
+function togglePreview(show) {
+  $('preview').hidden = !show
+  $('togglePreview').setAttribute('aria-pressed',String(show))
+  if (show) {
+    if (narrow()) toggleSidebar(false)
+    renderFile()
+  }
+}
+function renderFile() {
+  const body = $('previewBody')
+  $('filename').textContent = nameOf(file?.path) || word('preview')
+  $('filename').title = file?.path || ''
+  $('back').disabled = !files.length
+  const md = file && (/^(md|markdown)$/i.test(file.language) || /\.(md|markdown|mdown)$/i.test(file.path))
+  $('source').hidden = !md
+  $('source').setAttribute('aria-pressed',String(raw))
+  if (!file) {
+    body.replaceChildren(el('div','note',t('Click a local file link in a reply to preview it here.','点击回复中的本地文件链接，即可在这里预览。')))
+  } else {
+    const base = file.path.slice(0,file.path.lastIndexOf('/')+1)
+    body.replaceChildren(md && !raw ? rich(file.text,base) : el('pre','',file.text))
+  }
+  body.scrollTop = 0
+}
+async function openFile(path,back = false) {
+  if (!current) return
+  const token = ++previewCounter, id = current.id
+  const result = await api('preview',{id,path})
+  if (token !== previewCounter || current?.id !== id) return
+  if (back) files.pop()
+  else if (file && result.path !== file.path) files.push(file.path)
+  file = result
+  raw = false
+  togglePreview(true)
+}
+function language() {
+  document.documentElement.lang = LT.locale
+  for (const node of document.querySelectorAll('[data-label]')) {
+    node.textContent = word(node.dataset.label)
+    if (node.dataset.icon) node.prepend(icon(node.dataset.icon))
+  }
+  for (const node of document.querySelectorAll('[data-tip]')) tip(node,word(node.dataset.tip))
+  $('search').placeholder = t('Search conversations','搜索会话')
+  $('prompt').placeholder = t('Ask anything, or type @ for context','输入问题，或用 @ 添加上下文')
+  const shortcuts = [
+    ['file',t('Explain file','解读当前文件'),t('Explain the current file.','请解读当前文件。')],
+    ['selection',t('Review selection','检查选中内容'),t('Review this selection.','请检查选中内容。')],
+    ['git',t('Review changes','审查更改'),t('Review the Git changes.','请审查 Git 更改。')]
+  ]
+  $('shortcuts').replaceChildren(...shortcuts.map(([key,label,prompt]) => button(key,label,async () => {
+    await context(key)
+    if (!$('prompt').value && attachments.length) {
+      $('prompt').value = prompt
+      editedDraft()
+    }
+  },true)))
+  closeMenu()
+  renderSessions()
+  renderStats()
+  controls()
+  renderPermission()
+  renderContexts()
+  if (!$('preview').hidden) renderFile()
+  for (const m of messages.values()) {
+    if (m.role !== 'assistant' || m.streaming) continue
+    const node = messageNode(m,false)
+    m.node.replaceWith(node)
+    m.node = node
+  }
+  decorate()
+}
+async function eventReceived(event) {
+  if (event.type === 'visibility') {
+    visible = event.visible
+    if (!visible) {
+      clearTimeout(statsTimer)
+      save()
+    } else {
+      if (!$('startupError').hidden) return initialize()
+      await refresh()
+      await reconcile()
+      await compose()
+    }
+    return
+  }
+  if (!visible) return
+  if (event.type === 'compose') return compose()
+  if (event.type === 'state') return refreshSoon()
+  if (!current || event.id !== current.id) return
+  switch (event.type) {
+    case 'message': upsert(event.message); break
+    case 'usage':
+      Object.assign(current,{used:event.used,size:event.size})
+      usage()
+      break
+    case 'permission':
+      permission = event.permission
+      current.status = 'waiting'
+      controls()
+      renderPermission()
+      break
+    case 'done':
+      current.status = event.status
+      permission = null
+      renderPermission()
+      controls()
+      finalize()
+      refreshSoon()
+      break
+  }
+}
+
+function bind() {
+  for (const node of document.querySelectorAll('[data-icon]')) node.prepend(icon(node.dataset.icon))
+  $('newSession').onclick = $('compactNew').onclick = newSession
+  $('addGroup').onclick = () => editGroup()
+  $('search').oninput = () => refreshSoon(200)
+  $('refresh').onclick = attempt(() => refreshStats(true))
+  $('reconnect').onclick = initialize
+  $('toggleSidebar').onclick = () => toggleSidebar($('sidebar').hidden)
+  $('export').onclick = attempt(exportChat)
+  $('togglePreview').onclick = () => togglePreview($('preview').hidden)
+  $('closePreview').onclick = () => togglePreview(false)
+  $('source').onclick = () => { raw = !raw; renderFile() }
+  $('back').onclick = attempt(() => openFile(files[files.length-1],true))
+  $('more').onclick = attempt(older)
+  $('feed').onscroll = () => $('latest').hidden = bottom() || !current
+  $('latest').onclick = scrollLatest
+  $('dismiss').onclick = () => $('dialog').close()
+  // WebKit can report the Enter that commits an IME candidate as keyCode 229.
+  const inComposition = e => composing || e.isComposing || e.keyCode === 229
+  document.addEventListener('compositionstart',() => composing = true)
+  document.addEventListener('compositionend',() => composing = false)
+  $('entry').onkeydown = e => { if (e.key === 'Enter' && !inComposition(e)) $('accept').click() }
+  $('notice').onclick = () => $('notice').hidden = true
+  $('send').onclick = attempt(() => send())
+  $('context').onclick = () => contextMenu(null)
+  $('prompt').oninput = e => {
+    editedDraft()
+    if (inComposition(e)) return
+    if (e.data === '@' && /(?:^|\s)@$/.test($('prompt').value.slice(Math.max(0,$('prompt').selectionStart-2),$('prompt').selectionStart))) {
+      contextMenu($('prompt').selectionStart-1)
+    }
+    else closeMenu()
+  }
+  $('model').parentElement.onclick = () => {
+    if ($('model').disabled) notify($('model').parentElement.title)
+  }
+  for (const key of settings) $(key).onchange = attempt(async () => {
+    if ($(key).disabled) { controls(); return }
+    let value = $(key).value
+    if (key === 'cwd' && value === '+') {
+      $(key).value = selected.cwd
+      const token = generation
+      const result = await api('pickDirectory')
+      if (!result.path || token !== generation || current) return
+      value = result.path
+      directories.unshift(value)
+    }
+    selected[key] = value
+    if (key === 'provider') Object.assign(selected,{model:'',effort:'',mode:''})
+    if (key === 'model') selected.effort = ''
+    controls()
+    remember()
+  })
+  document.addEventListener('pointerdown',e => {
+    if (!e.target.closest('#menu')) closeMenu()
+    if (narrow() && e.target.closest('main') && !e.target.closest('#toggleSidebar')) toggleSidebar(false)
+  })
+  document.addEventListener('keydown',e => {
+    if (inComposition(e) || $('dialog').open) return
+    const box = $('menu')
+    if (!box.hidden && ['ArrowDown','ArrowUp','Escape','Enter'].includes(e.key)) {
+      e.preventDefault()
+      const item = box.contains(document.activeElement) ? document.activeElement : null
+      if (e.key === 'Escape') closeMenu()
+      else if (e.key === 'Enter') (item || box.firstElementChild).click()
+      else if (e.key === 'ArrowDown') (item?.nextElementSibling || box.firstElementChild).focus()
+      else (item?.previousElementSibling || box.lastElementChild).focus()
+    } else if (e.key === 'Escape') {
+      if (!$('preview').hidden) togglePreview(false)
+      else if (narrow()) toggleSidebar(false)
+    } else if (e.target === $('prompt') && e.key === 'Enter' && !e.shiftKey && !e.altKey) {
+      e.preventDefault()
+      if (!busy(current)) $('send').click()
+    } else if (e.metaKey && e.key === 'f') {
+      e.preventDefault()
+      toggleSidebar(true)
+      $('search').focus()
+    }
+  })
+  let compact = narrow()
+  window.addEventListener('resize',() => {
+    closeMenu()
+    if (compact !== narrow()) {
+      compact = narrow()
+      toggleSidebar(!compact)
+    }
+    resizePrompt()
+  })
+  LT.on('languageChanged',language)
+  LT.on('themeChanged',theme)
+  LT.on('projectChanged',() => refreshSoon())
+  LT.ai.on(attempt(eventReceived))
+}
+async function initialize() {
+  if ($('reconnect').disabled) return
+  $('reconnect').disabled = true
+  try {
+    const restore = await api('recall')
+    if (restore.provider) selected = {...restore}
+    await refresh()
+    $('startupError').hidden = true
+    if (restore.id && sessions.some(s => s.id === restore.id)) await openSession(restore.id,restore)
+    else if (!restore.id && restore.draft) $('prompt').value = restore.draft
+    await compose()
+    resizePrompt()
+    $('prompt').focus()
+  } catch (error) {
+    $('startupError').firstElementChild.textContent = word(error.message || String(error))
+    $('startupError').hidden = false
+  } finally { $('reconnect').disabled = false }
+}
+LT.register({
+  async open() {
+    bind()
+    theme(LT.theme)
+    language()
+    toggleSidebar(!narrow())
+    togglePreview(false)
+    document.body.hidden = false
+    await initialize()
+  },
+  copy:() => document.execCommand('copy'),
+  paste:() => document.execCommand('paste'),
+  cut:() => document.execCommand('cut'),
+  selectAll:() => document.execCommand('selectAll'),
+  undo:() => document.execCommand('undo'),
+  redo:() => document.execCommand('redo')
+})

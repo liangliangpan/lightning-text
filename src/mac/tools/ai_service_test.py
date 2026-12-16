@@ -1,0 +1,432 @@
+#!/usr/bin/env python3
+"""Exercise the bundled helper over its production pipes with offline Codex and ACP fixtures."""
+import json
+import os
+from pathlib import Path
+import queue
+import shlex
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+
+def fake_codex():
+    assert sys.argv[2:] == ['app-server']
+    thread = 'thread-1'
+    number = 0
+    resumed = False
+
+    def emit(**fields):
+        print(json.dumps(fields, ensure_ascii=False), flush=True)
+
+    def notify(method, **params):
+        emit(method=method, params=dict(threadId=thread, **params))
+
+    def complete(status):
+        notify('turn/completed', turn={'id': turn, 'status': status})
+
+    for line in sys.stdin:
+        request = json.loads(line)
+        method = request.get('method')
+        if 'id' not in request:
+            continue
+        key = request['id']
+        result = {}
+        if method == 'model/list':
+            result = {'data': [dict(model='small', isDefault=True, defaultReasoningEffort='low',
+                                    supportedReasoningEfforts=[dict(reasoningEffort='low')])]}
+        elif method == 'account/rateLimits/read':
+            result = {'rateLimits': {'primary': dict(usedPercent=20, windowDurationMins=300)}}
+        elif method in ('thread/start', 'thread/resume'):
+            assert Path(request['params']['cwd']).samefile(Path.cwd())
+            resumed = method == 'thread/resume'
+            if resumed:
+                assert request['params']['threadId'] == thread
+            # Local Codex defaults can differ from model/list's recommendation.
+            result = {'thread': {'id': thread}, 'model': 'configured', 'reasoningEffort': 'high'}
+        elif method == 'turn/start':
+            assert request['params']['model'] == 'configured' and request['params']['effort'] == 'high'
+            number += 1
+            turn = str(number)
+            emit(id=key, result={'turn': {'id': turn}})
+            prompt = request['params']['input'][0]['text']
+            if prompt in ('approve', 'queued'):
+                for approval in ([801, 802] if prompt == 'queued' else [800]):
+                    emit(id=approval, method='item/commandExecution/requestApproval',
+                         params={'threadId': thread, 'turnId': turn, 'command': f'echo {approval}'})
+                continue
+            chunks = ['续' if resumed else '你', '好']
+            if prompt == 'large':
+                chunks = ['雪' * 300000]
+            for chunk in chunks:
+                notify('item/agentMessage/delta', turnId=turn, itemId='a', delta=chunk)
+                if len(chunk) == 1:
+                    time.sleep(0.16)
+            complete('completed')
+            continue
+        elif method == 'turn/interrupt':
+            complete('interrupted')
+        elif key in (800, 801, 802):
+            assert request['result']['decision'] == 'decline'
+            if key != 801:
+                complete('completed')
+            continue
+        emit(id=key, result=result)
+
+
+def fake_acp():
+    # dsh advertises configOptions grouped by provider; exercise loadSession
+    # and legacy selectors separately for compatibility with other ACP agents.
+    overlay = sys.argv[2:4] == ['acp', '--patch']
+    model = '["demo","demo-flash"]' if overlay else 'large'
+    if overlay:
+        path = Path(sys.argv[4])
+        assert path.stat().st_mode & 0o777 == 0o600
+        layer, = json.loads(path.read_text())
+        assert layer['id'] == 'llm-pi-ai'
+        route = layer['config']['providers']['demo']
+        assert route['apiKeyEnv'] == 'DEMO_KEY' and 'apiKey' not in route
+        assert route['models'][0]['contextWindow'] == 4096
+    modern = overlay or sys.argv[2:] == ['acp']
+    assert modern or sys.argv[2:] == ['--acp']
+    sid = 'native-session'
+    selected = {'model': 'small', 'reasoning_effort': 'low', 'mode': 'ask'}
+    resumed = False
+
+    def emit(**fields):
+        print(json.dumps(dict(jsonrpc='2.0', **fields)), flush=True)
+
+    def update(kind, **fields):
+        emit(method='session/update', params=dict(sessionId=sid, update=dict(sessionUpdate=kind, **fields)))
+
+    def chunk(text):
+        update('agent_message_chunk', content=dict(type='text', text=text))
+
+    def config():
+        if not modern:
+            return dict(models=dict(currentModelId=selected['model'], availableModels=[dict(modelId='large')]),
+                        modes=dict(currentModeId=selected['mode'], availableModes=[dict(id='plan')]))
+        return dict(configOptions=[
+            dict(id='model', category='model', type='select', currentValue=selected['model'],
+                 options=[dict(group='g', options=[dict(value='small'), dict(value=model)])]),
+            dict(id='reasoning_effort', category='thought_level', type='select',
+                 currentValue=selected['reasoning_effort'], options=[dict(value='low'), dict(value='high')])])
+
+    for line in sys.stdin:
+        request = json.loads(line)
+        key = request.get('id')
+        method = request.get('method')
+        params = request.get('params', {})
+        if method == 'initialize':
+            assert params['protocolVersion'] == 1
+            caps = dict(sessionCapabilities=dict(resume={})) if modern else dict(loadSession=True)
+            result = dict(protocolVersion=1, agentCapabilities=caps)
+        elif method in ('session/new', 'session/resume', 'session/load'):
+            assert Path(params['cwd']).samefile(Path.cwd()) and params['mcpServers'] == []
+            resumed = method != 'session/new'
+            result = config()
+            if resumed:
+                assert method == ('session/resume' if modern else 'session/load') and params['sessionId'] == sid
+                if not modern:
+                    chunk('replay must be ignored')
+            else:
+                result['sessionId'] = sid
+        elif method == 'session/set_config_option':
+            assert modern and params['sessionId'] == sid
+            selected[params['configId']] = params['value']
+            result = config()
+        elif method in ('session/set_model', 'session/set_mode'):
+            assert not modern and params['sessionId'] == sid
+            name = method.split('_')[-1]
+            selected[name] = params[name + 'Id']
+            result = {}
+        elif method == 'session/prompt':
+            assert params['sessionId'] == sid and selected['model'] == model
+            assert selected['reasoning_effort'] == 'high' if modern else selected['mode'] == 'plan'
+            prompt = params['prompt'][0]['text']
+            if prompt == 'resume':
+                assert resumed
+                chunk('resumed')
+                result = dict(stopReason='end_turn')
+            else:
+                pending = key
+                update('tool_call', title='inspect', toolCallId='tool', rawInput=dict(path='file.txt'))
+                emit(id='access', method='session/request_permission', params=dict(
+                    sessionId=sid, toolCall=dict(toolCallId='tool'),
+                    options=[dict(optionId='reject', name='Reject', kind='reject_once')]))
+                continue
+        elif method == 'session/cancel':
+            assert key is None and params['sessionId'] == sid
+            emit(id=pending, result=dict(stopReason='cancelled'))
+            continue
+        elif key == 'access':
+            outcome = request['result']['outcome']
+            if outcome['outcome'] == 'cancelled':
+                continue
+            assert outcome == dict(outcome='selected', optionId='reject')
+            update('usage_update', used=42, size=4096)
+            chunk('权限')
+            chunk('已拒绝')
+            key, result = pending, dict(stopReason='end_turn')
+        else:
+            raise AssertionError(method)
+        emit(id=key, result=result)
+
+
+def check_acp(binary, root, path):
+    command = shlex.join([sys.executable, str(Path(__file__).resolve()), '--acp-fake'])
+    for name in ('dsh', 'qodercli'):
+        cli = root / name
+        cli.write_text('#!/bin/sh\nexec ' + command + ' "$@"\n')
+        cli.chmod(0o700)
+    for provider in ('dsh', 'qoder'):
+        settings = dict(effort='high') if provider == 'dsh' else dict(mode='plan')
+        with Service(binary, root) as client:
+            call = client.call
+            sid = call('create', provider=provider, cwd=path, model='large', **settings)['id']
+            call('send', id=sid, text='ask')
+            request = client.event('permission')['permission']
+            assert 'file.txt' in request['text']
+            call('approve', id=sid, requestId=request['id'], optionId='reject')
+            assert client.event('done')['status'] == 'idle'
+            page = call('history', id=sid)
+            assert page['session']['used'] == 42 and page['session']['size'] == 4096
+            assert page['messages'][-1]['text'] == '权限已拒绝'
+            assert 'large' in page['provider']['models'] and page['provider']['memory'] > 0
+            call('send', id=sid, text='cancel')
+            client.event('permission')
+            call('cancel', id=sid)
+            assert client.event('done')['status'] == 'interrupted'
+        with Service(binary, root) as client:
+            cached = client.call('history', id=sid)['provider']
+            assert 'large' in cached['models'] and cached['memory'] == 0
+            assert 'high' in cached['efforts'] if provider == 'dsh' else 'plan' in cached['modes']
+            client.call('send', id=sid, text='resume')
+            assert client.event('done')['status'] == 'idle'
+            page = client.call('history', id=sid)
+            assert page['messages'][-1]['text'] == 'resumed'
+            assert not any('replay' in row['text'] for row in page['messages'])
+            client.call('delete', id=sid)
+
+
+def check_desktop_models(binary, root, path):
+    desktop = root / '.dsh/profiles/desktop/cordis.patch.yml'
+    desktop.parent.mkdir(parents=True)
+    desktop.write_text("""- id: agent-default-model
+  config:
+    provider: demo
+    model: demo-flash
+    reasoningEffort: high
+- id: llm-pi-ai
+  config:
+    providers:
+      demo:
+        displayName: Test
+        apiKeyEnv: DEMO_KEY
+        apiKey: excluded
+        api: anthropic-messages
+        baseURL: https://example.invalid/v1
+        models:
+          - id: demo-flash
+            name: Flash
+            contextWindow: 4096
+            input:
+              - text
+            reasoningEfforts:
+              high: high
+- id: permission
+  config:
+    general: ignored
+""")
+    with Service(binary, root) as client:
+        info = next(x for x in client.call('state')['providers'] if x['id'] == 'dsh')
+        assert info['modelLabels'][info['preferredModel']] == 'Test · Flash'
+        sid = client.call('create', provider='dsh', cwd=path)['id']
+        client.call('send', id=sid, text='ask')
+        permission = client.event('permission')['permission']
+        assert not list(root.glob('lt-dsh-*.yml'))
+        client.call('approve', id=sid, requestId=permission['id'], optionId='reject')
+        assert client.event('done')['status'] == 'idle'
+        client.call('delete', id=sid)
+    acp = root / '.dsh/profiles/acp/cordis.patch.yml'
+    acp.parent.mkdir(parents=True)
+    acp.write_text('- id: agent-default-model\n')
+    with Service(binary, root) as client:
+        info = next(x for x in client.call('state')['providers'] if x['id'] == 'dsh')
+        assert 'preferredModel' not in info
+
+
+class Service:
+    def __init__(self, binary, root):
+        home = str(root)
+        env = dict(HOME=home, DSH_HOME=str(root / ".dsh"), TMPDIR=home, CFFIXED_USER_HOME=home, PATH=f'{root}:/usr/bin:/bin')
+        # Exercise the URL spelling returned by Foundation even when Python resolved /private/var.
+        data = root / 'data'
+        if str(data).startswith('/private/var/'):
+            data = Path('/') / data.relative_to('/private')
+        self.process = subprocess.Popen([binary, data], env=env, cwd=home,
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.frames = queue.Queue()
+        self.events = []
+        self.number = 0
+
+        def consume():
+            for raw in self.process.stdout:
+                self.frames.put(json.loads(raw))
+            self.frames.put(None)
+
+        threading.Thread(target=consume, daemon=True).start()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.process.stdin.close()
+        try:
+            assert self.process.wait(timeout=5) == 0
+        finally:
+            if self.process.poll() is None:
+                self.process.kill()
+                self.process.wait()
+            self.process.stdout.close()
+
+    def read(self):
+        frame = self.frames.get(timeout=10)
+        assert frame is not None, 'helper exited unexpectedly'
+        if 'event' in frame:
+            self.events.append(frame['event'])
+        return frame
+
+    def event(self, kind):
+        while True:
+            for index, item in enumerate(self.events):
+                if item['type'] == kind:
+                    return self.events.pop(index)
+            self.read()
+
+    def call(self, action, error=None, **options):
+        self.number += 1
+        key = str(self.number)
+        request = dict(request=key, action=action, options=options)
+        self.process.stdin.write(json.dumps(request, ensure_ascii=False).encode() + b'\n')
+        self.process.stdin.flush()
+        while True:
+            frame = self.read()
+            if 'request' in frame:
+                assert frame['request'] == key and frame.get('error') == error, str(frame)[:200]
+                return frame.get('result')
+
+
+def check(binary, root):
+    # The helper looks up absolute PATH entries first. Keep both HOME and CWD isolated.
+    cli = root / 'codex'
+    command = shlex.join([sys.executable, str(Path(__file__).resolve()), '--fake'])
+    cli.write_text('#!/bin/sh\nexec ' + command + ' "$@"\n')
+    cli.chmod(0o700)
+    project = root / 'project with spaces'
+    project.mkdir()
+    db = root / 'data' / 'workspace.sqlite3'
+    db.parent.symlink_to(project)
+    with Service(binary, root) as client:
+        client.call('state', error='AI_STORAGE_ERROR')
+    assert not (project / db.name).exists()
+    db.parent.unlink()
+    with Service(binary, root) as client:
+        call = client.call
+        assert call('state')['sessions'] == []
+        assert db.parent.stat().st_mode & 0o777 == 0o700 and db.stat().st_mode & 0o777 == 0o600
+        assert all(p['memory'] == 0 for p in call('stats')['providers'])
+        call('stats', refresh=True)
+        for _ in range(4):
+            client.event('state')
+            discovery = call('state')
+            codex = next(p for p in discovery['providers'] if p['id'] == 'codex')
+            if codex.get('quotas') and codex.get('models'):
+                break
+        assert codex['quotas'][0]['remaining'] == 80 and codex['models'] == ['small']
+        assert not discovery['sessions']
+        call('create', provider='codex', cwd=str(project), error='AI_DIRECTORY_REQUIRED')
+        path = call('addDirectory', path=str(project))['path']
+        assert call('directory', cwd=path)['path'] == path
+        group = call('group', name='group')['id']
+        chat = call('create', provider='codex', cwd=path, groupId=group, title='Chat', draft='✍')
+        sid = chat['id']
+        assert call('directory', id=sid)['path'] == path
+        call('update', id=sid, pinned=True, title='中文', archived=True)
+        assert call('state', query='中文')['sessions'][0]['pinned'] is True
+        call('send', id=sid, text='x' * 524289, error='AI_LIMIT')
+        assert call('history', id=sid)['session']['draft'] == '✍'
+        call('send', id=sid, text='Hello')
+        assert client.event('done')['status'] == 'idle'
+        history = call('history', id=sid)
+        assert history['session']['draft'] == '' and 'nativeId' not in history['session']
+        assert [m['text'] for m in history['messages']] == ['Hello', '你好']
+        streamed = [e['message'] for e in client.events if e['type'] == 'message']
+        assert streamed[-1] == history['messages'][-1]
+        assert len({m['seq'] for m in streamed}) == 2
+        assert call('state', query='你好')['sessions'][0]['id'] == sid
+        call('send', id=sid, text='queued')
+        permission = client.event('permission')['permission']
+        assert 'echo 801' in permission['text']
+        assert call('history', id=sid)['permission'] == permission
+        call('delete', id=sid, error='AI_BUSY')
+        call('send', id=sid, text='overlap', error='AI_BUSY')
+        call('approve', id=sid, requestId=permission['id'], optionId='invalid', error='AI_PERMISSION_EXPIRED')
+        call('approve', id=sid, requestId=permission['id'], optionId='decline')
+        second = client.event('permission')['permission']
+        assert 'echo 802' in second['text']
+        call('approve', id=sid, requestId=second['id'], optionId='decline')
+        assert client.event('done')['status'] == 'idle'
+        call('approve', id=sid, requestId=permission['id'], optionId='decline', error='AI_PERMISSION_EXPIRED')
+        call('send', id=sid, text='approve')
+        client.event('permission')
+        call('cancel', id=sid)
+        assert client.event('done')['status'] == 'interrupted'
+        call('send', id=sid, text='approve')
+        client.event('permission')
+        # Simulate a host exiting while a permission prompt is open.
+    with Service(binary, root) as client:
+        call = client.call
+        state = call('state')
+        assert state['directories'] == [path] and state['sessions'][0]['status'] == 'interrupted'
+        codex = next(p for p in state['providers'] if p['id'] == 'codex')
+        assert codex['models'] == ['small'] and codex['modelEfforts']['small'] == ['low']
+        assert 'quotas' not in codex and codex['memory'] == 0
+        assert 'permission' not in call('history', id=sid)
+        call('deleteGroup', id=group)
+        call('send', id=sid, text='Resume')
+        assert client.event('done')['status'] == 'idle'
+        page = call('history', id=sid, limit=1)
+        assert page['more'] and page['messages'][0]['text'] == '续好'
+        assert 'groupId' not in page['session']
+        call('send', id=sid, text='large')
+        assert client.event('done')['status'] == 'idle'
+        page = call('history', id=sid)
+        assert page['more']
+        previous = call('history', id=sid, before=page['messages'][0]['seq'])
+        combined = previous['messages'] + page['messages']
+        assert combined[-3]['text'] == 'large'
+        assert ''.join(m['text'] for m in combined[-2:]) == '雪' * 300000
+        call('delete', id=sid)
+        call('shutdown')
+    check_acp(binary, root, path)
+    check_desktop_models(binary, root, path)
+    with sqlite3.connect(db) as database:
+        assert database.execute('SELECT count(*) FROM messages').fetchone()[0] == 0
+        for (payload,) in database.execute('SELECT payload FROM capabilities'):
+            assert set(json.loads(payload)) <= {'models', 'modes', 'efforts', 'modelEfforts', 'modelLabels'}
+    database.close()
+    print('AI service passed: Codex, DSH, Qoder, SQLite, streams, approval, cancellation, recovery, pagination')
+
+
+if __name__ == '__main__':
+    if sys.argv[1] == '--fake':
+        fake_codex()
+    elif sys.argv[1] == '--acp-fake':
+        fake_acp()
+    else:
+        with tempfile.TemporaryDirectory(prefix='lt-ai-test-') as directory:
+            check(Path(sys.argv[1]).resolve(), Path(directory).resolve())

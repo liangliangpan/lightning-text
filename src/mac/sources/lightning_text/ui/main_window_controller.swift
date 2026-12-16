@@ -210,6 +210,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     private weak var lastHiddenWebEditor: WebEditorView?
     private(set) var history = FileHistory()
     private(set) weak var diffSource: Document?
+    weak var aiSource: Document?
+    var aiPending: [String: Any]?
     private(set) var diffWindows: [UUID: DiffWindow] = [:]
 
     private var recovery: RecoveryStore?
@@ -618,7 +620,10 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     }
 
     func insertTab(_ tab: EditorTab, at index: Int, replacePlaceholder: Bool = true, restorePreview: Bool = true) {
-        if !tabs.isEmpty { activeTab.scrollY = activeEditor.scrollY }
+        if !tabs.isEmpty {
+            if tab.document.webDocument?.plugin.isAI == true && isTextEditor { aiSource = activeDocument }
+            activeTab.scrollY = activeEditor.scrollY
+        }
         if replacePlaceholder, tabs.count == 1, activeTab === placeholderTab,
            !activeDocument.isDirty, activeDocument.url == nil, activeDocument.length == 0, isTextEditor {
             tabs.removeAll()
@@ -847,6 +852,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             window?.makeFirstResponder(peer.focus)
             return
         }
+        if tabs[index].document.webDocument?.plugin.isAI == true && isTextEditor { aiSource = activeDocument }
         tabs[activeIndex].scrollY = activeEditor.scrollY
         activeIndex = index
         installActiveEditor()
@@ -1000,6 +1006,17 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             } else { self.open(urls: [a]) }
         }
         showDataWindow(panel)
+    }
+
+    func showAIComparison(original: DiffSnapshot, suggestion: String) {
+        let id = UUID(), comparison = DiffWindow()
+        diffWindows[id] = comparison
+        comparison.capture = {
+            (original, DiffSnapshot(title: T("AI suggestion", "AI 建议"), detail: "", text: suggestion, mode: original.mode))
+        }
+        comparison.onClose = { [weak self] in self?.diffWindows.removeValue(forKey: id) }
+        comparison.showWindow(nil)
+        comparison.reload()
     }
 
     private func openDiff(target: Document, json: Bool = false) {

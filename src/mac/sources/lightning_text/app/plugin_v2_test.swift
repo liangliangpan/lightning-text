@@ -272,6 +272,9 @@ enum PluginV2Test {
             SettingsStore.shared.mutate { $0 = initialSettings }
             check(wait { eval("updates.length + '/' + LT.locale + '/' + LT.theme.name") == "4/en/Monokai" },
                   "unsubscribed listener and current interface")
+            check(eval("typeof LT.ai") == "undefined" &&
+                  promise("window.webkit.messageHandlers.pluginAPI.postMessage({op:'ai',action:'state',options:{}})").contains("PERMISSION_DENIED"),
+                  "ZIP cannot access AI conversations or harnesses")
             let wc = #"LT.commands.run('count',{}, {stdin:'a\nb\n'}).then(v=>v.stdout.trim())"#
             check(promise(wc).contains("PERMISSION_DENIED"), "CLI requires consent")
             check(promise("LT.http.get('http://localhost:1')").contains("PERMISSION_DENIED"), "HTTP requires consent")

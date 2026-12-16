@@ -1508,6 +1508,7 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
                                         action: #selector(MainWindowController.showCurrentGitHistory(_:)), keyEquivalent: "")
                 item.target = controller
             }
+            controller.appendAIMenu(to: menu)
             TextCommandMenu.appendContextGroups(to: menu, target: controller)
         }
         menu.addItem(.separator())

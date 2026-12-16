@@ -11,6 +11,20 @@ final class PluginIconButton: NSButton {
     private var bar: TabBarView? { superview as? TabBarView }
     private var icons: [PluginIconButton] { bar?.creationButtons.compactMap { $0 as? PluginIconButton } ?? [] }
 
+    func observeAI() {
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshActivity),
+                                               name: AIWorkspace.activityChanged, object: nil)
+    }
+
+    @objc private func refreshActivity() { needsDisplay = true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard identifier?.rawValue == PluginLibrary.aiID, let color = AIWorkspace.activity else { return }
+        color.setFill()
+        NSBezierPath(ovalIn: NSRect(x: bounds.maxX - 7, y: isFlipped ? 2 : bounds.maxY - 7, width: 5, height: 5)).fill()
+    }
+
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 

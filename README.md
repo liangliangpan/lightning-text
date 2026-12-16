@@ -16,7 +16,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
 <!-- /online-only -->
 
-Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 23**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
+Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 24**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
 
 ## Try it on a real request
 
@@ -165,6 +165,14 @@ On an Apple M6 with 16 GiB RAM and macOS 27.2, we launched LightningText 1.0 Bui
 With **Include large files** enabled, LightningText found the only match at the end of a 96 MiB single line in **985.9 ms** with **95.9 MiB** peak process RSS (three-run medians). This test used a literal query on an unopened UTF-8 file.
 
 See the [full comparison](report/sublime_text_comparison.en.md) for ranges, key-to-display latency, CPU usage, a separate Build 10 check and test conditions. The [guide](GUIDE.md#performance) also documents earlier benchmarks.
+
+## AI Workspace
+
+Enable **AI Workspace** in **Settings → Plug-ins** and click the sparkle on the tab bar. The tool starts only when opened. It uses your local Codex, DeepSeek Harness or Qoder CLI, including supported desktop app installations. Each CLI needs its own sign-in or API configuration. Only use trusted directories and review tool permissions.
+
+1. Choose a harness and a working folder below the composer. **Add directory…** remembers a folder for future chats. Both choices lock after the first message. Model and reasoning choices follow the CLI's reported capabilities. Refresh usage to discover Codex models. When the DSH ACP profile has no model override, the workspace recognizes supported custom models and defaults configured in DSH Desktop. Other model lists update after session setup.
+2. Right-click text and choose **Send to AI**, or type **@** to attach context. Review the draft before sending. Click a local Markdown link in a reply to open the collapsible preview. Compare suggestions in the native diff window or open them in a new tab.
+3. Pin, group, rename, search or export chats. The ring shows context usage when available. The resource panel covers CLI processes launched by this workspace and shows quotas only when reported. History and working directories are stored locally in an unencrypted SQLite database under `~/.lightning-text/ai/`. Deleting a local conversation keeps its original CLI session.
 
 ## Extend and test
 

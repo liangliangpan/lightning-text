@@ -88,6 +88,7 @@ struct InstalledPlugin: Codable {
     var isMindMap: Bool { isBuiltIn && id == PluginLibrary.mapID }
     var isDrawIO: Bool { isBuiltIn && id == PluginLibrary.drawIOID }
     var isPostman: Bool { isBuiltIn && id == PluginLibrary.postmanID }
+    var isAI: Bool { isBuiltIn && id == PluginLibrary.aiID }
     var isSuperQ: Bool { isBuiltIn && id == PluginLibrary.superQID }
     var isConverter: Bool { isBuiltIn && id == PluginLibrary.converterID }
     func acceptsSnapshot(_ text: String) -> Bool { isDrawIO || text.utf8.count <= PluginArchive.fileLimit }
@@ -117,6 +118,7 @@ final class PluginLibrary {
     static let drawIOID = "org.lightningtext.drawio"
     static let mapID = "org.lightningtext.mindmap"
     static let postmanID = "org.lightningtext.postman"
+    static let aiID = "org.lightningtext.ai"
     static let superQID = "org.lightningtext.superq"
     static let converterID = "org.lightningtext.converter"
 
@@ -171,7 +173,7 @@ final class PluginLibrary {
                     if let i = local.firstIndex(where: { $0.id == manifest.id }) {
                         let old = local.remove(at: i)
                         item.pinned = !manifest.isText && old.pinned
-                        item.enabledOverride = old.enabledOverride
+                        if !item.isAI || old.isBuiltIn { item.enabledOverride = old.enabledOverride }
                         if old.isBuiltIn {
                             item.values = Self.compatibleValues(old.values, manifest)
                             if old.manifest.version == manifest.version,

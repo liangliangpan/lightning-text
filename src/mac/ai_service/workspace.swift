@@ -1,0 +1,422 @@
+import Foundation
+
+private typealias Object = [String: Any]
+private let messageBytes = 512 * 1024
+
+private func string(_ object: Object, _ key: String, default fallback: String? = nil,
+                    max: Int = 256) throws -> String {
+    if object[key] == nil || object[key] is NSNull, let fallback { return fallback }
+    guard let value = object[key] as? String,
+          !value.unicodeScalars.contains(where: { $0.value < 32 }) else { throw WorkspaceError.invalid }
+    guard value.utf8.count <= max else { throw WorkspaceError.limit }
+    return value
+}
+
+private func label(_ object: Object, _ key: String) throws -> String {
+    let text = try string(object, key, max: 512).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { throw WorkspaceError.invalid }
+    return text
+}
+
+private func content(_ object: Object, _ key: String) throws -> String {
+    guard let text = object[key] as? String else { throw WorkspaceError.invalid }
+    guard text.utf8.count <= messageBytes else { throw WorkspaceError.limit }
+    return text
+}
+
+private func canonicalDirectory(_ path: String) throws -> String {
+    var directory: ObjCBool = false
+    guard path.hasPrefix("/"), path.utf8.count <= 1024, !path.contains("\0"),
+          FileManager.default.fileExists(atPath: path, isDirectory: &directory), directory.boolValue else {
+        throw WorkspaceError.directory
+    }
+    return URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+}
+
+private final class Turn {
+    var seq: Int?
+    var role = ""
+    var buffer = ""
+    var dirty = false
+    var scheduled = false
+    var bytes = 0
+    var cancelling = false
+    var permissions = [Object]()
+}
+
+final class AIWorkspace {
+    private let store: WorkspaceStore
+    private let notify: (Object) -> Void
+    private lazy var providers = AIProviders { [weak self] id, event in
+        self?.receive(id, event)
+    }
+    private var turns = [String: Turn]()
+    private var cachedChoices = [String: Object]()
+
+    init(directory: String, notify: @escaping ([String: Any]) -> Void) throws {
+        store = try WorkspaceStore(directory: directory)
+        self.notify = notify
+        for row in try store.run("SELECT provider,payload FROM capabilities") {
+            guard let id = row["provider"] as? String, let payload = row["payload"] as? String,
+                  let saved = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? Object else { continue }
+            cachedChoices[id] = choices(saved)
+        }
+    }
+
+    private func changed() { notify(["type": "state"]) }
+
+    // Only negotiated selectors survive a restart. Never cache process state, quota or account data.
+    private func choices(_ details: Object) -> Object {
+        var result = Object()
+        for key in ["models", "modes", "efforts"] { result[key] = details[key] as? [String] }
+        result["modelEfforts"] = details["modelEfforts"] as? [String: [String]]
+        result["modelLabels"] = details["modelLabels"] as? [String: String]
+        return result
+    }
+
+    private func cacheChoices(_ id: String) {
+        guard let details = providers.list().first(where: { $0["id"] as? String == id }) else { return }
+        // Fresh capabilities replace the previous snapshot, including removed selectors.
+        cachedChoices[id] = nil
+        let current = choices(details)
+        guard let data = try? JSONSerialization.data(withJSONObject: current, options: [.sortedKeys]),
+              data.count <= 128 * 1024 else { return }
+        _ = try? store.run("""
+            INSERT INTO capabilities(provider,payload) VALUES(?,?)
+            ON CONFLICT(provider) DO UPDATE SET payload=excluded.payload WHERE payload<>excluded.payload
+            """, [id, String(decoding: data, as: UTF8.self)])
+    }
+
+    private func providerList() -> [Object] {
+        providers.list().map { provider in
+            guard let id = provider["id"] as? String, let prior = cachedChoices[id] else { return provider }
+            return provider.merging(prior) { live, _ in live }
+        }
+    }
+
+    private func addDirectory(_ path: String) throws -> String {
+        let cwd = try canonicalDirectory(path)
+        if try store.run("SELECT 1 FROM directories WHERE path=?", [cwd]).isEmpty {
+            try store.checkCapacity("directories", max: 256)
+            try store.run("INSERT INTO directories VALUES(?)", [cwd])
+        }
+        return cwd
+    }
+
+    private func validateDirectory(_ path: String) throws {
+        guard try canonicalDirectory(path) == path,
+              try !store.run("SELECT 1 FROM directories WHERE path=?", [path]).isEmpty else {
+            throw WorkspaceError.directory
+        }
+    }
+
+    private func groupID(_ options: Object) throws -> String? {
+        let group = try string(options, "groupId", default: "")
+        if group.isEmpty { return nil }
+        guard try !store.run("SELECT 1 FROM groups WHERE id=?", [group]).isEmpty else {
+            throw WorkspaceError.missing
+        }
+        return group
+    }
+
+    func request(_ action: String, _ options: [String: Any]) throws -> [String: Any] {
+        switch action {
+        case "state":
+            var state = Object()
+            if let project = options["project"] as? String { state["project"] = try? addDirectory(project) }
+            state["sessions"] = try store.sessions(query: string(options, "query", default: "", max: 1024))
+            state["groups"] = try store.run("SELECT * FROM groups ORDER BY rowid")
+            state["directories"] = try store.run("SELECT path FROM directories ORDER BY rowid DESC")
+                .compactMap { $0["path"] as? String }
+            state["providers"] = providerList()
+            return state
+        case "stats":
+            if options["refresh"] as? Bool == true { providers.refresh() }
+            return ["providers": providerList()]
+        case "addDirectory": return ["path": try addDirectory(string(options, "path", max: 1024))]
+        case "directory":
+            let id = try string(options, "id", default: "")
+            let path = try id.isEmpty ? string(options, "cwd", max: 1024)
+                                      : store.session(id)["cwd"] as? String ?? ""
+            try validateDirectory(path)
+            return ["path": path]
+        case "group":
+            let name = try label(options, "name")
+            var id = try string(options, "id", default: "")
+            if id.isEmpty {
+                try store.checkCapacity("groups", max: 256)
+                id = UUID().uuidString
+                try store.run("INSERT INTO groups VALUES(?,?)", [id, name])
+            } else {
+                guard try !store.run("SELECT 1 FROM groups WHERE id=?", [id]).isEmpty else {
+                    throw WorkspaceError.missing
+                }
+                try store.run("UPDATE groups SET name=? WHERE id=?", [name, id])
+            }
+            changed()
+            return ["id": id, "name": name]
+        case "deleteGroup":
+            try store.run("DELETE FROM groups WHERE id=?", [string(options, "id")])
+            changed()
+            return [:]
+        case "create":
+            let id = UUID().uuidString
+            let provider = try string(options, "provider")
+            guard providers.list().contains(where: { $0["id"] as? String == provider }) else {
+                throw WorkspaceError.unavailable
+            }
+            let cwd = try string(options, "cwd", max: 1024)
+            try validateDirectory(cwd)
+            let title = try options["title"] == nil ? provider : label(options, "title")
+            try store.checkCapacity("sessions", max: 2000)
+            try store.run("""
+                INSERT INTO sessions(id,title,groupId,provider,cwd,model,effort,mode,updated,draft)
+                VALUES(?,?,?,?,?,?,?,?,?,?)
+                """, [id, title, groupID(options), provider, cwd, string(options, "model", default: ""),
+                      string(options, "effort", default: ""), string(options, "mode", default: ""),
+                      Date().timeIntervalSince1970, options["draft"] == nil ? "" : content(options, "draft")])
+            changed()
+            return try store.session(id)
+        case "history":
+            let id = try string(options, "id")
+            if let turn = turns[id] { try flush(id, turn) }
+            let before = options["before"] as? Int ?? Int.max
+            let limit = min(100, max(1, options["limit"] as? Int ?? 60))
+            var reply = try store.history(id, before: before, limit: limit)
+            let provider = (reply["session"] as? Object)?["provider"] as? String
+            reply["provider"] = providerList().first { $0["id"] as? String == provider }
+            reply["permission"] = turns[id]?.permissions.first
+            return reply
+        case "update":
+            let id = try string(options, "id")
+            _ = try store.session(id)
+            var fields = [String]()
+            var values = [Any?]()
+            if options["draft"] != nil {
+                fields.append("draft=?")
+                values.append(try content(options, "draft"))
+            }
+            let draftFields = fields.count
+            if options["title"] != nil {
+                fields.append("title=?")
+                values.append(try label(options, "title"))
+            }
+            if options["groupId"] != nil {
+                fields.append("groupId=?")
+                values.append(try groupID(options))
+            }
+            for key in ["pinned", "archived"] where options[key] != nil {
+                guard let flag = options[key] as? Bool else { throw WorkspaceError.invalid }
+                fields.append("\(key)=?")
+                values.append(flag ? 1 : 0)
+            }
+            guard !fields.isEmpty else { throw WorkspaceError.invalid }
+            try store.run("UPDATE sessions SET \(fields.joined(separator: ",")) WHERE id=?", values + [id])
+            if fields.count != draftFields { changed() }
+        case "delete":
+            let id = try string(options, "id")
+            guard turns[id] == nil else { throw WorkspaceError.busy }
+            try store.run("DELETE FROM sessions WHERE id=?", [id])
+            providers.close(id)
+            changed()
+        case "send": try start(options)
+        case "cancel":
+            let id = try string(options, "id")
+            if let turn = turns[id], !turn.cancelling {
+                turn.cancelling = true
+                turn.permissions.removeAll()
+                providers.cancel(id)
+            }
+        case "approve":
+            let id = try string(options, "id")
+            let request = try string(options, "requestId")
+            let option = try string(options, "optionId")
+            guard let turn = turns[id], !turn.cancelling,
+                  let first = turn.permissions.first, first["id"] as? String == request,
+                  let choices = first["options"] as? [Object],
+                  choices.contains(where: { $0["id"] as? String == option }) else {
+                throw WorkspaceError.expired
+            }
+            try providers.approve(id, requestId: request, optionId: option)
+            guard turns[id] === turn else { return [:] }
+            turn.permissions.removeFirst()
+            if let next = turn.permissions.first {
+                // The host clears its waiting indicator on the approval reply.
+                // Deliver the next prompt after that reply, never before it.
+                DispatchQueue.main.async { [weak self, weak turn] in
+                    guard let self, let turn, self.turns[id] === turn,
+                          turn.permissions.first?["id"] as? String == next["id"] as? String else { return }
+                    self.notify(["type": "permission", "id": id, "permission": next])
+                }
+            } else {
+                try store.run("UPDATE sessions SET status='running' WHERE id=?", [id])
+                changed()
+            }
+        default: throw WorkspaceError.invalid
+        }
+        return [:]
+    }
+
+    private func start(_ options: Object) throws {
+        let id = try string(options, "id")
+        guard turns[id] == nil, turns.count < 8 else { throw WorkspaceError.busy }
+        let text = try content(options, "text")
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw WorkspaceError.invalid }
+        var session = try store.session(id)
+        try validateDirectory(session["cwd"] as? String ?? "")
+        for key in ["model", "effort", "mode"] where options[key] != nil {
+            session[key] = try string(options, key)
+        }
+        let now = Date().timeIntervalSince1970
+        var seq = 0
+        var started = false
+        do {
+            try store.transaction {
+                try store.run("""
+                    UPDATE sessions SET model=?, effort=?, mode=?, updated=?, status='running', draft='' WHERE id=?
+                    """, [session["model"], session["effort"], session["mode"], now, id])
+                seq = try store.append(id, "user", text)
+                try providers.send(session: session, text: text)
+                started = true
+            }
+        } catch {
+            // A failed COMMIT must not leave a prompt queued without a corresponding local turn.
+            if started { providers.close(id) }
+            throw error
+        }
+        turns[id] = Turn()
+        message(id, seq, "user", text)
+        changed()
+    }
+
+    private func message(_ id: String, _ seq: Int, _ role: String, _ text: String) {
+        notify(["type": "message", "id": id, "message": ["seq": seq, "role": role, "text": text]])
+    }
+
+    private func flush(_ id: String, _ turn: Turn) throws {
+        guard turn.dirty else { return }
+        let seq: Int
+        if let existing = turn.seq {
+            seq = existing
+            try store.run("UPDATE messages SET text=? WHERE seq=?", [turn.buffer, seq])
+        } else {
+            seq = try store.append(id, turn.role, turn.buffer)
+            turn.seq = seq
+        }
+        turn.dirty = false
+        message(id, seq, turn.role, turn.buffer)
+    }
+
+    private func delta(_ id: String, _ turn: Turn, _ role: String, _ text: String) throws {
+        guard !text.isEmpty else { return }
+        turn.bytes += text.utf8.count
+        guard turn.bytes <= 16 * 1024 * 1024 else { throw WorkspaceError.limit }
+        var rest = text[...]
+        while !rest.isEmpty {
+            if role != turn.role || turn.buffer.utf8.count + rest.utf8.count > messageBytes {
+                try flush(id, turn)
+                turn.role = role
+                turn.seq = nil
+                turn.buffer = ""
+            }
+            if rest.utf8.count <= messageBytes {
+                turn.buffer.append(contentsOf: rest)
+                rest = ""
+            } else {
+                // Split large tool output at a Unicode scalar boundary, even for very long graphemes.
+                var cut = rest.utf8.index(rest.startIndex, offsetBy: messageBytes)
+                while rest.utf8[cut] & 0xc0 == 0x80 { cut = rest.utf8.index(before: cut) }
+                turn.buffer = String(rest[..<cut])
+                rest = rest[cut...]
+            }
+            turn.dirty = true
+        }
+        guard !turn.scheduled else { return }
+        turn.scheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) { [weak self, weak turn] in
+            guard let self, let turn, self.turns[id] === turn else { return }
+            turn.scheduled = false
+            do { try self.flush(id, turn) } catch { self.fail(id, error) }
+        }
+    }
+
+    private func receive(_ id: String, _ event: Object) {
+        let type = event["type"] as? String
+        if type == "state" {
+            if let provider = event["capabilities"] as? String { cacheChoices(provider) }
+            changed()
+            return
+        }
+        guard let turn = turns[id] else { return }
+        do {
+            switch type {
+            case "bound":
+                let native = try string(event, "nativeId", max: 1024)
+                guard !native.isEmpty else { throw WorkspaceError.invalid }
+                try store.run("UPDATE sessions SET nativeId=?,resumable=? WHERE id=?",
+                              [native, event["resumable"] as? Bool == true ? 1 : 0, id])
+            case "delta":
+                guard let role = event["role"] as? String, ["assistant","tool","system"].contains(role),
+                      let text = event["text"] as? String else { throw WorkspaceError.invalid }
+                try delta(id, turn, role, text)
+            case "usage":
+                guard let used = event["used"] as? Int, let size = event["size"] as? Int else { return }
+                try store.run("UPDATE sessions SET used=?,size=? WHERE id=?", [used, size, id])
+                notify(["type": "usage", "id": id, "used": used, "size": size])
+            case "permission":
+                guard !turn.cancelling else { return }
+                try flush(id, turn)
+                guard let permission = event["permission"] as? Object,
+                      let request = permission["id"] as? String, !request.isEmpty,
+                      let choices = permission["options"] as? [Object], !choices.isEmpty,
+                      turn.permissions.count < 16 else { throw WorkspaceError.limit }
+                turn.permissions.append(permission)
+                if turn.permissions.count == 1 {
+                    try store.run("UPDATE sessions SET status='waiting' WHERE id=?", [id])
+                    notify(["type": "permission", "id": id, "permission": permission])
+                    changed()
+                }
+            case "done":
+                try flush(id, turn)
+                let status = turn.cancelling ? "interrupted" : event["status"] as? String ?? "error"
+                if !turn.cancelling, let error = event["error"] as? String, !error.isEmpty {
+                    try delta(id, turn, "error", error)
+                    try flush(id, turn)
+                }
+                try finish(id, status)
+            default: break
+            }
+        } catch { fail(id, error) }
+    }
+
+    private func finish(_ id: String, _ status: String) throws {
+        try store.run("UPDATE sessions SET status=?,updated=? WHERE id=?",
+                      [status, Date().timeIntervalSince1970, id])
+        completed(id, status)
+    }
+
+    private func completed(_ id: String, _ status: String) {
+        turns.removeValue(forKey: id)
+        notify(["type": "done", "id": id, "status": status])
+        changed()
+    }
+
+    private func fail(_ id: String, _ error: Error) {
+        // Preserve the tail of an otherwise valid stream when a later chunk exceeds its limit.
+        if let turn = turns.removeValue(forKey: id) { try? flush(id, turn) }
+        providers.close(id)
+        let text = error.localizedDescription
+        if let seq = try? store.append(id, "error", text) { message(id, seq, "error", text) }
+        do { try finish(id, "error") }
+        catch { completed(id, "error") }
+    }
+
+    func shutdown() {
+        for (id, turn) in turns {
+            try? flush(id, turn)
+            _ = try? store.run("UPDATE sessions SET status='interrupted' WHERE id=?", [id])
+        }
+        turns.removeAll()
+        providers.shutdown()
+    }
+}

@@ -16,6 +16,7 @@ def run_suite(mac, binary):
         raise SystemExit('No checks found in main.swift.')
     cases.append(['--diagramtest', '--large-diagram'])
     cases.append(['git-history'])
+    cases.append(['ai-service'])
     failures = []
     for flags in cases:
         name = ' '.join(flags)
@@ -25,6 +26,8 @@ def run_suite(mac, binary):
                 env.pop(key, None)
             try:
                 args = [str(binary)] + flags
+                if name == 'ai-service':
+                    args = [sys.executable, 'tools/ai_service_test.py', str(binary.parents[1] / 'Helpers/LightningTextAI')]
                 if name == 'git-history':
                     probe = Path(home) / 'git-history-test'
                     subprocess.run(['tools/swift_tool.sh', 'swiftc', '-swift-version', '5',

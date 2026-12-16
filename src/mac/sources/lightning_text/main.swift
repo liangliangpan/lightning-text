@@ -2,6 +2,7 @@ import AppKit
 
 let arguments = CommandLine.arguments
 #if DEBUG || LIGHTNINGTEXT_TESTS
+if arguments.contains("--aitest") { exit(AIWorkspaceTest.run()) }
 if arguments.contains("--updatetest") { exit(MainActor.assumeIsolated { UpdateTest.run() }) }
 if arguments.contains("--newwindowtest") { exit(NewWindowTest.run()) }
 if arguments.contains("--fileactiontest") { exit(FileActionTest.run()) }

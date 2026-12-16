@@ -27,10 +27,10 @@ for manifest in sorted(source.glob("*/manifest.json")):
             raise SystemExit("Review draw.io bootstrap callback after upstream change")
         script = script.replace(b"App.main();", b"App.main(ui => { window.diagramUI = ui; });")
         bootstrap.write_bytes(zlib.compress(script, 9)[2:-4])
-    # Keep the game sources readable in Git. The signed tool loads these
+    # Keep tool sources readable in Git. The signed tool loads these
     # raw DEFLATE streams through the existing offline URL scheme.
-    if plugin_id == "org.lightningtext.superq":
-        for script in (target / plugin_id / "js").glob("*.js"):
+    if plugin_id in {"org.lightningtext.superq", "org.lightningtext.ai"}:
+        for script in (target / plugin_id).rglob("*.js"):
             script.with_suffix(".js.deflate").write_bytes(zlib.compress(script.read_bytes(), 9)[2:-4])
             script.unlink()
     manifests.append(data)

@@ -1,0 +1,12 @@
+{
+  "id": "org.lightningtext.ai",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "name": {"en":"AI Workspace","zh-Hans":"AI 工作台"},
+  "kind": "tool",
+  "entry": "index.html",
+  "icon": {"symbol":"sparkles"},
+  "defaultEnabled": false,
+  "defaultPinned": true,
+  "permissions": []
+}

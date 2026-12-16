@@ -91,6 +91,12 @@ final class WebEditorView: NSView {
     #endif
     // Transient request drafts never enter document recovery or the registry.
     private var postmanSession: String?
+    private var aiDraft: [String: Any]?
+
+    func aiEvent(_ event: [String: Any]) {
+        guard buffer.plugin.isAI, ready, window != nil || event["type"] as? String == "visibility" else { return }
+        send(["action": "aiEvent", "event": event])
+    }
     private var revision = 0
     private var rejected = false
     private var releaseAfterFlush = false
@@ -130,9 +136,13 @@ final class WebEditorView: NSView {
         hiddenAt = nil
         releaseAfterFlush = false
         if window != nil {
-            if webView == nil { reload() } else { syncInterface() }
+            if webView == nil { reload() } else {
+                syncInterface()
+                if buffer.plugin.isAI { aiEvent(["type": "visibility", "visible": true]) }
+            }
             requests.setFilesActive(environment?.activeTab["id"] == document.pluginTabID)
         } else if webView != nil {
+            if buffer.plugin.isAI { aiEvent(["type": "visibility", "visible": false]) }
             requests.setFilesActive(false)
             requests.cancel()
             host?.webEditorDidHide(self)
@@ -179,11 +189,16 @@ final class WebEditorView: NSView {
         revision = 0
         rejected = false
         message.stringValue = T("Loading plug-in…", "正在加载插件…")
+        if buffer.plugin.isAI, registered?.canOpen != true {
+            message.stringValue = T("AI Workspace is disabled. Enable it in Settings → Plug-ins.",
+                                    "AI 工作台已停用，请在设置 → 插件中启用。")
+            return
+        }
         let selector = NSSelectorFromString("editorWithHost:options:")
         let plugin = buffer.plugin
         guard let root = try? PluginLibrary.shared.verifiedFolder(plugin) else { failed(); return }
         var options: [String: Any] = ["pluginRoot": root.path, "entry": plugin.manifest.entry,
-                                      "embeddedEditor": plugin.isDrawIO, "compressedScripts": plugin.isSuperQ]
+                                      "embeddedEditor": plugin.isDrawIO, "compressedScripts": plugin.isSuperQ || plugin.isAI]
         if plugin.manifest.needsApproval && !plugin.isBuiltIn {
             guard let hashes = plugin.hashes, !hashes.isEmpty else { failed(); return }
             options["hashes"] = hashes
@@ -210,6 +225,7 @@ final class WebEditorView: NSView {
     func discardPage() { stop() }
 
     private func stop() {
+        if buffer.plugin.isAI && webView != nil { AIWorkspace.shared.detach(self) }
         requests.resetFiles()
         requests.cancel()
         environment = nil
@@ -313,6 +329,15 @@ final class WebEditorView: NSView {
     }
 
     @objc private func pluginChanged() {
+        if buffer.plugin.isAI {
+            if registered?.canOpen != true {
+                stop()
+                host?.aiPending = nil
+                if window != nil { reload() }
+                return
+            }
+            if webView == nil && window != nil { reload(); return }
+        }
         guard webView != nil, environment != nil else { return }
         guard let current = registered, current.canOpen else {
             requests.resetFiles()
@@ -399,6 +424,22 @@ final class WebEditorView: NSView {
 
     @objc(pluginView:request:reply:)
     func pluginView(_ view: NSView, request: [String: Any], reply: @escaping (Any?, String?) -> Void) {
+        if request["op"] as? String == "ai" {
+            guard view === webView, environment != nil, buffer.plugin.isAI,
+                  let plugin = registered, plugin.isAI, plugin.canOpen, let host,
+                  let action = request["action"] as? String, let options = request["options"] as? [String: Any],
+                  window != nil || action == "remember" || (action == "update" && Set(options.keys) == ["id", "draft"])
+            else { reply(nil, "PERMISSION_DENIED"); return }
+            if action == "remember" {
+                aiDraft = options
+                reply("{}", nil)
+            } else if action == "recall" {
+                AIWorkspace.respond(aiDraft ?? [:], reply)
+            } else {
+                AIWorkspace.shared.perform(action, options, host: host, editor: self, reply: reply)
+            }
+            return
+        }
         guard view === webView, window != nil, environment != nil, let plugin = registered, plugin.canOpen,
               plugin.manifest.apiVersion == 2 else { reply(nil, "PERMISSION_DENIED"); return }
         let op = request["op"] as? String
@@ -460,7 +501,7 @@ final class WebEditorView: NSView {
             lastInterface = interface
             var options: [String: Any] = ["action": "load", "settings": previousValues.mapValues(\.object), "environment": context.json,
                   "tabId": document.pluginTabID, "mode": buffer.isNew ? "new" : (buffer.isDirty ? "restore" : "open"),
-                  "text": postmanSession ?? buffer.content, "postman": plugin.isPostman, "converter": plugin.isConverter,
+                  "text": postmanSession ?? buffer.content, "ai": plugin.isAI, "postman": plugin.isPostman, "converter": plugin.isConverter,
                   "embeddedEditor": plugin.isDrawIO, "tool": plugin.manifest.isTool, "locale": interface.locale,
                   "dark": interface.dark, "theme": interface.json]
             if plugin.isSuperQ { options["progress"] = GameProgress.current }

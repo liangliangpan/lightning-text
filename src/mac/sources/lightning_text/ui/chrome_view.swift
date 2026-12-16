@@ -197,6 +197,7 @@ final class TabBarView: NSView, NSViewToolTipOwner {
             guard visible.contains(id), let plugin = byID[id] else { continue }
             let button = makeArrow("puzzlepiece", label: plugin.title, pluginIcon: true)
             button.identifier = .init(id)
+            if plugin.isAI { (button as? PluginIconButton)?.observeAI() }
             button.image = library.image(plugin)
             button.symbolConfiguration = .init(pointSize: 15, weight: .medium)
             button.action = #selector(createPlugin(_:))
