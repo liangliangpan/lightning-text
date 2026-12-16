@@ -69,6 +69,8 @@ private enum Harness: String, CaseIterable {
 final class AIProviders {
     fileprivate let emit: (String, [String: Any]) -> Void
     private var clients: [String: HarnessClient] = [:]
+    private var login: Process?
+    var signingIn: Bool { login != nil }
     private var refreshed: TimeInterval = -.infinity
     fileprivate lazy var desktop = DSHModels.load()
     fileprivate var details: [Harness: [String: Any]] = [.codex: ["modes": ["read-only", "workspace-write"]]]
@@ -91,6 +93,39 @@ final class AIProviders {
         }
     }
 
+    // Let the same Qoder CLI that owns ACP open its browser flow. Authorization
+    // URLs, device codes and tokens never cross the plug-in bridge.
+    func signIn() throws {
+        guard login == nil, !clients.values.contains(where: { $0.harness == .qoder && $0.busy })
+        else { throw WorkspaceError.busy }
+        guard let launch = Harness.qoder.entry else { throw WorkspaceError.unavailable }
+        let child = Process()
+        child.executableURL = launch.url
+        child.arguments = Array(launch.args.dropLast()) + ["login"]
+        child.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = Harness.paths.joined(separator: ":")
+        if launch.electron { environment["ELECTRON_RUN_AS_NODE"] = "1" }
+        child.environment = environment
+        child.standardInput = FileHandle.nullDevice
+        child.standardOutput = FileHandle.nullDevice
+        child.standardError = FileHandle.nullDevice
+        child.terminationHandler = { [weak self] process in
+            DispatchQueue.main.async {
+                guard let self, self.login === process else { return }
+                self.login = nil
+                self.emit("", ["type": "qoderLogin", "success": process.terminationStatus == 0])
+            }
+        }
+        do { try child.run() } catch { throw WorkspaceError.unavailable }
+        login = child
+        emit("", ["type": "state"])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 180) { [weak self, weak child] in
+            guard let self, let child, self.login === child else { return }
+            Transport.stop(child, graceful: false)
+        }
+    }
+
     func list() -> [[String: Any]] {
         Harness.allCases.map { harness in
             var info = details[harness] ?? [:]
@@ -102,6 +137,7 @@ final class AIProviders {
             info["name"] = harness.name
             let available = harness.entry != nil
             info["available"] = available
+            if harness == .qoder { info["signingIn"] = login != nil }
             if available, harness == .dsh, let desktop {
                 if info["models"] == nil {
                     info["models"] = desktop.models
@@ -126,24 +162,25 @@ final class AIProviders {
         }
     }
 
-    func send(session: [String: Any], text: String) throws {
+    func send(session: [String: Any], prompt: HubPrompt) throws {
         let id = string(session["id"])
         let cwd = string(session["cwd"])
         guard !id.isEmpty, cwd.hasPrefix("/"), let harness = Harness(rawValue: string(session["provider"])) else {
             throw failure("Invalid session")
         }
+        if harness == .qoder, login != nil { throw WorkspaceError.busy }
         if let live = clients[id] {
             guard live.harness == harness, live.cwd == cwd, !live.busy else { throw failure("Session is busy or changed") }
-            live.begin(session, text)
+            live.begin(session, prompt)
             return
         }
         let native = string(session["nativeId"])
         if !native.isEmpty, session["resumable"] as? Bool == false {
             throw failure("\(harness.name) cannot resume this session. Start a new chat.")
         }
-        let client = try HarnessClient(owner: self, id: id, harness: harness, cwd: cwd, native: native)
+        let client = try HarnessClient(owner: self, id: id, harness: harness, cwd: cwd, native: native, policy: harness == .qoder ? prompt.instructions : nil)
         clients[id] = client
-        client.begin(session, text)
+        client.begin(session, prompt)
     }
 
     func cancel(_ id: String) { clients[id]?.cancel() }
@@ -156,6 +193,7 @@ final class AIProviders {
     func close(_ id: String) { clients.removeValue(forKey: id)?.close() }
     func shutdown() {
         for id in Array(clients.keys) { close(id) }
+        if let login { Transport.stop(login, graceful: false); self.login = nil }
         Transport.finishShutdown()
     }
 }
@@ -177,11 +215,14 @@ private final class Transport {
 
     deinit { removeOverlay() }
 
-    init(_ harness: Harness, _ cwd: String, desktop: DSHModels?) throws {
+    init(_ harness: Harness, _ cwd: String, desktop: DSHModels?, policy: String?) throws {
         guard let launch = harness.entry else { throw failure(harness.rawValue + " CLI not found") }
         let output = Pipe()
         process.executableURL = launch.url
         var arguments = launch.args
+        // The bundled Qoder worker supports this flag alongside --acp. Never
+        // include private memory contents in process arguments.
+        if launch.electron, let policy { arguments += ["--append-system-prompt", policy] }
         if let desktop {
             let file = try desktop.writeOverlay()
             overlay = file
@@ -257,6 +298,10 @@ private final class Transport {
         failed = nil
         let pipe = input.fileHandleForWriting
         writer.async { try? pipe.close() }
+        Self.stop(process, graceful: graceful)
+    }
+
+    static func stop(_ process: Process, graceful: Bool) {
         guard process.isRunning else { return }
         // The Electron ACP runtime may ignore EOF and SIGTERM. Track children
         // until reaped, even after an individual session has been deleted.
@@ -312,7 +357,7 @@ private final class HarnessClient {
     private var permissions: [String: (rpcID: Any, choices: [String: Fields])] = [:]
     private var tools: [String: String] = [:]
     private var session: Fields = [:]
-    private var prompt = ""
+    private var prompt: HubPrompt?
     private var generation = 0
     private var connected = false
     private var cancelled = false
@@ -332,25 +377,25 @@ private final class HarnessClient {
     private var choices: [String: [String]] = [:]
     private var pendingSettings: [String] = []
 
-    init(owner: AIProviders, id: String, harness: Harness, cwd: String, native: String) throws {
+    init(owner: AIProviders, id: String, harness: Harness, cwd: String, native: String, policy: String? = nil) throws {
         self.owner = owner
         self.id = id
         self.harness = harness
         self.cwd = cwd
         self.native = native
-        transport = try Transport(harness, cwd, desktop: harness == .dsh ? owner.desktop : nil)
+        transport = try Transport(harness, cwd, desktop: harness == .dsh ? owner.desktop : nil, policy: policy)
         transport.receive = { [weak self] messages in
             for message in messages { self?.receive(message) }
         }
         transport.failed = { [weak self] reason in self?.abort(reason) }
     }
 
-    func begin(_ session: Fields, _ text: String) {
+    func begin(_ session: Fields, _ input: HubPrompt) {
         generation += 1
         busy = true
         cancelled = false
         self.session = session
-        prompt = text
+        prompt = input
         // The service must persist its turn before any events are emitted.
         DispatchQueue.main.async { [weak self] in
             guard let self, self.busy else { return }
@@ -424,8 +469,15 @@ private final class HarnessClient {
         if method == "turn/interrupt" || !busy { return }
         if let error = message["error"] as? Fields {
             let reason = string(error["message"])
-            let hint = harness == .qoder && (error["code"] as? Int == -32000 || reason.lowercased().contains("auth"))
-                ? " Sign in with qodercli login." : ""
+            var hint = ""
+            if harness == .qoder {
+                let lower = reason.lowercased()
+                if lower.contains("403") || lower.contains("pricing") || lower.contains("no available model") {
+                    hint = " Check model access and quota in Qoder."
+                } else if error["code"] as? Int == -32000 || lower.contains("auth") || lower.contains("401") {
+                    hint = " Use the Qoder sign-in button in AI Hub."
+                }
+            }
             abort("\(harness.name) \(method) · \(reason.prefix(1200))" + hint)
             return
         }
@@ -440,6 +492,7 @@ private final class HarnessClient {
                 if id.isEmpty { return }
                 var options: Fields = ["cwd": cwd, "sandbox": "read-only", "approvalPolicy": "on-request",
                                        "approvalsReviewer": "user"]
+                options["developerInstructions"] = prompt?.instructions
                 resume = "thread/resume"
                 if !native.isEmpty { options["threadId"] = native; options["excludeTurns"] = true }
                 call(native.isEmpty ? "thread/start" : resume, options)
@@ -509,7 +562,7 @@ private final class HarnessClient {
         guard busy else { return }
         busy = false
         prompting = false
-        prompt = ""
+        self.prompt = nil
         session = [:]
         turn = ""
         streamed.removeAll()
@@ -613,9 +666,10 @@ private extension HarnessClient {
     }
 
     func startCodex() {
+        guard let prompt = self.prompt else { return }
         let writable = string(session["mode"]) == "workspace-write"
         var params: Fields = [
-            "threadId": native, "input": [["type": "text", "text": prompt]],
+            "threadId": native, "input": prompt.blocks(codex: true),
             "sandboxPolicy": ["type": writable ? "workspaceWrite" : "readOnly", "networkAccess": false],
             "approvalPolicy": "on-request", "approvalsReviewer": "user"
         ]
@@ -627,7 +681,7 @@ private extension HarnessClient {
         params["effort"] = effort.isEmpty ? configured ?? defaultEfforts[model] : effort
         prompting = true
         call("turn/start", params)
-        prompt = ""
+        self.prompt = nil
     }
 
     func codexUpdate(_ method: String, _ params: Fields) {
@@ -767,9 +821,10 @@ private extension HarnessClient {
             }
             return
         }
+        guard let prompt = self.prompt else { return }
         prompting = true
-        call("session/prompt", ["sessionId": native, "prompt": [["type": "text", "text": prompt]]])
-        prompt = ""
+        call("session/prompt", ["sessionId": native, "prompt": prompt.blocks(codex: false)])
+        self.prompt = nil
     }
 
     func acpUpdate(_ update: Fields) {

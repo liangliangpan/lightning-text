@@ -2,7 +2,34 @@
 import AppKit
 
 enum AIWorkspaceTest {
+    // Launch two copies of the real host binary. They deliberately use the
+    // same request IDs on separate connections and start behind one barrier.
+    private static func peer(_ marker: URL) -> Int32 {
+        do {
+            let directory = marker.deletingLastPathComponent().appendingPathComponent("shared", isDirectory: true)
+            let client = AIConnection(directory: directory)
+            guard FileHandle.standardInput.readData(ofLength: 1).count == 1 else { return 1 }
+            let stream = try client.connect()
+            defer { client.disconnect() }
+            for step in 1...2 {
+                let frame = try JSONSerialization.data(withJSONObject: ["request": "peer", "action": "state"])
+                try stream.write(contentsOf: frame + [10])
+                let data = stream.availableData
+                guard let reply = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      reply["request"] as? String == "peer", reply["result"] != nil else { return 1 }
+                if step == 1 {
+                    try String(client.pid).write(to: marker, atomically: true, encoding: .utf8)
+                    guard FileHandle.standardInput.readData(ofLength: 1).count == 1 else { return 1 }
+                }
+            }
+            return 0
+        } catch { print("AI peer error", error); return 1 }
+    }
+
     static func run() -> Int32 {
+        if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--peer" {
+            return peer(URL(fileURLWithPath: CommandLine.arguments[3]))
+        }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         app.mainMenu = MainMenu.build(appName: "LightningText")
@@ -85,16 +112,36 @@ enum AIWorkspaceTest {
                 if m=='initialize': answer={'protocolVersion':1,'agentCapabilities':{'sessionCapabilities':{'resume':{}}}}
                 if m=='session/new': answer={'sessionId':'demo'}
                 if m=='session/prompt':
-                    update={'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'[Local note](Read%20me.md)'}}
+                    context, user = r['params']['prompt']
+                    import time, os, pathlib
+                    if user['text'].startswith('hold-'):
+                        key = pathlib.Path(__file__).parent / user['text']
+                        key.with_suffix('.pid').write_text(str(os.getpid()))
+                        partial={'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'In progress '}}
+                        print(json.dumps(dict(method='session/update',params=dict(sessionId='demo',update=partial))),flush=True)
+                        until = time.monotonic()+20
+                        while not key.exists() and time.monotonic()<until: time.sleep(.03)
+                    else:
+                        assert 'secret-test-marker' in context['text'] and 'selected text' in user['text']
+                        time.sleep(1.0)
+                    update={'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'[Local note](Read%20me.md)\n\n```aihub-memory\nSave this preference\n```'}}
                     print(json.dumps(dict(method='session/update',params=dict(sessionId='demo',update=update))),flush=True)
                     answer={'stopReason':'end_turn'}
                 print(json.dumps(dict(id=r['id'],result=answer)),flush=True)
             """#.write(to: fake, atomically: true, encoding: .utf8)
             try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fake.path)
+            let qoder = home.appendingPathComponent("qodercli")
+            try #"""
+            #!/bin/sh
+            test "$1" = login || exit 1
+            touch "$(dirname "$0")/requested-login"
+            sleep 0.5
+            """#.write(to: qoder, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: qoder.path)
             setenv("DSH_HOME", home.path + "/.dsh", 1)
             setenv("PATH", home.path + ":/usr/bin:/bin", 1)
             let ai = PluginLibrary.aiID
-            let data = paths.root.appendingPathComponent("ai/workspace.sqlite3")
+            let data = paths.root.appendingPathComponent("aihub/workspace.sqlite3")
             check(library.enabled(ai) == nil && library.plugins.contains(where: { $0.isAI }), "opt-in")
             controller.newPlugin(ai)
             check(controller.activeWebEditor == nil && !fm.fileExists(atPath: data.path), "no disabled work")
@@ -113,6 +160,10 @@ enum AIWorkspaceTest {
                 return 1
             }
             check(fm.fileExists(atPath: data.path), "service started on demand")
+            check(controller.activeDocument.tabTitle == "AI Hub", "AI Hub tab title")
+            let memory = data.deletingLastPathComponent().appendingPathComponent("Agents.md")
+            check(fm.fileExists(atPath: memory.path), "private memory exists")
+            try "secret-test-marker".write(to: memory, atomically: true, encoding: .utf8)
             js("window.elById = id => document.getElementById(id)")
             expect("elById('prompt').value.includes('selected text') && !elById('prompt').value.includes('suffix') && !elById('provider').disabled", "draft without sending")
             expect("elById('cwd').value.endsWith('练习') && elById('cwd').lastElementChild.value==='+'", "project and add directory")
@@ -131,17 +182,52 @@ enum AIWorkspaceTest {
             expect("elById('cwd').value===window.projectPath", "switch back to known directory")
             js("LT.ai.request('context',{source:'pick'}).then(r=>window.picked=r.text);void 0")
             expect("window.picked?.includes('Local note')", "native context file picker")
+            js("elById('provider').value='qoder';elById('provider').dispatchEvent(new Event('change'))")
+            expect("!elById('qoderLogin').hidden && !elById('qoderLogin').disabled", "manual Qoder sign-in")
             screenshot("-start")
+            js("elById('qoderLogin').click()")
+            check(wait { fm.fileExists(atPath: home.appendingPathComponent("requested-login").path) }, "Qoder login command")
+            expect("!elById('qoderLogin').disabled && !elById('provider').disabled && !elById('messages').children.length", "no automatic send")
             js("elById('provider').value='dsh';elById('provider').dispatchEvent(new Event('change'))")
             expect("!elById('send').disabled && elById('provider').value==='dsh'", "choose provider")
             js("elById('send').click()")
+            expect("document.querySelector('#sessions .row .spinner') && !elById('newSession').disabled", "running session spinner")
+            js("elById('newSession').click()")
+            expect("document.querySelector('#sessions .row .unread') && !document.querySelector('#sessions .spinner')", "unread completion outside active session")
+            js("document.querySelector('#sessions .row button').click()")
             expect("document.querySelector('#messages .link') && elById('provider').disabled && elById('cwd').disabled", "stream and lock")
-            js("document.querySelector('#messages .link')?.click()")
+            expect("!document.querySelector('#sessions .row .unread')", "opening completed session marks it read")
+            expect("!document.body.innerText.includes('secret-test-marker') && !!document.querySelector('.remember')", "offer memory without exposing context")
+            for save in [false, true] {
+                js("document.querySelector('.remember').click()")
+                guard wait({ controller.window?.attachedSheet != nil }), let sheet = controller.window?.attachedSheet
+                else { print("AI FAIL native approval"); return 1 }
+                controller.window?.endSheet(sheet, returnCode: save ? .alertFirstButtonReturn : .alertSecondButtonReturn)
+                wait { controller.window?.attachedSheet == nil }
+                let expected = save ? "secret-test-marker\nSave this preference\n" : "secret-test-marker"
+                check(wait { (try? String(contentsOf: memory, encoding: .utf8)) == expected }, save ? "confirmed append" : "cancel memory")
+            }
+            js("document.querySelector('#messages .answer .link')?.click()")
             expect("document.querySelector('#previewBody h1')?.textContent==='Local note' && !document.querySelector('#previewBody script')", "safe Markdown")
             screenshot("-preview")
+            let note = memory.deletingLastPathComponent().appendingPathComponent("memory/projects.md")
+            try "# Project conventions\n\nUse small changes.".write(to: note, atomically: true, encoding: .utf8)
+            try "Save this preference\n\n[Project conventions](memory/projects.md)".write(to: memory, atomically: true, encoding: .utf8)
+            js("elById('memoryTab').click()")
+            expect("elById('memoryList').querySelector('.child') && elById('previewBody').querySelector('.link')", "memory file tree")
+            js("document.querySelector('#memoryList .folder').click()")
+            expect("!elById('memoryList').querySelector('.child')", "collapse note tree")
+            js("document.querySelector('#previewBody .link').click()")
+            expect("elById('filename').textContent==='projects.md' && elById('previewBody').querySelector('h1') && !elById('referenceMemory').hidden", "follow shared reference")
+            screenshot("-memory")
+            js("elById('referenceMemory').click()")
+            expect("elById('prompt').value.includes('@memory/projects.md')", "reference selected note")
+            js("elById('prompt').value='';elById('prompt').dispatchEvent(new Event('input'));elById('filesTab').click()")
+            expect("document.querySelector('#previewBody h1')?.textContent==='Local note'", "restore file preview")
             js("elById('export').click()")
             check(wait { (try? String(contentsOf: export, encoding: .utf8))?.contains("Read%20me.md") == true },
                   "export to Markdown")
+            check((try String(contentsOf: export, encoding: .utf8)).contains("secret-test-marker") == false, "exclude snapshot from export")
             js("elById('togglePreview').click()")
             expect("elById('preview').hidden", "collapse preview")
             js("""
@@ -200,10 +286,96 @@ enum AIWorkspaceTest {
             js("LT.ai.request('insert',{text:'# New note'});void 0")
             check(wait { controller.isTextEditor && controller.activeDocument.length == 10 }, "insert in new tab")
             check(source.string(in: 0..<source.length).hasSuffix("suffix"), "no mutation of source")
+            controller.newPlugin(ai)
+            js("document.getElementById('openMemory').click()")
+            expect("document.querySelector('#memoryList .root')", "open memory from toolbar")
+            js("document.querySelector('#memoryList .root').click()")
+            expect("document.getElementById('filename').textContent==='Agents.md'", "select index")
+            js("document.getElementById('editMemory').click()")
+            check(wait { controller.activeDocument.url?.path == memory.path && controller.isTextEditor }, "open global memory for editing")
+            controller.newPlugin(ai)
+            let before = controller.tabs.count
+            if let plugin = library.enabled(ai) {
+                controller.addTab(document: Document(webDocument: WebDocumentBuffer(content: "", plugin: plugin, isNew: true)))
+            }
+            check(controller.tabs.count == before && controller.activeDocument.tabTitle == "AI Hub", "one hub even through direct insertion")
+            func beginHold(_ label: String) -> pid_t {
+                js("document.getElementById('newSession').click()")
+                expect("!document.getElementById('provider').disabled", "start background session")
+                js("""
+                { const e=id=>document.getElementById(id)
+                  e('provider').value='dsh'; e('provider').dispatchEvent(new Event('change'))
+                  e('prompt').value='\(label)'; e('prompt').dispatchEvent(new Event('input')); e('send').click() }
+                """)
+                expect("document.getElementById('messages').textContent.includes('In progress')", "partial background response")
+                let path = home.appendingPathComponent(label + ".pid")
+                return (try? String(contentsOf: path, encoding: .utf8)).flatMap(Int32.init) ?? 0
+            }
+            let agent = beginHold("hold-reconnect")
+            let manager = AIWorkspace.shared.pidForTest
+            guard agent > 0, manager > 0 else { print("AI FAIL missing child"); return 1 }
+            controller.closeTab()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.85))
+            check(kill(agent, 0) == 0 && kill(manager, 0) == 0 && AIWorkspace.activity != nil, "running turn survives closing last hub")
+            controller.newPlugin(ai)
+            controller.newPlugin(ai)
+            expect("document.getElementById('title').textContent==='hold-reconnect' && document.querySelector('.spinner') && document.getElementById('messages').textContent.includes('In progress')", "reattach to running turn")
+            check(controller.tabs.count == before && AIWorkspace.shared.pidForTest == manager && kill(agent, 0) == 0, "same manager and CLI")
+            try Data().write(to: home.appendingPathComponent("hold-reconnect"))
+            expect("!document.querySelector('.spinner') && document.querySelector('#messages .link') && document.querySelectorAll('article.user').length===1", "finish without replay")
+            let second = MainWindowController(pasteboard: .withUniqueName())
+            second.showWindow(nil)
+            second.newPlugin(ai)
+            second.newPlugin(ai)
+            check(wait { second.activeWebEditor?.ready == true } && second.tabs.filter({ $0.document.webDocument?.plugin.isAI == true }).count == 1, "one hub per window")
+            controller.closeTab()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+            check(kill(manager, 0) == 0 && AIWorkspace.shared.pidForTest == manager, "another window retains helper")
+            second.closeTab()
+            second.window?.close()
+            check(wait { kill(manager, 0) != 0 && kill(agent, 0) != 0 }, "last idle tab releases helper and CLI")
+            controller.newPlugin(ai)
+            expect("document.getElementById('newSession') && !document.getElementById('newSession').disabled && document.querySelector('#sessions .row')", "reopen idle hub")
+            let finishing = beginHold("hold-unseen")
+            let finalManager = AIWorkspace.shared.pidForTest
+            guard finishing > 0, finalManager > 0 else { print("AI FAIL missing background CLI"); return 1 }
+            controller.closeTab()
+            try Data().write(to: home.appendingPathComponent("hold-unseen"))
+            check(wait { kill(finalManager, 0) != 0 && kill(finishing, 0) != 0 }, "last background task releases helper")
+            controller.newPlugin(ai)
+            expect("Array.from(document.querySelectorAll('#sessions .row')).some(n=>n.innerText.includes('hold-unseen') && n.querySelector('.unread'))", "background reply survives process exit")
             try library.update(ai) { $0.enabled = false }
             check(AIWorkspace.activity == nil && oldPage?.webView == nil, "deactivation")
+
+            let pipes = [Pipe(), Pipe()]
+            let clients = [Process(), Process()]
+            let markers = [home.appendingPathComponent("peer1"), home.appendingPathComponent("peer2")]
+            defer {
+                for pipe in pipes { try? pipe.fileHandleForWriting.close() }
+                for process in clients where process.isRunning { process.terminate() }
+            }
+            for i in clients.indices {
+                clients[i].executableURL = Bundle.main.executableURL
+                clients[i].arguments = ["--aitest", "--peer", markers[i].path]
+                clients[i].standardInput = pipes[i]
+                try clients[i].run()
+            }
+            for pipe in pipes { try pipe.fileHandleForWriting.write(contentsOf: [1]) }
+            guard wait({ markers.allSatisfy { fm.fileExists(atPath: $0.path) } }) else { print("AI FAIL concurrent connect"); return 1 }
+            let managers = try markers.compactMap { Int32(try String(contentsOf: $0, encoding: .utf8)) }
+            guard managers.count == 2, managers[0] > 0, managers[0] == managers[1] else { print("AI FAIL duplicate managers"); return 1 }
+            check(kill(managers[0], 0) == 0, "independent processes share one manager")
+            for i in clients.indices {
+                try pipes[i].fileHandleForWriting.write(contentsOf: [1])
+                check(wait { !clients[i].isRunning } && clients[i].terminationStatus == 0, "peer completes on same connection")
+                if i == 0 {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.65))
+                    check(kill(managers[0], 0) == 0, "survives first process exit")
+                }
+            }
+            check(wait { kill(managers[0], 0) != 0 }, "last process disconnect releases manager")
         } catch { print("AI FAIL \(error)"); return 1 }
-        print("AI workspace \(checks) checks, \(failures) failures")
+        print("AI Hub \(checks) checks, \(failures) failures")
         return failures == 0 ? 0 : 1
     }
 }

@@ -190,8 +190,8 @@ final class WebEditorView: NSView {
         rejected = false
         message.stringValue = T("Loading plug-in…", "正在加载插件…")
         if buffer.plugin.isAI, registered?.canOpen != true {
-            message.stringValue = T("AI Workspace is disabled. Enable it in Settings → Plug-ins.",
-                                    "AI 工作台已停用，请在设置 → 插件中启用。")
+            message.stringValue = T("AI Hub is disabled. Enable it in Settings → Plug-ins.",
+                                    "AI Hub 已停用，请在设置 → 插件中启用。")
             return
         }
         let selector = NSSelectorFromString("editorWithHost:options:")
@@ -432,9 +432,10 @@ final class WebEditorView: NSView {
             else { reply(nil, "PERMISSION_DENIED"); return }
             if action == "remember" {
                 aiDraft = options
+                host.aiLastSession = options["id"] as? String
                 reply("{}", nil)
             } else if action == "recall" {
-                AIWorkspace.respond(aiDraft ?? [:], reply)
+                AIWorkspace.respond(aiDraft ?? ["resume": host.aiLastSession ?? ""], reply)
             } else {
                 AIWorkspace.shared.perform(action, options, host: host, editor: self, reply: reply)
             }

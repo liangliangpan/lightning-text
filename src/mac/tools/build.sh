@@ -61,7 +61,7 @@ python3 tools/bundle_plugins.py "$ROOT/plugins" "$OUT/Contents/Resources"
 bash tools/build_plugin_services.sh "$OUT"
 AI="$OUT/Contents/Helpers/LightningTextAI"
 tools/swift_tool.sh swiftc -swift-version 5 -Osize -whole-module-optimization -target "$(uname -m)-apple-macosx13.0" \
-    -module-name LightningTextAI ai_service/*.swift -lsqlite3 -Xlinker -dead_strip -o "$AI"
+    -module-name LightningTextAI ai_service/*.swift sources/lightning_text/core/ai_socket.swift -lsqlite3 -Xlinker -dead_strip -o "$AI"
 strip -x "$AI"
 codesign -f -s - "$AI"
 tools/swift_tool.sh swiftc -swift-version 5 -Osize -target "$(uname -m)-apple-macosx13.0" \
@@ -85,7 +85,7 @@ cat > "${OUT}/Contents/Info.plist" <<PLIST
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>1.0</string>
-    <key>CFBundleVersion</key><string>24</string>
+    <key>CFBundleVersion</key><string>25</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSAppTransportSecurity</key>

@@ -46,15 +46,21 @@ private final class Turn {
 
 final class AIWorkspace {
     private let store: WorkspaceStore
+    private let memory: HubMemory
     private let notify: (Object) -> Void
     private lazy var providers = AIProviders { [weak self] id, event in
         self?.receive(id, event)
     }
     private var turns = [String: Turn]()
+    var busy: Bool { !turns.isEmpty || providers.signingIn }
     private var cachedChoices = [String: Object]()
 
     init(directory: String, notify: @escaping ([String: Any]) -> Void) throws {
         store = try WorkspaceStore(directory: directory)
+        memory = HubMemory(directory: directory, store: store)
+        // An unreadable memory must not prevent opening existing conversations.
+        try? memory.ensureFile()
+        _ = try? memory.prompt("")
         self.notify = notify
         for row in try store.run("SELECT provider,payload FROM capabilities") {
             guard let id = row["provider"] as? String, let payload = row["payload"] as? String,
@@ -130,6 +136,13 @@ final class AIWorkspace {
                 .compactMap { $0["path"] as? String }
             state["providers"] = providerList()
             return state
+        case "memoryTree": return try memory.tree()
+        case "memoryFile", "readMemory":
+            let key = try string(options, "key", default: "Agents.md", max: 262)
+            return try memory.document(key, includeText: action == "readMemory")
+        case "memorySave":
+            return ["saved": try memory.save(content(options, "text"), kind: string(options, "kind"))]
+        case "qoderLogin": try providers.signIn()
         case "stats":
             if options["refresh"] as? Bool == true { providers.refresh() }
             return ["providers": providerList()]
@@ -177,6 +190,11 @@ final class AIWorkspace {
                       Date().timeIntervalSince1970, options["draft"] == nil ? "" : content(options, "draft")])
             changed()
             return try store.session(id)
+        case "markRead":
+            let id = try string(options, "id")
+            guard let through = options["through"] as? Int, through > 0 else { throw WorkspaceError.invalid }
+            try store.run("UPDATE sessions SET unread=0 WHERE id=? AND unread=?", [id, through])
+            changed()
         case "history":
             let id = try string(options, "id")
             if let turn = turns[id] { try flush(id, turn) }
@@ -267,16 +285,19 @@ final class AIWorkspace {
         for key in ["model", "effort", "mode"] where options[key] != nil {
             session[key] = try string(options, key)
         }
+        let typed = options["typed"] as? String
+        if let typed, !text.hasPrefix(typed) { throw WorkspaceError.invalid }
+        let prompt = try memory.prompt(text, referenceText: typed)
         let now = Date().timeIntervalSince1970
         var seq = 0
         var started = false
         do {
             try store.transaction {
                 try store.run("""
-                    UPDATE sessions SET model=?, effort=?, mode=?, updated=?, status='running', draft='' WHERE id=?
+                    UPDATE sessions SET model=?, effort=?, mode=?, updated=?, status='running', unread=0, draft='' WHERE id=?
                     """, [session["model"], session["effort"], session["mode"], now, id])
                 seq = try store.append(id, "user", text)
-                try providers.send(session: session, text: text)
+                try providers.send(session: session, prompt: prompt)
                 started = true
             }
         } catch {
@@ -342,6 +363,7 @@ final class AIWorkspace {
 
     private func receive(_ id: String, _ event: Object) {
         let type = event["type"] as? String
+        if type == "qoderLogin" { notify(event); changed(); return }
         if type == "state" {
             if let provider = event["capabilities"] as? String { cacheChoices(provider) }
             changed()
@@ -390,14 +412,19 @@ final class AIWorkspace {
     }
 
     private func finish(_ id: String, _ status: String) throws {
-        try store.run("UPDATE sessions SET status=?,updated=? WHERE id=?",
-                      [status, Date().timeIntervalSince1970, id])
-        completed(id, status)
+        var unread = 0
+        if status == "idle" || status == "error" {
+            let row = try store.run("SELECT max(seq) AS last FROM messages WHERE sessionId=?", [id]).first
+            unread = row?["last"] as? Int ?? 0
+        }
+        try store.run("UPDATE sessions SET status=?,updated=?,unread=? WHERE id=?",
+                      [status, Date().timeIntervalSince1970, unread, id])
+        completed(id, status, unread)
     }
 
-    private func completed(_ id: String, _ status: String) {
+    private func completed(_ id: String, _ status: String, _ unread: Int = 0) {
         turns.removeValue(forKey: id)
-        notify(["type": "done", "id": id, "status": status])
+        notify(["type": "done", "id": id, "status": status, "unread": unread])
         changed()
     }
 

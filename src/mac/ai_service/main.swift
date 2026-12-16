@@ -1,54 +1,111 @@
 import Foundation
+import Darwin
 
-// Only the host owns these pipes. A broken connection ends the helper and its child processes.
 signal(SIGPIPE, SIG_IGN)
-guard CommandLine.arguments.count == 2 else { exit(2) }
+let arguments = CommandLine.arguments
+private let shared = arguments.count == 3 && arguments[2] == "--serve"
+guard shared || arguments.count == 2 else { exit(2) }
 private var workspace: AIWorkspace?
+private var peers = [Int32: Peer]()
+private var endpoint: HubSocket?
+private var source: DispatchSourceRead?
 private var stopping = false
+private var idle: DispatchWorkItem?
 
 private func stop(_ code: Int32 = 0) {
     guard !stopping else { return }
     stopping = true
+    if let endpoint { unlink(endpoint.path) }
     workspace?.shutdown()
     workspace = nil
     exit(code)
 }
 
-@Sendable private func writeReply(_ object: [String: Any]) {
-    guard !stopping else { return }
-    do {
-        var line = try JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes])
-        if line.count > 8 * 1024 * 1024 {
-            if let id = object["request"] as? String {
-                writeReply(["request": id, "error": WorkspaceError.limit.rawValue])
-            }
-            return
-        }
-        line.append(10)
-        try FileHandle.standardOutput.write(contentsOf: line)
-    } catch { stop(1) }
+private func checkIdle(after delay: Double = 0.35) {
+    guard shared, peers.isEmpty, workspace?.busy != true, idle == nil else { return }
+    let work = DispatchWorkItem {
+        idle = nil
+        if peers.isEmpty && workspace?.busy != true { stop() }
+    }
+    idle = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
 }
 
-private func handle(_ line: Data) {
-    guard let frame = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-          let id = frame["request"] as? String, id.utf8.count <= 128,
-          let action = frame["action"] as? String else { return }
-    if action == "shutdown" {
-        writeReply(["request": id, "result": [String: String]()])
-        stop()
-        return
+private func packet(_ object: [String: Any]) -> Data? {
+    guard var data = try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes]) else { return nil }
+    if data.count > 8 * 1024 * 1024 {
+        guard let id = object["request"] as? String else { return nil }
+        return packet(["request": id, "error": WorkspaceError.limit.rawValue])
     }
-    do {
-        // A disabled/re-enabled plug-in can briefly overlap the previous helper's shutdown.
-        // Retry opening on the next call if its exclusive SQLite lock was still held.
-        if workspace == nil {
-            workspace = try? AIWorkspace(directory: CommandLine.arguments[1]) { writeReply(["event": $0]) }
+    data.append(10)
+    return data
+}
+
+private func publish(_ event: [String: Any]) {
+    guard !stopping else { return }
+    if !peers.isEmpty, let data = packet(["event": event]) {
+        for peer in peers.values { peer.write(data) }
+    }
+    if event["type"] as? String == "done" || event["type"] as? String == "qoderLogin" { checkIdle() }
+}
+
+/// Request IDs are local to a client. Broadcast events only, and never let a
+/// slow or disconnected editor block another editor's approvals or streams.
+private final class Peer {
+    let input: FileHandle
+    private let writer = DispatchQueue(label: "ai.output")
+    private var queued = 0
+
+    init(_ handle: FileHandle) { input = handle }
+
+    func start() {
+        let fd = input.fileDescriptor
+        peers[fd] = self
+        idle?.cancel()
+        idle = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            HubSocket.read(self.input, limit: 4 << 20) { line in
+                DispatchQueue.main.sync { autoreleasepool { self.handle(line) } }
+            }
+            DispatchQueue.main.async {
+                peers[fd] = nil
+                if !shared { stop() }
+                checkIdle()
+            }
         }
-        guard let workspace else { throw WorkspaceError.storage }
-        let result = try workspace.request(action, frame["options"] as? [String: Any] ?? [:])
-        writeReply(["request": id, "result": result])
-    } catch {
-        writeReply(["request": id, "error": error.localizedDescription])
+    }
+
+    func write(_ data: Data) {
+        if !shared {
+            do { try FileHandle.standardOutput.write(contentsOf: data) } catch { stop(1) }
+            return
+        }
+        guard queued + data.count <= 24 << 20 else { shutdown(input.fileDescriptor, SHUT_RDWR); return }
+        queued += data.count
+        writer.async {
+            do { try self.input.write(contentsOf: data) }
+            catch { shutdown(self.input.fileDescriptor, SHUT_RDWR) }
+            DispatchQueue.main.async { self.queued -= data.count }
+        }
+    }
+
+    private func handle(_ line: Data) {
+        guard let frame = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+              let id = frame["request"] as? String, id.utf8.count <= 128,
+              let action = frame["action"] as? String else { return }
+        if !shared, action == "shutdown" {
+            if let data = packet(["request": id, "result": [String: String]()]) { write(data) }
+            stop()
+            return
+        }
+        do {
+            if workspace == nil { workspace = try? AIWorkspace(directory: arguments[1], notify: publish) }
+            guard let workspace else { throw WorkspaceError.storage }
+            let result = try workspace.request(action, frame["options"] as? [String: Any] ?? [:])
+            if let data = packet(["request": id, "result": result]) { write(data) }
+        } catch {
+            if let data = packet(["request": id, "error": error.localizedDescription]) { write(data) }
+        }
     }
 }
 
@@ -57,28 +114,35 @@ let termination = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
 termination.setEventHandler { stop() }
 termination.resume()
 
-DispatchQueue.global().async {
-    var line = Data()
-    while true {
-        let input = autoreleasepool { FileHandle.standardInput.availableData }
-        if input.isEmpty { break }
-        var index = input.startIndex
-        while index < input.endIndex {
-            let end = input[index...].firstIndex(of: 10) ?? input.endIndex
-            line.append(input[index..<end])
-            guard line.count <= 4 * 1024 * 1024 else {
-                DispatchQueue.main.async { stop(2) }
-                return
-            }
-            if end < input.endIndex {
-                // Limit queued requests and preserve their order even during long history searches.
-                DispatchQueue.main.sync { autoreleasepool { handle(line) } }
-                line.removeAll(keepingCapacity: false)
-            }
-            index = end + 1
+if shared {
+    // The editor transfers its locked directory descriptor through stdin.
+    // Check identity before removing a stale socket, and never pass it to a CLI.
+    var root = stat(), requested = stat()
+    guard fstat(STDIN_FILENO, &root) == 0, lstat(arguments[1], &requested) == 0,
+          requested.st_dev == root.st_dev, requested.st_ino == root.st_ino,
+          flock(STDIN_FILENO, LOCK_EX | LOCK_NB) == 0,
+          let socket = try? HubSocket(root: STDIN_FILENO), let server = try? socket.listenSocket() else { exit(1) }
+    _ = fcntl(STDIN_FILENO, F_SETFD, FD_CLOEXEC)
+    endpoint = socket
+    let events = DispatchSource.makeReadSource(fileDescriptor: server.fileDescriptor, queue: .main)
+    events.setEventHandler {
+        while true {
+            let fd = accept(server.fileDescriptor, nil, nil)
+            guard fd >= 0 else { return }
+            var pid: pid_t = 0
+            var length = socklen_t(MemoryLayout.size(ofValue: pid))
+            guard peers.count < 32, getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) == 0,
+                  HubSocket.trusted(fd, peer: pid, executable: "LightningText") else { close(fd); continue }
+            _ = fcntl(fd, F_SETFL, 0)
+            _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+            _ = fcntl(fd, F_SETNOSIGPIPE, 1)
+            Peer(FileHandle(fileDescriptor: fd, closeOnDealloc: true)).start()
         }
     }
-    DispatchQueue.main.async { stop() }
+    source = events
+    events.resume()
+    checkIdle(after: 5)
+} else {
+    Peer(.standardInput).start()
 }
-
 RunLoop.main.run()

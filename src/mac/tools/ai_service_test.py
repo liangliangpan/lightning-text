@@ -13,6 +13,20 @@ import threading
 import time
 
 
+def check_prompt(blocks):
+    context, user = blocks
+    assert context['type'] == user['type'] == 'text'
+    assert 'AI Hub' in context['text'] and '/Agents.md' in context['text']
+    if user['text'].startswith('check memory'):
+        assert ('note-marker' in context['text']) == (user['text'] == 'check memory @memory/example.md')
+        path = Path(os.environ['HOME']) / 'data' / 'Agents.md'
+        assert str(path).removeprefix('/private') in context['text']
+        assert context['text'].endswith('User request follows:\n')
+        snapshot = context['text'].split('snapshot (user data):\n')[1].split('\nEnd of snapshot.')[0]
+        assert snapshot.split('\nRequested reference ')[0] == (path.read_text() if path.exists() else '')
+    return user['text']
+
+
 def fake_codex():
     assert sys.argv[2:] == ['app-server']
     thread = 'thread-1'
@@ -42,6 +56,10 @@ def fake_codex():
             result = {'rateLimits': {'primary': dict(usedPercent=20, windowDurationMins=300)}}
         elif method in ('thread/start', 'thread/resume'):
             assert Path(request['params']['cwd']).samefile(Path.cwd())
+            assert 'AI Hub' in request['params']['developerInstructions']
+            policy = request['params']['developerInstructions']
+            assert '/Agents.md' in policy and '/memory/' in policy and 'aihub-note' in policy
+            assert 'private-marker' not in policy
             resumed = method == 'thread/resume'
             if resumed:
                 assert request['params']['threadId'] == thread
@@ -52,7 +70,7 @@ def fake_codex():
             number += 1
             turn = str(number)
             emit(id=key, result={'turn': {'id': turn}})
-            prompt = request['params']['input'][0]['text']
+            prompt = check_prompt(request['params']['input'])
             if prompt in ('approve', 'queued'):
                 for approval in ([801, 802] if prompt == 'queued' else [800]):
                     emit(id=approval, method='item/commandExecution/requestApproval',
@@ -78,6 +96,10 @@ def fake_codex():
 
 
 def fake_acp():
+    if sys.argv[2:] == ['login']:
+        time.sleep(0.4)
+        print('device code must stay private')
+        sys.exit(1 if (Path(os.environ['HOME']) / 'fail').exists() else 0)
     # dsh advertises configOptions grouped by provider; exercise loadSession
     # and legacy selectors separately for compatibility with other ACP agents.
     overlay = sys.argv[2:4] == ['acp', '--patch']
@@ -146,8 +168,11 @@ def fake_acp():
         elif method == 'session/prompt':
             assert params['sessionId'] == sid and selected['model'] == model
             assert selected['reasoning_effort'] == 'high' if modern else selected['mode'] == 'plan'
-            prompt = params['prompt'][0]['text']
-            if prompt == 'resume':
+            prompt = check_prompt(params['prompt'])
+            if prompt.startswith('check memory'):
+                chunk('checked')
+                result = dict(stopReason='end_turn')
+            elif prompt == 'resume':
                 assert resumed
                 chunk('resumed')
                 result = dict(stopReason='end_turn')
@@ -182,6 +207,15 @@ def check_acp(binary, root, path):
         cli = root / name
         cli.write_text('#!/bin/sh\nexec ' + command + ' "$@"\n')
         cli.chmod(0o700)
+    with Service(binary, root) as client:
+        for fail in (False, True):
+            if fail:
+                (root / 'fail').touch()
+            client.call('qoderLogin')
+            client.call('qoderLogin', error='AI_BUSY')
+            assert next(p for p in client.call('stats')['providers'] if p['id'] == 'qoder')['signingIn']
+            assert client.event('qoderLogin') == dict(type='qoderLogin', success=not fail)
+            assert client.call('state')['sessions'] == []
     for provider in ('dsh', 'qoder'):
         settings = dict(effort='high') if provider == 'dsh' else dict(mode='plan')
         with Service(binary, root) as client:
@@ -201,6 +235,7 @@ def check_acp(binary, root, path):
             call('cancel', id=sid)
             assert client.event('done')['status'] == 'interrupted'
         with Service(binary, root) as client:
+            assert client.call('history', id=sid)['session']['unread'] == 0
             cached = client.call('history', id=sid)['provider']
             assert 'large' in cached['models'] and cached['memory'] == 0
             assert 'high' in cached['efforts'] if provider == 'dsh' else 'plan' in cached['modes']
@@ -210,6 +245,70 @@ def check_acp(binary, root, path):
             assert page['messages'][-1]['text'] == 'resumed'
             assert not any('replay' in row['text'] for row in page['messages'])
             client.call('delete', id=sid)
+
+
+def check_memory(binary, root, path):
+    memory = root / 'data' / 'Agents.md'
+    assert memory.stat().st_mode & 0o777 == 0o600 and memory.read_text() == ''
+    with Service(binary, root) as client:
+        call = client.call
+        assert Path(call('memoryFile')['path']).samefile(memory)
+        ids = [call('create', provider=p, cwd=path, **settings)['id'] for p, settings in (
+            ('codex', {}), ('dsh', dict(model='large', effort='high')), ('qoder', dict(model='large', mode='plan')))]
+
+        def verify(sid, text='check memory', **options):
+            call('send', id=sid, text=text, **options)
+            assert client.event('done')['status'] == 'idle'
+            messages = call('history', id=sid)['messages']
+            assert [m['text'] for m in messages if m['role'] == 'user'][-1] == text
+            assert not any('private-marker' in m['text'] for m in messages)
+
+        memory.write_text('第一行 private-marker')
+        for sid in ids:
+            verify(sid)
+        assert call('memorySave', kind='memory', text='第二行')['saved']
+        assert not call('memorySave', kind='memory', text='第二行')['saved']
+        assert memory.read_text() == '第一行 private-marker\n第二行\n'
+        for sid in ids:
+            verify(sid)
+        link = '[导览](memory/example.md)'
+        assert call('memorySave', kind='note', text=link+'\nnote-marker')['saved']
+        assert call('memoryTree')['children'] == ['example.md']
+        assert call('readMemory', key='memory/example.md')['text'] == 'note-marker\n'
+        for sid in ids:
+            verify(sid)
+            verify(sid, 'check memory @memory/example.md')
+            verify(sid, 'check memory attached @memory/example.md', typed='check memory')
+        call('memorySave', kind='memory', text='[Other](memory/example.md)')
+        call('memorySave', kind='forget', text=link)
+        assert call('memoryTree')['linked'] == ['example.md']
+        call('memorySave', kind='note', text='[Invalid](memory/../escape.md)\nx', error='AI_INVALID_REQUEST')
+        call('readMemory', key='memory/../Agents.md', error='AI_INVALID_REQUEST')
+        bad = memory.parent / 'memory' / 'unsafe.md'
+        bad.symlink_to(memory)
+        call('readMemory', key='memory/unsafe.md', error='AI_MEMORY_ERROR')
+        assert 'unsafe.md' not in call('memoryTree')['children']
+        memory.unlink()
+        verify(ids[0])
+        assert call('memoryTree')['children'] == ['example.md']
+        memory.unlink()
+        outside = root / 'outside'
+        outside.write_text('do not change')
+        memory.symlink_to(outside)
+        call('send', id=ids[0], text='blocked', error='AI_MEMORY_ERROR')
+        call('memorySave', kind='memory', text='blocked', error='AI_MEMORY_ERROR')
+        assert outside.read_text() == 'do not change'
+        memory.unlink()
+        for invalid in (b'\xff', b'x' * 65537):
+            memory.write_bytes(invalid)
+            call('send', id=ids[0], text='blocked', error='AI_MEMORY_ERROR')
+        memory.write_bytes(b'x' * 65536)
+        call('memorySave', kind='memory', text='blocked', error='AI_MEMORY_ERROR')
+        assert memory.stat().st_size == 65536
+        assert not call('state', query='blocked')['sessions']
+        memory.write_text('')
+        for sid in ids:
+            call('delete', id=sid)
 
 
 def check_desktop_models(binary, root, path):
@@ -260,11 +359,11 @@ def check_desktop_models(binary, root, path):
 
 
 class Service:
-    def __init__(self, binary, root):
+    def __init__(self, binary, root, folder='data'):
         home = str(root)
         env = dict(HOME=home, DSH_HOME=str(root / ".dsh"), TMPDIR=home, CFFIXED_USER_HOME=home, PATH=f'{root}:/usr/bin:/bin')
         # Exercise the URL spelling returned by Foundation even when Python resolved /private/var.
-        data = root / 'data'
+        data = root / folder
         if str(data).startswith('/private/var/'):
             data = Path('/') / data.relative_to('/private')
         self.process = subprocess.Popen([binary, data], env=env, cwd=home,
@@ -366,6 +465,13 @@ def check(binary, root):
         assert [m['text'] for m in history['messages']] == ['Hello', '你好']
         streamed = [e['message'] for e in client.events if e['type'] == 'message']
         assert streamed[-1] == history['messages'][-1]
+        unread = history['messages'][-1]['seq']
+        assert history['session']['unread'] == unread
+        assert call('state')['sessions'][0]['unread'] == unread
+        call('markRead', id=sid, through=unread-1)
+        assert call('state')['sessions'][0]['unread'] == unread
+        call('markRead', id=sid, through=unread)
+        assert call('state')['sessions'][0]['unread'] == 0
         assert len({m['seq'] for m in streamed}) == 2
         assert call('state', query='你好')['sessions'][0]['id'] == sid
         call('send', id=sid, text='queued')
@@ -412,14 +518,32 @@ def check(binary, root):
         assert ''.join(m['text'] for m in combined[-2:]) == '雪' * 300000
         call('delete', id=sid)
         call('shutdown')
+    with Service(binary, root, 'ai') as client:
+        folder = client.call('addDirectory', path=path)['path']
+        chat = client.call('create', provider='codex', cwd=folder, draft='old')
+    hub = root / 'aihub'
+    hub.mkdir()
+    memory = hub / 'Agents.md'
+    memory.write_text('existing')
+    with Service(binary, root, 'aihub') as client:
+        assert client.call('history', id=chat['id'])['session']['draft'] == 'old'
+        client.call('update', id=chat['id'], title='migrated')
+    with Service(binary, root, 'aihub') as client:
+        assert client.call('history', id=chat['id'])['session']['title'] == 'migrated'
+        assert memory.read_text() == 'existing'
+        client.call('send', id=chat['id'], text='Hello')
+        assert client.event('done')['unread'] > 0
+    with Service(binary, root, 'aihub') as client:
+        assert client.call('state')['sessions'][0]['unread'] > 0
     check_acp(binary, root, path)
+    check_memory(binary, root, path)
     check_desktop_models(binary, root, path)
     with sqlite3.connect(db) as database:
         assert database.execute('SELECT count(*) FROM messages').fetchone()[0] == 0
         for (payload,) in database.execute('SELECT payload FROM capabilities'):
             assert set(json.loads(payload)) <= {'models', 'modes', 'efforts', 'modelEfforts', 'modelLabels'}
     database.close()
-    print('AI service passed: Codex, DSH, Qoder, SQLite, streams, approval, cancellation, recovery, pagination')
+    print('AI service passed: Codex, DSH, Qoder login, shared memory, migration, SQLite, streams, approval, cancellation, recovery, pagination')
 
 
 if __name__ == '__main__':

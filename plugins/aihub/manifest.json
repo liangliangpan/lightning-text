@@ -1,8 +1,8 @@
 {
   "id": "org.lightningtext.ai",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "apiVersion": 2,
-  "name": {"en":"AI Workspace","zh-Hans":"AI 工作台"},
+  "name": {"en":"AI Hub","zh-Hans":"AI Hub"},
   "kind": "tool",
   "entry": "index.html",
   "icon": {"symbol":"sparkles"},

@@ -16,7 +16,7 @@ function localPath(raw, base = '') {
   return path
 }
 
-function markdown(text, {open, actions, base}) {
+function markdown(text, {open, actions, base, memoryAction}) {
   const fragment = document.createDocumentFragment()
   const lines = text.split('\n')
   // Bound DOM growth on very large files and untrusted, dense Markdown.
@@ -82,7 +82,10 @@ function markdown(text, {open, actions, base}) {
         const value = lines.slice(start, i).join('\n')
         const box = node('div', '', 'code')
         const bar = node('div', '', 'tools')
-        bar.append(node('span', fence[2].slice(0, 32)), ...actions(value))
+        if (memoryAction && /^aihub-(memory|note|forget)$/.test(fence[2]) && i < lines.length && value.trim())
+          bar.append(memoryAction(value.trim(),fence[2].slice(6)))
+        else bar.append(node('span', fence[2].slice(0, 32)))
+        bar.append(...actions(value))
         box.append(bar, node('pre', value))
         fragment.append(box)
       } else if (head) fragment.append(inline(node('h' + head[1].length), head[2]))

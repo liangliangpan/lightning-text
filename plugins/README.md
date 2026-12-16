@@ -712,14 +712,28 @@ function quoteBlock(view) {
 - 选区命令调用 `setText` 会抛出 `Document scope required`，无效选区索引会抛出 `Invalid selection`。未捕获异常会取消整批写入。入口脚本安装后被改动、命令未注册、返回非 undefined 值、结果格式错误、范围越界或编辑冲突均会拒绝整批结果。执行约 3 秒超时，宿主另有进程终止保护。状态栏提示失败、超时或超过限制，不把插件输出作为错误消息执行。
 - 同一窗口一次只运行一条文本命令。输入法组字、非文本视图或编辑器失焦时不能发起。等待期间可继续编辑，结果到达时若文档、版本、选区、焦点、语言模式或插件授权已变化，宿主丢弃结果。撤销权限、禁用、更新或卸载会同步刷新菜单。
 
-## 11. 内置 AI 工作台与权限边界
+## 11. 内置 AI Hub 与权限边界
 
-AI 工作台是随应用签名分发的 API v2 工具，默认停用。清单使用 `id: org.lightningtext.ai`、`kind: tool`、`entry: index.html`、`defaultEnabled: false`、`defaultPinned: true`、`permissions: []`。安装 ZIP、复制清单或声明同名 ID 都不能获得内置权限。公共协议仍为 API v4，已有插件无须修改。
+AI Hub 是随应用签名分发的 API v2 工具，默认停用。清单使用 `id: org.lightningtext.ai`、`kind: tool`、`entry: index.html`、`defaultEnabled: false`、`defaultPinned: true`、`permissions: []`。安装 ZIP、复制清单或声明同名 ID 都不能获得内置权限。公共协议仍为 API v4，已有插件无须修改。
 
-仅启用并打开内置工作台时，宿主才为它的主页面提供 `LT.ai`。其他插件中该值为 `undefined`，伪造原生请求会收到 `PERMISSION_DENIED`。可在第 1 节的示例工具中用 `LT.log.info(String(typeof LT.ai))` 检查隔离效果。官方源码见 [ai_workspace](https://github.com/liangliangpan/lightning-text/blob/main/plugins/ai_workspace/manifest.json)。
+仅启用并打开内置 AI Hub 时，宿主才为它的主页面提供 `LT.ai`。其他插件中该值为 `undefined`，伪造原生请求会收到 `PERMISSION_DENIED`。可在第 1 节的示例工具中用 `LT.log.info(String(typeof LT.ai))` 检查隔离效果。官方源码见 [aihub](https://github.com/liangliangpan/lightning-text/blob/main/plugins/aihub/manifest.json)。
 
 - `LT.ai.request(action, options)` 返回 Promise。`state`、`history` 和 `stats` 返回本地数据，`create`、`send`、`cancel`、`approve` 管理会话与授权。`LT.ai.on(callback)` 订阅消息、状态、用量、授权和可见性变化，返回取消订阅函数。该通道属于内置实现，不接受任意命令或 SQL。
 - 宿主只允许使用当前项目和用户通过 `pickDirectory` 选择的目录。点击本地链接后，`preview` 按会话目录读取不超过 1 MiB 的 UTF-8 文本，拒绝越界、符号链接和远程 URL。Markdown 转为页面节点，原始 HTML 按文本显示。用户还可以主动选择文件、附加编辑器内容或 Git 差异，在发送前查看和编辑。对比和新建标签都不改写源文档。
-- 工作目录约束用于工作台的预览和会话选择。外部 CLI 按自身配置执行，可能联网和访问文件。只在可信目录使用，逐项检查代理提出的授权。Codex 使用 app-server，DeepSeek Harness 和 Qoder 使用 ACP。登录与额度由各 CLI 管理。
-- 历史、会话标识、工作目录、分组、已建会话草稿和模型选项存入 `~/.lightning-text/ai/workspace.sqlite3`。本地数据库未加密。删除会话仅清理工作台副本。单条发送与草稿上限 512 KiB，默认每页 60 条，最多同时处理 8 个请求回合。
-- 失败时请求会拒绝并返回错误，例如 `AI_DIRECTORY_REQUIRED`（目录无效）、`AI_PROVIDER_UNAVAILABLE`（CLI 不可用）、`AI_BUSY`（忙）、`AI_PERMISSION_EXPIRED`（审批失效）、`AI_LIMIT`（超限）或 `AI_STORAGE_ERROR`（本地存储错误）。停用插件会终止服务，未完成的请求可收到 `SERVICE_CLOSED`。
+- 工作目录约束用于 AI Hub 的预览和会话选择。外部 CLI 按自身配置执行，可能联网和访问文件。只在可信目录使用，逐项检查代理提出的授权。Codex 使用 app-server，DeepSeek Harness 和 Qoder 使用 ACP。登录与额度由各 CLI 管理。
+- 历史、会话标识、工作目录、分组、已建会话草稿和模型选项存入 `~/.lightning-text/aihub/workspace.sqlite3`。本地数据库未加密。删除会话仅清理本地副本。单条发送与草稿上限 512 KiB，默认每页 60 条，最多同时处理 8 个请求回合。
+- 失败时请求会拒绝并返回错误，例如 `AI_DIRECTORY_REQUIRED`（目录无效）、`AI_PROVIDER_UNAVAILABLE`（CLI 不可用）、`AI_BUSY`（忙）、`AI_PERMISSION_EXPIRED`（审批失效）、`AI_LIMIT`（超限）或 `AI_STORAGE_ERROR`（本地存储错误）。停用插件会断开当前客户端，未完成的请求可收到 `SERVICE_CLOSED`。
+
+### 11.1 AI Hub 1.1 的私有接口
+
+目录为 `plugins/aihub`，名称和标签标题均为 AI Hub。沿用原 ID 以保留启用和固定状态。首次启动助手时，如果目标数据库不存在，将从同级 `ai/workspace.sqlite3` 导入一致快照，保留旧库。以下操作仅适用于已启用且随应用签名的内置工具，第三方插件权限不变。
+
+- 用户点击「连接 Qoder」后，`qoderLogin` 由本机 Qoder CLI 打开浏览器。状态在 `providers[].signingIn` 中，结束事件为 `{type:"qoderLogin",success:true|false}`。重复请求返回 `AI_BUSY`，找不到 CLI 返回 `AI_PROVIDER_UNAVAILABLE`。授权不授予模型额度，页面不接收登录凭证。
+- `memoryTree` 返回配置根目录、直接子文档名和被引用的文件名（`root`、`children`、`linked`）。`readMemory` 与 `openMemory` 用 `key` 指定 `Agents.md` 或 `memory/writing.md`，分别读取 UTF-8 正文和在编辑器中打开。只接受本用户的单链接普通文件，拒绝符号链接、子路径穿越和远程地址。索引和单篇文档各限 64 KiB。
+- 每轮附带 AI Hub 身份、管理规则、主索引和参考目录绝对路径。Codex 在创建或恢复线程时接收开发者指令，Qoder 桌面内置 CLI 追加系统指令。标准 ACP 把规则放在用户正文前的独立文本块。每轮单独传入最新索引数据。详细资料可由智能体在已有权限内按需读取，或用独立的 `@memory/writing.md` 指定，显式引用总计限 64 KiB。注入内容不自动写入 SQLite 聊天记录或导出，但 CLI 及模型服务可能留存。文档内容不赋予工具权限。
+- 仅在用户提出记忆请求后，智能体用带标签的 Markdown 围栏提出修改。`aihub-memory` 追加简短偏好。`aihub-note` 的首行如 `[写作](memory/writing.md)`，后续正文追加到该文档，新主题自动加入索引。`aihub-forget` 精确匹配并移除索引中的唯一一行。文档名建议使用小写英文字母、数字、连字符和下划线，首字符为字母或数字，主名最长 64 字符，扩展名为 `.md`。
+- `saveMemory` 接受 `{kind,text}`，其中 `kind` 为 `memory`、`note` 或 `forget`。文档建议上限 16 KiB，其余 4 KiB。宿主显示原生确认框，取消返回空对象，成功返回 `{saved:true}`，重复内容返回 `{saved:false}`。有未保存的记忆改动时返回 `MEMORY_CONFLICT`。格式错误返回 `AI_INVALID_REQUEST`，文件不安全、编码错误或超限返回 `AI_MEMORY_ERROR`。
+- 打开、刷新、保存或发送时检查索引。移除最后一个引用后，仅将身份未变、曾被跟踪的对应文档移至系统废纸篓。索引缺失时不执行批量清理。可在「全局记忆」中用铅笔编辑主文件，保存一条相对链接后刷新，再点开该文档并用 **@** 引用。
+- 会话执行或等待授权时显示旋转图标，未读结果显示圆点。会话字段 `unread` 为最后一条未读消息的序号，已读时为零。页面显示结果后调用 `markRead`，传入 `{id,through}`。旧的已读通知、翻页和导出均不会清除新回复的未读状态。
+
+同一窗口只保留一个 AI Hub 标签。相同用户和配置目录下的多个 LightningText 进程通过本机 Unix 域套接字连接同一助手。文件锁覆盖助手的整个生命周期。请求按连接返回，会话事件在各个客户端同步。关闭标签不会取消执行中或等待授权的回合。新标签会优先恢复本窗口上次使用的活动会话，其次是等待授权或其他运行中的会话。最后一个客户端断开且所有任务结束后，助手和受管 CLI 自动退出。第三方插件没有套接字或新的 SDK 权限。

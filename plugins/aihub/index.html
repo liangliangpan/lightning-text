@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>AI Workspace</title>
+  <title>AI Hub</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="markdown.js"></script>
   <script defer src="app.js"></script>
@@ -28,6 +28,8 @@
       <button id="toggleSidebar" data-icon="left" data-tip="conversations"></button>
       <strong id="title"></strong>
       <button id="compactNew" data-icon="add" data-tip="start"></button>
+      <button id="qoderLogin" class="link" hidden></button>
+      <button id="openMemory" data-icon="book" data-tip="openMemory"></button>
       <button id="export" data-icon="export" data-tip="export"></button>
       <button id="togglePreview" data-icon="right" data-tip="preview"></button>
     </header>
@@ -70,12 +72,22 @@
     </footer>
   </main>
   <aside id="preview" hidden>
-    <header class="bar">
+    <header class="bar" id="panelTabs">
+      <button id="filesTab" data-icon="file" data-label="preview"></button>
+      <button id="memoryTab" data-icon="book" data-label="memory"></button>
+      <button id="closePreview" data-icon="close" data-tip="close"></button>
+    </header>
+    <section id="memoryTree" hidden>
+      <div class="heading"><b>aihub</b><button id="reloadMemory" data-icon="refresh" data-tip="reloadMemory"></button></div>
+      <nav id="memoryList"></nav>
+    </section>
+    <div class="bar" id="fileTools">
       <button id="back" data-icon="back" data-tip="back"></button>
       <strong id="filename" data-label="preview"></strong>
       <button id="source" data-icon="code" data-tip="source"></button>
-      <button id="closePreview" data-icon="close" data-tip="close"></button>
-    </header>
+      <button id="referenceMemory" data-icon="at" data-tip="referenceMemory" hidden></button>
+      <button id="editMemory" data-icon="edit" data-tip="editMemory" hidden></button>
+    </div>
     <div id="previewBody"></div>
   </aside>
   <div id="menu" role="menu" hidden></div>

@@ -2,6 +2,7 @@ import Foundation
 import SQLite3
 
 enum WorkspaceError: String, LocalizedError {
+    case memory = "AI_MEMORY_ERROR"
     case invalid = "AI_INVALID_REQUEST", missing = "AI_NOT_FOUND", busy = "AI_BUSY"
     case directory = "AI_DIRECTORY_REQUIRED", unavailable = "AI_PROVIDER_UNAVAILABLE"
     case limit = "AI_LIMIT", expired = "AI_PERMISSION_EXPIRED", storage = "AI_STORAGE_ERROR"
@@ -31,6 +32,7 @@ final class WorkspaceStore {
             throw WorkspaceError.storage
         }
         let path = (String(cString: physical) as NSString).appendingPathComponent("workspace.sqlite3")
+        try Self.importLegacyHistory(path)
         var handle: OpaquePointer?
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOFOLLOW
         guard sqlite3_open_v2(path, &handle, flags, nil) == SQLITE_OK, let handle else {
@@ -49,6 +51,7 @@ final class WorkspaceStore {
         try transaction {
             try run("CREATE TABLE IF NOT EXISTS directories (path TEXT PRIMARY KEY)")
             try run("CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
+            try run("CREATE TABLE IF NOT EXISTS memory_refs (name TEXT PRIMARY KEY, identity TEXT NOT NULL)")
             try run("CREATE TABLE IF NOT EXISTS capabilities (provider TEXT PRIMARY KEY, payload TEXT NOT NULL)")
             try run("""
                 CREATE TABLE IF NOT EXISTS sessions (
@@ -66,9 +69,46 @@ final class WorkspaceStore {
                     sessionId TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
                     role TEXT NOT NULL, text TEXT NOT NULL)
                 """)
+            // Existing conversations start read. The latest completed message's
+            // sequence doubles as a token for stale acknowledgements.
+            if try !run("PRAGMA table_info(sessions)").contains(where: { $0["name"] as? String == "unread" }) {
+                try run("ALTER TABLE sessions ADD COLUMN unread INTEGER NOT NULL DEFAULT 0")
+            }
             try run("CREATE INDEX IF NOT EXISTS bySession ON messages(sessionId, seq)")
             try run("UPDATE sessions SET status = 'interrupted' WHERE status IN ('running', 'waiting')")
         }
+    }
+
+    // Import a consistent snapshot (including WAL pages) once. Keep the previous
+    // database for rollback and never replace a newer history or import old prompts.
+    private static func importLegacyHistory(_ path: String) throws {
+        let target = URL(fileURLWithPath: path)
+        let folder = target.deletingLastPathComponent()
+        guard folder.lastPathComponent == "aihub" else { return }
+        let legacy = folder.deletingLastPathComponent().appendingPathComponent("ai/workspace.sqlite3")
+        var info = stat()
+        if lstat(path, &info) == 0 { return }
+        guard errno == ENOENT else { throw WorkspaceError.storage }
+        if lstat(legacy.path, &info) != 0 {
+            if errno == ENOENT { return }
+            throw WorkspaceError.storage
+        }
+        guard info.st_mode & S_IFMT == S_IFREG else { throw WorkspaceError.storage }
+        let temp = folder.appendingPathComponent(".history-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        var source, copy: OpaquePointer?
+        let flags = SQLITE_OPEN_NOFOLLOW
+        defer { sqlite3_close(source) }
+        guard sqlite3_open_v2(legacy.path, &source, flags | SQLITE_OPEN_READONLY, nil) == SQLITE_OK
+        else { throw WorkspaceError.storage }
+        do {
+            defer { sqlite3_close(copy) }
+            guard sqlite3_open_v2(temp.path, &copy, flags | SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK,
+                  let task = sqlite3_backup_init(copy, "main", source, "main") else { throw WorkspaceError.storage }
+            let result = sqlite3_backup_step(task, -1)
+            guard sqlite3_backup_finish(task) == SQLITE_OK, result == SQLITE_DONE else { throw WorkspaceError.storage }
+        }
+        guard renamex_np(temp.path, path, UInt32(RENAME_EXCL)) == 0 else { throw WorkspaceError.storage }
     }
 
     deinit { sqlite3_close(db) }
@@ -145,7 +185,7 @@ final class WorkspaceStore {
     func sessions(query: String) throws -> [[String: Any]] {
         let sql = """
             SELECT id,title,groupId,pinned,archived,provider,cwd,model,effort,mode,
-                   updated,status,used,size,resumable FROM sessions
+                   updated,status,used,size,resumable,unread FROM sessions
             """
         let search = """
              WHERE instr(lower(title),lower(?)) OR EXISTS

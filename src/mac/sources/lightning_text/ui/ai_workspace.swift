@@ -1,6 +1,6 @@
 import AppKit
 
-/// One lazily launched service per application. Web pages can be discarded
+/// One client per application connects to the shared helper. Pages can be discarded
 /// between turns. The helper owns SQLite and the lifetime of active requests.
 final class AIWorkspace {
     typealias Object = [String: Any]
@@ -11,13 +11,15 @@ final class AIWorkspace {
     private let pages = NSHashTable<WebEditorView>.weakObjects()
     private let writer = DispatchQueue(label: "LightningText.AI.input")
     #if DEBUG || LIGHTNINGTEXT_TESTS
+    var pidForTest: pid_t { service?.pid ?? 0 }
     var chooseForTest: ((String, NSSavePanel) -> URL?)?
     #endif
-    private var service: Process?
-    private var input: FileHandle?
+    private var service: AIConnection?
     private var replies: [String: (Object?, String?) -> Void] = [:]
     private var running = Set<String>()
     private var waiting = Set<String>()
+    private var signingIn = false
+    private var releaseWork: DispatchWorkItem?
 
     private init() {
         NotificationCenter.default.addObserver(self, selector: #selector(pluginsChanged),
@@ -35,26 +37,32 @@ final class AIWorkspace {
         releaseIfUnused()
     }
 
+    // A detached view may still have a send or draft in flight. Recheck after
+    // its reply, and again when the last live turn or login finishes.
+    private var unused: Bool {
+        running.isEmpty && !signingIn && replies.isEmpty && pages.allObjects.isEmpty
+    }
+
     private func releaseIfUnused() {
-        guard let service, pages.allObjects.isEmpty, running.isEmpty else { return }
-        // Allow pending draft writes and a quick page reload to finish first.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self, weak service] in
-            guard let self, let service, self.service === service, self.pages.allObjects.isEmpty,
-                  self.running.isEmpty, self.replies.isEmpty else { return }
-            self.stop()
+        guard let service, unused, releaseWork == nil else { return }
+        let work = DispatchWorkItem { [weak self, weak service] in
+            guard let self, let service, self.service === service else { return }
+            self.releaseWork = nil
+            if self.unused { self.stop() }
         }
+        releaseWork = work
+        // Coalesce a synchronous WebKit reload without polling in the background.
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250), execute: work)
     }
 
     @objc func stop() {
-        guard let process = service else { return }
-        let pipe = input
+        guard let connection = service else { return }
+        releaseWork?.cancel()
+        releaseWork = nil
+        signingIn = false
         service = nil
-        input = nil
-        // EOF flushes pending text, marks interrupted turns and stops children.
-        writer.async { try? pipe?.close() }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 4) {
-            if process.isRunning { process.terminate() }
-        }
+        // Disconnect this editor only. The helper tracks other clients and tasks.
+        writer.async { connection.disconnect() }
         let pending = replies
         replies.removeAll()
         running.removeAll()
@@ -63,43 +71,23 @@ final class AIWorkspace {
         for reply in pending.values { reply(nil, "SERVICE_CLOSED") }
     }
 
-    private func start() throws {
-        guard service == nil else { return }
-        let process = Process(), incoming = Pipe(), outgoing = Pipe()
-        process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/LightningTextAI")
-        process.arguments = [PluginLibrary.shared.directory.deletingLastPathComponent().appendingPathComponent("ai").path]
-        process.standardInput = outgoing
-        process.standardOutput = incoming
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        service = process
-        input = outgoing.fileHandleForWriting
-        _ = fcntl(outgoing.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
-        let reader = incoming.fileHandleForReading
+    private var hubDirectory: URL {
+        PluginLibrary.shared.directory.deletingLastPathComponent().appendingPathComponent("aihub", isDirectory: true)
+    }
+
+    private func read(_ connection: AIConnection, _ stream: FileHandle) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let slots = DispatchSemaphore(value: 8)
-            var buffer = Data()
-            readLoop: while true {
-                let data = autoreleasepool { reader.availableData }
-                if data.isEmpty { break }
-                buffer.append(data)
-                while let end = buffer.firstIndex(of: 10) {
-                    guard end - buffer.startIndex <= 8 << 20,
-                          let result = try? JSONSerialization.jsonObject(with: buffer[..<end]) as? Object
-                    else { break readLoop }
-                    buffer.removeSubrange(...end)
-                    slots.wait()
-                    DispatchQueue.main.async { [weak self] in
-                        defer { slots.signal() }
-                        guard let self, self.service === process else { return }
-                        self.receive(result)
-                    }
+            HubSocket.read(stream, limit: 8 << 20) { data in
+                guard let result = try? JSONSerialization.jsonObject(with: data) as? Object else { return }
+                slots.wait()
+                DispatchQueue.main.async { [weak self] in
+                    defer { slots.signal() }
+                    if let self, self.service === connection { self.receive(result) }
                 }
-                if buffer.count > 8 << 20 { break }
             }
-            try? reader.close()
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.service === process else { return }
+                guard let self, self.service === connection else { return }
                 let ids = self.running
                 self.stop()
                 for id in ids { self.broadcast(["type": "done", "id": id, "status": "interrupted"]) }
@@ -114,13 +102,20 @@ final class AIWorkspace {
             completion(nil, "REQUEST_TOO_LARGE")
             return
         }
-        do { try start() } catch { completion(nil, "SERVICE_UNAVAILABLE"); return }
-        guard let input, let process = service else { completion(nil, "SERVICE_CLOSED"); return }
+        let connection = service ?? AIConnection(directory: hubDirectory)
+        service = connection
         replies[key] = completion
         writer.async {
-            do { try input.write(contentsOf: data + [10]) }
-            catch {
-                DispatchQueue.main.async { if self.service === process { self.stop() } }
+            do {
+                let stream: FileHandle
+                if let connected = connection.stream { stream = connected }
+                else {
+                    stream = try connection.connect()
+                    self.read(connection, stream)
+                }
+                try stream.write(contentsOf: data + [10])
+            } catch {
+                DispatchQueue.main.async { if self.service === connection { self.stop() } }
             }
         }
     }
@@ -128,6 +123,7 @@ final class AIWorkspace {
     private func receive(_ packet: Object) {
         if let key = packet["request"] as? String {
             replies.removeValue(forKey: key)?(packet["result"] as? Object, packet["error"] as? String)
+            if replies.isEmpty { releaseIfUnused() }
         } else if let event = packet["event"] as? Object {
             if let id = event["id"] as? String {
                 switch event["type"] as? String {
@@ -136,8 +132,10 @@ final class AIWorkspace {
                 default: break
                 }
             }
+            let type = event["type"] as? String
+            if type == "qoderLogin" { signingIn = false }
             broadcast(event)
-            if event["type"] as? String == "done" { releaseIfUnused() }
+            if type == "done" || type == "qoderLogin" { releaseIfUnused() }
         }
     }
 
@@ -161,6 +159,8 @@ final class AIWorkspace {
 
     func perform(_ action: String, _ options: Object, host: MainWindowController,
                  editor: WebEditorView, reply: @escaping Reply) {
+        releaseWork?.cancel()
+        releaseWork = nil
         pages.add(editor)
         let result: (Object?, String?) -> Void = { value, error in
             if let value { Self.respond(value, reply) } else { reply(nil, error ?? "INVALID_RESPONSE") }
@@ -170,15 +170,28 @@ final class AIWorkspace {
         let text = options["text"] as? String ?? ""
         guard text.utf8.count <= 2 << 20 else { reply(nil, "REQUEST_TOO_LARGE"); return }
         switch action {
-        case "state", "create", "history", "send", "cancel", "approve", "update", "delete", "group", "deleteGroup", "stats":
+        case "state", "create", "history", "markRead", "send", "cancel", "approve", "update", "delete", "group", "deleteGroup", "stats", "qoderLogin":
             if action == "state" { fields["project"] = host.projectRoot?.path }
             request(action, fields) { value, error in
+                if value != nil, action == "qoderLogin" { self.signingIn = true }
                 if value != nil, let id = options["id"] as? String {
                     if action == "send" { self.running.insert(id); self.updateActivity() }
                     if action == "approve" { self.waiting.remove(id); self.updateActivity() }
                 }
                 result(value, error)
             }
+        case "memoryTree", "readMemory":
+            request(action, fields, completion: result)
+        case "openMemory":
+            request("memoryFile", fields) { [weak host, weak editor] value, error in
+                guard let key = value?["key"] as? String else { result(nil, error); return }
+                guard let host, editor?.window != nil, PluginLibrary.shared.enabled(PluginLibrary.aiID)?.isAI == true
+                else { result(nil, "CANCELLED"); return }
+                result([:], nil)
+                host.open(urls: [self.hubDirectory.appendingPathComponent(key)], allowPreview: false)
+            }
+        case "saveMemory":
+            confirmMemory(text, options["kind"] as? String ?? "", host, editor, result)
         case "pending":
             Self.respond(host.aiPending ?? [:], reply)
             host.aiPending = nil
@@ -221,6 +234,49 @@ final class AIWorkspace {
                 }
             }
         default: reply(nil, "INVALID_REQUEST")
+        }
+    }
+
+    private func confirmMemory(_ text: String, _ kind: String, _ host: MainWindowController, _ editor: WebEditorView,
+                               _ result: @escaping (Object?, String?) -> Void) {
+        guard let window = editor.window, window.attachedSheet == nil else { result(nil, "BUSY"); return }
+        guard ["memory", "note", "forget"].contains(kind) else { result(nil, "INVALID_REQUEST"); return }
+        guard !text.isEmpty, text.utf8.count <= (kind == "note" ? 16384 : 4096) else { result(nil, "AI_LIMIT"); return }
+        let alert = NSAlert()
+        alert.messageText = T("Add to AI Hub global memory?", "添加到 AI Hub 全局记忆？")
+        alert.informativeText = T("Each message shares Agents.md with the selected agent, across all projects. Remove sensitive information before saving.",
+                                  "每次发送消息都会将 Agents.md 共享给所选智能体，对所有项目生效。保存前请移除敏感信息。")
+        if kind == "forget" {
+            alert.messageText = T("Remove this line from Agents.md?", "从 Agents.md 移除这一行？")
+            alert.informativeText = T("Removing the last reference moves the linked note to the Trash.",
+                                      "移除最后一个引用后，对应的记忆文档会被移到废纸篓。")
+        } else if kind == "note" {
+            alert.messageText = T("Append to a shared Markdown note?", "追加到共享记忆文档？")
+            alert.informativeText = T("The first line links the file in Agents.md. The rest is appended to the note. Remove sensitive information.",
+                                      "首行链接会写入 Agents.md，其余内容追加到对应的文档。请移除敏感信息。")
+        }
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 360, height: 122))
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        let field = NSTextView(frame: NSRect(origin: .zero, size: scroll.contentSize))
+        field.isRichText = false
+        field.isEditable = kind != "forget"
+        field.font = .systemFont(ofSize: 13)
+        field.textContainerInset = NSSize(width: 6, height: 5)
+        field.string = text
+        scroll.documentView = field
+        alert.accessoryView = scroll
+        alert.addButton(withTitle: kind == "forget" ? T("Remove", "移除") : T("Save", "保存"))
+        alert.addButton(withTitle: T("Cancel", "取消"))
+        alert.beginSheetModal(for: window) { [weak editor, weak host] response in
+            guard response == .alertFirstButtonReturn else { result([:], nil); return }
+            guard let host, editor?.window != nil, PluginLibrary.shared.enabled(PluginLibrary.aiID)?.isAI == true
+            else { result(nil, "CANCELLED"); return }
+            let root = self.hubDirectory.resolvingSymlinksInPath().path + "/"
+            guard !host.siblingEditors.contains(where: { controller in
+                controller.tabs.contains { $0.document.isDirty && $0.document.url?.resolvingSymlinksInPath().path.hasPrefix(root) == true }
+            }) else { result(nil, "MEMORY_CONFLICT"); return }
+            self.request("memorySave", ["text": field.string, "kind": kind], completion: result)
         }
     }
 

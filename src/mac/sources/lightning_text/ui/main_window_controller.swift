@@ -212,6 +212,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     private(set) weak var diffSource: Document?
     weak var aiSource: Document?
     var aiPending: [String: Any]?
+    var aiLastSession: String?
     private(set) var diffWindows: [UUID: DiffWindow] = [:]
 
     private var recovery: RecoveryStore?
@@ -620,6 +621,11 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     }
 
     func insertTab(_ tab: EditorTab, at index: Int, replacePlaceholder: Bool = true, restorePreview: Bool = true) {
+        if tab.document.webDocument?.plugin.isAI == true,
+           let existing = tabs.firstIndex(where: { $0.document.webDocument?.plugin.isAI == true }) {
+            selectTab(at: existing)
+            return
+        }
         if !tabs.isEmpty {
             if tab.document.webDocument?.plugin.isAI == true && isTextEditor { aiSource = activeDocument }
             activeTab.scrollY = activeEditor.scrollY
@@ -3712,6 +3718,11 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
                 }
             }
             guard let tab = try entry.makeTab(host: self) else { continue }
+            if tab.document.webDocument?.plugin.isAI == true,
+               let existing = restored.firstIndex(where: { $0.document.webDocument?.plugin.isAI == true }) {
+                if index == session.active { selected = existing }
+                continue
+            }
             if index == session.active { selected = restored.count }
             restored.append(tab)
         }

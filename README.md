@@ -16,7 +16,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
 <!-- /online-only -->
 
-Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 24**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
+Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 25**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
 
 ## Try it on a real request
 
@@ -166,13 +166,26 @@ With **Include large files** enabled, LightningText found the only match at the 
 
 See the [full comparison](report/sublime_text_comparison.en.md) for ranges, key-to-display latency, CPU usage, a separate Build 10 check and test conditions. The [guide](GUIDE.md#performance) also documents earlier benchmarks.
 
-## AI Workspace
+## AI Hub
 
-Enable **AI Workspace** in **Settings → Plug-ins** and click the sparkle on the tab bar. The tool starts only when opened. It uses your local Codex, DeepSeek Harness or Qoder CLI, including supported desktop app installations. Each CLI needs its own sign-in or API configuration. Only use trusted directories and review tool permissions.
+Enable **AI Hub** in **Settings → Plug-ins** and click the sparkle on the tab bar. The tool starts only when opened. It uses your local Codex, DeepSeek Harness or Qoder CLI, including supported desktop app installations. Each CLI needs its own sign-in or API configuration. Only use trusted directories and review tool permissions.
 
-1. Choose a harness and a working folder below the composer. **Add directory…** remembers a folder for future chats. Both choices lock after the first message. Model and reasoning choices follow the CLI's reported capabilities. Refresh usage to discover Codex models. When the DSH ACP profile has no model override, the workspace recognizes supported custom models and defaults configured in DSH Desktop. Other model lists update after session setup.
+1. Choose a harness and a working folder below the composer. **Add directory…** remembers a folder for future chats. Both choices lock after the first message. Model and reasoning choices follow the CLI's reported capabilities. Refresh usage to discover Codex models. When the DSH ACP profile has no model override, AI Hub recognizes supported custom models and defaults configured in DSH Desktop. Other model lists update after session setup.
 2. Right-click text and choose **Send to AI**, or type **@** to attach context. Review the draft before sending. Click a local Markdown link in a reply to open the collapsible preview. Compare suggestions in the native diff window or open them in a new tab.
-3. Pin, group, rename, search or export chats. The ring shows context usage when available. The resource panel covers CLI processes launched by this workspace and shows quotas only when reported. History and working directories are stored locally in an unencrypted SQLite database under `~/.lightning-text/ai/`. Deleting a local conversation keeps its original CLI session.
+3. Pin, group, rename, search or export chats. The ring shows context usage when available. The resource panel covers CLI processes launched by AI Hub and shows quotas only when reported. History and working directories are stored locally in an unencrypted SQLite database under `~/.lightning-text/aihub/`. Deleting a local conversation keeps its original CLI session.
+
+4. A spinner beside the chat title indicates work in progress. A dot marks an unread result. Open the chat to clear it.
+5. Choose Qoder and click **Sign in to Qoder**. Complete authorization on the browser page opened by the CLI. Access to a model depends on your account. Signing in never resends a message.
+
+Each window can have one AI Hub tab. LightningText processes using the same profile share one local connection manager. Closing the tab keeps running and pending turns alive. Reopen AI Hub to rejoin a live chat. The helper exits after the last client disconnects and the last task ends.
+
+### Shared memory
+
+The book button opens **Memory** in the right panel. AI Hub reads `~/.lightning-text/aihub/Agents.md` on every send across projects and agents. Keep short preferences here. The selected CLI and its provider can retain these contents. Keep secrets out of memory. The injected text stays out of the local transcript and export unless someone quotes it.
+
+Ask the agent to remember a preference, then review the proposal before saving. For details, use a Markdown link such as `[Writing](memory/writing.md)` in the index. Open a note in the tree, then click **@** to include it in the next message. The pencil opens the file for editing. Removing the last link moves a previously tracked note to the Trash when AI Hub next reads the index.
+
+On first use, AI Hub copies the old SQLite history from `~/.lightning-text/ai/` if the new database is absent. The original remains available for rollback.
 
 ## Extend and test
 

@@ -27,6 +27,12 @@ const words = {
   PERMISSION_DENIED:['Access denied. Preview is limited to files in the working directory.','无权访问。仅支持预览工作目录内的文件。'],
   DOCUMENT_CONFLICT:['A tab already has that file open','此文件已在其他标签页打开'],
   REQUEST_TOO_LARGE:['Content exceeds 2 MB','内容超过 2 MB'], DRAFT_TOO_LARGE:['Shorten the message or remove context to stay under 512 KB.','请精简消息或移除上下文，使总大小不超过 512 KB。'],
+  memory:['Memory','全局记忆'], reloadMemory:['Refresh memory','刷新记忆'], editMemory:['Open in editor','在编辑器中打开'],
+  referenceMemory:['Reference in this message','在当前消息中引用'], openMemory:['Global memory · Agents.md is shared on every send','全局记忆 · 每次发送都会共享 Agents.md'],
+  note:['Save shared note','保存记忆文档'], forget:['Review removal','确认移除'],
+  remember:['Save to global memory','记入全局记忆'],
+  MEMORY_CONFLICT:['Save your memory edits first.','请先保存尚未完成的记忆编辑。'],
+  AI_MEMORY_ERROR:['Check memory files. Use regular UTF-8 files up to 64 KiB.','请检查记忆文件，需为不超过 64 KiB 的 UTF-8 普通文件。'],
   AI_INVALID_REQUEST:['Invalid request','无效请求'], AI_NOT_FOUND:['Conversation or file not found','未找到会话或文件'],
   AI_BUSY:['A reply is still in progress','会话仍在运行中'], AI_DIRECTORY_REQUIRED:['Choose a working directory','请选择工作目录'],
   AI_PROVIDER_UNAVAILABLE:['Harness unavailable','智能体不可用'], AI_LIMIT:['Content too large or limit reached','内容过大或达到上限'],
@@ -34,6 +40,7 @@ const words = {
 }
 const word = key => Object.hasOwn(words, key) ? t(...words[key]) : key
 const paths = {
+  book:'M3 5q5-2 9 1 4-3 9-1v14q-5-2-9 1-4-3-9-1ZM12 6v14',
   add:'M5 12h14M12 5v14',close:'M6 6l12 12M6 18 18 6',left:'M3 4h18v16H3zM9 4v16',right:'M3 4h18v16H3zM15 4v16',
   star:'M10 3c1 6 2 8 8 9-6 1-7 3-8 9-1-6-2-8-8-9 6-1 7-3 8-9ZM19 2v6m-3-3h6',
   folder:'M3 5h7l2 3h9v11H3z',folderPlus:'M3 5h7l2 3h9v11H3zM12 11v5m-2.5-2.5h5',
@@ -244,7 +251,15 @@ function renderSessions() {
       row.dataset.id = s.id
       const open = button('',s.title,() => openSession(s.id),true)
       open.title = [s.title,s.provider,s.cwd,new Date(s.updated*1000).toLocaleString()].join('\n')
-      if (busy(s) || s.status === 'error') open.prepend(el('i','dot '+s.status))
+      if (busy(s) || s.unread) {
+        const status = busy(s) ? s.status === 'waiting' ? t('Waiting for approval','等待授权') : t('Working','运行中')
+          : s.status === 'error' ? t('Unread error','未读错误') : t('Unread reply','未读回复')
+        const mark = el('i',(busy(s) ? 'spinner ' : 'dot unread ')+s.status)
+        mark.setAttribute('aria-hidden','true')
+        open.prepend(mark)
+        open.title = status+' · '+open.title
+        open.setAttribute('aria-label',status+' · '+s.title)
+      }
       const more = button('menu',t('Chat actions','会话操作'),() => sessionMenu(s,more))
       more.className = 'menu'
       row.oncontextmenu = e => {
@@ -365,6 +380,11 @@ function controls() {
   const title = current?.title || word('start')
   $('title').textContent = title
   $('title').title = title
+  const login = $('qoderLogin')
+  login.hidden = p?.id !== 'qoder' || !p.available
+  login.disabled = lock || running || !!p?.signingIn
+  login.textContent = p?.signingIn ? t('Signing in…','等待授权…') : t('Sign in to Qoder','连接 Qoder')
+  tip(login,t('Authorize Qoder in your browser','在浏览器中授权 Qoder'))
   $('export').disabled = !current || lock
   $('prompt').disabled = lock
   $('context').disabled = lock
@@ -384,7 +404,7 @@ function controls() {
 }
 function canSend() {
   $('send').disabled = submitting || loading || (!busy(current) &&
-    (!selectedProvider()?.available || !selected.cwd || (!attachments.length && !$('prompt').value.trim())))
+    (!selectedProvider()?.available || selectedProvider()?.signingIn || !selected.cwd || (!attachments.length && !$('prompt').value.trim())))
 }
 async function refresh() {
   if (!visible) return
@@ -397,7 +417,13 @@ async function refresh() {
   }
   if (!selected.cwd) selected.cwd = state.project || directories[0] || ''
   const session = current && sessions.find(s => s.id === current.id)
-  if (session) Object.assign(current,session)
+  if (session) {
+    Object.assign(current,session)
+    if (permission && session.status !== 'waiting') {
+      permission = null
+      renderPermission()
+    }
+  }
   renderSessions()
   renderStats()
   controls()
@@ -413,7 +439,17 @@ function actions(text) {
     if (op === 'copy') notify(t('Copied','已复制'))
   }))
 }
-function rich(text, base = '') { return markdown(text,{actions,open:attempt(openFile),base}) }
+function memoryAction(text,kind) {
+  const save = button('book',word(kind === 'memory' ? 'remember' : kind),async () => {
+    const result = await api('saveMemory',{text,kind})
+    if (result.saved && memoryMode && !$('preview').hidden) await loadMemory()
+    if (result.saved === true) notify(kind === 'forget' ? t('Removed from global memory.','已从全局记忆移除。') : t('Global memory updated.','全局记忆已更新。'))
+    if (result.saved === false) notify(t('Already in global memory.','全局记忆中已有这条内容。'))
+  },true)
+  save.className = 'remember'
+  return save
+}
+function rich(text, base = '', memoryAction) { return markdown(text,{actions,open:attempt(openFile),base,memoryAction}) }
 function messageNode(m,streaming) {
   const node = el('article',m.role)
   node.dataset.seq = m.seq
@@ -422,7 +458,7 @@ function messageNode(m,streaming) {
     if (streaming) {
       answer.classList.add('plain')
       answer.textContent = m.text
-    } else answer.append(rich(m.text))
+    } else answer.append(rich(m.text,'',memoryAction))
     node.append(answer)
   } else if (m.role === 'tool') {
     const info = el('details')
@@ -601,6 +637,7 @@ function reset() {
   $('prompt').value = ''
   $('welcome').hidden = false
   $('latest').hidden = $('more').hidden = true
+  memoryMode = false
   togglePreview(false)
   $('previewBody').replaceChildren()
   $('search').value = ''
@@ -618,9 +655,24 @@ function newSession() {
   refreshSoon()
   $('prompt').focus()
 }
+// Only acknowledge the exact completion that has been rendered. History
+// queries for export, pagination and hidden tabs never consume an unread reply.
+function viewed(explicit = false) {
+  if (!visible || !current?.unread || !messages.has(current.unread)) return
+  if (!explicit && (!document.hasFocus() || document.hidden || !bottom())) return
+  const {id,unread} = current
+  current.unread = 0
+  const row = sessions.find(s => s.id === id)
+  if (row?.unread === unread) {
+    row.unread = 0
+    renderSessions()
+  }
+  api('markRead',{id,through:unread}).catch(error => { refreshSoon(); report(error) })
+}
 async function openSession(id, restore = null) {
   if (submitting || loading) return
   if (id === current?.id) {
+    if (current.unread) { scrollLatest(); viewed(true) }
     if (narrow()) toggleSidebar(false)
     return
   }
@@ -649,6 +701,7 @@ async function openSession(id, restore = null) {
     if (queuedCompose) attempt(compose)()
   }
   scrollLatest()
+  viewed(!restore)
   remember()
 }
 function patchProvider(provider) {
@@ -669,6 +722,7 @@ async function reconcile() {
   renderPermission()
   controls()
   if (follow) scrollLatest()
+  viewed()
 }
 async function send(retry) {
   if (loading || submitting) return
@@ -678,7 +732,7 @@ async function send(retry) {
     return
   }
   const text = retry || promptText()
-  if (!text.trim() || !selectedProvider()?.available || !selected.cwd) return
+  if (!text.trim() || !selectedProvider()?.available || selectedProvider()?.signingIn || !selected.cwd) return
   if (tooLarge(text)) throw Error('DRAFT_TOO_LARGE')
   submitting = true
   clearTimeout(draftTimer)
@@ -694,7 +748,7 @@ async function send(retry) {
     }
     current.status = 'running'
     controls()
-    await api('send',{id:current.id,text,...modelOptions()})
+    await api('send',{id:current.id,text,typed:!retry && attachments.length ? $('prompt').value : undefined,...modelOptions()})
     if (!retry) {
       $('prompt').value = ''
       attachments = []
@@ -789,12 +843,91 @@ function toggleSidebar(show) {
   $('toggleSidebar').setAttribute('aria-pressed',String(show))
   if (show && narrow()) togglePreview(false)
 }
-function togglePreview(show) {
+let memoryMode = false, expanded = true, tree, memoryFile, memoryRaw = false, memoryRequest = 0
+const indexKey = 'Agents.md'
+function panelMode(memory) {
+  memoryMode = memory
+  $('filesTab').setAttribute('aria-pressed',String(!memory))
+  $('memoryTab').setAttribute('aria-pressed',String(memory))
+  $('memoryTree').hidden = !memory
+  $('back').hidden = memory || !file
+  $('fileTools').hidden = !memory && !file
+  $('openMemory').setAttribute('aria-pressed',String(memory && !$('preview').hidden))
+  $('editMemory').hidden = !memory
+  $('referenceMemory').hidden = true
+}
+function renderTree() {
+  const list = $('memoryList')
+  const row = (name,key) => {
+    const item = button('file',name,() => loadMemory(key,false),true)
+    item.dataset.key = key
+    item.className = name === key ? 'root' : 'child'
+    item.setAttribute('aria-pressed',String(memoryFile?.key === key))
+    return item
+  }
+  const folder = button('folder','memory',() => { expanded = !expanded; renderTree() },true)
+  folder.className = 'folder'
+  folder.setAttribute('aria-expanded',String(expanded))
+  list.replaceChildren(row(indexKey,indexKey),folder)
+  if (expanded) for (const name of tree.children) list.append(row(name,'memory/'+name))
+}
+function renderMemory() {
+  renderTree()
+  const body = $('previewBody'), {path,key,text} = memoryFile
+  const index = key === indexKey
+  $('filename').textContent = nameOf(key)
+  $('filename').title = path
+  $('referenceMemory').hidden = index || !tree.linked.includes(nameOf(key))
+  $('source').hidden = false
+  $('source').setAttribute('aria-pressed',String(memoryRaw))
+  const open = attempt(path => {
+    const local = path.startsWith(tree.root+'/') ? path.slice(tree.root.length+1) : path
+    if (local !== indexKey && !tree.children.some(n => 'memory/'+n === local)) throw Error('NOT_FOUND')
+    return loadMemory(local,false)
+  })
+  body.replaceChildren(text ? memoryRaw ? el('pre','',text) :
+    markdown(text,{actions,open,base:index?'':'memory/'}) :
+    el('div','note',index ? t('No memories yet. Ask an agent to remember a preference or use the pencil to edit Agents.md. Each message shares this index with the selected agent.','暂无记忆。让智能体记住一条偏好，或点击铅笔编辑 Agents.md。每次发送都会把此索引共享给所选智能体。') : t('Empty note','空文档')))
+  body.scrollTop = 0
+}
+async function loadMemory(key = memoryFile?.key || indexKey, refresh = true) {
+  const request = ++memoryRequest
+  const active = () => request === memoryRequest && memoryMode && !$('preview').hidden
+  try {
+    if (refresh || !tree) {
+      const next = await api('memoryTree')
+      if (!active()) return
+      tree = next
+      $('memoryTree').querySelector('b').title = tree.root
+      if (!tree.children.some(n => 'memory/'+n === key)) key = indexKey
+    }
+    const next = await api('readMemory',{key})
+    if (!active()) return
+    if (memoryFile?.key !== key) memoryRaw = false
+    memoryFile = next
+    if (key !== indexKey && !refresh) expanded = true
+    renderMemory()
+  } catch (error) {
+    if (!active()) return
+    memoryFile = null
+    $('previewBody').replaceChildren(el('div','note',word(error.message)))
+    $('filename').textContent = indexKey
+    $('referenceMemory').hidden = $('source').hidden = true
+    $('memoryList').replaceChildren()
+    report(error)
+  }
+}
+function togglePreview(show, memory = memoryMode) {
   $('preview').hidden = !show
   $('togglePreview').setAttribute('aria-pressed',String(show))
+  ++memoryRequest
+  panelMode(memory)
   if (show) {
     if (narrow()) toggleSidebar(false)
-    renderFile()
+    if (memory) {
+      if (!memoryFile) $('previewBody').replaceChildren()
+      loadMemory()
+    } else renderFile()
   }
 }
 function renderFile() {
@@ -822,7 +955,7 @@ async function openFile(path,back = false) {
   else if (file && result.path !== file.path) files.push(file.path)
   file = result
   raw = false
-  togglePreview(true)
+  togglePreview(true,false)
 }
 function language() {
   document.documentElement.lang = LT.locale
@@ -851,7 +984,7 @@ function language() {
   controls()
   renderPermission()
   renderContexts()
-  if (!$('preview').hidden) renderFile()
+  if (!$('preview').hidden) memoryMode ? loadMemory() : renderFile()
   for (const m of messages.values()) {
     if (m.role !== 'assistant' || m.streaming) continue
     const node = messageNode(m,false)
@@ -861,6 +994,11 @@ function language() {
   decorate()
 }
 async function eventReceived(event) {
+  if (event.type === 'qoderLogin') {
+    notify(event.success ? t('Signed in to Qoder. Model access depends on your account.','Qoder 已授权，可用模型取决于账号权限。')
+      : t('Qoder sign-in failed or expired. Try again.','Qoder 授权失败或已超时，请重试。'))
+    return refresh()
+  }
   if (event.type === 'visibility') {
     visible = event.visible
     if (!visible) {
@@ -870,6 +1008,7 @@ async function eventReceived(event) {
       if (!$('startupError').hidden) return initialize()
       await refresh()
       await reconcile()
+      if (memoryMode && !$('preview').hidden) await loadMemory()
       await compose()
     }
     return
@@ -892,10 +1031,12 @@ async function eventReceived(event) {
       break
     case 'done':
       current.status = event.status
+      current.unread = event.unread
       permission = null
       renderPermission()
       controls()
       finalize()
+      viewed()
       refreshSoon()
       break
   }
@@ -912,10 +1053,32 @@ function bind() {
   $('export').onclick = attempt(exportChat)
   $('togglePreview').onclick = () => togglePreview($('preview').hidden)
   $('closePreview').onclick = () => togglePreview(false)
-  $('source').onclick = () => { raw = !raw; renderFile() }
+  $('filesTab').onclick = () => togglePreview(true,false)
+  $('memoryTab').onclick = () => togglePreview(true,true)
+  $('openMemory').onclick = () => togglePreview($('preview').hidden || !memoryMode,true)
+  $('reloadMemory').onclick = () => loadMemory()
+  $('editMemory').onclick = attempt(() => api('openMemory',{key:memoryFile?.key || indexKey}))
+  $('referenceMemory').onclick = () => {
+    if (!memoryFile || memoryFile.key === indexKey) return
+    const prompt = $('prompt')
+    const gap = /\S$/.test(prompt.value.slice(0,prompt.selectionStart)) ? ' ' : ''
+    prompt.setRangeText(gap+'@'+memoryFile.key+' ',prompt.selectionStart,prompt.selectionEnd,'end')
+    editedDraft()
+    if (narrow()) togglePreview(false)
+    prompt.focus()
+  }
+  $('source').onclick = () => {
+    if (memoryMode) {
+      if (memoryFile) { memoryRaw = !memoryRaw; renderMemory() }
+    } else { raw = !raw; renderFile() }
+  }
   $('back').onclick = attempt(() => openFile(files[files.length-1],true))
   $('more').onclick = attempt(older)
-  $('feed').onscroll = () => $('latest').hidden = bottom() || !current
+  window.addEventListener('focus',() => viewed())
+  $('feed').onscroll = () => {
+    $('latest').hidden = bottom() || !current
+    if (current?.unread) viewed()
+  }
   $('latest').onclick = scrollLatest
   $('dismiss').onclick = () => $('dialog').close()
   // WebKit can report the Enter that commits an IME candidate as keyCode 229.
@@ -924,6 +1087,13 @@ function bind() {
   document.addEventListener('compositionend',() => composing = false)
   $('entry').onkeydown = e => { if (e.key === 'Enter' && !inComposition(e)) $('accept').click() }
   $('notice').onclick = () => $('notice').hidden = true
+  $('qoderLogin').onclick = attempt(async () => {
+    $('qoderLogin').disabled = true
+    try {
+      await api('qoderLogin')
+      notify(t('Complete sign-in in your browser.','请在浏览器中完成 Qoder 授权。'))
+    } finally { await refresh() }
+  })
   $('send').onclick = attempt(() => send())
   $('context').onclick = () => contextMenu(null)
   $('prompt').oninput = e => {
@@ -1004,6 +1174,13 @@ async function initialize() {
     $('startupError').hidden = true
     if (restore.id && sessions.some(s => s.id === restore.id)) await openSession(restore.id,restore)
     else if (!restore.id && restore.draft) $('prompt').value = restore.draft
+    else if (restore.resume !== undefined) {
+      // A newly created tab attaches through history and subsequent events.
+      // Never call send or launch a second CLI to reconnect.
+      const live = sessions.find(s => s.id === restore.resume && busy(s))
+        || sessions.find(s => s.status === 'waiting') || sessions.find(busy)
+      if (live) await openSession(live.id)
+    }
     await compose()
     resizePrompt()
     $('prompt').focus()
