@@ -3,6 +3,7 @@ import SQLite3
 
 enum WorkspaceError: String, LocalizedError {
     case forbidden = "AI_COLLAB_DENIED", duplicate = "AI_AGENT_EXISTS", timeout = "AI_TIMEOUT"
+    case resume = "AI_RESUME_UNAVAILABLE"
     case memory = "AI_MEMORY_ERROR"
     case invalid = "AI_INVALID_REQUEST", missing = "AI_NOT_FOUND", busy = "AI_BUSY"
     case directory = "AI_DIRECTORY_REQUIRED", unavailable = "AI_PROVIDER_UNAVAILABLE"
@@ -92,6 +93,20 @@ final class WorkspaceStore {
                     turnSeq INTEGER NOT NULL, agentId TEXT NOT NULL, snapshot TEXT NOT NULL,
                     created REAL NOT NULL, started REAL, ended REAL, reason TEXT)
                 """)
+            try run("""
+                CREATE TABLE IF NOT EXISTS temporary_agents (
+                    parent TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                    number INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
+                    effort TEXT NOT NULL, access TEXT NOT NULL, mode TEXT NOT NULL,
+                    PRIMARY KEY(parent,number))
+                """)
+            try run("CREATE TABLE IF NOT EXISTS team_preset (id INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
+            if try !run("PRAGMA table_info(agent_tasks)").contains(where: { $0["name"] as? String == "conversation" }) {
+                try run("ALTER TABLE agent_tasks ADD COLUMN conversation TEXT")
+                try run("ALTER TABLE agent_tasks ADD COLUMN continued INTEGER NOT NULL DEFAULT 0")
+                try run("UPDATE agent_tasks SET conversation=id")
+            }
+            try run("CREATE INDEX IF NOT EXISTS byConversation ON agent_tasks(conversation,continued)")
             try run("CREATE TABLE IF NOT EXISTS agent_limits (key TEXT PRIMARY KEY, value INTEGER NOT NULL)")
             try run("UPDATE agent_tasks SET ended=?,reason='interrupted' WHERE ended IS NULL", [Date().timeIntervalSince1970])
             try run("UPDATE sessions SET status='interrupted' WHERE status='queued'")

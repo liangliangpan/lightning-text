@@ -109,7 +109,7 @@ enum PluginTest {
             try upgrade.prepare()
             let upgraded = PluginLibrary(directory: upgrade.plugins)
             check(!upgraded.indexError && upgraded.plugins.count == 6 && upgraded.enabled(PluginLibrary.superQID) == nil
-                  && upgraded.enabled(PluginLibrary.aiID) == nil && upgraded.plugins.allSatisfy { $0.isBuiltIn && ($0.isAI || !$0.pinned) }
+                  && upgraded.enabled(PluginLibrary.aiID)?.pinned == true && upgraded.plugins.allSatisfy { $0.isBuiltIn && ($0.isAI || !$0.pinned) }
                   && upgraded.enabled(PluginLibrary.converterID) != nil
                   && upgraded.enabled(PluginLibrary.postmanID)?.networkAllowed == false,
                   "previous registry retains official plug-in choices")
@@ -163,6 +163,7 @@ enum PluginTest {
             tool.document = nil
             tool.settings = nil
             tool.defaultEnabled = nil
+            tool.defaultPinned = true
             tool.apiVersion = 1
             try tool.validate()
             tool.permissions = ["filesystem"]
@@ -224,6 +225,10 @@ enum PluginTest {
             }
             let hide = T("Hide", "隐藏"), disable = T("Disable", "禁用")
             let configure = T("View Settings…", "查看配置"), manage = T("Manage Plug-ins…", "插件管理…")
+            check(icon() == nil && icon(PluginLibrary.drawIOID) == nil && icon(PluginLibrary.aiID) != nil &&
+                  library.enabled(id) != nil && library.enabled(PluginLibrary.drawIOID) != nil, "built-in icon defaults")
+            try library.update(PluginLibrary.drawIOID) { $0.pinned = true }
+            choose(visibilityMenu(), plugin.title)
             guard let mapIcon = icon(), let menu = mapIcon.menu(for: mouse(.rightMouseDown, mapIcon.frame.center)),
                   let list = visibilityMenu() else { print("plugin FAIL icon menu"); return 1 }
             check(menu.items.map(\.title) == [hide, disable, configure] && menu.items.allSatisfy { $0.image != nil },
@@ -636,6 +641,7 @@ enum PluginTest {
             let width = bar.frame.width
             bar.setFrameSize(NSSize(width: 1000, height: bar.frame.height))
             check(icon(tool.id) != nil && icon(installedID) != nil && icon() != nil, "wide window shows third pinned plug-in")
+            let installedX = icon(installedID)?.frame.minX
             bar.setFrameSize(NSSize(width: 480, height: bar.frame.height))
             check(icon(tool.id) == nil && bar.creationButtons.last?.toolTip == L("Plug-ins") &&
                   bar.creationButtons.allSatisfy { $0.frame.maxX <= bar.windowDragView.frame.minX },
@@ -643,7 +649,7 @@ enum PluginTest {
             check(visibilityMenu(true)?.items.first { $0.identifier?.rawValue == tool.id }?.state == .on,
                   "overflow does not unpin icons")
             bar.setFrameSize(NSSize(width: width, height: bar.frame.height))
-            check(icon(tool.id) != nil && icon(installedID)?.frame.minX == bar.newTabButton.frame.maxX,
+            check(icon(tool.id) != nil && installedX != nil && icon(installedID)?.frame.minX == installedX,
                   "expanding restores saved icon positions")
             try library.uninstall(tool.id)
             tool.id = installedID

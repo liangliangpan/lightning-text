@@ -96,12 +96,14 @@ enum DiagramTest {
             forged.id = "org.example.forged"
             check((try? forged.validate()) == nil, "ZIP cannot claim reserved diagram formats")
             let name = "审批 <A> & B"
-            try library.update(id) { $0.values = ["pageName": .text(name)] }
+            check(!plugin.pinned && bar.diagramButton == nil, "diagram enabled without icon")
+            try library.update(id) { $0.pinned = true; $0.values = ["pageName": .text(name)] }
             check(NSClassFromString("LTDiagramEditor") == nil, "plain text does not load diagram plug-in")
             guard let button = bar.diagramButton else { print("diagram FAIL no plug-in button"); return 1 }
-            check(button.frame.minX == bar.newTabButton.frame.maxX &&
+            let hub = bar.creationButtons.first { $0.identifier?.rawValue == PluginLibrary.aiID }
+            check(hub?.frame.minX == bar.newTabButton.frame.maxX && button.frame.minX == hub?.frame.maxX &&
                   button.frame.maxX <= bar.windowDragView.frame.minX && button.image != nil,
-                  "diagram button follows new tab")
+                  "pinned diagram follows AI Hub")
             stage("baseline")
             let session = root.appendingPathComponent("draft.json")
             weak var oldWeb: NSView?

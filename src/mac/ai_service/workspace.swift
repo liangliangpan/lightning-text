@@ -36,6 +36,7 @@ func canonicalDirectory(_ path: String) throws -> String {
 final class Turn {
     var submitted = 0
     var revoked = false
+    var authorized = Set<String>()
     var requestSeq = 0
     var seq: Int?
     var role = ""
@@ -111,6 +112,10 @@ final class AIWorkspace {
             guard provider["available"] as? Bool == true else { return nil }
             guard let id = provider["id"] as? String, let prior = cachedChoices[id] else { return provider }
             return provider.merging(prior) { live, _ in live }
+        }.map { (item: Object) -> Object in
+            var result = item
+            result["fullAccessMode"] = fullAccessMode(item)
+            return result
         }
     }
 
@@ -144,7 +149,9 @@ final class AIWorkspace {
         case "agentRun": return try manual(options)
         case "taskList":
             let parent = try string(options,"id")
-            return ["tasks": try taskRows(parent), "team": try store.session(parent)["team"] as? String ?? ""]
+            let session = try store.session(parent)
+            return ["tasks": try taskRows(parent), "team": session["team"] as? String ?? "",
+                    "temporary": try temporary(session)]
         case "promoteTask": return try promoteTask(string(options,"id"))
         case "agentList", "agentLimits", "agentSave", "agentDelete", "team": return try registry(action, options)
         case "state":
@@ -203,15 +210,21 @@ final class AIWorkspace {
             try validateDirectory(cwd)
             let title = try options["title"] == nil ? provider : label(options, "title")
             try store.checkCapacity("sessions", max: 2000)
-            try store.run("""
-                INSERT INTO sessions(id,title,groupId,provider,cwd,model,effort,mode,updated,draft,team)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?)
-                """, [id, title, groupID(options), provider, cwd, string(options, "model", default: ""),
-                      string(options, "effort", default: ""), string(options, "mode", default: ""),
-                      Date().timeIntervalSince1970, options["draft"] == nil ? "" : content(options, "draft"),
-                      options["agents"] == nil ? "" : checkedTeam(options)])
+            try store.transaction {
+                try store.run("""
+                    INSERT INTO sessions(id,title,groupId,provider,cwd,model,effort,mode,updated,draft)
+                    VALUES(?,?,?,?,?,?,?,?,?,?)
+                    """, [id, title, groupID(options), provider, cwd, string(options, "model", default: ""),
+                          string(options, "effort", default: ""), string(options, "mode", default: ""),
+                          Date().timeIntervalSince1970, options["draft"] == nil ? "" : content(options, "draft")])
+                if options["agents"] != nil {
+                    _ = try saveTeam(store.session(id), options)
+                }
+            }
             changed()
-            return try store.session(id)
+            var created = try store.session(id)
+            created["temporary"] = try temporary(created)
+            return created
         case "markRead":
             let id = try string(options, "id")
             guard let through = options["through"] as? Int, through > 0 else { throw WorkspaceError.invalid }
@@ -223,6 +236,10 @@ final class AIWorkspace {
             let before = options["before"] as? Int ?? Int.max
             let limit = min(100, max(1, options["limit"] as? Int ?? 60))
             var reply = try store.history(id, before: before, limit: limit)
+            if var session = reply["session"] as? Object {
+                session["temporary"] = try temporary(session)
+                reply["session"] = session
+            }
             let provider = (reply["session"] as? Object)?["provider"] as? String
             reply["provider"] = providerList().first { $0["id"] as? String == provider }
             reply["permission"] = turns[id]?.permissions.first
@@ -316,11 +333,16 @@ final class AIWorkspace {
         let typed = options["typed"] as? String
         if let typed, !text.hasPrefix(typed) { throw WorkspaceError.invalid }
         var prompt = try memory.prompt(text, referenceText: child == nil ? typed : "")
+        var members = [Object]()
         if let child {
             prompt.guidance = try childPolicy(child.agent)
             session["childAccess"] = child.agent["access"]
         } else {
-            prompt.guidance = try parentPolicy(session)
+            members = try teamMembers(session)
+            prompt.guidance = try parentPolicy(members)
+            session["collaboration"] = Set(members.map { $0["temporary"] == nil ? "named" : "temporary" })
+                .sorted().joined(separator: "-")
+
         }
         let now = Date().timeIntervalSince1970
         var seq = 0
@@ -340,6 +362,7 @@ final class AIWorkspace {
             throw error
         }
         turns[id] = Turn()
+        turns[id]?.authorized = Set(members.compactMap { $0["id"] as? String })
         turns[id]?.requestSeq = seq
         if child == nil { message(id, seq, "user", text) }
         changed()

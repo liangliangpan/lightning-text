@@ -105,8 +105,21 @@
   </aside>
   <dialog id="teamDialog" aria-labelledby="teamTitle">
     <strong id="teamTitle"></strong>
+    <section id="teamTools">
+      <input type="search" id="teamSearch">
+      <section class="teamActions">
+        <button id="teamDefaults"></button><button id="teamClear"></button><button id="teamRefresh"></button>
+      </section>
+    </section>
+    <section id="teamScroll">
+      <section id="temporaryRows"></section>
+      <strong id="namedLabel"></strong>
+      <section id="teamRows"></section>
+      <p id="teamEmpty" hidden></p>
+    </section>
+    <label id="teamScope"><span></span><select id="tempAccess"></select></label>
     <p id="teamWarning"></p>
-    <section id="teamRows"></section>
+    <p id="teamAlert" role="alert" hidden></p>
     <p id="teamQuery" hidden></p>
     <section class="agentButtons">
       <button id="teamManage"></button><button id="teamCancel" data-label="cancel"></button>

@@ -3,6 +3,7 @@
   "version": "32.8.3",
   "apiVersion": 2,
   "defaultEnabled": true,
+  "defaultPinned": false,
   "name": {"zh-Hans": "流程图", "en": "Diagram"},
   "kind": "editor",
   "icon": {"symbol": "flowchart"},

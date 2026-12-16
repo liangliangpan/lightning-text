@@ -221,11 +221,11 @@ enum DocumentPreviewTest {
                 !$0.isHidden && !bar.creationButtons.contains($0) && $0 !== button && $0 !== bar.splitButton
             }
             check(arrows.count == 2 && arrows.allSatisfy { $0.frame.maxX <= bar.newTabButton.frame.minX } &&
-                  bar.newTabButton.frame.maxX == bar.diagramButton?.frame.minX &&
+                  bar.newTabButton.frame.maxX == bar.creationButtons.first { $0.identifier?.rawValue == PluginLibrary.aiID }?.frame.minX &&
                   bar.creationButtons.allSatisfy { !$0.isHidden && $0.frame.maxX <= bar.windowDragView.frame.minX } &&
                   bar.windowDragView.frame.width >= 60 &&
                   button.frame.minX >= bar.windowDragView.frame.maxX && button.frame.maxX <= bar.splitButton.frame.minX &&
-                  bar.splitButton.frame.maxX <= bar.bounds.width, "overflow controls, drag area, eye, split and diagram do not overlap")
+                  bar.splitButton.frame.maxX <= bar.bounds.width, "overflow controls, drag area, eye, split and AI Hub do not overlap")
             click()
             check(rendered("matchMedia('(prefers-color-scheme: dark)').matches && document.body.classList.contains('markdown-body')"),
                   "dark editor theme")

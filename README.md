@@ -16,7 +16,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
 <!-- /online-only -->
 
-Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 27**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
+Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 28**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
 
 ## Try it on a real request
 
@@ -145,7 +145,7 @@ Use **⌘R** in Markdown to filter headings and jump in source or preview. **Too
 
 Recovery data under `$HOME/.lightning-text/` can include unsaved text.
 
-Use the tab bar to create offline draw.io diagrams and mind maps. Both editors follow language and theme changes immediately, keeping your edits and undo history. New mind maps start with the second preset, **Left to right**. Existing maps keep their layout. Press **⌘S** on the canvas or while editing a topic to save. The five icons after **Redo** let you switch between balanced, left-to-right, right-to-left, top-to-bottom and compact layouts. **Export** saves the full map as PNG, SVG, PDF or a Markdown outline, or copies it as an image.
+Diagram and Mind Map start enabled with their icons hidden. Use the tab bar’s **…** menu to create an offline diagram or mind map. Right-click the tab bar background to pin either icon. Both editors follow language and theme changes immediately, keeping your edits and undo history. New mind maps start with the second preset, **Left to right**. Existing maps keep their layout. Press **⌘S** on the canvas or while editing a topic to save. The five icons after **Redo** let you switch between balanced, left-to-right, right-to-left, top-to-bottom and compact layouts. **Export** saves the full map as PNG, SVG, PDF or a Markdown outline, or copies it as an image.
 
 Select a parent and click **−** to collapse the branch. The chevron shows the number of direct children. Click it to reveal one level, or ⌘-click to expand the entire branch. The blue **+** adds a child.
 
@@ -168,7 +168,7 @@ See the [full comparison](report/sublime_text_comparison.en.md) for ranges, key-
 
 ## AI Hub
 
-Enable **AI Hub** in **Settings → Plug-ins** and click the sparkle on the tab bar. The tool starts only when opened. It uses your local Codex, DeepSeek Harness, Qoder or Antigravity CLI, including supported desktop app installations. Each CLI needs its own sign-in or API configuration. Only use trusted directories and review tool permissions.
+Click the sparkle on the tab bar. **AI Hub** starts enabled and pinned. You can disable it in **Settings → Plug-ins**. Saved plug-in choices take precedence. The tool starts only when opened. It uses your local Codex, DeepSeek Harness, Qoder or Antigravity CLI, including supported desktop app installations. Each CLI needs its own sign-in or API configuration. Only use trusted directories and review tool permissions.
 
 1. Choose a harness and a working folder below the composer. **Add directory…** remembers a folder for future chats. Both choices lock after the first message. Model and reasoning choices follow the CLI's reported capabilities. Refresh usage to discover Codex models. When the DSH ACP profile has no model override, AI Hub recognizes supported custom models and defaults configured in DSH Desktop. Other model lists update after session setup.
 2. Right-click text and choose **Send to AI**, or type **@** to attach context. Review the draft before sending. Click a local Markdown link in a reply to open the collapsible preview. Compare suggestions in the native diff window or open them in a new tab.
@@ -185,11 +185,17 @@ Each window can have one AI Hub tab. LightningText processes using the same prof
 
 ### Multi-agent collaboration
 
-Open **Settings → Agents** at the bottom of AI Hub. Add a role named `Review`, describe when to use it and choose an installed harness, model and reasoning level. The role prompt is optional. Model and reasoning selectors can follow the CLI defaults.
+For a one-off task, open **Multi-agent** below the composer. Under **Temporary agents**, expand a harness, check models and choose a reasoning level if available. The default model tracks harness settings. You can pick multiple models, with one reasoning level per model. **Other harness defaults** adds each installed harness’s default except the lead. Search by name or model, or use **Clear** to start over. Confirm with **Done**. New chats remember your last selection for review and keep delegation off until you confirm it.
+
+Temporary agents share a permission selection. Start with **Read only**. **Workspace write** follows the harness’s permissions. **Full Access** requires explicit support and can allow commands and edits outside the workspace without prompting. Only grant it to trusted agents.
+
+Ask the lead to have a child revise its previous work. It can use the child’s stable `sessionId` to continue with the same provider, model settings and permissions. Each turn has its own `taskId` and result. Use the arrows in the task details to review related turns. If the harness cannot resume, AI Hub reports the issue. It never retries as a fresh chat.
+
+For a reusable role, open **Settings → Agents** at the bottom of AI Hub. Add a role named `Review`, describe when to use it and choose an installed harness, model and reasoning level. The role prompt is optional. Model and reasoning selectors can follow the CLI defaults.
 
 - **Direct tasks**. Type `/Review Check the current changes` or use `/all Check the current changes` to pick several agents. Review the recipients before running. **Save & test** also asks before sending.
-- **Automatic delegation**. Each chat starts with **Multi-agent** off. Enable it and select the agents the lead may call. The lead gets their names, descriptions and instructions for calling them. Turning it off blocks new requests. You can stop existing tasks individually.
-- **Progress and results**. Expand the task card or open **Agents** in the right panel to inspect output, approvals, usage and elapsed time. Closing the tab leaves tasks running. Stopping the lead also cancels its children. You can move a finished task to its own conversation. Resuming depends on harness support.
+- **Automatic delegation**. Each chat starts with **Multi-agent** off. Enable it and select the agents the lead may call. The lead receives only the selected combinations or roles and their matching commands. Turning it off blocks new requests. You can stop existing tasks individually.
+- **Progress and results**. Expand the task card or open **Agents** in the right panel to inspect output, approvals, usage and elapsed time. Closing the tab leaves tasks running. Stopping the lead also cancels its children. You can move the latest finished task to a separate conversation, which ends delegation to that child. Resuming depends on harness support.
 
 Each child receives its task, working directory and shared memory. This can share information across providers and consume quota. Use trusted projects and keep secrets out of prompts. Read-only mode restricts direct writes to the project by the child process. External services and tools can have independent permissions. Edits remain subject to the harness's permissions. Keep the lead and child agents from editing the same files.
 

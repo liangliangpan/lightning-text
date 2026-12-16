@@ -267,7 +267,7 @@ dialog button {padding:5px 16px;border:1px solid var(--line)}
 .jobCard[open] summary:after {transform:rotate(90deg)}
 .jobCard progress {width:100%;height:5px;accent-color:var(--accent);margin:0 0 5px}
 .jobRow {display:flex;width:100%;font-size:12px;gap:8px;padding:7px 9px;align-items:center}
-.jobRow b {margin-right:auto;min-width:0;text-overflow:ellipsis;overflow:hidden}
+.jobRow b {text-align:left;margin-right:auto;min-width:0;text-overflow:ellipsis;overflow:hidden}
 .jobRow time {font-variant-numeric:tabular-nums;color:var(--sub)}
 .jobRow.idle svg {color:var(--green)}
 .jobRow.timeout,.jobRow.error {color:var(--red)}
@@ -281,3 +281,46 @@ dialog button {padding:5px 16px;border:1px solid var(--line)}
 #taskApproval {max-height:38%;overflow:auto;border-top:1px solid var(--amber);padding:12px}
 #taskApproval button {border:1px solid var(--line);margin:2px;white-space:normal}
 @media(max-width:680px) {#collaboration #hint {display:none}}
+
+#teamDialog.picking[open] {width:min(396px,94vw);display:flex;flex-direction:column;
+  position:fixed;inset:auto auto min(var(--team-bottom,10px),10vh) clamp(8px,var(--team-x,8px),max(8px,100vw - 406px));
+  max-height:min(625px,87vh);margin:0;padding:15px;gap:9px}
+#teamDialog.picking::backdrop {background:#11182714}
+#teamDialog.picking p {margin:0;line-height:1.4}
+#teamTitle {font-size:14px}
+#teamSearch {margin:0 0 5px;background:var(--field);border:1px solid var(--edge)}
+#teamSearch:focus {border-color:var(--accent)}
+.teamActions,#teamScope,.tempRow,.tempRow label {display:flex;align-items:center;gap:7px}
+.teamActions button {font-size:12px;padding:3px 4px;border:0;color:var(--accent)}
+#teamRefresh {margin-left:auto}
+#teamScroll {overflow:auto;overscroll-behavior:contain;min-height:70px}
+.picking #teamScroll {padding:4px 0;border-block:1px solid var(--line)}
+.picking #teamRows {max-height:none;overflow:visible}
+#teamScroll strong {color:var(--sub);font-size:11px;display:block;padding:6px 5px}
+.providerGroup summary {cursor:pointer;display:flex;align-items:center;gap:8px;padding:6px 7px;border-radius:6px}
+.providerGroup summary::-webkit-details-marker {display:none}
+.providerGroup summary::before {content:"";width:6px;height:6px;border:solid var(--sub);border-width:0 1.4px 1.4px 0;transform:rotate(-45deg)}
+.providerGroup[open] summary::before {transform:rotate(45deg) translateY(-2px)}
+.providerGroup summary span {margin-left:auto;background:var(--tint);color:var(--accent);border-radius:10px;font-size:11px;padding:1px 7px}
+.providerGroup summary span:empty {display:none}
+.providerGroup summary small,.providerGroup>.note {color:var(--sub)}
+.providerGroup>.note {display:block;margin:1px 12px 9px 27px}
+.tempRow {padding:2px 5px 2px 24px;border-radius:6px;min-height:31px}
+.tempRow label {cursor:pointer;flex:1;min-width:0;padding:3px 0}
+.tempRow span,.jobRow small {text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.tempRow input {width:auto;margin:0;accent-color:var(--accent)}
+.providerGroup summary:hover,.tempRow:hover,.picking .member:hover {background:var(--hot)}
+.tempRow:has(input:checked) {background:var(--tint)}
+#teamDialog select {font-size:12px;max-width:46%;padding:3px;background:var(--bg);border:1px solid var(--edge);border-radius:6px}
+#teamDialog select:focus-visible,#teamDialog input:focus-visible {outline:2px solid var(--accent)}
+#teamScope {justify-content:space-between;font-size:12px}
+#teamDialog .danger,#teamDialog #teamAlert {color:var(--red)}
+#teamAlert {max-height:9vh;overflow:auto;overflow-wrap:anywhere}
+.jobRow small {display:block;color:var(--sub);font-weight:400;font-size:11px}
+.childId {font:11px var(--mono);user-select:text;-webkit-user-select:text;overflow-wrap:anywhere}
+@media(max-height:480px) {
+  #teamDialog.picking[open] {bottom:5px;max-height:97vh;overflow:auto}
+  #teamDialog.picking #teamScroll {min-height:120px}
+}
+.childTurns {display:flex;align-items:center;gap:6px;color:var(--sub);font-size:12px}
+.childTurns button {padding:3px}

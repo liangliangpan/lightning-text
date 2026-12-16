@@ -3,6 +3,7 @@ import Foundation
 final class AgentTask {
     let id = UUID().uuidString
     let parent: String
+    let conversation: String
     let agent: Object
     let text: String
     var folder: String?
@@ -10,7 +11,8 @@ final class AgentTask {
     var reason: String?
     var waiters = [UUID: (Object) -> Void]()
 
-    init(parent: String, agent: Object, text: String) {
+    init(parent: String, agent: Object, text: String, conversation: String?) {
+        self.conversation = conversation ?? UUID().uuidString
         self.parent = parent
         self.agent = agent
         self.text = text
@@ -25,8 +27,9 @@ extension AIWorkspace {
         let session = try store.session(parent)
         guard turns[parent] == nil, session["parentId"] == nil else { throw WorkspaceError.busy }
         guard let ids = o["agents"] as? [String], !ids.isEmpty else { throw WorkspaceError.invalid }
-        let agents = try agentList().filter {
-            ids.contains($0["id"] as? String ?? "") && $0["enabled"] as? Bool == true
+        let agents = try (agentList() + temporary(session)).filter {
+            ids.contains($0["id"] as? String ?? "")
+                && ($0["enabled"] as? Bool == true || $0["temporary"] as? Bool == true)
                 && $0["available"] as? Bool == true
         }
         guard agents.count == ids.count else { throw WorkspaceError.unavailable }
@@ -35,7 +38,9 @@ extension AIWorkspace {
         return ["ids": tasks.map(\.id)]
     }
 
-    func enqueue(_ parent: String, _ agents: [Object], _ query: String, turn: Turn?, options: Object) throws
+    func enqueue(
+        _ parent: String, _ agents: [Object], _ query: String, turn: Turn?, options: Object, prior: Object? = nil
+    ) throws
         -> [AgentTask]
     {
         guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw WorkspaceError.invalid }
@@ -53,7 +58,14 @@ extension AIWorkspace {
         }
         let seconds = min(options["timeout"] as? Int ?? limits["timeout"]!, limits["timeout"]!)
         guard seconds > 0 else { throw WorkspaceError.invalid }
-        let tasks = agents.map { AgentTask(parent: parent, agent: $0, text: query) }
+        if let prior {
+            guard prior["cwd"] as? String == cwd, agents.count == 1 else { throw WorkspaceError.forbidden }
+            guard prior["ended"] != nil else { throw WorkspaceError.busy }
+            guard prior["resumable"] as? Bool == true, prior["nativeId"] != nil else { throw WorkspaceError.resume }
+        }
+        let tasks = agents.map {
+            AgentTask(parent: parent, agent: $0, text: query, conversation: prior?["conversation"] as? String)
+        }
         let now = Date().timeIntervalSince1970
         var seq = turn?.requestSeq ?? 0
         let display = "/" + agents.compactMap { $0["name"] as? String }.joined(separator: ", /") + " " + query
@@ -63,18 +75,30 @@ extension AIWorkspace {
                 seq = try store.append(parent, "user", display)
                 try store.run("UPDATE sessions SET draft='',updated=? WHERE id=?", [now, parent])
             }
+            if let prior {
+                // Only the newest task owns the native thread. Keep old results immutable.
+                try store.run("UPDATE agent_tasks SET continued=1 WHERE id=?", [prior["id"]])
+                try store.run("UPDATE sessions SET nativeId=NULL,resumable=0 WHERE id=?", [prior["id"]])
+            }
             for task in tasks {
                 let a = task.agent
-                let mode = a["provider"] as? String == "codex" ? a["access"] as? String ?? "read-only" : ""
+                let mode =
+                    a["provider"] as? String == "codex"
+                    ? a["access"] as? String ?? "read-only" : a["mode"] as? String ?? ""
                 try store.run(
                     """
-                    INSERT INTO sessions(id,title,provider,cwd,model,effort,mode,updated,status,parentId)
-                    VALUES(?,?,?,?,?,?,?,?,'queued',?)
-                    """, [task.id, a["name"], a["provider"], cwd, a["model"], a["effort"], mode, now, parent])
+                    INSERT INTO sessions(id,title,provider,cwd,model,effort,mode,updated,status,parentId,nativeId,resumable)
+                    VALUES(?,?,?,?,?,?,?,?,'queued',?,?,?)
+                    """,
+                    [
+                        task.id, a["title"] ?? a["name"], a["provider"], cwd, a["model"], a["effort"], mode, now,
+                        parent,
+                        prior?["nativeId"], prior?["resumable"] == nil ? nil : 1,
+                    ])
                 try store.run(
                     """
-                    INSERT INTO agent_tasks(id,turnSeq,agentId,snapshot,created) VALUES(?,?,?,?,?)
-                    """, [task.id, seq, a["id"], jsonText(a), now])
+                    INSERT INTO agent_tasks(id,turnSeq,agentId,snapshot,created,conversation) VALUES(?,?,?,?,?,?)
+                    """, [task.id, seq, a["id"], jsonText(a), now, task.conversation])
                 _ = try store.append(task.id, "user", query)
             }
         }
@@ -106,10 +130,10 @@ extension AIWorkspace {
             if live.filter({ $0.parent == task.parent }).count >= limits["parallel"]! { continue }
             do {
                 let session = try store.session(task.id)
-                if task.agent["access"] as? String == "workspace-write",
+                if task.agent["access"] as? String != "read-only",
                     let path = session["cwd"] as? String,
                     live.contains(where: { other in
-                        guard other.agent["access"] as? String == "workspace-write", let folder = other.folder else {
+                        guard other.agent["access"] as? String != "read-only", let folder = other.folder else {
                             return false
                         }
                         return path == folder || path.hasPrefix(folder + "/") || folder.hasPrefix(path + "/")
@@ -170,24 +194,33 @@ extension AIWorkspace {
         drain()
     }
 
-    func taskRows(_ parent: String) throws -> [Object] {
-        try store.run(
+    func taskRows(_ parent: String, id: String? = nil) throws -> [Object] {
+        let scope = id == nil ? "ORDER BY t.rowid DESC LIMIT 512" : "AND s.id=?"
+        return try store.run(
             """
-            SELECT s.id,s.title AS name,s.provider,s.model,s.effort,s.used,s.size,s.parentId,
+            SELECT s.id,s.id AS taskId,t.conversation AS sessionId,t.continued,s.resumable,s.title AS name,s.provider,s.model,s.effort,s.used,s.size,s.parentId,
                    coalesce(t.reason,s.status) AS status,t.turnSeq,t.created,t.started,t.ended,t.agentId,
-                   json_extract(t.snapshot,'$.access') AS access
-            FROM sessions s JOIN agent_tasks t ON t.id=s.id WHERE s.parentId=? ORDER BY t.rowid DESC LIMIT 512
-            """, [parent])
+                   json_extract(t.snapshot,'$.access') AS access, json_extract(t.snapshot,'$.temporary') AS temporary,
+                   json_extract(t.snapshot,'$.name') AS agentName
+            FROM sessions s JOIN agent_tasks t ON t.id=s.id WHERE s.parentId=? \(scope)
+            """, [parent] + [id].compactMap { $0 })
     }
 
     func promoteTask(_ id: String) throws -> Object {
         guard jobs.allSatisfy({ $0.id != id }), try store.session(id)["parentId"] != nil else {
             throw WorkspaceError.busy
         }
+        guard try store.run("SELECT 1 FROM agent_tasks WHERE id=? AND continued=0", [id]).first != nil else {
+            throw WorkspaceError.resume
+        }
         try store.transaction {
-            try store.run("DELETE FROM agent_tasks WHERE id=?", [id])
             try store.run(
-                "UPDATE sessions SET parentId=NULL,unread=0,updated=? WHERE id=?", [Date().timeIntervalSince1970, id])
+                """
+                UPDATE sessions SET parentId=NULL,unread=0,updated=?,
+                  mode=CASE WHEN json_extract((SELECT snapshot FROM agent_tasks WHERE id=sessions.id),
+                    '$.access')='full-access' THEN '' ELSE mode END WHERE id=?
+                """, [Date().timeIntervalSince1970, id])
+            try store.run("DELETE FROM agent_tasks WHERE id=?", [id])
         }
         changed()
         return ["id": id]
@@ -198,7 +231,8 @@ extension AIWorkspace {
             guard
                 var row = try store.run(
                     """
-                    SELECT s.id,coalesce(t.reason,s.status) AS status FROM sessions s JOIN agent_tasks t ON s.id=t.id WHERE s.id=?
+                    SELECT s.id,s.id AS taskId,t.conversation AS sessionId,s.resumable,t.continued,
+                           coalesce(t.reason,s.status) AS status FROM sessions s JOIN agent_tasks t ON s.id=t.id WHERE s.id=?
                     """, [id]
                 ).first
             else { throw WorkspaceError.missing }
@@ -245,33 +279,52 @@ extension AIWorkspace {
     func delegate(_ parent: String, _ o: Object, complete: @escaping (Object) -> Void) {
         do {
             guard let turn = turns[parent], !turn.cancelling, !turn.revoked else { throw WorkspaceError.forbidden }
-            let team = try teamMembers(store.session(parent))
+            let team = try teamMembers(store.session(parent)).filter {
+                turn.authorized.contains($0["id"] as? String ?? "")
+            }
             guard !team.isEmpty else { throw WorkspaceError.forbidden }
             let op = try string(o, "op")
             var result = Object()
             switch op {
             case "agents":
-                result["agents"] = team.map { $0.filter { ["name", "description", "access"].contains($0.key) } }
+                result["agents"] = team.map(publicMember)
             case "run":
-                let name = try label(o, "agent")
-                guard let agent = team.first(where: { $0["name"] as? String == name }) else {
-                    throw WorkspaceError.forbidden
+                var prior: Object?
+                if o["resumeSessionId"] != nil {
+                    let key = try string(o, "resumeSessionId")
+                    guard
+                        let record = try store.run(
+                            """
+                            SELECT s.id,s.cwd,s.nativeId,s.resumable,t.agentId,t.conversation,t.snapshot,t.ended
+                            FROM agent_tasks t JOIN sessions s ON s.id=t.id
+                            WHERE t.conversation=? AND t.continued=0 AND s.parentId=?
+                            """, [key, parent]
+                        ).first
+                    else { throw WorkspaceError.forbidden }
+                    prior = record
                 }
-                let task = try enqueue(parent, [agent], content(o, "query"), turn: turn, options: o)[0]
+                let agent = try resolveAgent(o, team, prior: prior)
+                let task = try enqueue(parent, [agent], content(o, "query"), turn: turn, options: o, prior: prior)[0]
                 if o["async"] as? Bool != true {
                     try waitFor(task.id, nil, complete)
                     return
                 }
-                result = ["id": task.id, "taskId": task.id, "status": task.started ? "running" : "queued"]
+                result = [
+                    "id": task.id, "taskId": task.id, "sessionId": task.conversation,
+                    "status": task.started ? "running" : "queued",
+                ]
             case "tasks", "status", "wait", "result", "cancel":
                 let permitted = Set(team.compactMap { $0["id"] as? String })
-                let rows = try taskRows(parent).filter { permitted.contains($0["agentId"] as? String ?? "") }
                 if op == "tasks" {
-                    result["tasks"] = rows
+                    result["tasks"] = try taskRows(parent).filter {
+                        permitted.contains($0["agentId"] as? String ?? "")
+                    }
                     break
                 }
                 let id = try string(o, "id")
-                guard let row = rows.first(where: { $0["id"] as? String == id }) else {
+                guard let row = try taskRows(parent, id: id).first,
+                    permitted.contains(row["agentId"] as? String ?? "")
+                else {
                     throw WorkspaceError.forbidden
                 }
                 if op == "wait" {
@@ -280,7 +333,7 @@ extension AIWorkspace {
                 }
                 if op == "cancel", let task = jobs.first(where: { $0.id == id }) {
                     stopTask(task, "cancelled")
-                    result = ["id": id, "status": "cancelled"]
+                    result = ["id": id, "taskId": id, "sessionId": task.conversation, "status": "cancelled"]
                     break
                 }
                 if op == "result" || op == "cancel" {

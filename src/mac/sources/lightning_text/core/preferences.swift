@@ -47,7 +47,7 @@ struct EditorSettings: Equatable {
     }
     static let diagramKeepAliveRange = 0...3600
     var diagramKeepAliveSeconds = 60
-    var showDiagramButton = true // Legacy default until DrawIO has a registry entry.
+    var showDiagramButton = false // Legacy default until DrawIO has a registry entry.
     var pluginIconOrder: [String] = []
     var highlightOccurrences: Bool = true
     var showIndentGuides: Bool = true

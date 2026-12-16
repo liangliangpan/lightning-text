@@ -360,7 +360,7 @@ enum ChromeTest {
         check("no arrows when tabs fit", buttons.allSatisfy(\.isHidden))
         let plus = bar.newTabButton
         func creationButtonsAdjacent() -> Bool {
-            plus.frame.maxX == bar.diagramButton?.frame.minX &&
+            plus.frame.maxX == bar.creationButtons.first { $0.identifier?.rawValue == PluginLibrary.aiID }?.frame.minX &&
                 zip(bar.creationButtons, bar.creationButtons.dropFirst()).allSatisfy { $0.frame.maxX == $1.frame.minX } &&
                 bar.creationButtons.allSatisfy { button in
                     !button.isHidden && button.frame.maxX <= bar.windowDragView.frame.minX &&

@@ -104,17 +104,50 @@ enum AIWorkspaceTest {
             try #"""
             #!/usr/bin/python3
             import sys, json
+            resumed=False
             for line in sys.stdin:
                 r=json.loads(line)
                 if 'id' not in r: continue
                 m=r.get('method')
                 answer={}
                 if m=='initialize': answer={'protocolVersion':1,'agentCapabilities':{'sessionCapabilities':{'resume':{}}}}
-                if m=='session/new': answer={'sessionId':'demo'}
+                if m in ('session/new','session/resume'):
+                    resumed=m=='session/resume'
+                    if resumed: assert r['params']['sessionId']=='demo'
+                    answer=dict(sessionId='demo',configOptions=[
+                      dict(id='model',category='model',currentValue='alpha',options=[dict(value=x,name=x) for x in ('alpha','beta')]),
+                      dict(id='effort',category='thought_level',currentValue='low',options=[dict(value=x,name=x) for x in ('low','high')])])
                 if m=='session/prompt':
                     context, user = r['params']['prompt']
                     import time, os, pathlib
-                    if user['text']=='lead-task':
+                    if user['text']=='temporary-lead':
+                        import subprocess
+                        assert 'aihub run NAME' not in context['text'] and 'aihub run --temp' in context['text']
+                        def invoke(*args,text=None,success=True):
+                            p=subprocess.run(['aihub',*args,'--json'],input=text,text=True,capture_output=True,timeout=6)
+                            assert (p.returncode==0)==success,(args,p.stderr,p.stdout)
+                            return json.loads(p.stdout)
+                        roster=invoke('agents')['agents']
+                        assert len(roster)==2 and all('name' not in x for x in roster)
+                        assert invoke('run','--temp','t8','unknown',success=False)['error']=='AI_COLLAB_DENIED'
+                        assert invoke('run','t1','unknown',success=False)['error']=='AI_COLLAB_DENIED'
+                        assert invoke('run','--harness','dsh','--model','alpha','--effort','low','no',success=False)['error']=='AI_COLLAB_DENIED'
+                        assert invoke('run','--harness','dsh','--model','alpha','no',success=False)['error']=='AI_COLLAB_DENIED'
+                        for args in [('--temp','t1','--model','alpha'),('--temp','t1','--temp','t2'),('--temp','t1','--access','full-access')]:
+                            invoke('run',*args,'no',success=False)
+                        first=invoke('run','--harness','dsh','--model','alpha','--effort','high','--title','First review','--stdin',text='temp-first')
+                        session=first['sessionId']
+                        assert first['text']=='child answer' and session!=first['taskId']
+                        assert invoke('status',first['taskId'])['sessionId']==session
+                        task=invoke('run','--resume-session-id',session,'temp-follow','--title','Revise','--async')
+                        assert task['sessionId']==session and task['taskId']!=first['taskId']
+                        assert invoke('run','--resume-session-id',session,'busy',success=False)['error']=='AI_BUSY'
+                        invoke('run','--resume-session-id',session,'--temp','t1','ambiguous',success=False)
+                        assert invoke('wait',task['taskId'])['sessionId']==session
+                        nextjob=invoke('run','--temp','t1','temp-first')
+                        assert nextjob['sessionId']!=session and len(invoke('tasks')['tasks'])==3
+                        (pathlib.Path(__file__).parent/'temp-returned').touch()
+                    elif user['text']=='lead-task':
                         import subprocess
                         assert 'AI Hub collaboration' in context['text'] and 'child-role' not in context['text']
                         def invoke(*args,text=None,success=True,env=None):
@@ -155,9 +188,10 @@ enum AIWorkspaceTest {
                         assert decision['result']['outcome']['optionId']=='reject'
                         print(json.dumps(dict(id=r['id'],result=dict(stopReason='end_turn'))),flush=True)
                         continue
-                    elif user['text']=='审核':
-                        assert 'child-role' in context['text'] and 'AIHUB_GRANT' not in os.environ
-                        time.sleep(.15)
+                    elif user['text'] in ('审核','temp-first','temp-follow'):
+                        assert ('child-role' in context['text'])==(user['text']=='审核') and 'AIHUB_GRANT' not in os.environ
+                        assert resumed==(user['text']=='temp-follow')
+                        time.sleep(.75 if resumed else .15)
                         answer={'stopReason':'end_turn'}
                         update={'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'child answer'}}
                         print(json.dumps(dict(method='session/update',params=dict(sessionId='demo',update=update))),flush=True)
@@ -210,7 +244,12 @@ enum AIWorkspaceTest {
             setenv("PATH", home.path + ":/usr/bin:/bin", 1)
             let ai = PluginLibrary.aiID
             let data = paths.root.appendingPathComponent("aihub/workspace.sqlite3")
-            check(library.enabled(ai) == nil && library.plugins.contains(where: { $0.isAI }), "opt-in")
+            check(library.enabled(ai)?.pinned == true && controller.tabBarForPreview.creationButtons.contains {
+                $0.identifier?.rawValue == ai
+            }, "AI Hub starts enabled with its icon")
+            check(controller.activeWebEditor == nil && !fm.fileExists(atPath: data.path), "default remains lazy")
+            try library.update(ai) { $0.enabled = false }
+            check(PluginLibrary(directory: paths.plugins).enabled(ai) == nil, "explicit disable survives relaunch")
             controller.newPlugin(ai)
             check(controller.activeWebEditor == nil && !fm.fileExists(atPath: data.path), "no disabled work")
             try library.update(ai) { $0.enabled = true }
@@ -417,7 +456,36 @@ enum AIWorkspaceTest {
             }
             js("window.q=id=>document.getElementById(id);q('newSession').click()")
             expect("!q('provider').disabled && !q('useTeam').checked","collaboration defaults off")
-            js("q('provider').value='dsh';q('provider').dispatchEvent(new Event('change'));q('hubSettings').click()")
+            js("q('provider').value='dsh';q('provider').dispatchEvent(new Event('change'));q('teamPick').click()")
+            expect("q('teamDialog').open && q('namedLabel').hidden && q('tempAccess').value==='read-only'","empty registry picker")
+            js("q('teamDefaults').click()")
+            expect("!document.querySelector('[data-provider=dsh] input:checked') && document.querySelector('#temporaryRows input:checked')","defaults exclude lead")
+            js("q('teamClear').click();q('teamSearch').value='alpha';q('teamSearch').dispatchEvent(new Event('input'))")
+            expect("q('temporaryRows').querySelectorAll('.tempRow').length===1","search by cached model")
+            js("q('temporaryRows').querySelector('input').click();window.eff=()=>q('temporaryRows').querySelector('select');eff().value='high';eff().dispatchEvent(new Event('change'));q('teamSearch').value='';q('teamSearch').dispatchEvent(new Event('input'))")
+            js("document.querySelector('#temporaryRows [data-provider=dsh] input').click()")
+            expect("q('temporaryRows').querySelectorAll('input:checked').length===2 && q('tempAccess').lastChild.disabled","multi-model selection and unsupported access")
+            screenshot("-temporary")
+            js("q('teamOK').click()")
+            expect("!q('teamDialog').open && q('useTeam').checked && q('teamPick').innerText.includes('2')","confirmed temporary team")
+            js("q('prompt').value='temporary-lead';q('prompt').dispatchEvent(new Event('input'));q('send').click()")
+            guard wait({ fm.fileExists(atPath: home.appendingPathComponent("temp-returned").path) }) else {
+                print("AI FAIL temporary CLI",js("document.body.innerText.slice(-680)"))
+                return 1
+            }
+            expect("!busy(current) && document.querySelectorAll('.jobCard .jobRow.idle').length===3","temporary CLI and follow-up")
+            js("document.querySelector('.jobCard').open=true")
+            expect("q('messages').innerText.includes('Revise') && q('messages').innerText.includes('high')","expanded follow-up title and model")
+            js("document.querySelector('.jobCard .jobRow').click()")
+            expect("document.querySelector('.childId')?.innerText.includes('sessionId')","child conversation ID visible")
+            js("document.querySelector('.childTurns button:last-child').click()")
+            expect("q('taskBody').innerText.includes('temp-follow') && q('taskHead').innerText.includes('2 / 2')","navigate related tasks")
+            screenshot("-resumed")
+            js("q('newSession').click()")
+            expect("!q('provider').disabled && !q('useTeam').checked","next chat remains opt-in")
+            js("q('teamPick').click()")
+            expect("q('teamDialog').open && q('temporaryRows').querySelectorAll('input:checked').length===2 && Array.from(q('temporaryRows').querySelectorAll('select')).some(s=>s.value==='high')","remember confirmed combinations")
+            js("q('teamClear').click();q('teamCancel').click();q('provider').value='dsh';q('provider').dispatchEvent(new Event('change'));q('hubSettings').click()")
             expect("q('agentSettings').open && document.querySelector('#settingsContent .primary')","agent settings")
             js("document.querySelector('#settingsContent .primary').click()")
             expect("q('agentName') && q('agentPrompt').value==='' && q('agentAccess').value==='read-only'","new role defaults")
@@ -426,7 +494,8 @@ enum AIWorkspaceTest {
             js("document.querySelector('#settingsContent .primary').click()")
             expect("document.querySelector('.agentInfo')?.innerText.includes('Review')","agent registered")
             js("q('exitSettings').click();q('useTeam').click()")
-            expect("q('teamDialog').open && document.querySelector('#teamRows input:checked')","opt in to collaboration")
+            expect("q('teamDialog').open && document.querySelector('#teamRows input')","opt in to collaboration")
+            js("q('teamClear').click();q('teamRows').querySelector('input').click()")
             js("q('teamOK').click()")
             expect("q('useTeam').checked","per-session team enabled")
             js("q('prompt').value='lead-task';q('prompt').dispatchEvent(new Event('input'));q('send').click()")

@@ -178,12 +178,28 @@ const crew = (() => {
     $('manageAgents').onclick = showList
     $('manageLimits').onclick = showLimits
   }
-  let draftTeam = [], tasks = [], selectedId = '', pending, request = 0, detail = 0, clock
+  const emptyTeam = () => ({agents:[],temporary:[],access:'read-only'})
+  let draftTeam = emptyTeam(), tasks = [], selectedId = '', pending, request = 0, detail = 0, clock
   const active = job => ['running','queued','waiting'].includes(job.status)
-  const team = () => current ? (current.team || '').split(',').filter(Boolean) : draftTeam
+  const decode = s => ({
+    agents:(s.team || '').split(',').filter(id=>id && !/^t\d+$/.test(id)),
+    temporary:s.temporary || [], access:s.temporary?.[0]?.access || 'read-only'
+  })
+  const selection = () => current ? decode(current) : draftTeam
+  const total = s => s.agents.length + s.temporary.length
+  const accessName = v => v==='full-access' ? t('Full Access','完全访问') :
+    v==='workspace-write' ? t('Workspace write','工作区可写') : t('Read only','只读')
+  const modelName = (p,m) => m ? p?.modelLabels?.[m] || m : t('Default model','默认模型')
+  function taskLabel(a) {
+    const p = providers.find(p=>p.id===a.provider)
+    return [p?.name || a.provider,modelName(p,a.model),a.effort].filter(Boolean).join(' · ')
+  }
+  function manualMembers() {
+    return available().concat((current?.temporary || []).filter(a=>a.available).map(a=>({...a,description:taskLabel(a)})))
+  }
   function renderTeam() {
-    const count = available().filter(a => team().includes(a.id)).length
-    $('useTeam').checked = !!team().length
+    const count = total(selection())
+    $('useTeam').checked = !!count
     $('useTeam').disabled = submitting || loading
     $('teamPick').textContent = count ? count+' '+t('agents','个智能体')+' ▾' : '▾'
     $('teamPick').disabled = submitting || loading
@@ -198,7 +214,7 @@ const crew = (() => {
     $('tasksTab').textContent = t('Agents','子任务')+(live ? ' · '+live : '')
   }
   function reset() {
-    draftTeam = []
+    draftTeam = emptyTeam()
     tasks = []
     selectedId = ''
     ++request
@@ -211,19 +227,168 @@ const crew = (() => {
     $('taskApproval').hidden = true
     renderTeam()
   }
-  async function applyTeam(id,ids) {
-    if (id) {
-      await api('team',{id,agents:ids})
-      if (current?.id === id) current.team = ids.join(',')
-    } else if (!current) draftTeam = ids
+  async function applyTeam(id,choice) {
+    const saved = await api('team',{id:id||'', ...choice})
+    if (id && current?.id === id) Object.assign(current,saved)
+    else if (!id && !current) draftTeam = choice
     renderTeam()
     refreshSoon()
   }
-  function confirmAgents(ids,query,run) {
+
+  // All changes stay local until Done, including shortcuts and access changes.
+  function picker(dialog,initial,lead,confirm) {
+    const search = $('teamSearch'), tree = $('temporaryRows'), named = $('teamRows'), scope = $('tempAccess')
+    const selected = initial.temporary.map(({provider,model,effort})=>({provider,model,effort}))
+    const open = new Set(selected.map(a=>a.provider))
+    const checked = () => Array.from(named.querySelectorAll('input:checked'),c=>c.value)
+    const folded = new Set()
+    const levels = (p,model) => p?.modelEfforts?.[model || p.preferredModel] ?? p?.efforts ?? []
+    const match = (a,p,m) => a.provider===p.id && a.model===m
+    const showError = text => {
+      $('teamAlert').textContent = text
+      $('teamAlert').hidden = !text
+    }
+    search.placeholder = t('Search agents, harnesses or models','搜索智能体、Harness 或模型')
+    search.setAttribute('aria-label',search.placeholder)
+    search.value = ''
+    $('teamDefaults').textContent = t('Other harness defaults','全选其他 Harness 默认模型')
+    tip($('teamDefaults'),t('Add all defaults except the lead harness','添加除主会话之外的所有默认模型'))
+    $('teamClear').textContent = t('Clear','清空')
+    $('teamRefresh').textContent = t('Refresh','刷新模型')
+    $('teamScope').querySelector('span').textContent = t('Temporary access','临时智能体权限')
+    $('namedLabel').textContent = t('Saved agents','预定义智能体')
+    options(scope,['read-only','workspace-write','full-access'].map(v=>[v,accessName(v)]),initial.access)
+    function update() {
+      const n = selected.length + checked().length
+      const missing = selected.filter(a=>{
+        const p = providers.find(p=>p.id===a.provider)
+        return !p || a.model && !p.models?.includes(a.model) || a.effort && !levels(p,a.model).includes(a.effort)
+      })
+      const unsupported = selected.filter(a=>!providers.find(p=>p.id===a.provider)?.fullAccessMode)
+      const full = selected.length && scope.value==='full-access'
+      $('teamScope').hidden = !selected.length
+      scope.querySelector('[value="full-access"]').disabled = !!unsupported.length && !full
+      $('teamOK').textContent = t('Done','完成')+' ('+n+')'
+      $('teamOK').disabled = !!missing.length || !!(full && unsupported.length) || selected.length>64
+      $('teamWarning').textContent = t('Selected harnesses can receive tasks, shared memory and the workspace path. Usage may incur charges.',
+        '所选服务可收到任务、全局记忆和工作目录路径，可能消耗额度。') +
+        (full ? t(' Full Access can edit outside the workspace and run commands without asking.',
+                  '完全访问可在工作区外修改文件，无需逐次确认即可执行命令。') :
+          selected.length && scope.value==='workspace-write' ? t(' Editing follows each harness’s own permissions.','写入范围受各 Harness 自身权限控制。') : '')
+      $('teamWarning').classList.toggle('danger',!!full)
+      showError(missing.length ? t('Unavailable. Deselect or refresh. ','组合不可用，请取消勾选或刷新。')+missing.map(taskLabel).join(', ') :
+        full && unsupported.length ? t('Full Access unsupported by ','以下服务不支持完全访问 ')+[...new Set(unsupported.map(a=>a.provider))].join(', ') :
+        selected.length>64 ? t('Choose up to 64 temporary agents.','最多选择 64 个临时智能体。') : '')
+    }
+    function render() {
+      const term = search.value.trim().toLowerCase()
+      const matches = text => text.toLowerCase().includes(term)
+      const list = providers.slice()
+      for (const a of selected) {
+        if (!list.some(p=>p.id===a.provider)) list.push({id:a.provider,name:a.provider,gone:true})
+      }
+      tree.replaceChildren()
+      for (const p of list) {
+        const choices = selected.filter(a=>a.provider===p.id)
+        const all = [...new Set(['',...(p.models||[]),...choices.map(a=>a.model)])]
+        const models = all.filter(m=>matches([p.id,p.name,m,modelName(p,m)].join(' ')))
+        if (!models.length) continue
+        const box = el('details','providerGroup')
+        box.dataset.provider = p.id
+        box.open = !!term || !folded.has(p.id) && (open.has(p.id) || !!choices.length || list.length===1)
+        const heading = el('summary')
+        heading.append(el('b','',p.name),el('small','',p.id===lead?t('Lead','主会话'):''),
+          el('span','',choices.length ? String(choices.length) : ''))
+        box.append(heading)
+        box.ontoggle=()=>{
+          if (term || !box.isConnected) return
+          if (box.open) { open.add(p.id); folded.delete(p.id) }
+          else { open.delete(p.id); folded.add(p.id) }
+        }
+        for (const model of models) {
+          const item = selected.find(a=>match(a,p,model))
+          const row = el('section','tempRow')
+          const label = el('label'), input = el('input')
+          const missing = p.gone || !!model && !p.models?.includes(model)
+          input.type = 'checkbox'
+          input.value = model
+          input.checked = !!item
+          input.disabled = !!missing && !item
+          input.onchange=()=>{
+            if (item) selected.splice(selected.indexOf(item),1)
+            else selected.push({provider:p.id,model,effort:''})
+            open.add(p.id)
+            render()
+            Array.from(tree.querySelectorAll('input')).find(i=>i.value===model && i.closest('details').dataset.provider===p.id)?.focus({preventScroll:true})
+          }
+          const name = el('span','',modelName(p,model))
+          tip(name,model || name.textContent)
+          label.append(input,name)
+          row.append(label)
+          const values = levels(p,model)
+          if (missing) row.append(el('small','danger',t('Unavailable','不可用')))
+          else if (item && (values.length || item.effort)) {
+            const select = el('select')
+            select.setAttribute('aria-label',name.textContent+' · '+word('effort'))
+            const opts = [['',t('Auto effort','默认思考强度')],...values.map(v=>[v,v])]
+            if (item.effort && !values.includes(item.effort)) opts.push([item.effort,item.effort+' ×'])
+            options(select,opts,item.effort)
+            select.onchange=()=>{ item.effort=select.value; update() }
+            row.append(select)
+          }
+          box.append(row)
+        }
+        if (!p.models?.length && !p.gone) box.append(el('small','note',t('More models may appear after the first chat.','首次会话后可能会显示更多模型。')))
+        tree.append(box)
+      }
+      if (tree.children.length) tree.prepend(el('strong','',t('Temporary agents','临时智能体')))
+      for (const row of named.children) row.hidden = !matches(row.innerText || row.textContent)
+      $('namedLabel').hidden = !named.querySelector('label:not([hidden])')
+      $('teamEmpty').textContent = t('No matches','没有匹配项')
+      $('teamEmpty').hidden = !!tree.children.length || !$('namedLabel').hidden
+      update()
+    }
+    $('teamDefaults').onclick=()=>{
+      for (const p of providers) {
+        if (p.id!==lead && !selected.some(a=>match(a,p,''))) selected.push({provider:p.id,model:'',effort:''})
+      }
+      search.value=''
+      render()
+    }
+    $('teamClear').onclick=()=>{
+      selected.length=0
+      for (const c of named.querySelectorAll('input')) c.checked=false
+      search.value=''
+      render()
+    }
+    $('teamRefresh').onclick=attempt(async()=>{ await refreshStats(true); if (dialog.open) render() })
+    scope.onchange = named.onchange = update
+    search.oninput = render
+    $('teamOK').onclick=attempt(async()=>{
+      $('teamOK').disabled=true
+      try {
+        await confirm({agents:checked(),temporary:selected,access:scope.value})
+        dialog.close()
+      } catch(e) { update(); showError(word(e.message || String(e))) }
+    })
+    const catalog = () => JSON.stringify(providers.map(p=>[p.id,p.models,p.efforts,p.modelEfforts,p.fullAccessMode]))
+    let signature = catalog()
+    dialog.redraw = () => {
+      const next = catalog()
+      if (signature !== next) { signature = next; render() }
+    }
+    render()
+    $('teamScroll').scrollTop=0
+  }
+  function confirmAgents(ids,query,run,initial,lead) {
     const dialog = $('teamDialog')
     const list = $('teamRows')
     const checks = []
-    const items = available()
+    const items = query ? manualMembers() : available()
+    dialog.classList.toggle('picking',!query)
+    for (const key of ['teamTools','temporaryRows','namedLabel','teamScope','teamEmpty','teamAlert']) $(key).hidden = !!query
+    $('teamWarning').classList.remove('danger')
+    list.onchange = null
     $('teamTitle').textContent = query ? t('Run agent tasks','运行子任务') : t('Multi-agent collaboration','多 Agent 协作')
     $('teamWarning').textContent = query ?
       t('Send this task, shared memory and the working folder to the selected harnesses? This may use quota.',
@@ -244,32 +409,44 @@ const crew = (() => {
       const info = el('span','')
       const provider = providers.find(p=>p.id===a.provider)
       info.append(el('b','',a.name),el('small','',a.description))
-      const access = a.access === 'read-only' ? t('Read only','只读') : t('May edit','可写')
+      const access = accessName(a.access)
       row.append(input,info,el('small','',(provider?.name || a.provider)+' · '+access))
       list.append(row)
     }
-    if (!items.length) list.append(el('p','note',t('Create or enable an agent in Settings.','请先在设置中新增或启用智能体。')))
-    $('teamOK').textContent = query ? t('Run','运行') : word('ok')
-    $('teamOK').disabled = !!query && !checks.length
-    $('teamOK').onclick = attempt(async () => {
-      const selected = checks.filter(c=>c.checked).map(c=>c.value)
-      if (query && !selected.length) return
-      dialog.close()
-      await run(selected)
-    })
-    dialog.onclose = () => { $('teamQuery').textContent = ''; renderTeam() }
+    if (query) {
+      $('teamOK').textContent = t('Run','运行')
+      $('teamOK').disabled = !checks.length
+      $('teamOK').onclick = attempt(async () => {
+        const selected = checks.filter(c=>c.checked).map(c=>c.value)
+        if (!selected.length) return
+        dialog.close()
+        await run(selected)
+      })
+    } else picker(dialog,initial,lead,run)
+    dialog.onclose = () => {
+      dialog.redraw = null
+      $('teamQuery').textContent = ''
+      renderTeam()
+    }
     dialog.showModal()
-    $('teamCancel').focus()
+    if (!query) {
+      const anchor = $('teamPick').getBoundingClientRect()
+      dialog.style.setProperty('--team-x',Math.max(8,Math.min(anchor.left-55,innerWidth-dialog.offsetWidth-10))+'px')
+      dialog.style.setProperty('--team-bottom',Math.max(8,Math.min(65,innerHeight-anchor.top+6))+'px')
+      $('teamSearch').focus()
+    } else $('teamCancel').focus()
   }
   async function chooseTeam(session = current) {
     const id = session?.id
-    const ids = id && id !== current?.id ? (await api('taskList',{id})).team.split(',').filter(Boolean) : team()
-    confirmAgents(ids.length ? ids : available().map(a=>a.id),null,chosen=>applyTeam(id,chosen))
+    const live = id && id !== current?.id ? decode(await api('taskList',{id})) : selection()
+    const recent = (await api('agentList')).recent
+    const initial = total(live) ? live : recent?.agents ? recent : emptyTeam()
+    confirmAgents(initial.agents,null,chosen=>applyTeam(id,chosen),initial,session?.provider || selected.provider)
   }
   function suggest() {
     const box = $('prompt')
     if (!/^\/[\p{L}\p{N}_-]*$/u.test(box.value) || box.selectionStart !== box.value.length) return false
-    const names = available().map(a => [a.name,a.description])
+    const names = manualMembers().map(a => [a.name,a.description])
     if (names.length > 1) names.push(['all',t('Choose several agents','选择多个智能体')])
     const rows = names.filter(([name]) => name.toLowerCase().startsWith(box.value.slice(1).toLowerCase())).map(([name,desc]) =>
       ['team','/'+name+' · '+desc,() => {
@@ -285,9 +462,9 @@ const crew = (() => {
     const match = /^\/([\p{L}\p{N}_-]+)(?:\s+([\s\S]*))?$/u.exec(text)
     if (!match) return false
     const name = match[1].toLowerCase()
-    const known = agents.find(a=>a.name.toLowerCase()===name)
+    const known = agents.concat(current?.temporary || []).find(a=>a.name.toLowerCase()===name)
     if (!known && name !== 'all') return false
-    const ids = available().filter(a=>!known || known.id===a.id).map(a=>a.id)
+    const ids = manualMembers().filter(a=>!known || known.id===a.id).map(a=>a.id)
     if (!ids.length) throw Error('AI_PROVIDER_UNAVAILABLE')
     if (!match[2]?.trim()) throw Error(t('Enter a task after the agent name.','请在智能体名称后输入任务。'))
     propose(ids,match[2].trim(),true)
@@ -304,7 +481,7 @@ const crew = (() => {
       try {
         if (!current) {
           const title = Array.from(query.split('\n')[0]).slice(0,60).join('')
-          current = await api('create',{...edited(),title,agents:team()})
+          current = await api('create',{...edited(),title,...selection()})
           $('welcome').hidden = true
           $('search').value = ''
           collapsed.delete(current.cwd)
@@ -326,7 +503,7 @@ const crew = (() => {
   }
   function bindTeam() {
     $('useTeam').onchange = attempt(() => {
-      if (!$('useTeam').checked) return applyTeam(current?.id,[])
+      if (!$('useTeam').checked) return applyTeam(current?.id,emptyTeam())
       renderTeam()
       return chooseTeam()
     })
@@ -354,8 +531,10 @@ const crew = (() => {
     const timer = el('time')
     timer.dataset.elapsed = job.started || job.created
     timer.dataset.end = job.ended || ''
-    row.append(mark,el('b','',job.name),el('span','',statusName(job.status)),timer)
-    tip(row,job.name+' · '+[job.provider,job.model,job.effort].filter(Boolean).join(' · '))
+    const name = el('b','',job.name)
+    if (job.temporary) name.append(el('small','',taskLabel(job)))
+    row.append(mark,name,el('span','',statusName(job.status)),timer)
+    tip(row,job.name+' · '+taskLabel(job)+' · '+accessName(job.access))
     return row
   }
   function draw() {
@@ -407,6 +586,7 @@ const crew = (() => {
     const data = await api('taskList',{id})
     if (token!==request || current?.id!==id || !visible) return
     current.team = data.team
+    current.temporary = data.temporary
     tasks = data.tasks
     draw()
     viewed()
@@ -456,7 +636,7 @@ const crew = (() => {
     if (token!==detail || $('tasksView').hidden || !visible) return
     head.replaceChildren(el('b','',job.name))
     if (active(job)) head.append(button('stop',word('stop'),()=>api('cancel',{id})))
-    else head.append(button('insert',t('Move to separate conversation','移为独立会话'),() => {
+    else if (!job.continued) head.append(button('insert',t('Move to separate conversation','移为独立会话'),() => {
       ask(t('Move task','移动任务'),'',async () => {
         await api('promoteTask',{id})
         await refresh()
@@ -464,9 +644,25 @@ const crew = (() => {
       },t('Move this task out of this chat?','将本任务移出当前会话，转为独立会话？'))
       $('accept').textContent = t('Move','移动')
     }))
-    const metrics = [job.provider,job.model,job.effort,job.access==='read-only'?t('Read only','只读'):t('Write','可写'),
+    const metrics = [job.provider,job.model,job.effort,accessName(job.access),
       job.used!=null && (job.used+' / '+job.size+' tokens')].filter(Boolean)
     head.append(el('small','',metrics.join(' · ')))
+    if (job.sessionId) {
+      const line = el('small','childId','sessionId · '+job.sessionId)
+      tip(line,job.continued ? t('Continued in another task','已在后续任务中继续') :
+        job.resumable ? t('Available for follow-up','可继续派发任务') : t('Resume not available','暂不支持续聊'))
+      head.append(line)
+      const chain = tasks.filter(task=>task.sessionId===job.sessionId).reverse()
+      if (chain.length > 1) {
+        const index = chain.indexOf(job), nav = el('section','childTurns')
+        const prev = button('back',t('Previous task','上一轮任务'),()=>showTask(chain[index-1].id))
+        const next = button('next',t('Next task','下一轮任务'),()=>showTask(chain[index+1].id))
+        prev.disabled = !index
+        next.disabled = index===chain.length-1
+        nav.append(prev,el('span','',t('Turn ','轮次 ')+(index+1)+' / '+chain.length),next)
+        head.append(nav)
+      }
+    }
     const follow = !same || body.scrollHeight - body.scrollTop - body.clientHeight < 60
     body.dataset.task = id
     // Preserve earlier pages, expansion and scroll position when a live task emits a state event.
@@ -525,5 +721,5 @@ const crew = (() => {
     else body.append(node)
     if (follow) body.scrollTop = body.scrollHeight
   }
-  return {bind,language,load,chooseTeam,team,renderTeam,reset,command,suggest,leavePanel,event,schedule}
+  return {bind,language,load,chooseTeam,selection,renderTeam,reset,command,suggest,leavePanel,event,schedule}
 })()

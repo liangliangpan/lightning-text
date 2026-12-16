@@ -33,6 +33,7 @@ const words = {
   remember:['Save to global memory','记入全局记忆'],
   MEMORY_CONFLICT:['Save your memory edits first.','请先保存尚未完成的记忆编辑。'],
   AI_MEMORY_ERROR:['Check memory files. Use regular UTF-8 files up to 64 KiB.','请检查记忆文件，需为不超过 64 KiB 的 UTF-8 普通文件。'],
+  AI_RESUME_UNAVAILABLE:['This child session cannot resume.','该子会话无法继续。'],
   AI_COLLAB_DENIED:['Delegation is not allowed for this session.','该会话未授权此协作任务。'],
   AI_AGENT_EXISTS:['Choose a different agent name.','智能体名称已存在，请更换名称。'],
   AI_INVALID_REQUEST:['Invalid request','无效请求'], AI_NOT_FOUND:['Conversation or file not found','未找到会话或文件'],
@@ -316,6 +317,7 @@ async function refreshStats(manual = false) {
   try {
     const result = await api('stats',manual ? {refresh:true} : {})
     providers = result.providers
+    $('teamDialog').redraw?.()
     if (manual) await crew.load()
     renderStats()
     controls()
@@ -427,6 +429,7 @@ async function refresh() {
   const state = await api('state',{query:$('search').value.trim()})
   if (request !== stateRequest) return
   ;({groups,sessions,providers,directories} = state)
+  $('teamDialog').redraw?.()
   if (!selected.cwd) selected.cwd = state.project || directories[0] || ''
   const session = current && sessions.find(s => s.id === current.id)
   if (session) {
@@ -756,7 +759,7 @@ async function send(retry) {
   try {
     if (!current) {
       const title = Array.from(text.trim().slice(0,512).replace(/[\x00-\x1f]+/g,' ')).slice(0,60).join('') || selected.provider
-      current = await api('create',{...edited(),title,agents:crew.team()})
+      current = await api('create',{...edited(),title,...crew.selection()})
       $('welcome').hidden = true
       $('search').value = ''
       collapsed.delete(current.cwd)

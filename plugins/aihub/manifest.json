@@ -1,12 +1,12 @@
 {
   "id": "org.lightningtext.ai",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "apiVersion": 2,
   "name": {"en":"AI Hub","zh-Hans":"AI Hub"},
   "kind": "tool",
   "entry": "index.html",
   "icon": {"symbol":"sparkles"},
-  "defaultEnabled": false,
+  "defaultEnabled": true,
   "defaultPinned": true,
   "permissions": []
 }

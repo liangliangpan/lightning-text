@@ -3,7 +3,8 @@ import Foundation
 
 func jsonText(_ object: Any) throws -> String {
     String(
-        decoding: try JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes]),
+        decoding: try JSONSerialization.data(
+            withJSONObject: object, options: [.withoutEscapingSlashes, .sortedKeys]),
         as: UTF8.self)
 }
 
@@ -12,11 +13,14 @@ enum AgentCLI {
     static let usage = """
         aihub agents | tasks | status ID | wait ID | result ID | cancel ID
         aihub run NAME QUERY [--async] [--timeout SECONDS] [--cwd DIR]
-        aihub run NAME --stdin [--async]
+        aihub run --temp t1 QUERY [--title TITLE]
+        aihub run --harness ID [--model ID] [--effort LEVEL] QUERY [--title TITLE]
+        aihub run --resume-session-id SESSION_ID QUERY [--title TITLE]
+        Any run accepts --stdin instead of QUERY, --async, --timeout and --cwd.
         Add --json for structured output. Requires an authorized AI Hub session.
         """
     static func run(_ args: [String]) -> Never {
-        if args == ["--codex-tools"] { serveCodex() }
+        if args.first == "--codex-tools" { serveCodex(args.dropFirst().first ?? "named") }
         let json = args.contains("--json")
         func fail(_ reason: String) -> Never {
             if json {
@@ -38,6 +42,17 @@ enum AgentCLI {
                 switch arg {
                 case "--json": break
                 case "--async", "--stdin": opts[String(arg.dropFirst(2))] = true
+                case "--resume-session-id", "--resumeSessionId":
+                    guard op == "run", opts["resumeSessionId"] == nil, let value = it.next(),
+                        UUID(uuidString: value) != nil
+                    else { fail(usage) }
+                    opts["resumeSessionId"] = value
+                case "--temp", "--harness", "--model", "--effort", "--title":
+                    let key = String(arg.dropFirst(2))
+                    guard op == "run", opts[key] == nil, let value = it.next(), !value.isEmpty,
+                        !value.hasPrefix("--")
+                    else { fail(usage) }
+                    opts[key] = value
                 case "--cwd":
                     guard let dir = it.next() else { fail(usage) }
                     opts["cwd"] = URL(fileURLWithPath: dir).standardizedFileURL.path
@@ -47,7 +62,9 @@ enum AgentCLI {
                     }
                     opts["timeout"] = seconds
                 case "--": while let value = it.next() { rest.append(value) }
-                default: rest.append(arg)
+                default:
+                    guard !arg.hasPrefix("--") else { fail(usage) }
+                    rest.append(arg)
                 }
             }
             switch op {
@@ -56,8 +73,13 @@ enum AgentCLI {
                 guard rest.count == 1 else { fail(usage) }
                 opts["id"] = rest[0]
             case "run":
+                let selectors = ["temp", "harness", "resumeSessionId"].filter { opts[$0] != nil }
+                let explicit = !selectors.isEmpty
+                guard selectors.count <= 1,
+                    opts["harness"] != nil || (opts["model"] == nil && opts["effort"] == nil)
+                else { fail(usage) }
                 if opts["stdin"] != nil {
-                    guard rest.count == 1 else { fail(usage) }
+                    guard rest.count == (explicit ? 0 : 1) else { fail(usage) }
                     var data = Data()
                     while let part = try FileHandle.standardInput.read(upToCount: 32768), !part.isEmpty {
                         guard data.count + part.count <= 524288 else { fail("AI_LIMIT") }
@@ -66,15 +88,23 @@ enum AgentCLI {
                     guard let text = String(data: data, encoding: .utf8) else { fail(usage) }
                     rest.append(text)
                 }
-                guard rest.count == 2 else { fail(usage) }
-                opts["agent"] = rest[0]
-                opts["query"] = rest[1]
+                guard rest.count == (explicit ? 1 : 2) else { fail(usage) }
+                if !explicit { opts["agent"] = rest[0] }
+                opts["query"] = rest.last
+                opts["stdin"] = nil
             default: fail(usage)
             }
             let response = try request(opts)
             if let error = response["error"] as? String { fail(error) }
             guard let result = response["result"] as? Object else { fail("Missing result") }
-            if !json, let body = result["text"] as? String { print(body) } else { print(try jsonText(result)) }
+            if !json, let body = result["text"] as? String {
+                if let session = result["sessionId"] as? String, let task = result["taskId"] as? String {
+                    print("sessionId=\(session) taskId=\(task)")
+                }
+                print(body)
+            } else {
+                print(try jsonText(result))
+            }
             exit(
                 ["error", "interrupted", "cancelled", "timeout"].contains(result["status"] as? String ?? "")
                     && op != "cancel" ? 1 : 0)
@@ -107,7 +137,7 @@ enum AgentCLI {
 
     // thread/resume cannot register dynamicTools. A private stdio MCP adapter
     // gives pre-existing Codex threads the same tool without changing user config.
-    private static func serveCodex() -> Never {
+    private static func serveCodex(_ kind: String) -> Never {
         guard ProcessInfo.processInfo.environment["AIHUB_GRANT"] != nil else { exit(1) }
         HubSocket.read(.standardInput, limit: 4 << 20) { data in
             guard let msg = try? JSONSerialization.jsonObject(with: data) as? Object, let key = msg["id"] else {
@@ -120,10 +150,10 @@ enum AgentCLI {
                 frame["result"] =
                     [
                         "protocolVersion": params["protocolVersion"] as? String ?? "2025-03-26",
-                        "serverInfo": ["name": "aihub", "version": "1.3"], "capabilities": ["tools": Object()],
+                        "serverInfo": ["name": "aihub", "version": "1.4"], "capabilities": ["tools": Object()],
                     ] as Object
             case "ping": frame["result"] = Object()
-            case "tools/list": frame["result"] = ["tools": [collaborationTool.filter { $0.key != "type" }]]
+            case "tools/list": frame["result"] = ["tools": [collaborationTool(kind).filter { $0.key != "type" }]]
             case "tools/call":
                 guard params["name"] as? String == "aihub", let opts = params["arguments"] as? Object else {
                     frame["error"] = ["code": -32602, "message": "Bad arguments"] as Object

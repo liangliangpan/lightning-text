@@ -3,6 +3,8 @@ from pathlib import Path
 import json
 import os
 import shlex
+import sqlite3
+from contextlib import closing
 import subprocess
 import sys
 import tempfile
@@ -63,11 +65,22 @@ def actor():
         result = {}
         if op == 'initialize':
             result = dict(protocolVersion=1, agentCapabilities={})
+        elif op == 'model/list':
+            result = dict(data=[dict(model='fixture',isDefault=True,supportedReasoningEfforts=[dict(reasoningEffort='high')])])
         elif op in ('thread/start', 'thread/resume'):
             result = dict(thread=dict(id='native'))
+            resumed = op == 'thread/resume'
+            if resumed:
+                assert p['threadId']=='native'
             if 'AIHUB_GRANT' in os.environ and op == 'thread/start':
                 assert p['dynamicTools'][0]['name'] == 'aihub'
-                assert 'Reviewer policy' not in p['developerInstructions']
+                guide = p['developerInstructions']
+                assert 'Reviewer policy' not in guide
+                schema = p['dynamicTools'][0]['inputSchema']['properties']
+                assert ('agent' in schema) == ('aihub run NAME' in guide)
+                assert ('temp' in schema) == ('--temp' in guide)
+            if 'AI Hub sub-agent' in p['developerInstructions']:
+                unrestricted = p['sandbox'] == 'danger-full-access'
         elif op == 'session/new':
             result = dict(sessionId='native')
         elif op in ('turn/start','session/prompt'):
@@ -76,10 +89,35 @@ def actor():
             if 'AIHUB_GRANT' in os.environ:
                 assert 'AI Hub collaboration' in context['text']
                 emit(id=key,result=dict(turn=dict(id='T')))
+                if value.startswith('follow '):
+                    _,session,expected = value.split()
+                    assert '--resume-session-id' in context['text']
+                    args = dict(op='run',resumeSessionId=session,query='second turn',title='Fix review')
+                    emit(id='resume',method='item/tool/call',params=dict(threadId='native',turnId='T',tool='aihub',arguments=args))
+                    continue
+                if value in ('temporary','mixed'):
+                    text = context['text']
+                    assert ('aihub run NAME' in text) == (value == 'mixed')
+                    assert ('Review changes' in text) == (value == 'mixed')
+                    assert 'aihub run --temp' in text and 'aihub run --harness' in text
+                    assert 'fixture' in text and 'high' in text
+                    args = dict(op='run',temp='t1',query='temporary-child',title='Parallel review')
+                    emit(id='dynamic-temp', method='item/tool/call', params=dict(
+                        threadId='native',turnId='T',tool='aihub',arguments=args))
+                    continue
+                assert '--temp' not in context['text']
                 emit(id='dynamic', method='item/tool/call', params=dict(threadId='native',turnId='T',tool='aihub',
                       arguments=dict(op='run',agent='审查',query='child')))
                 continue
-            assert 'Reviewer policy' in context['text']
+            if value in ('temporary-child','elevated','second turn'):
+                assert resumed == (value=='second turn')
+                assert 'Reviewer policy' not in context['text']
+                assert unrestricted == (value=='elevated')
+                assert p['sandboxPolicy']['type'] == ('dangerFullAccess' if unrestricted else 'readOnly')
+                assert p['approvalPolicy'] == ('never' if unrestricted else 'on-request')
+                assert p['model']=='fixture' and p['effort']=='high'
+            elif value!='unsupported':
+                assert 'Reviewer policy' in context['text']
             assert 'AI Hub collaboration' not in context['text']
             if value.startswith('slow'):
                 time.sleep(4)
@@ -98,10 +136,19 @@ def actor():
             emit(method='session/update',params=dict(sessionId='native',update=dict(sessionUpdate='agent_message_chunk',
                  content=dict(type='text',text='result '+value))))
             result = dict(stopReason='end_turn')
-        elif key == 'dynamic':
+        elif key=='resume':
+            reply = json.loads(r['result']['contentItems'][0]['text'])
+            if expected=='ok':
+                assert reply['text']=='result second turn' and reply['sessionId']==session
+                assert reply['taskId'] != session
+            else:
+                assert reply.get('error') == expected
+            complete('followed')
+            continue
+        elif key in ('dynamic','dynamic-temp'):
             assert r['result']['success']
             task = json.loads(r['result']['contentItems'][0]['text'])
-            assert task['text'] == 'result child'
+            assert task['text'] == ('result child' if key=='dynamic' else 'result temporary-child')
             complete('collected')
             continue
         emit(id=key,result=result)
@@ -163,7 +210,87 @@ def exercise(binary, root):
 
 
 
+def temporary(binary, root):
+    fixture(root,'codex')
+    fixture(root,'dsh')
+    combo = dict(provider='codex',model='fixture',effort='high')
+    with Service(binary,root) as client:
+        cwd = client.call('state', project=str(root))['project']
+    with closing(sqlite3.connect(root/'data/workspace.sqlite3')) as db, db:
+        db.execute('INSERT OR REPLACE INTO capabilities VALUES(?,?)', ('codex',json.dumps(dict(
+            models=['fixture'],modelEfforts=dict(fixture=['high'])))))
+    with Service(binary,root) as client:
+        call = client.call
+        for config, error in [
+            (dict(temporary=[combo,dict(combo,effort='')]),'AI_INVALID_REQUEST'),
+            (dict(temporary=[dict(combo,model='gone')]),'AI_PROVIDER_UNAVAILABLE'),
+            (dict(temporary=[dict(combo,effort='low')]),'AI_PROVIDER_UNAVAILABLE'),
+            (dict(temporary=[dict(provider='dsh')],access='full-access'),'AI_PROVIDER_UNAVAILABLE')]:
+            call('create',provider='codex',cwd=cwd,agents=[],error=error,**config)
+        assert not call('state')['sessions']
+        sid = call('create',provider='codex',cwd=cwd,agents=[],temporary=[combo,dict(provider='dsh')])['id']
+        assert call('agentList')['agents']==[]
+        assert call('taskList',id=sid)['team']=='t1,t2'
+        for value in ('temporary','mixed'):
+            if value=='mixed':
+                key=register(call)
+                call('team',id=sid,agents=[key],temporary=[combo])
+            call('send',id=sid,text=value)
+            for _ in range(2):
+                assert client.event('done')['status']=='idle', call('history',id=sid)['messages'][-1]
+            task = call('taskList',id=sid)['tasks'][0]
+            assert task['name']=='Parallel review' and task['agentId']=='t1' and task['model']=='fixture'
+        assert call('team',id=sid,agents=[],temporary=[combo],access='full-access')['team']=='t3'
+        call('agentRun',id=sid,agents=['t1'],query='old',error='AI_PROVIDER_UNAVAILABLE')
+        child=call('agentRun',id=sid,agents=['t3'],query='elevated')['ids'][0]
+        assert client.event('done')['status']=='idle'
+        call('promoteTask',id=child)
+        assert call('history',id=child)['session']['mode']==''
+        call('team',id=sid,agents=[])
+        assert not call('taskList',id=sid)['team']
+        assert call('team',id=sid,agents=[],temporary=[combo])['team']=='t1'
+    with Service(binary,root) as client:
+        call=client.call
+        assert call('agentList')['recent']['temporary']==[combo]
+        first = next(t for t in call('taskList',id=sid)['tasks'] if t['agentId']=='t1')
+        session = first['sessionId']
+        def resume(parent, expected, conversation=session):
+            call('send',id=parent,text=f'follow {conversation} {expected}')
+            for _ in range(2 if expected=='ok' else 1):
+                assert client.event('done')['status']=='idle'
+            assert call('history',id=parent)['messages'][-1]['text']=='followed'
+        other = call('create',provider='codex',cwd=cwd,agents=[],temporary=[combo])['id']
+        resume(other,'AI_COLLAB_DENIED')
+        call('team',id=sid,agents=[],temporary=[dict(provider='dsh')])
+        resume(sid,'AI_COLLAB_DENIED')
+        task = call('agentRun',id=sid,agents=['t2'],query='unsupported')['ids'][0]
+        client.event('done')
+        unavailable = call('taskList',id=sid)['tasks'][0]
+        assert unavailable['id']==task and not unavailable['resumable']
+        resume(sid,'AI_RESUME_UNAVAILABLE',unavailable['sessionId'])
+        call('team',id=sid,agents=[],temporary=[combo])
+        resume(sid,'ok')
+        resume(sid,'ok')
+        chain = [j for j in call('taskList',id=sid)['tasks'] if j['sessionId']==session]
+        assert len(chain)==3 and len({j['taskId'] for j in chain})==3
+        assert [j['continued'] for j in chain]==[0,1,1]
+        assert chain[0]['name']=='Fix review' and chain[-1]['name']=='Parallel review'
+        call('promoteTask',id=first['taskId'],error='AI_RESUME_UNAVAILABLE')
+        call('promoteTask',id=chain[0]['id'])
+        resume(sid,'AI_COLLAB_DENIED')
+        assert call('taskList',id=sid)['team']=='t1'
+        assert call('create',provider='codex',cwd=cwd)['team']==''
+    with closing(sqlite3.connect(root/'data/workspace.sqlite3')) as db, db:
+        db.execute("UPDATE capabilities SET payload='{}' WHERE provider='codex'")
+    with Service(binary,root) as client:
+        assert not client.call('taskList',id=sid)['temporary'][0]['available']
+        client.call('agentRun',id=sid,agents=['t1'],query='gone',error='AI_PROVIDER_UNAVAILABLE')
+    print('Temporary agents, mixed prompts, exact capabilities, stable IDs, full access and restart passed')
+
+
 def check(binary):
+    with tempfile.TemporaryDirectory() as path:
+        temporary(binary, Path(path).resolve())
     with tempfile.TemporaryDirectory() as path:
         registry(binary, Path(path).resolve())
     with tempfile.TemporaryDirectory() as path:

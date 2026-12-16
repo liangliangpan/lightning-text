@@ -244,8 +244,9 @@ final class AIProviders {
             throw WorkspaceError.busy
         }
         guard harness.entry != nil || clients[id] != nil else { throw WorkspaceError.unavailable }
-        let collaborating = session["parentId"] == nil && !prompt.guidance.isEmpty
-        if let live = clients[id], !live.busy, live.collaborating != collaborating,
+        let collaborating = string(session["collaboration"])
+        if let live = clients[id], !live.busy,
+           live.collaborating != collaborating || (harness == .codex && live.guide != prompt.guidance),
            session["resumable"] as? Bool == true {
             close(id)
         }
@@ -299,7 +300,7 @@ private final class Transport {
 
     deinit { removeOverlay() }
 
-    init(_ harness: Harness, _ cwd: String, desktop: DSHModels?, policy: String?, home: String, grant: String?, readOnly: Bool, codexResume: Bool) throws {
+    init(_ harness: Harness, _ cwd: String, desktop: DSHModels?, policy: String?, home: String, grant: String?, readOnly: Bool, codexResume: String) throws {
         guard let launch = harness.entry else { throw failure(harness.rawValue + " CLI not found") }
         let output = Pipe()
         process.executableURL = launch.url
@@ -313,11 +314,11 @@ private final class Transport {
             arguments += ["--patch", file.path]
         }
         let helpers = Bundle.main.executableURL?.deletingLastPathComponent().path ?? ""
-        if codexResume {
+        if !codexResume.isEmpty {
             // Pass names only. No bearer token in process arguments, prompts or settings files.
             guard helpers.hasPrefix("/") else { throw WorkspaceError.unavailable }
             let command = try jsonText([helpers+"/aihub"]).dropFirst().dropLast()
-            arguments += ["-c", "mcp_servers.lightningtext_aihub={command=\(command),args=[\"--codex-tools\"],env_vars=[\"AIHUB_HOME\",\"AIHUB_GRANT\"],tool_timeout_sec=7205}"]
+            arguments += ["-c", "mcp_servers.lightningtext_aihub={command=\(command),args=[\"--codex-tools\",\"\(codexResume)\"],env_vars=[\"AIHUB_HOME\",\"AIHUB_GRANT\"],tool_timeout_sec=7205}"]
         }
         if readOnly {
             // A project-level write guard for the CLI and its descendants. Keep
@@ -486,9 +487,10 @@ private final class HarnessClient {
     private var pendingSettings: [String] = []
 
     let grant: String?
-    let collaborating: Bool
+    let collaborating: String
+    private(set) var guide = ""
     init(owner: AIProviders, id: String, harness: Harness, cwd: String, native: String, policy: String? = nil,
-         access: String? = nil, collaborating: Bool = false) throws {
+         access: String? = nil, collaborating: String = "") throws {
         self.owner = owner
         self.id = id
         self.harness = harness
@@ -497,10 +499,10 @@ private final class HarnessClient {
         // A token alone never grants access. The matching parent must be in a live,
         // authorized turn. Children and sign-in/discovery processes receive no token.
         self.collaborating = collaborating
-        grant = access == nil && !id.isEmpty && (collaborating || harness != .codex) ? UUID().uuidString + UUID().uuidString : nil
+        grant = access == nil && !id.isEmpty && (!collaborating.isEmpty || harness != .codex) ? UUID().uuidString + UUID().uuidString : nil
         transport = try Transport(harness, cwd, desktop: harness == .dsh ? owner.desktop : nil, policy: policy,
                                   home: owner.home, grant: grant, readOnly: access == "read-only",
-                                  codexResume: harness == .codex && collaborating && !native.isEmpty)
+                                  codexResume: harness == .codex && !native.isEmpty ? collaborating : "")
         transport.receive = { [weak self] messages in
             for message in messages { self?.receive(message) }
         }
@@ -512,6 +514,7 @@ private final class HarnessClient {
         busy = true
         cancelled = false
         self.session = session
+        guide = input.guidance
         prompt = input
         // The service must persist its turn before any events are emitted.
         DispatchQueue.main.async { [weak self] in
@@ -631,9 +634,13 @@ private final class HarnessClient {
                 if id.isEmpty { return }
                 var options: Fields = ["cwd": cwd, "sandbox": "read-only", "approvalPolicy": "on-request",
                                        "approvalsReviewer": "user"]
+                if session["childAccess"] as? String == "full-access" {
+                    options["sandbox"] = "danger-full-access"
+                    options["approvalPolicy"] = "never"
+                }
                 if let prompt { options["developerInstructions"] = prompt.instructions + prompt.guidance }
                 if native.isEmpty && grant != nil && prompt?.guidance.isEmpty == false {
-                    options["dynamicTools"] = [collaborationTool]
+                    options["dynamicTools"] = [collaborationTool(collaborating)]
                 }
                 resume = "thread/resume"
                 if !native.isEmpty { options["threadId"] = native; options["excludeTurns"] = true }
@@ -831,6 +838,10 @@ private extension HarnessClient {
             "sandboxPolicy": ["type": writable ? "workspaceWrite" : "readOnly", "networkAccess": false],
             "approvalPolicy": "on-request", "approvalsReviewer": "user"
         ]
+        if session["childAccess"] as? String == "full-access" {
+            params["sandboxPolicy"] = ["type":"dangerFullAccess"]
+            params["approvalPolicy"] = "never"
+        }
         var model = string(session["model"])
         if model.isEmpty { model = defaultModel }
         if !model.isEmpty { params["model"] = model }
@@ -1085,14 +1096,25 @@ private extension HarnessClient {
 
 // Codex can call this tool directly even when its command sandbox
 // blocks Unix sockets. It has the same restricted API as the CLI.
-let collaborationTool: Object = [
-    "name":"aihub", "type":"function",
-    "description":"Delegate or inspect AI Hub tasks. run requires agent and query. wait, result, status and cancel require id.",
-    "inputSchema": [
-        "type":"object","required":["op"],"additionalProperties":false,
-        "properties":[
-            "op":["type":"string","enum":["run","agents","status","tasks","wait","result","cancel"]] as Object,
-            "agent":["type":"string"],"query":["type":"string"],"id":["type":"string"],"async":["type":"boolean"]
-        ] as Object
-    ] as Object
-]
+func collaborationTool(_ kind: String) -> Object {
+    var fields: Object = [
+        "op":["type":"string","enum":["run","agents","status","tasks","wait","result","cancel"]] as Object,
+        "query":["type":"string"], "title":["type":"string"], "id":["type":"string"], "async":["type":"boolean"],
+        "timeout":["type":"integer"], "cwd":["type":"string"]
+    ]
+    var choices = ["resumeSessionId for the same conversation"]
+    fields["resumeSessionId"] = ["type":"string"]
+    if kind.contains("named") {
+        fields["agent"] = ["type":"string"]
+        choices.append("agent")
+    }
+    if kind.contains("temporary") {
+        for key in ["temp","harness","model","effort"] { fields[key] = ["type":"string"] }
+        choices += ["temp", "harness with exact model/effort (omit defaults)"]
+    }
+    return [
+        "name":"aihub", "type":"function",
+        "description":"For run provide query and one selector: \(choices.joined(separator: " or ")). wait, result, status and cancel require id.",
+        "inputSchema": ["type":"object","required":["op"],"additionalProperties":false,"properties":fields] as Object
+    ]
+}
