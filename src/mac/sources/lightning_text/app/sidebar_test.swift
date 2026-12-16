@@ -41,7 +41,7 @@ enum DividerHoverTest {
 }
 
 #if DEBUG || LIGHTNINGTEXT_TESTS
-private final class FolderDrag: NSObject, NSDraggingInfo {
+private final class FileDrag: NSObject, NSDraggingInfo {
     let draggingPasteboard = NSPasteboard.withUniqueName()
     var draggingSourceOperationMask: NSDragOperation = .copy
     weak var draggingDestinationWindow: NSWindow?
@@ -60,9 +60,9 @@ private final class FolderDrag: NSObject, NSDraggingInfo {
     func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions = [], for view: NSView?,
                                 classes: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
                                 using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
-    func set(_ url: URL) {
+    func set(_ urls: URL...) {
         draggingPasteboard.clearContents()
-        draggingPasteboard.writeObjects([url as NSURL])
+        draggingPasteboard.writeObjects(urls as [NSURL])
     }
 }
 #endif
@@ -534,7 +534,7 @@ enum SidebarTest {
             rootMenu.performActionForItem(at: rootMenu.index(of: close))
             check(wait { !controller.scanningProject } && controller.projectRoot == child, "stale menu cannot close another root")
             #if DEBUG || LIGHTNINGTEXT_TESTS
-            let drag = FolderDrag()
+            let drag = FileDrag()
             defer { drag.draggingPasteboard.releaseGlobally() }
             drag.draggingDestinationWindow = window
             guard let target = window.contentView else { return 1 }
@@ -545,8 +545,8 @@ enum SidebarTest {
             controller.toggleSidebar()
             let beforeDrop = controller.activeDocument, count = controller.tabs.count
             drag.set(readme)
-            check(target.draggingEntered(drag).isEmpty && !target.performDragOperation(drag) &&
-                  controller.projectRoot == child && sidebar.isHidden, "ignore regular files")
+            check(target.draggingEntered(drag) == .copy && controller.activeDocument === beforeDrop &&
+                  controller.tabs.count == count && sidebar.isHidden, "hover accepts files without opening them")
             drag.set(URL(string: "https://example.org/folder/")!)
             check(target.draggingEntered(drag).isEmpty, "ignore remote URLs")
             drag.set(URL(fileURLWithPath: root.path, isDirectory: false))
@@ -594,12 +594,72 @@ enum SidebarTest {
             check(drop(over: controller.preview?.view, direct: true) && controller.projectRoot == child &&
                   controller.preview != nil && wait { !controller.scanningProject && visible("Store.swift") },
                   "drop over WebKit leaves the preview in place")
+            controller.toggleSidebar()
+            let oldCount = controller.tabs.count
+            let note = try write("拖入 文字.txt", "Note 📝")
+            drag.set(note)
+            check(drop(over: controller.preview?.view, direct: true) && controller.tabs.count == oldCount + 1 &&
+                  controller.activeDocument.url == note && controller.activeDocument.lineText(0) == "Note 📝" &&
+                  controller.activeHex == nil && sidebar.isHidden && controller.projectRoot == child,
+                  "file dropped over preview opens a new tab without changing the project")
+            let noteDoc = controller.activeDocument
+            noteDoc.insertText("draft ")
+            let raw = root.appendingPathComponent("raw.unknown")
+            let bytes = Data(UInt8.min...UInt8.max)
+            try bytes.write(to: raw)
+            drag.set(raw)
+            check(drop(over: controller.activeEditorForPreview) && controller.tabs.count == oldCount + 2 &&
+                  controller.activeDocument.url == raw && controller.activeHex?.buffer.data == bytes &&
+                  !controller.activeDocument.isDirty, "detect binary content without a known extension")
+            drag.set(note)
+            check(drop(over: controller.activeHex) && controller.tabs.count == oldCount + 2 &&
+                  controller.activeDocument === noteDoc && noteDoc.isDirty && noteDoc.lineText(0) == "draft Note 📝",
+                  "repeat drop activates the same edited tab")
+            let utf16 = root.appendingPathComponent("utf16.txt")
+            try Data([0xff, 0xfe, 65, 0, 66, 0]).write(to: utf16)
+            let forced = try write("readable.bin", "abc")
+            drag.set(root, utf16, forced)
+            check(drop(over: target) && controller.tabs.count == oldCount + 4 &&
+                  controller.tabs.dropLast().last?.document.lineText(0) == "AB" &&
+                  controller.activeDocument.url == forced && controller.activeHex?.buffer.data == Data("abc".utf8) &&
+                  !sidebar.isHidden && sidebar.showingFiles && controller.projectRoot == root,
+                  "mixed drop opens folder and separate text and binary tabs")
+            let big = root.appendingPathComponent("large.txt")
+            let block = Data(repeating: 0, count: 1_048_576)
+            try block.write(to: big)
+            drag.set(big)
+            check(drop(over: target) && controller.isOpeningFiles && drop(over: target) &&
+                  wait { !controller.isOpeningFiles } && controller.tabs.count == oldCount + 5 &&
+                  controller.activeDocument.url == big && controller.activeHex?.buffer.data == block,
+                  "large binary detected by background loader with a single pending open")
+            let gone = try write("gone.txt", "temporary")
+            drag.set(gone)
+            check(target.draggingEntered(drag) == .copy, "accept a live file")
+            try fm.removeItem(at: gone)
+            check(!target.performDragOperation(drag) && controller.tabs.count == oldCount + 5,
+                  "ignore file removed during drag")
+            let disguised = root.appendingPathComponent("data.mindmap")
+            let controls = Data([65, 1, 0, 66])
+            try controls.write(to: disguised)
+            drag.set(disguised)
+            check(drop(over: target) && controller.activeHex?.buffer.data == controls &&
+                  controller.activeWebEditor == nil, "binary controls take precedence over a plug-in extension")
+            SettingsStore.shared.mutate { $0.previewTypes = [.markdown] }
+            let markdown = try write("preview.md", "# Preview")
+            drag.set(markdown)
+            check(drop(over: target) && controller.preview != nil && controller.activeDocument.url == markdown,
+                  "dropped Markdown honors the preview preference")
+            let binaryMarkdown = root.appendingPathComponent("data.md")
+            try controls.write(to: binaryMarkdown)
+            drag.set(binaryMarkdown)
+            check(drop(over: target) && controller.activeHex?.buffer.data == controls &&
+                  controller.preview == nil, "binary data takes precedence over automatic preview")
             let transient = root.appendingPathComponent("临时 文件夹", isDirectory: true)
             try fm.createDirectory(at: transient, withIntermediateDirectories: false)
             drag.set(transient)
             check(target.draggingEntered(drag) == .copy, "folder with spaces and Unicode")
             try fm.removeItem(at: transient)
-            check(!target.performDragOperation(drag) && controller.projectRoot == child,
+            check(!target.performDragOperation(drag) && controller.projectRoot == root,
                   "ignore a folder removed during the drag")
             #endif
         } catch {

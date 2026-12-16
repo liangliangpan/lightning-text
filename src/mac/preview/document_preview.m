@@ -95,9 +95,9 @@
 @end
 
 @implementation LTDocumentPreview {
-    BOOL _folderDrag;
+    BOOL _fileDrag;
 }
-#include "../folder_drop.inc"
+#include "../file_drop.inc"
 
 // The host loads this principal class only when a preview becomes visible.
 + (instancetype)previewWithOptions:(NSDictionary *)options {

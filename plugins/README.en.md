@@ -345,6 +345,7 @@ LT.register({
 })
 ```
 
+- Starting with Build 21, a UTF-8 file containing NUL, DEL or other C0 controls (except tab, line feed, form feed and carriage return) opens in Hex mode even if its extension matches an editor plug-in. This requires no manifest, permission or SDK changes.
 - Register once per page. Callbacks may return Promises. `mode` is `new`, `open` or `restore`. `text` contains the complete UTF-8 document. Tools receive `tool: true`.
 - Call `LT.changed()` after edits, undo and redo. The host marks the tab dirty immediately and clears the mark when the snapshot matches the saved version. Tools have no document dirty state, saves or draft recovery.
 - Return the complete string from `snapshot({reason})`. Ordinary documents and snapshots are limited to 16 MiB encoded as UTF-8. See section 7.1 for diagrams. Reasons include `open`, `checkpoint`, `hide` and `save`. Preserve IME state on checkpoints and commit edits on save. Throw to prevent writing inconsistent content.

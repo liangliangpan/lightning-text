@@ -26,6 +26,7 @@ final class WebDocumentBuffer {
     static func open(_ data: Data, plugin: InstalledPlugin) -> WebDocumentBuffer? {
         guard (plugin.isDrawIO || data.count <= PluginArchive.fileLimit),
               let source = String(data: data, encoding: .utf8),
+              !Document.hasBinaryControls(source),
               !plugin.isDrawIO || validDiagram(data, source) else { return nil }
         return WebDocumentBuffer(content: source, plugin: plugin)
     }

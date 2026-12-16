@@ -16,7 +16,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
 <!-- /online-only -->
 
-Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 20**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
+Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 21**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
 
 ## Try it on a real request
 
@@ -64,6 +64,8 @@ Copies are independent. Existing color overrides on a built-in theme migrate to 
 ## Project files and Git
 
 Open a folder with **⌘O**. Use **File → New Window** (⇧⌘N) to keep another project, its tabs and its drafts in a separate window.
+
+Drag one or more files from Finder into the window to open each in a tab. Binary files open in Hex mode. Dropping an already open file selects its tab and keeps any unsaved edits.
 
 Drag a folder from Finder into a LightningText window or onto its Dock icon. The **Files** panel opens and expands the folder as the local project root. Open tabs and unsaved edits stay in place.
 
@@ -127,7 +129,7 @@ Click a diagnostic such as `Sources/Store.swift:42:7` to jump to the source. Dra
 | Select the next match or all matches | ⌘D, ⌃⌘G |
 | Edit a rectangular selection | Hold Option and drag |
 | Find or replace | ⌘F, ⌥⌘F. Use ⇧Return for a newline in the replacement |
-| Format JSON, XML or SQL | Edit menu. ⌥⇧F formats JSON |
+| Format JSON, XML or SQL | Right-click in the editor or use the Edit menu. Format SQL applies to selected text or the entire document. ⌥⇧F formats JSON |
 | Edit quoted CSV or TSV fields | Tools → Edit CSV Table, then Apply to Tab and ⌘S |
 | Compare text or bytes | Mark a tab as the source, then compare another tab. Hex mode shows byte differences |
 | Resume work | Quit with tabs open to restore drafts, selections and previews. Use named workspaces to switch projects |

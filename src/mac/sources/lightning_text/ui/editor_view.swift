@@ -1487,6 +1487,10 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
         add("Select All", #selector(NSStandardKeyBindingResponding.selectAll(_:)))
         add("Format JSON", #selector(MainWindowController.formatJSON(_:)))
         add("Format XML", #selector(MainWindowController.formatXML(_:)))
+        let sql = menu.addItem(withTitle: L(DataTool.sql.rawValue),
+                               action: #selector(MainWindowController.performTool(_:)), keyEquivalent: "")
+        sql.representedObject = DataTool.sql.rawValue
+        sql.target = host as? MainWindowController
         menu.addItem(.separator())
         add("Duplicate Line", #selector(MainWindowController.duplicateLine(_:)))
         add("Delete Line", #selector(MainWindowController.deleteLine(_:)))

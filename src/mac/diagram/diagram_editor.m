@@ -58,9 +58,9 @@
 @end
 
 @implementation LTDiagramWebView {
-    BOOL _folderDrag;
+    BOOL _fileDrag;
 }
-#include "../folder_drop.inc"
+#include "../file_drop.inc"
 
 - (void)renderMapPDF:(NSString *)svg reply:(void (^)(NSData *))reply {
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];

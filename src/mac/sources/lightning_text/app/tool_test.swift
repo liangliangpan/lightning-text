@@ -119,6 +119,35 @@ enum ToolTest {
             c.undo(nil)
             check(text(query) == "A " + sql + " B", "undo SQL")
 
+            func contextSQL(column: Int) -> NSMenuItem? {
+                let view = c.activeEditorForPreview
+                let point = view.convert(view.pointFor(line: 0, column: column), to: nil)
+                guard let window = c.window, let click = NSEvent.mouseEvent(with: .rightMouseDown,
+                    location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1),
+                    let context = view.menu(for: click), let item = context.item(withTitle: L("Format SQL")) else { return nil }
+                let index = context.index(of: item)
+                check(index >= 2 && context.item(at: index - 2)?.title == L("Format JSON") &&
+                      context.item(at: index - 1)?.title == L("Format XML"), "context format group")
+                check(item.action == command.action && item.keyEquivalent.isEmpty, "context SQL shares Edit action")
+                if c.validateMenuItem(item) { context.performActionForItem(at: index) }
+                return item
+            }
+            query.selections.setPrimary(Selection(2, query.length - 2))
+            check(contextSQL(column: 4) != nil && text(query).hasPrefix("A select") &&
+                  text(query).contains("\nfrom t") && text(query).hasSuffix("; B"), "context SQL formats selection")
+            c.undo(nil)
+            check(text(query) == "A " + sql + " B", "context SQL undo")
+            let fullQuery = add("select id from users where id=1")
+            check(contextSQL(column: 1) != nil && text(fullQuery).contains("\nfrom users\nwhere"), "context SQL formats document")
+            let language = SettingsStore.shared.settings.language
+            SettingsStore.shared.mutate { $0.language = "zh-Hans" }
+            _ = add("")
+            let emptySQL = contextSQL(column: 0)
+            check(emptySQL?.title == "格式化 SQL" && emptySQL.map { !c.validateMenuItem($0) } == true,
+                  "localized context SQL disabled in empty documents")
+            SettingsStore.shared.mutate { $0.language = language }
+
             let csv = "id,name,note\n1,张三,\"line1\nline2\"\n2,\"Joe, Jr.\",\"He said \"\"Hi\"\"\"\n3,,\n"
             var matrix = try CSVTable(csv)
             check(matrix.rowCount == 4 && matrix.columnCount == 3 && matrix[2,2] == "He said \"Hi\"" && matrix.serialize() == csv, "quoted CSV round trip")

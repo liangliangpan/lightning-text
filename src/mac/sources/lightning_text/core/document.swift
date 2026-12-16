@@ -203,6 +203,12 @@ final class Document {
         savedContent = .rich(NSAttributedString(attributedString: rich.storage))
     }
 
+    // Some binary files decode losslessly as UTF-8. Apply the same control
+    // character rule before handing a document to a text-based plug-in.
+    static func hasBinaryControls(_ text: String) -> Bool {
+        text.utf8.contains { $0 < 0x20 && ![9, 10, 12, 13].contains($0) || $0 == 0x7F }
+    }
+
     static func decode(_ data: Data, url: URL?, preferred: String.Encoding? = nil) -> Document? {
         let encoding: String.Encoding
         let prefix: Int
@@ -249,8 +255,7 @@ final class Document {
                 decoded = String(data: payload, encoding: actual)
             }
         }
-        guard let text = decoded,
-              !text.utf8.contains(where: { $0 < 0x20 && ![9, 10, 12, 13].contains($0) || $0 == 0x7F }) else { return nil }
+        guard let text = decoded, !hasBinaryControls(text) else { return nil }
         let doc = Document(string: text, url: url)
         // Build the UTF-16 buffer and line table on the loader's queue.
         _ = doc.lineIndex

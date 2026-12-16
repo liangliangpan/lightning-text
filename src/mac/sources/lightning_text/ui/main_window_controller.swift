@@ -137,29 +137,31 @@ final class FlippedContainer: NSView {
 final class RootView: NSView {
     weak var controller: MainWindowController?
 
-    // Finder file URLs need not have a trailing slash. Check the actual
-    // folder again on drop, since it may have disappeared during the drag.
-    private func droppedFolder(_ sender: NSDraggingInfo) -> URL? {
+    // Finder URLs can lack a trailing slash. Inspect metadata only on
+    // entry and recheck on drop, before opening anything on disk.
+    private func droppedURLs(_ sender: NSDraggingInfo) -> [URL] {
         guard sender.draggingSourceOperationMask.contains(.copy),
               sender.draggingPasteboard.availableType(from: [.fileURL]) != nil,
               let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
-                  options: [.urlReadingFileURLsOnly: true]) as? [URL] else { return nil }
-        for url in urls {
-            var directory: ObjCBool = false
-            if FileManager.default.fileExists(atPath: url.path, isDirectory: &directory), directory.boolValue {
-                return URL(fileURLWithPath: url.path, isDirectory: true)
-            }
+                  options: [.urlReadingFileURLsOnly: true]) as? [URL] else { return [] }
+        return urls.compactMap { url in
+            var info = stat()
+            guard url.isFileURL, stat(url.path, &info) == 0 else { return nil }
+            let kind = info.st_mode & S_IFMT
+            // Do not block the document loader on a pipe or device.
+            guard kind == S_IFREG || kind == S_IFDIR else { return nil }
+            return URL(fileURLWithPath: url.path, isDirectory: kind == S_IFDIR)
         }
-        return nil
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        droppedFolder(sender) == nil ? [] : .copy
+        droppedURLs(sender).isEmpty ? [] : .copy
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard let controller, let folder = droppedFolder(sender) else { return false }
-        controller.open(urls: [folder])
+        let urls = droppedURLs(sender)
+        guard let controller, !urls.isEmpty else { return false }
+        controller.open(urls: urls)
         return true
     }
 
