@@ -95,7 +95,7 @@ def fake_codex():
         emit(id=key, result=result)
 
 
-def fake_acp():
+def fake_acp(agy=False):
     if sys.argv[2:] == ['login']:
         time.sleep(0.4)
         print('device code must stay private')
@@ -113,9 +113,11 @@ def fake_acp():
         assert route['apiKeyEnv'] == 'DEMO_KEY' and 'apiKey' not in route
         assert route['models'][0]['contextWindow'] == 4096
     modern = overlay or sys.argv[2:] == ['acp']
+    if agy:
+        assert sys.argv[2:] == ['acp']
     assert modern or sys.argv[2:] == ['--acp']
     sid = 'native-session'
-    selected = {'model': 'small', 'reasoning_effort': 'low', 'mode': 'ask'}
+    selected = {'model': 'small', 'reasoning_effort': 'low', 'thought_level': 'low', 'mode': 'default' if agy else 'ask'}
     resumed = False
 
     def emit(**fields):
@@ -131,6 +133,13 @@ def fake_acp():
         if not modern:
             return dict(models=dict(currentModelId=selected['model'], availableModels=[dict(modelId='large')]),
                         modes=dict(currentModeId=selected['mode'], availableModes=[dict(id='plan')]))
+        if agy:
+            return dict(configOptions=[dict(id='model', type='select', currentValue=selected['model'],
+                                            options=[dict(value='small'), dict(value='large',name='Gemini demo')]),
+                                       dict(id='thought_level', type='select', currentValue=selected['thought_level'],
+                                            options=[dict(value='low'), dict(value='high')]),
+                                       dict(id='mode', type='select', currentValue=selected['mode'],
+                                            options=[dict(value='default'), dict(value='plan')])])
         return dict(configOptions=[
             dict(id='model', category='model', type='select', currentValue=selected['model'],
                  options=[dict(group='g', options=[dict(value='small'), dict(value=model)])]),
@@ -146,6 +155,15 @@ def fake_acp():
             assert params['protocolVersion'] == 1
             caps = dict(sessionCapabilities=dict(resume={})) if modern else dict(loadSession=True)
             result = dict(protocolVersion=1, agentCapabilities=caps)
+            if agy:
+                result['authMethods'] = [dict(id='oauth-personal', name='Continue with Google')]
+        elif method == 'authenticate':
+            assert agy and params == {'methodId': 'oauth-personal'}
+            time.sleep(0.4)
+            if (Path(os.environ['HOME']) / 'fail').exists():
+                emit(id=key, error=dict(code=-32000, message='Authentication required'))
+                continue
+            result = {}
         elif method in ('session/new', 'session/resume', 'session/load'):
             assert Path(params['cwd']).samefile(Path.cwd()) and params['mcpServers'] == []
             resumed = method != 'session/new'
@@ -167,7 +185,11 @@ def fake_acp():
             result = {}
         elif method == 'session/prompt':
             assert params['sessionId'] == sid and selected['model'] == model
-            assert selected['reasoning_effort'] == 'high' if modern else selected['mode'] == 'plan'
+            if agy:
+                assert selected['thought_level'] == 'high' and selected['mode'] == 'plan'
+                assert '/memory/' in params['prompt'][0]['text']
+            else:
+                assert selected['reasoning_effort'] == 'high' if modern else selected['mode'] == 'plan'
             prompt = check_prompt(params['prompt'])
             if prompt.startswith('check memory'):
                 chunk('checked')
@@ -201,23 +223,81 @@ def fake_acp():
         emit(id=key, result=result)
 
 
+def check_bundled_agy(client, root):
+    standalone = root / 'agy'
+    hidden = standalone.rename(root / 'agy.hidden')
+    apps = root / 'Applications'
+    launcher = apps / 'Antigravity.app/Contents/Resources/app/bin/antigravity'
+    launcher.parent.mkdir(parents=True)
+    launcher.write_text('#!/bin/sh\nexit 1\n')
+    launcher.chmod(0o700)
+
+    def count():
+        return sum(p['id'] == 'antigravity' for p in client.call('stats')['providers'])
+
+    # Don't attempt a login with a real system-wide CLI on a developer's Mac.
+    if count():
+        hidden.rename(standalone)
+        return
+    # Real desktop packages can have these names without shipping a CLI.
+    helper = apps / 'Antigravity.app/Contents/Resources/bin/agy-desktop-helper'
+    helper.parent.mkdir(parents=True)
+    os.link(launcher, helper)
+    (apps / 'Antigravity IDE.app/Contents/Resources/app/extensions/agy').mkdir(parents=True)
+    standalone.symlink_to(launcher)
+    assert count() == 0  # Old IDEs linked the editor launcher to agy on PATH.
+    for bundle in (root / '.gemini/bin/agy',
+                   apps / 'Antigravity.app/Contents/Resources/bin/agy',
+                   apps / 'Antigravity IDE.app/Contents/Resources/app/extensions/antigravity/bin/agy',
+                   apps / 'Gemini.app/Contents/Helpers/agy'):
+        bundle.parent.mkdir(parents=True, exist_ok=True)
+        bundle.mkdir()
+        assert count() == 0
+        bundle.rmdir()
+        hidden.rename(bundle)
+        bundle.chmod(0o600)
+        assert count() == 0
+        bundle.chmod(0o700)
+        assert count() == 1
+        client.call('antigravityLogin')
+        assert client.event('antigravityLogin')['success']
+        bundle.rename(hidden)
+        assert count() == 0
+    standalone.unlink()
+    hidden.rename(standalone)
+    bundle.write_text('#!/bin/sh\nexit 1\n')
+    bundle.chmod(0o700)
+    assert count() == 1
+    client.call('antigravityLogin')
+    assert client.event('antigravityLogin')['success']  # Standalone CLI takes priority.
+    bundle.unlink()
+
+
 def check_acp(binary, root, path):
     command = shlex.join([sys.executable, str(Path(__file__).resolve()), '--acp-fake'])
-    for name in ('dsh', 'qodercli'):
+    for name in ('dsh', 'qodercli', 'agy'):
         cli = root / name
-        cli.write_text('#!/bin/sh\nexec ' + command + ' "$@"\n')
+        run = command.replace('--acp-fake', '--agy-fake') if name == 'agy' else command
+        cli.write_text('#!/bin/sh\nexec ' + run + ' "$@"\n')
         cli.chmod(0o700)
     with Service(binary, root) as client:
+        check_bundled_agy(client, root)
         for fail in (False, True):
             if fail:
                 (root / 'fail').touch()
+            client.call('antigravityLogin')
+            client.call('antigravityLogin', error='AI_BUSY')
+            assert next(p for p in client.call('stats')['providers'] if p['id'] == 'antigravity')['signingIn']
+            assert client.event('antigravityLogin') == dict(type='antigravityLogin', success=not fail)
             client.call('qoderLogin')
             client.call('qoderLogin', error='AI_BUSY')
             assert next(p for p in client.call('stats')['providers'] if p['id'] == 'qoder')['signingIn']
             assert client.event('qoderLogin') == dict(type='qoderLogin', success=not fail)
             assert client.call('state')['sessions'] == []
-    for provider in ('dsh', 'qoder'):
+    for provider in ('dsh', 'qoder', 'antigravity'):
         settings = dict(effort='high') if provider == 'dsh' else dict(mode='plan')
+        if provider == 'antigravity':
+            settings['effort'] = 'high'
         with Service(binary, root) as client:
             call = client.call
             sid = call('create', provider=provider, cwd=path, model='large', **settings)['id']
@@ -230,6 +310,9 @@ def check_acp(binary, root, path):
             assert page['session']['used'] == 42 and page['session']['size'] == 4096
             assert page['messages'][-1]['text'] == '权限已拒绝'
             assert 'large' in page['provider']['models'] and page['provider']['memory'] > 0
+            if provider == 'antigravity':
+                assert page['provider']['modelLabels']['large'] == 'Gemini demo'
+                assert page['provider']['efforts'] == ['low', 'high']
             call('send', id=sid, text='cancel')
             client.event('permission')
             call('cancel', id=sid)
@@ -244,6 +327,22 @@ def check_acp(binary, root, path):
             page = client.call('history', id=sid)
             assert page['messages'][-1]['text'] == 'resumed'
             assert not any('replay' in row['text'] for row in page['messages'])
+            if provider == 'antigravity':
+                agy = root / 'agy'
+                hidden = agy.rename(root / 'agy.hidden')
+                try:
+                    visible = client.call('state')['providers']
+                    assert all(p['available'] for p in visible)
+                    # A system installation may still satisfy discovery.
+                    if not any(p['id'] == provider for p in visible):
+                        assert not any(p['id'] == provider for p in client.call('stats')['providers'])
+                        client.call('create', provider=provider, cwd=path, error='AI_PROVIDER_UNAVAILABLE')
+                        history = client.call('history', id=sid)
+                        assert history['session']['provider'] == provider and 'provider' not in history
+                        assert history['messages'][-1]['text'] == 'resumed'
+                finally:
+                    hidden.rename(agy)
+                assert any(p['id'] == provider for p in client.call('stats')['providers'])
             client.call('delete', id=sid)
 
 
@@ -254,7 +353,8 @@ def check_memory(binary, root, path):
         call = client.call
         assert Path(call('memoryFile')['path']).samefile(memory)
         ids = [call('create', provider=p, cwd=path, **settings)['id'] for p, settings in (
-            ('codex', {}), ('dsh', dict(model='large', effort='high')), ('qoder', dict(model='large', mode='plan')))]
+            ('codex', {}), ('dsh', dict(model='large', effort='high')), ('qoder', dict(model='large', mode='plan')),
+            ('antigravity', dict(model='large', effort='high', mode='plan')))]
 
         def verify(sid, text='check memory', **options):
             call('send', id=sid, text=text, **options)
@@ -543,12 +643,14 @@ def check(binary, root):
         for (payload,) in database.execute('SELECT payload FROM capabilities'):
             assert set(json.loads(payload)) <= {'models', 'modes', 'efforts', 'modelEfforts', 'modelLabels'}
     database.close()
-    print('AI service passed: Codex, DSH, Qoder login, shared memory, migration, SQLite, streams, approval, cancellation, recovery, pagination')
+    print('AI service passed: Codex, DSH, Qoder and Antigravity sign-in, ACP, shared memory, migration, SQLite, streams, approval, cancellation, recovery, pagination')
 
 
 if __name__ == '__main__':
     if sys.argv[1] == '--fake':
         fake_codex()
+    elif sys.argv[1] == '--agy-fake':
+        fake_acp(agy=True)
     elif sys.argv[1] == '--acp-fake':
         fake_acp()
     else:

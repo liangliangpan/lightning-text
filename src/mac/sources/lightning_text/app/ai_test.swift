@@ -138,6 +138,25 @@ enum AIWorkspaceTest {
             sleep 0.5
             """#.write(to: qoder, atomically: true, encoding: .utf8)
             try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: qoder.path)
+            let agy = home.appendingPathComponent("agy")
+            try #"""
+            #!/usr/bin/python3
+            import sys, json, pathlib, time
+            assert sys.argv[1:] == ['acp']
+            for line in sys.stdin:
+                r=json.loads(line)
+                if r['method']=='initialize': result={'protocolVersion':1,'authMethods':[{'id':'oauth-personal'}]}
+                else:
+                    assert r['method']=='authenticate' and r['params']=={'methodId':'oauth-personal'}
+                    pathlib.Path(__file__).with_suffix('.signed').touch()
+                    time.sleep(0.4)
+                    result={}
+                print(json.dumps(dict(jsonrpc='2.0',id=r['id'],result=result)),flush=True)
+            """#.write(to: agy, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: agy.path)
+            let codex = home.appendingPathComponent("codex")
+            try "#!/bin/sh\nexit 0\n".write(to: codex, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: codex.path)
             setenv("DSH_HOME", home.path + "/.dsh", 1)
             setenv("PATH", home.path + ":/usr/bin:/bin", 1)
             let ai = PluginLibrary.aiID
@@ -167,7 +186,43 @@ enum AIWorkspaceTest {
             js("window.elById = id => document.getElementById(id)")
             expect("elById('prompt').value.includes('selected text') && !elById('prompt').value.includes('suffix') && !elById('provider').disabled", "draft without sending")
             expect("elById('cwd').value.endsWith('练习') && elById('cwd').lastElementChild.value==='+'", "project and add directory")
-            expect("elById('provider').options.length===3", "three harness options")
+            expect("elById('provider').querySelector('option[value=antigravity]') && elById('stats').innerText.includes('Antigravity')", "discover agy")
+            js("elById('provider').value='antigravity';elById('provider').dispatchEvent(new Event('change'))")
+            expect("!elById('signIn').hidden && elById('signIn').innerText.includes('Antigravity')", "Antigravity sign-in button")
+            js("elById('signIn').click()")
+            check(wait { fm.fileExists(atPath: home.appendingPathComponent("agy.signed").path) }, "ACP Google sign-in")
+            expect("!elById('signIn').disabled && !elById('messages').children.length", "Antigravity sign-in without auto send")
+            let moved = home.appendingPathComponent("agy.hidden")
+            try fm.moveItem(at: agy, to: moved)
+            js("elById('refresh').click()")
+            expect("!elById('refresh').disabled", "refresh after CLI removal")
+            js("LT.ai.request('state').then(s=>window.available=s.providers.map(p=>p.id)); void 0")
+            expect("window.available && Array.from(elById('provider').options).map(o=>o.value).join()===window.available.join() && elById('stats').querySelectorAll('.metrics').length===window.available.length", "only installed harnesses in selector and usage")
+            if js("String(window.available.includes('antigravity'))") == "false" {
+                expect("!elById('stats').innerText.includes('Antigravity') && elById('signIn').hidden", "hide absent harness and login")
+            }
+            try fm.moveItem(at: moved, to: agy)
+            js("elById('refresh').click()")
+            expect("elById('provider').querySelector('option[value=antigravity]') && elById('stats').innerText.includes('Antigravity')", "rediscover installed CLI without restarting")
+            // Exercise an empty machine even when the test Mac has system-wide installations.
+            expect("""
+                (() => {
+                  const installed = providers, prior = selected
+                  try {
+                    providers = []
+                    renderStats()
+                    controls()
+                    return !elById('provider').value && elById('provider').disabled &&
+                      elById('signIn').hidden && elById('send').disabled &&
+                      !elById('stats').querySelector('.metrics') && !!elById('stats').textContent
+                  } finally {
+                    providers = installed
+                    selected = prior
+                    renderStats()
+                    controls()
+                  }
+                })()
+                """, "empty harness list and disabled send")
             AIWorkspace.shared.chooseForTest = { action, panel in
                 if action == "export" { return export }
                 guard let open = panel as? NSOpenPanel else { return nil }
@@ -183,11 +238,11 @@ enum AIWorkspaceTest {
             js("LT.ai.request('context',{source:'pick'}).then(r=>window.picked=r.text);void 0")
             expect("window.picked?.includes('Local note')", "native context file picker")
             js("elById('provider').value='qoder';elById('provider').dispatchEvent(new Event('change'))")
-            expect("!elById('qoderLogin').hidden && !elById('qoderLogin').disabled", "manual Qoder sign-in")
+            expect("!elById('signIn').hidden && !elById('signIn').disabled", "manual Qoder sign-in")
             screenshot("-start")
-            js("elById('qoderLogin').click()")
+            js("elById('signIn').click()")
             check(wait { fm.fileExists(atPath: home.appendingPathComponent("requested-login").path) }, "Qoder login command")
-            expect("!elById('qoderLogin').disabled && !elById('provider').disabled && !elById('messages').children.length", "no automatic send")
+            expect("!elById('signIn').disabled && !elById('provider').disabled && !elById('messages').children.length", "no automatic send")
             js("elById('provider').value='dsh';elById('provider').dispatchEvent(new Event('change'))")
             expect("!elById('send').disabled && elById('provider').value==='dsh'", "choose provider")
             js("elById('send').click()")

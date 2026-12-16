@@ -46,7 +46,7 @@ private func publish(_ event: [String: Any]) {
     if !peers.isEmpty, let data = packet(["event": event]) {
         for peer in peers.values { peer.write(data) }
     }
-    if event["type"] as? String == "done" || event["type"] as? String == "qoderLogin" { checkIdle() }
+    if let type = event["type"] as? String, ["done", "qoderLogin", "antigravityLogin"].contains(type) { checkIdle() }
 }
 
 /// Request IDs are local to a client. Broadcast events only, and never let a

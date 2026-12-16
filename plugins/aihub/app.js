@@ -114,6 +114,7 @@ const narrow = () => window.innerWidth <= 680
 const nameOf = path => path?.split('/').filter(Boolean).pop() || path
 const busy = session => ['running','waiting'].includes(session?.status)
 const selectedProvider = () => providers.find(p => p.id === selected.provider)
+const loginAction = p => p?.id === 'qoder' ? 'qoderLogin' : p?.id === 'antigravity' ? 'antigravityLogin' : null
 const edited = () => settings.reduce((a,k) => ({...a, [k]:selected[k]||''}), {})
 const modelOptions = () => ({model:selected.model||'',effort:selected.effort||'',mode:selected.mode||''})
 function closeMenu() {
@@ -277,18 +278,15 @@ function renderSessions() {
 function renderStats() {
   const stats = $('stats')
   stats.replaceChildren()
+  if (!providers.length) stats.append(el('div','note',t('No local harnesses found','未检测到本机智能体')))
   for (const p of providers) {
-    const row = el('div','metrics'+(p.available ? ' ready' : ''))
+    const row = el('div','metrics ready')
     row.title = p.reason || p.name
-    row.append(el('i','dot'),el('b','',p.name))
-    if (!p.available) row.append(el('span','',t('Unavailable','不可用')))
-    else {
-      const cpu = el('span','',p.cpu == null ? '—' : p.cpu.toFixed(1)+'%')
-      const memory = el('span','',p.memory == null ? '—' : Math.round(p.memory/1048576)+' MB')
-      cpu.title = 'CPU'
-      memory.title = t('Resident memory','驻留内存')
-      row.append(cpu,memory)
-    }
+    const cpu = el('span','',p.cpu == null ? '—' : p.cpu.toFixed(1)+'%')
+    const memory = el('span','',p.memory == null ? '—' : Math.round(p.memory/1048576)+' MB')
+    cpu.title = 'CPU'
+    memory.title = t('Resident memory','驻留内存')
+    row.append(el('i','dot'),el('b','',p.name),cpu,memory)
     stats.append(row)
     for (const item of p.quotas||[]) {
       const line = el('div','quota')
@@ -300,7 +298,7 @@ function renderStats() {
       line.title = t('Quota remaining','剩余额度') + (item.reset ? ' · '+t('Resets ','重置于 ')+new Date(item.reset*1000).toLocaleString() : '')
       stats.append(line)
     }
-    if (p.available && !p.quotas?.length) row.title += ' · '+t('Quota not reported','未报告剩余额度')
+    if (!p.quotas?.length) row.title += ' · '+t('Quota not reported','未报告剩余额度')
   }
   clearTimeout(statsTimer)
   if (visible && (busy(current) || sessions.some(busy))) statsTimer = setTimeout(attempt(refreshStats),8000)
@@ -351,13 +349,18 @@ function choose(key, rows, disabled) {
     ? t(' (locked for this chat)','（会话已绑定）') : '')
 }
 function controls() {
+  // Only new conversations can change harness. Keep a missing harness's
+  // history readable without accidentally showing or sending to another CLI.
+  if (!current && !selectedProvider()) {
+    selected = {cwd:selected.cwd,provider:providers[0]?.id}
+  }
   const p = selectedProvider()
   const lock = submitting || loading
   const running = busy(current)
   const dirs = [...new Set([selected.cwd,...directories].filter(Boolean))]
-  const agents = providers.map(p => [p.id,p.name,'',!p.available])
-  if (!agents.length) agents.push(['',word('provider')])
-  choose('provider',agents,!!current || lock)
+  const agents = p ? providers.map(p => [p.id,p.name]) :
+    [['',current ? t('Unavailable','不可用') : t('No harness','无可用智能体')]]
+  choose('provider',agents,!!current || lock || !p)
   choose('cwd',[
     ...(!selected.cwd ? [['',t('Choose folder','选择目录'),'',true]]:[]),
     ...dirs.map(dir => [dir,dir,nameOf(dir)]),['+',t('Add directory…','新增目录…')]
@@ -380,11 +383,12 @@ function controls() {
   const title = current?.title || word('start')
   $('title').textContent = title
   $('title').title = title
-  const login = $('qoderLogin')
-  login.hidden = p?.id !== 'qoder' || !p.available
+  const login = $('signIn')
+  login.hidden = !loginAction(p) || !p.available
   login.disabled = lock || running || !!p?.signingIn
-  login.textContent = p?.signingIn ? t('Signing in…','等待授权…') : t('Sign in to Qoder','连接 Qoder')
-  tip(login,t('Authorize Qoder in your browser','在浏览器中授权 Qoder'))
+  login.textContent = p?.signingIn ? t('Signing in…','等待授权…') : t('Sign in to ','连接 ')+(p?.name || '')
+  tip(login,p?.id === 'antigravity' ? t('Continue with Google in your browser','在浏览器中使用 Google 账号授权')
+    : t('Authorize Qoder in your browser','在浏览器中授权 Qoder'))
   $('export').disabled = !current || lock
   $('prompt').disabled = lock
   $('context').disabled = lock
@@ -395,7 +399,9 @@ function controls() {
   $('send').classList.toggle('stop',running)
   $('send').replaceChildren(icon(running ? 'stop':'up'))
   tip($('send'),word(running ? 'stop':'send'))
-  $('hint').textContent = !p?.available ? (p?.reason || word('AI_PROVIDER_UNAVAILABLE'))
+  $('hint').textContent = !p ? (current
+    ? t('The original harness is missing. You can still read or export this chat.','原智能体未安装，仍可查看和导出此会话。')
+    : t('Install a supported CLI, then refresh usage.','安装受支持的 CLI 后，请刷新用量。'))
     : !selected.cwd ? t('Choose a working directory to begin','请先选择工作目录')
       : current?.status === 'interrupted' ? t('Interrupted · Send again to continue','已中断，可重新发送')
         : t('Enter to send · Shift + Enter for a new line','回车发送 · Shift + 回车换行')
@@ -412,9 +418,6 @@ async function refresh() {
   const state = await api('state',{query:$('search').value.trim()})
   if (request !== stateRequest) return
   ;({groups,sessions,providers,directories} = state)
-  if (!current && !selectedProvider()) {
-    selected = {cwd:selected.cwd,provider:providers.find(p => p.available)?.id || providers[0]?.id}
-  }
   if (!selected.cwd) selected.cwd = state.project || directories[0] || ''
   const session = current && sessions.find(s => s.id === current.id)
   if (session) {
@@ -994,9 +997,10 @@ function language() {
   decorate()
 }
 async function eventReceived(event) {
-  if (event.type === 'qoderLogin') {
-    notify(event.success ? t('Signed in to Qoder. Model access depends on your account.','Qoder 已授权，可用模型取决于账号权限。')
-      : t('Qoder sign-in failed or expired. Try again.','Qoder 授权失败或已超时，请重试。'))
+  if (event.type === 'qoderLogin' || event.type === 'antigravityLogin') {
+    const name = event.type === 'qoderLogin' ? 'Qoder' : 'Antigravity'
+    notify(event.success ? t('Signed in to '+name+'. Model access depends on your account.',name+' 已授权，可用模型取决于账号权限。')
+      : name+t(' sign-in failed or expired. Try again.',' 授权失败或已超时，请重试。'))
     return refresh()
   }
   if (event.type === 'visibility') {
@@ -1087,11 +1091,13 @@ function bind() {
   document.addEventListener('compositionend',() => composing = false)
   $('entry').onkeydown = e => { if (e.key === 'Enter' && !inComposition(e)) $('accept').click() }
   $('notice').onclick = () => $('notice').hidden = true
-  $('qoderLogin').onclick = attempt(async () => {
-    $('qoderLogin').disabled = true
+  $('signIn').onclick = attempt(async () => {
+    const action = loginAction(selectedProvider())
+    if (!action) return
+    $('signIn').disabled = true
     try {
-      await api('qoderLogin')
-      notify(t('Complete sign-in in your browser.','请在浏览器中完成 Qoder 授权。'))
+      await api(action)
+      notify(t('Complete sign-in in your browser.','请在浏览器中完成授权。'))
     } finally { await refresh() }
   })
   $('send').onclick = attempt(() => send())

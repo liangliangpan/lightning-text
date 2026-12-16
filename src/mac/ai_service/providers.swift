@@ -12,24 +12,25 @@ private func string(_ value: Any?) -> String { value as? String ?? "" }
 // Discovery is deliberately passive. Never run a login shell, scan a project for
 // executables or start a CLI to populate the sidebar.
 private enum Harness: String, CaseIterable {
-    case codex, dsh, qoder
+    case codex, dsh, qoder, antigravity
 
     var name: String {
         switch self {
         case .codex: return "Codex"
         case .dsh: return "DeepSeek Harness"
         case .qoder: return "Qoder"
+        case .antigravity: return "Antigravity"
         }
     }
     var arguments: [String] {
         switch self {
         case .codex: return ["app-server"]
-        case .dsh: return ["acp"]
+        case .dsh, .antigravity: return ["acp"]
         case .qoder: return ["--acp"]
         }
     }
+    private static let home = FileManager.default.homeDirectoryForCurrentUser.path
     static let paths: [String] = {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
         let paths = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":")
         return paths.filter { $0.hasPrefix("/") }.map(String.init) + [
             home + "/.local/bin", home + "/.qoder/bin", home + "/.npm-global/bin", home + "/.bun/bin",
@@ -37,7 +38,41 @@ private enum Harness: String, CaseIterable {
         ]
     }()
 
+    // Probe only known locations, and recheck them on refresh so installing or
+    // removing a desktop app doesn't require restarting the shared helper.
+    private static let agyBundles: [String] = {
+        [home + "/Applications", "/Applications"].flatMap { root in
+            ["Antigravity", "Antigravity IDE", "Gemini"].map { root + "/" + $0 + ".app/Contents" }
+        }
+    }()
+
+    private static func agyExecutable(_ path: String) -> URL? {
+        guard FileManager.default.isExecutableFile(atPath: path) else { return nil }
+        var info = stat()
+        guard stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        // Early Homebrew casks linked agy to the editor's file opener.
+        // A standalone CLI may also be named antigravity outside the IDE.
+        let url = URL(fileURLWithPath: path)
+        let target = url.resolvingSymlinksInPath().path
+        if target.hasSuffix(".app/Contents/Resources/app/bin/antigravity") ||
+           target.hasSuffix(".app/Contents/Resources/app/bin/antigravity-ide") { return nil }
+        return url
+    }
+
     var entry: (url: URL, args: [String], electron: Bool)? {
+        if self == .antigravity {
+            for directory in Self.paths + [Self.home + "/.gemini/bin"] {
+                if let url = Self.agyExecutable(directory + "/agy") { return (url, arguments, false) }
+            }
+            for root in Self.agyBundles where FileManager.default.fileExists(atPath: root) {
+                for path in ["/Resources/bin/agy", "/Helpers/agy", "/Resources/app/bin/agy",
+                             "/Resources/app/extensions/antigravity/bin/agy", "/Resources/app/extensions/agy/bin/agy",
+                             "/MacOS/agy", "/Resources/agy"] {
+                    if let url = Self.agyExecutable(root + path) { return (url, arguments, false) }
+                }
+            }
+            return nil
+        }
         let names = self == .qoder ? ["qodercli", "qoder"] : [rawValue]
         var candidates = Self.paths.flatMap { path in names.map { path + "/" + $0 } }
         switch self {
@@ -46,7 +81,7 @@ private enum Harness: String, CaseIterable {
                            "/Applications/Codex.app/Contents/Resources/codex"]
         case .dsh:
             candidates.append("/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh")
-        case .qoder: break
+        case .qoder, .antigravity: break
         }
         for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
             var folder: ObjCBool = false
@@ -70,7 +105,8 @@ final class AIProviders {
     fileprivate let emit: (String, [String: Any]) -> Void
     private var clients: [String: HarnessClient] = [:]
     private var login: Process?
-    var signingIn: Bool { login != nil }
+    private var googleLogin: HarnessClient?
+    var signingIn: Bool { login != nil || googleLogin != nil }
     private var refreshed: TimeInterval = -.infinity
     fileprivate lazy var desktop = DSHModels.load()
     fileprivate var details: [Harness: [String: Any]] = [.codex: ["modes": ["read-only", "workspace-write"]]]
@@ -81,7 +117,7 @@ final class AIProviders {
     // on-disk conversation to list models, so only Codex is queried here.
     func refresh() {
         let now = ProcessInfo.processInfo.systemUptime
-        guard now - refreshed >= 15, clients[""] == nil else { return }
+        guard now - refreshed >= 15, clients[""] == nil, Harness.codex.entry != nil else { return }
         refreshed = now
         do {
             let probe = try HarnessClient(owner: self, id: "", harness: .codex, cwd: "/", native: "")
@@ -126,6 +162,28 @@ final class AIProviders {
         }
     }
 
+    // Use ACP authentication only after a deliberate click. No chat, user
+    // prompt, project context or memory is sent to the sign-in subprocess.
+    func signInAntigravity() throws {
+        guard googleLogin == nil, !clients.values.contains(where: { $0.harness == .antigravity && $0.busy })
+        else { throw WorkspaceError.busy }
+        guard Harness.antigravity.entry != nil else { throw WorkspaceError.unavailable }
+        let client = try HarnessClient(owner: self, id: "", harness: .antigravity, cwd: "/", native: "")
+        googleLogin = client
+        client.authenticate()
+        emit("", ["type": "state"])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 180) { [weak self, weak client] in
+            if let client { self?.endSignIn(client, success: false) }
+        }
+    }
+
+    fileprivate func endSignIn(_ client: HarnessClient, success: Bool) {
+        guard googleLogin === client else { return }
+        googleLogin = nil
+        client.close()
+        emit("", ["type": "antigravityLogin", "success": success])
+    }
+
     func list() -> [[String: Any]] {
         Harness.allCases.map { harness in
             var info = details[harness] ?? [:]
@@ -138,6 +196,7 @@ final class AIProviders {
             let available = harness.entry != nil
             info["available"] = available
             if harness == .qoder { info["signingIn"] = login != nil }
+            if harness == .antigravity { info["signingIn"] = googleLogin != nil }
             if available, harness == .dsh, let desktop {
                 if info["models"] == nil {
                     info["models"] = desktop.models
@@ -168,7 +227,10 @@ final class AIProviders {
         guard !id.isEmpty, cwd.hasPrefix("/"), let harness = Harness(rawValue: string(session["provider"])) else {
             throw failure("Invalid session")
         }
-        if harness == .qoder, login != nil { throw WorkspaceError.busy }
+        if harness == .qoder && login != nil || harness == .antigravity && googleLogin != nil {
+            throw WorkspaceError.busy
+        }
+        guard harness.entry != nil || clients[id] != nil else { throw WorkspaceError.unavailable }
         if let live = clients[id] {
             guard live.harness == harness, live.cwd == cwd, !live.busy else { throw failure("Session is busy or changed") }
             live.begin(session, prompt)
@@ -194,6 +256,8 @@ final class AIProviders {
     func shutdown() {
         for id in Array(clients.keys) { close(id) }
         if let login { Transport.stop(login, graceful: false); self.login = nil }
+        googleLogin?.close()
+        googleLogin = nil
         Transport.finishShutdown()
     }
 }
@@ -409,6 +473,11 @@ private final class HarnessClient {
         }
     }
 
+    func authenticate() {
+        busy = true
+        initialize()
+    }
+
     func discover() {
         busy = true
         initialize()
@@ -467,9 +536,23 @@ private final class HarnessClient {
             return
         }
         if method == "turn/interrupt" || !busy { return }
+        if harness == .antigravity, id.isEmpty {
+            if method == "initialize", message["error"] == nil,
+               let methods = result["authMethods"] as? [Fields],
+               methods.contains(where: { $0["id"] as? String == "oauth-personal" }) {
+                call("authenticate", ["methodId": "oauth-personal"])
+            } else {
+                owner.endSignIn(self, success: method == "authenticate" && message["error"] == nil && message["result"] != nil)
+            }
+            return
+        }
         if let error = message["error"] as? Fields {
             let reason = string(error["message"])
             var hint = ""
+            if harness == .antigravity && error["code"] as? Int == -32000 {
+                abort("Antigravity requires sign-in. Connect Antigravity in AI Hub or run agy acp --login in Terminal.")
+                return
+            }
             if harness == .qoder {
                 let lower = reason.lowercased()
                 if lower.contains("403") || lower.contains("pricing") || lower.contains("no available model") {
@@ -582,6 +665,10 @@ private final class HarnessClient {
     }
 
     private func abort(_ reason: String) {
+        if harness == .antigravity, id.isEmpty {
+            owner.endSignIn(self, success: false)
+            return
+        }
         owner.close(id)
         if id.isEmpty {
             owner.details[harness, default: [:]]["reason"] = reason

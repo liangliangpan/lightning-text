@@ -94,7 +94,8 @@ final class AIWorkspace {
     }
 
     private func providerList() -> [Object] {
-        providers.list().map { provider in
+        providers.list().compactMap { provider in
+            guard provider["available"] as? Bool == true else { return nil }
             guard let id = provider["id"] as? String, let prior = cachedChoices[id] else { return provider }
             return provider.merging(prior) { live, _ in live }
         }
@@ -143,6 +144,7 @@ final class AIWorkspace {
         case "memorySave":
             return ["saved": try memory.save(content(options, "text"), kind: string(options, "kind"))]
         case "qoderLogin": try providers.signIn()
+        case "antigravityLogin": try providers.signInAntigravity()
         case "stats":
             if options["refresh"] as? Bool == true { providers.refresh() }
             return ["providers": providerList()]
@@ -175,7 +177,7 @@ final class AIWorkspace {
         case "create":
             let id = UUID().uuidString
             let provider = try string(options, "provider")
-            guard providers.list().contains(where: { $0["id"] as? String == provider }) else {
+            guard providers.list().contains(where: { $0["id"] as? String == provider && $0["available"] as? Bool == true }) else {
                 throw WorkspaceError.unavailable
             }
             let cwd = try string(options, "cwd", max: 1024)
@@ -363,7 +365,7 @@ final class AIWorkspace {
 
     private func receive(_ id: String, _ event: Object) {
         let type = event["type"] as? String
-        if type == "qoderLogin" { notify(event); changed(); return }
+        if type == "qoderLogin" || type == "antigravityLogin" { notify(event); changed(); return }
         if type == "state" {
             if let provider = event["capabilities"] as? String { cacheChoices(provider) }
             changed()

@@ -18,7 +18,7 @@ final class AIWorkspace {
     private var replies: [String: (Object?, String?) -> Void] = [:]
     private var running = Set<String>()
     private var waiting = Set<String>()
-    private var signingIn = false
+    private var logins = Set<String>()
     private var releaseWork: DispatchWorkItem?
 
     private init() {
@@ -40,7 +40,7 @@ final class AIWorkspace {
     // A detached view may still have a send or draft in flight. Recheck after
     // its reply, and again when the last live turn or login finishes.
     private var unused: Bool {
-        running.isEmpty && !signingIn && replies.isEmpty && pages.allObjects.isEmpty
+        running.isEmpty && logins.isEmpty && replies.isEmpty && pages.allObjects.isEmpty
     }
 
     private func releaseIfUnused() {
@@ -59,7 +59,7 @@ final class AIWorkspace {
         guard let connection = service else { return }
         releaseWork?.cancel()
         releaseWork = nil
-        signingIn = false
+        logins.removeAll()
         service = nil
         // Disconnect this editor only. The helper tracks other clients and tasks.
         writer.async { connection.disconnect() }
@@ -133,9 +133,9 @@ final class AIWorkspace {
                 }
             }
             let type = event["type"] as? String
-            if type == "qoderLogin" { signingIn = false }
+            let loginFinished = type.map { logins.remove($0) != nil } ?? false
             broadcast(event)
-            if type == "done" || type == "qoderLogin" { releaseIfUnused() }
+            if type == "done" || loginFinished { releaseIfUnused() }
         }
     }
 
@@ -170,10 +170,10 @@ final class AIWorkspace {
         let text = options["text"] as? String ?? ""
         guard text.utf8.count <= 2 << 20 else { reply(nil, "REQUEST_TOO_LARGE"); return }
         switch action {
-        case "state", "create", "history", "markRead", "send", "cancel", "approve", "update", "delete", "group", "deleteGroup", "stats", "qoderLogin":
+        case "state", "create", "history", "markRead", "send", "cancel", "approve", "update", "delete", "group", "deleteGroup", "stats", "qoderLogin", "antigravityLogin":
             if action == "state" { fields["project"] = host.projectRoot?.path }
             request(action, fields) { value, error in
-                if value != nil, action == "qoderLogin" { self.signingIn = true }
+                if value != nil, action == "qoderLogin" || action == "antigravityLogin" { self.logins.insert(action) }
                 if value != nil, let id = options["id"] as? String {
                     if action == "send" { self.running.insert(id); self.updateActivity() }
                     if action == "approve" { self.waiting.remove(id); self.updateActivity() }

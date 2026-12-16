@@ -16,7 +16,7 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 ![LightningText 编辑 Swift 文件](screenshots/editor.png)
 <!-- /online-only -->
 
-按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 **1.0 构建号 25**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
+按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 **1.0 构建号 26**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
 
 ## 快速上手
 
@@ -222,7 +222,7 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 
 ## AI Hub
 
-在「设置 → 插件」中启用「AI Hub」，点击标签栏的星光图标。插件默认停用，打开时才启动。支持本机的 Codex、DeepSeek Harness 和 Qoder，可识别兼容的桌面应用内置 CLI。各 CLI 需自行登录或配置 API。请仅使用可信目录，并核对工具授权请求。
+在「设置 → 插件」中启用「AI Hub」，点击标签栏的星光图标。插件默认停用，打开时才启动。支持本机的 Codex、DeepSeek Harness、Qoder 和 Antigravity CLI，可识别兼容的桌面应用内置 CLI。各 CLI 需自行登录或配置 API。请仅使用可信目录，并核对工具授权请求。
 
 1. 在输入框下选择智能体和工作目录。「新增目录…」会记住选择，下次可直接使用。首条消息发送后，这两项会锁定。模型和思考强度由 CLI 提供。点击资源区刷新可读取 Codex 模型，如果 DSH 的 ACP 配置没有指定模型，AI Hub 会识别桌面版设置的自定义模型和默认选项。其他可用模型在建立会话后更新。
 2. 右键选择「发送到 AI」，或输入 **@** 附加上下文。核对草稿后再发送。点击回复中的本地 Markdown 链接可在右侧预览，面板可折叠。可用原生差异窗口比较建议，或把内容放到新标签页。
@@ -230,6 +230,10 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 
 4. 会话名前的旋转图标表示正在执行，圆点表示有未读结果，打开会话即可清除。
 5. 选择 Qoder，点击顶部「连接 Qoder」，在 CLI 打开的浏览器页面中完成授权。模型权限取决于账号。授权后不会自动重发消息。
+
+智能体选择器和用量区只显示已安装的 CLI。安装后点击「刷新用量」即可重新检测。卸载后，原会话仍可查看和导出。
+
+AI Hub 优先在 PATH 和 `~/.local/bin`、`~/.gemini/bin` 等常用位置查找 [Antigravity CLI](https://antigravity.google/docs/cli/acp/)，也会检查 `/Applications` 和 `~/Applications` 下的桌面应用是否内置 `agy`。只有编辑器启动器时不会显示 Antigravity。AI Hub 按需启动 `agy acp`，可复用 CLI 登录状态，也可点击「连接 Antigravity」使用 Google 账号授权。
 
 每个窗口只打开一个 AI Hub 标签。使用同一配置的多个 LightningText 进程共用一个本地连接管理进程。关闭标签不会打断执行中或等待授权的会话，重开时会自动接回。最后一个客户端断开且任务全部结束后，管理进程自动退出。
 

@@ -720,14 +720,16 @@ AI Hub 是随应用签名分发的 API v2 工具，默认停用。清单使用 `
 
 - `LT.ai.request(action, options)` 返回 Promise。`state`、`history` 和 `stats` 返回本地数据，`create`、`send`、`cancel`、`approve` 管理会话与授权。`LT.ai.on(callback)` 订阅消息、状态、用量、授权和可见性变化，返回取消订阅函数。该通道属于内置实现，不接受任意命令或 SQL。
 - 宿主只允许使用当前项目和用户通过 `pickDirectory` 选择的目录。点击本地链接后，`preview` 按会话目录读取不超过 1 MiB 的 UTF-8 文本，拒绝越界、符号链接和远程 URL。Markdown 转为页面节点，原始 HTML 按文本显示。用户还可以主动选择文件、附加编辑器内容或 Git 差异，在发送前查看和编辑。对比和新建标签都不改写源文档。
-- 工作目录约束用于 AI Hub 的预览和会话选择。外部 CLI 按自身配置执行，可能联网和访问文件。只在可信目录使用，逐项检查代理提出的授权。Codex 使用 app-server，DeepSeek Harness 和 Qoder 使用 ACP。登录与额度由各 CLI 管理。
+- 工作目录约束用于 AI Hub 的预览和会话选择。外部 CLI 按自身配置执行，可能联网和访问文件。只在可信目录使用，逐项检查代理提出的授权。Codex 使用 app-server，DeepSeek Harness、Qoder 和 Antigravity 使用 ACP。登录与额度由各 CLI 管理。
 - 历史、会话标识、工作目录、分组、已建会话草稿和模型选项存入 `~/.lightning-text/aihub/workspace.sqlite3`。本地数据库未加密。删除会话仅清理本地副本。单条发送与草稿上限 512 KiB，默认每页 60 条，最多同时处理 8 个请求回合。
 - 失败时请求会拒绝并返回错误，例如 `AI_DIRECTORY_REQUIRED`（目录无效）、`AI_PROVIDER_UNAVAILABLE`（CLI 不可用）、`AI_BUSY`（忙）、`AI_PERMISSION_EXPIRED`（审批失效）、`AI_LIMIT`（超限）或 `AI_STORAGE_ERROR`（本地存储错误）。停用插件会断开当前客户端，未完成的请求可收到 `SERVICE_CLOSED`。
 
-### 11.1 AI Hub 1.1 的私有接口
+### 11.1 AI Hub 1.2 的私有接口
 
 目录为 `plugins/aihub`，名称和标签标题均为 AI Hub。沿用原 ID 以保留启用和固定状态。首次启动助手时，如果目标数据库不存在，将从同级 `ai/workspace.sqlite3` 导入一致快照，保留旧库。以下操作仅适用于已启用且随应用签名的内置工具，第三方插件权限不变。
 
+- `state` 和 `stats` 的 `providers` 仅列出可在本机找到的 CLI。`antigravity` 优先从 PATH 中的绝对路径和 `~/.local/bin`、`~/.gemini/bin` 等位置查找 `agy`，再检查 `~/Applications` 和 `/Applications` 下 Antigravity、Antigravity IDE 和 Gemini 应用包内的 `agy`，跳过指向旧版编辑器启动器的链接。检测时不会启动或安装 CLI，仅在连接时运行 [`agy acp`](https://antigravity.google/docs/cli/acp/)。卸载后仍可读历史，`history` 可能不含 `provider` 字段。对此智能体调用 `create` 返回 `AI_PROVIDER_UNAVAILABLE`。
+- 用户点击「连接 Antigravity」后，`antigravityLogin` 在独立 ACP 连接上检查 `authMethods`，仅在支持时使用 `authenticate` 的 `oauth-personal`。不传入聊天内容、工作目录或记忆。页面读取 `providers[].signingIn` 并接收 `{type:"antigravityLogin",success:true|false}`。重复请求或正在执行该智能体的任务时返回 `AI_BUSY`。授权失败或超时不会自动重发消息。已有 CLI 凭据可直接复用。模型、思考强度和模式按会话返回的配置提供。第三方 SDK 和权限保持不变。
 - 用户点击「连接 Qoder」后，`qoderLogin` 由本机 Qoder CLI 打开浏览器。状态在 `providers[].signingIn` 中，结束事件为 `{type:"qoderLogin",success:true|false}`。重复请求返回 `AI_BUSY`，找不到 CLI 返回 `AI_PROVIDER_UNAVAILABLE`。授权不授予模型额度，页面不接收登录凭证。
 - `memoryTree` 返回配置根目录、直接子文档名和被引用的文件名（`root`、`children`、`linked`）。`readMemory` 与 `openMemory` 用 `key` 指定 `Agents.md` 或 `memory/writing.md`，分别读取 UTF-8 正文和在编辑器中打开。只接受本用户的单链接普通文件，拒绝符号链接、子路径穿越和远程地址。索引和单篇文档各限 64 KiB。
 - 每轮附带 AI Hub 身份、管理规则、主索引和参考目录绝对路径。Codex 在创建或恢复线程时接收开发者指令，Qoder 桌面内置 CLI 追加系统指令。标准 ACP 把规则放在用户正文前的独立文本块。每轮单独传入最新索引数据。详细资料可由智能体在已有权限内按需读取，或用独立的 `@memory/writing.md` 指定，显式引用总计限 64 KiB。注入内容不自动写入 SQLite 聊天记录或导出，但 CLI 及模型服务可能留存。文档内容不赋予工具权限。

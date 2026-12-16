@@ -16,7 +16,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
 <!-- /online-only -->
 
-Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 25**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
+Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 26**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
 
 ## Try it on a real request
 
@@ -168,7 +168,7 @@ See the [full comparison](report/sublime_text_comparison.en.md) for ranges, key-
 
 ## AI Hub
 
-Enable **AI Hub** in **Settings → Plug-ins** and click the sparkle on the tab bar. The tool starts only when opened. It uses your local Codex, DeepSeek Harness or Qoder CLI, including supported desktop app installations. Each CLI needs its own sign-in or API configuration. Only use trusted directories and review tool permissions.
+Enable **AI Hub** in **Settings → Plug-ins** and click the sparkle on the tab bar. The tool starts only when opened. It uses your local Codex, DeepSeek Harness, Qoder or Antigravity CLI, including supported desktop app installations. Each CLI needs its own sign-in or API configuration. Only use trusted directories and review tool permissions.
 
 1. Choose a harness and a working folder below the composer. **Add directory…** remembers a folder for future chats. Both choices lock after the first message. Model and reasoning choices follow the CLI's reported capabilities. Refresh usage to discover Codex models. When the DSH ACP profile has no model override, AI Hub recognizes supported custom models and defaults configured in DSH Desktop. Other model lists update after session setup.
 2. Right-click text and choose **Send to AI**, or type **@** to attach context. Review the draft before sending. Click a local Markdown link in a reply to open the collapsible preview. Compare suggestions in the native diff window or open them in a new tab.
@@ -176,6 +176,10 @@ Enable **AI Hub** in **Settings → Plug-ins** and click the sparkle on the tab 
 
 4. A spinner beside the chat title indicates work in progress. A dot marks an unread result. Open the chat to clear it.
 5. Choose Qoder and click **Sign in to Qoder**. Complete authorization on the browser page opened by the CLI. Access to a model depends on your account. Signing in never resends a message.
+
+The selector and usage panel show installed CLIs only. After installing a CLI, click **Refresh usage**. If a CLI is removed, its chats remain available for reading and export.
+
+AI Hub looks for [Antigravity CLI](https://antigravity.google/docs/cli/acp/) on your PATH and in standard locations such as `~/.local/bin` and `~/.gemini/bin` first. It also checks desktop apps in `/Applications` and `~/Applications` for a bundled `agy`. An editor launcher alone does not enable Antigravity. AI Hub starts `agy acp` on demand and reuses the CLI’s sign-in. You can also click **Sign in to Antigravity** to continue with Google.
 
 Each window can have one AI Hub tab. LightningText processes using the same profile share one local connection manager. Closing the tab keeps running and pending turns alive. Reopen AI Hub to rejoin a live chat. The helper exits after the last client disconnects and the last task ends.
 
