@@ -236,6 +236,8 @@ enum DocumentPreviewTest {
                       window.tables=document.querySelectorAll('table')
                       window.expandTable=document.querySelector('.lt-table-expand')
                       window.hover=t=>t.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}))
+                      window.wheelTable=(el,deltaX,deltaY,options={})=>!el.dispatchEvent(new WheelEvent('wheel',
+                        {bubbles:true,cancelable:true,deltaX,deltaY,...options}))
                       window.sendPointer=(el,type,x)=>el.dispatchEvent(new PointerEvent(type,
                         {bubbles:true,pointerId:42,button:0,clientX:x}))
                       window.dragColumn=(el,delta)=>{
@@ -245,9 +247,9 @@ enum DocumentPreviewTest {
                       }
                       tables[0].scrollIntoView()
                       hover(tables[0])
-                      return tables.length===3 && expandTable.hidden
+                      return tables.length===3 && expandTable.hidden && !wheelTable(tables[0],2,70)
                     })()
-                    """), "no table action without horizontal overflow")
+                    """), "no table action or wheel interception without horizontal overflow")
                 check(rendered("""
                     (() => {
                       window.small=tables[0]
@@ -300,7 +302,7 @@ enum DocumentPreviewTest {
                       inlineGrip=small.querySelector('.lt-column-grip')
                       inlineGrip.dispatchEvent(new MouseEvent('dblclick'))
                       return !small.querySelector('colgroup') && small.parentElement===document.body &&
-                        Math.abs(smallWidth()-natural[0])<1 && expandTable.hidden
+                        Math.abs(smallWidth()-natural[0])<1 && expandTable.hidden && !wheelTable(small,2,70)
                     })()
                     """), "reset the last inline width to restore responsive layout")
                 check(rendered("""
@@ -324,12 +326,25 @@ enum DocumentPreviewTest {
                     """), "floating action at the upper left of an overflowing table")
                 check(rendered("""
                     (() => {
+                      const cell=wideTable.rows[2].cells[2], top=scrollY
+                      wideTable.scrollLeft=84
+                      const side=wheelTable(cell,45,2) && scrollY===top && wideTable.scrollLeft===129
+                      const down=wheelTable(cell,2,70) && scrollY===top+70 && wideTable.scrollLeft===129
+                      const up=wheelTable(cell,-1,-70) && scrollY===top && wideTable.scrollLeft===129
+                      return side && down && up && !wheelTable(cell,2,70,{ctrlKey:true}) &&
+                        !wheelTable(cell,0,70,{shiftKey:true}) && !wheelTable(cell,2,70,{cancelable:false})
+                    })()
+                    """), "wide table follows the dominant wheel axis and leaves system gestures alone")
+                check(rendered("""
+                    (() => {
                       wideTable.scrollLeft=84
                       const col=wideTable.rows[0].cells[2], tail=wideTable.rows[0].cells[17]
                       const w=col.offsetWidth, last=tail.offsetWidth
                       const handle=col.querySelector('.lt-column-grip')
                       dragColumn(handle,-40)
+                      const top=scrollY, cell=wideTable.rows[3].cells[2]
                       const ok=Math.abs(col.offsetWidth-w+40)<2 && Math.abs(tail.offsetWidth-last)<2 &&
+                        wheelTable(cell,2,65) && scrollY===top+65 && wheelTable(cell,0,-65) && scrollY===top &&
                         wideTable.parentElement.scrollLeft===84 && !expandTable.hidden
                       handle.dispatchEvent(new MouseEvent('dblclick'))
                       return ok && wideTable.scrollLeft===84 && !wideTable.querySelector('colgroup')
@@ -341,7 +356,7 @@ enum DocumentPreviewTest {
                 check(rendered("""
                     (() => {
                       hover(document.body)
-                      if (!expandTable.hidden) return false
+                      if (!expandTable.hidden || wheelTable(wideTable,2,70)) return false
                       wideTable.scrollLeft=84
                       window.tableY=scrollY
                       window.originalTable=wideTable.outerHTML
@@ -360,7 +375,8 @@ enum DocumentPreviewTest {
                         rail.scrollWidth-rail.clientWidth===panel.scrollWidth-panel.clientWidth
                       return toggle.offsetWidth===0 && panel.firstChild===wideTable &&
                         panel.scrollWidth>panel.clientWidth && panel.scrollHeight>panel.clientHeight &&
-                        pinned() && panel.scrollLeft===84 && rail.scrollLeft===84
+                        pinned() && panel.scrollLeft===84 && rail.scrollLeft===84 &&
+                        !wheelTable(wideTable.rows[2].cells[2],2,70)
                     })()
                     """), "same table fills the pane with the horizontal scrollbar at the bottom")
                 check(rendered("""
