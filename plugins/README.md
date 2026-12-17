@@ -805,3 +805,13 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 - 点击输入栏的 **+**，在系统窗口中多选文件。仅内置 AI Hub 可调用 `LT.ai.request('pickAttachments')`。取消返回空对象。成功返回的 `files` 每项含 `name`、`kind`、`text`。小型 UTF-8 文件用 `text` 类别，超过 480 KiB 的文本和其他二进制文件用 `path` 类别。可解码的图片用 `image` 类别，包含本地路径及缩放后的 `mimeType` 和 Base64 `data`。大于 24 MiB 或 6400 万像素的图片只发送路径。
 - 普通发送和运行中追加的 `send` 都接受可选的 `images: [{mimeType, data}]`，支持 PNG 和 JPEG。Codex 接收图片数据 URL，ACP 仅在协商出 `promptCapabilities.image` 时收到图片块。图片路径随正文发送，历史、导出、重试和恢复的草稿只保留文字。可通过 `providers[].images` 查看协议能力，具体模型可能另有限制。
 - 每次最多选择 8 个文件，每条消息正文最多 512 KiB，图片编码合计最多 2 MiB。选择超限返回 `ATTACHMENT_LIMIT`，读取失败返回 `READ_FAILED`。无效图片参数或超限请求返回 `AI_INVALID_REQUEST`、`AI_LIMIT` 或 `REQUEST_TOO_LARGE`。
+
+### 11.9 AI Hub 1.9 交互提问与消息时间
+
+以下操作仅供内置 AI Hub 使用，公共 SDK、清单字段和插件权限保持不变。
+
+- 对话或子任务中的 `permission` 事件和历史查询结果可包含 `permission.kind === 'question'`。以 Codex 的 Green 选项为例，可调用 `LT.ai.request('answer',{id, requestId:permission.id, decision:'accept', values:[['Green','']]})`。每题依次传入选项标签和补充说明。自定义回答时将标签留空，填写说明。没有 RPC 编号的后续问题通过原会话的新消息或追加指令回答。
+- ACP 和 MCP 表单按字段顺序传入字符串数组，选填项可传空数组。服务端校验并转换布尔值、数字和数组。Antigravity 的交互选择使用原选项 ID。传入 `cancel` 跳过问题，表单还可用 `decline` 拒绝。工具授权仍走 `approve`。不支持 URL 表单。问题已处理、取消或服务退出后，请求失效。
+- 在运行中的 DeepSeek Harness 任务里，智能体有权执行命令时可调用 `aihub ask '选择颜色？' 绿色 蓝色 --json`。省略选项可自由填写。该本地命令不授予委派权限，请勿用于凭据或工具授权。如果无法执行命令，仍可在对话里直接提问。
+- 过期、重复或类型不匹配的请求返回 `AI_PERMISSION_EXPIRED`。字段无效返回 `AI_INVALID_REQUEST`。回答超过 64 KiB 返回 `AI_LIMIT`。本地命令忙碌或未授权可返回 `AI_BUSY` 或 `AI_COLLAB_DENIED`。
+- 用户消息的 `sentAt` 为 Unix 时间戳（秒）。完成回复的 `done.timing` 可包含 `seq`、`sentAt` 和耗时 `elapsed`（秒）。查询历史和创建分支时保留这些可选值。中途追加指令沿用本轮计时。旧记录缺失的值不返回。

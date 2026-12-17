@@ -62,6 +62,7 @@ private final class Peer {
 
     let cli: Bool
     private var called = false
+    private var endQuestion: (() -> Void)?
     init(_ handle: FileHandle, cli: Bool = false) { input = handle; self.cli = cli }
 
     func start() {
@@ -74,6 +75,7 @@ private final class Peer {
                 DispatchQueue.main.sync { autoreleasepool { self.handle(line) } }
             }
             DispatchQueue.main.async {
+                self.endQuestion?()
                 peers[fd] = nil
                 if !shared { stop() }
                 checkIdle()
@@ -103,6 +105,12 @@ private final class Peer {
         if cli {
             guard !called else { return }
             called = true
+            if action == "ask", let workspace, let grant = frame["grant"] as? String {
+                endQuestion = workspace.providers.ask(grant, frame["options"] as? Object ?? [:]) { [weak self] response in
+                    if let data = packet(response.merging(["request":id]) { _, new in new }) { self?.write(data) }
+                }
+                return
+            }
             guard let workspace, action == "delegate", let grant = frame["grant"] as? String,
                   let parent = workspace.providers.parent(for: grant) else {
                 if let data = packet(["request":id,"error":WorkspaceError.forbidden.rawValue]) { write(data) }

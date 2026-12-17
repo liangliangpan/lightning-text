@@ -169,6 +169,16 @@ final class AIProviders {
         return clients.first { $0.value.busy && $0.value.grant == grant }?.key
     }
 
+    // The input capability is scoped to a single DSH client. It cannot
+    // authorize delegation or read any part of a session.
+    func ask(_ token: String, _ options: Object, reply: @escaping (Object) -> Void) -> (() -> Void)? {
+        guard !token.isEmpty, let client = clients.values.first(where: { $0.inputGrant == token }) else {
+            reply(["error":WorkspaceError.forbidden.rawValue])
+            return nil
+        }
+        return client.ask(options, reply)
+    }
+
     // Only an opened Hub or a manual refresh starts work. Repeated page loads
     // share a single in-flight request and normal state reads never start CLIs.
     func refresh(automatic: Bool = false) {
@@ -489,6 +499,11 @@ final class AIProviders {
         try client.approve(requestId, optionId)
     }
 
+    func answer(_ id: String, request: String, input: Object) throws {
+        guard let client = clients[id] else { throw WorkspaceError.expired }
+        try client.answer(request, input)
+    }
+
     func close(_ id: String) { clients.removeValue(forKey: id)?.close() }
     func shutdown() {
         pending.removeAll()
@@ -518,7 +533,7 @@ private final class Transport {
 
     deinit { removeOverlay() }
 
-    init(_ harness: Harness, _ cwd: String, desktop: DSHModels?, policy: String?, home: String, grant: String?, readOnly: Bool, launchFull: Bool, codexResume: String) throws {
+    init(_ harness: Harness, _ cwd: String, desktop: DSHModels?, policy: String?, home: String, grant: String?, inputGrant: String?, readOnly: Bool, launchFull: Bool, codexResume: String) throws {
         guard let launch = harness.entry else { throw failure(harness.rawValue + " CLI not found") }
         let output = Pipe()
         process.executableURL = launch.url
@@ -563,8 +578,9 @@ private final class Transport {
             environment["DSH_PERMISSION_MODE"] = launchFull ? "danger-full-access" : nil
         }
         environment["AIHUB_GRANT"] = grant
-        environment["AIHUB_HOME"] = grant == nil ? nil : home
-        if grant != nil {
+        environment["AIHUB_INPUT"] = inputGrant
+        environment["AIHUB_HOME"] = grant == nil && inputGrant == nil ? nil : home
+        if grant != nil || inputGrant != nil {
             if helpers.hasPrefix("/") { environment["PATH"] = ([helpers]+Harness.paths).joined(separator: ":") }
         }
         process.environment = environment
@@ -686,7 +702,7 @@ private final class HarnessClient {
     private var discovering = false
     private var serial = 0
     private var requests: [Int: String] = [:]
-    private var permissions: [String: (rpcID: Any, choices: [String: Fields])] = [:]
+    private var permissions: [String: (rpcID: Any, choices: [String: Fields], question: HubQuestion?)] = [:]
     private var tools: [String: String] = [:]
     private var session: Fields = [:]
     private var prompt: HubPrompt?
@@ -721,6 +737,8 @@ private final class HarnessClient {
     private var pendingSettings: [String] = []
 
     let grant: String?
+    let inputGrant: String?
+    private var localQuestion: (id: String, send: (Fields) -> Void)?
     let collaborating: String
     let launchFull: Bool
     private(set) var guide = ""
@@ -731,13 +749,14 @@ private final class HarnessClient {
         self.harness = harness
         self.cwd = cwd
         self.native = native
-        // A token alone never grants access. The matching parent must be in a live,
-        // authorized turn. Children and sign-in/discovery processes receive no token.
+        // Only authorized parent turns can delegate. Children never receive
+        // a delegation token. Discovery receives neither capability.
         self.collaborating = collaborating
         self.launchFull = launchFull
         grant = access == nil && !id.isEmpty && (!collaborating.isEmpty || harness != .codex) ? UUID().uuidString + UUID().uuidString : nil
+        inputGrant = harness == .dsh && !id.isEmpty ? UUID().uuidString : nil
         transport = try Transport(harness, cwd, desktop: harness == .dsh ? owner.desktop : nil, policy: policy,
-                                  home: owner.home, grant: grant, readOnly: access == "read-only", launchFull: launchFull,
+                                  home: owner.home, grant: grant, inputGrant: inputGrant, readOnly: access == "read-only", launchFull: launchFull,
                                   codexResume: harness == .codex && !native.isEmpty ? collaborating : "")
         transport.receive = { [weak self] messages in
             for message in messages { self?.receive(message) }
@@ -783,10 +802,11 @@ private final class HarnessClient {
         var params: Fields = ["clientInfo": ["name": "lightning_text", "version": "1"]]
         if harness != .codex {
             params["protocolVersion"] = 1
-            params["clientCapabilities"] = Fields()
+            params["clientCapabilities"] = discovering ? Fields() :
+                ["elicitation": ["form": Fields()]]
         }
-        // Codex gates deferGoalContinuation and dynamic tools on this capability.
-        if harness == .codex && (grant != nil || session["sourceTurn"] != nil) {
+        // Enable typed request_user_input in ordinary chats as well as forks.
+        if harness == .codex && !discovering {
             params["capabilities"] = ["experimentalApi":true]
         }
         call("initialize", params)
@@ -1127,6 +1147,7 @@ private final class HarnessClient {
         lastProgress = ""
         outputBytes = 0
         nextOutputUpdate = 0
+        cancelLocalQuestion()
         permissions.removeAll()
         tools.removeAll()
         var event: Fields = ["type": "done", "status": cancelled ? "interrupted" : status]
@@ -1155,6 +1176,7 @@ private final class HarnessClient {
     }
 
     func close() {
+        cancelLocalQuestion()
         // Finish an idle ACP session on the serial writer before sending EOF.
         // This releases the process's handle without deleting native history.
         if discovering {
@@ -1172,8 +1194,10 @@ private final class HarnessClient {
         if !prompting { abort(""); return }
         if !continuing && deferredEnd == nil { interrupt() }
         if deferredEnd != nil { finish("interrupted"); return }
+        cancelLocalQuestion()
         for pending in permissions.values {
-            if harness != .codex { reply(pending.rpcID, ["outcome": ["outcome": "cancelled"]]) }
+            if let question = pending.question { reply(pending.rpcID, question.cancelled) }
+            else if harness != .codex { reply(pending.rpcID, ["outcome": ["outcome": "cancelled"]]) }
             else if let rejection = pending.choices["decline"] { reply(pending.rpcID, rejection) }
         }
         permissions.removeAll()
@@ -1185,6 +1209,49 @@ private final class HarnessClient {
     private func interrupt() {
         if harness != .codex { call("session/cancel", ["sessionId": native], notify: true) }
         else if !turn.isEmpty { call("turn/interrupt", ["threadId": native, "turnId": turn]) }
+    }
+
+    // Current DSH ACP builds have no native ask_user_question bridge.
+    // The short-lived CLI waits on its existing local socket only when asked.
+    func ask(_ options: Fields, _ send: @escaping (Fields) -> Void) -> (() -> Void)? {
+        guard busy, prompting, !cancelled, !continuing, localQuestion == nil, permissions.count < 16 else {
+            send(["error":WorkspaceError.busy.rawValue])
+            return nil
+        }
+        guard let text = options["question"] as? String, !text.isEmpty,
+              let choices = options["choices"] as? [String], choices.count <= 20,
+              let question = HubQuestion(.message, ["questions":[["title":text,"options":choices] as Fields]], from:harness.name),
+              let id = question.card["id"] as? String else { send(["error":WorkspaceError.invalid.rawValue]); return nil }
+        var card = question.card
+        card["message"] = false
+        card["blocking"] = true
+        localQuestion = (id,send)
+        permissions[id] = (NSNull(), [:], question)
+        emit(["type":"permission","permission":card])
+        return { [weak self] in
+            guard let self, self.localQuestion?.id == id else { return }
+            self.localQuestion = nil
+            self.permissions.removeValue(forKey: id)
+            self.emit(["type":"resolved","requestId":id])
+        }
+    }
+
+    private func cancelLocalQuestion() {
+        guard let local = localQuestion else { return }
+        localQuestion = nil
+        permissions.removeValue(forKey: local.id)
+        local.send(["error":WorkspaceError.expired.rawValue])
+    }
+
+    func answer(_ requestID: String, _ input: Fields) throws {
+        guard let pending = permissions[requestID], let question = pending.question else { throw WorkspaceError.expired }
+        let result = try question.response(input)
+        permissions.removeValue(forKey: requestID)
+        if let local = localQuestion, local.id == requestID {
+            localQuestion = nil
+            let values = ((result["answers"] as? Fields)?["0"] as? Fields)?["answers"] as? [String]
+            local.send(["result":values.map { ["text":$0.joined(separator:"\n")] } ?? ["status":"skipped"]])
+        } else { reply(pending.rpcID, result) }
     }
 
     func approve(_ requestID: String, _ option: String) throws {
@@ -1200,7 +1267,8 @@ private final class HarnessClient {
 // the logical turn (including its permissions, delegation and unread state).
 private extension HarnessClient {
     func prepareSteer(_ input: HubPrompt) throws -> () -> Void {
-        guard busy, !cancelled, permissions.isEmpty else { throw WorkspaceError.busy }
+        guard busy, !cancelled, !permissions.values.contains(where: { $0.question?.card["blocking"] as? Bool != false })
+        else { throw WorkspaceError.busy }
         guard additions.count < 8,
               additions.reduce(input.text.utf8.count, { $0 + $1.text.utf8.count }) <= 2 << 20,
               additions.reduce(input.imageBytes, { $0 + $1.imageBytes }) <= 2 << 20
@@ -1216,6 +1284,10 @@ private extension HarnessClient {
     // Inputs received during setup travel with the first request. Never
     // cancel an agent that hasn't even received its original prompt.
     func initialBlocks(_ first: HubPrompt) -> [[String: String]] {
+        var first = first
+        if inputGrant != nil {
+            first.guidance += "\nIf you need a non-sensitive user decision, run aihub ask 'Question' 'Choice A' 'Choice B' in the shell, omitting choices for free text. Wait for the reply. Never request credentials or use it for tool permissions. If unavailable, ask in chat.\n"
+        }
         if additions.isEmpty { return first.blocks(codex: harness == .codex, vision: supportsImages) }
         defer { additions.removeAll() }
         return ([first] + additions).flatMap { $0.blocks(codex: harness == .codex, vision: supportsImages) }
@@ -1379,6 +1451,12 @@ private extension HarnessClient {
         let reported = params["turnId"] as? String ?? string(eventTurn?["id"])
         if !reported.isEmpty && !turn.isEmpty && reported != turn { return }
         switch method {
+        case "serverRequest/resolved":
+            // An unanswered non-blocking prompt may expire while the turn streams.
+            guard let rpcID = params["requestId"] as? NSObject,
+                  let key = permissions.first(where: { rpcID.isEqual($0.value.rpcID) })?.key else { return }
+            permissions.removeValue(forKey: key)
+            emit(["type":"resolved","requestId":key])
         case "turn/plan/updated": plan(params["plan"])
         case "item/commandExecution/outputDelta", "item/fileChange/outputDelta":
             progress("output", bytes: string(params["delta"]).utf8.count)
@@ -1404,6 +1482,12 @@ private extension HarnessClient {
                 if string(item["phase"]) == "commentary" { commentary.insert(key) }
                 if method == "item/completed" {
                     // Some servers only stream a prefix, or only send the completed item.
+                    if type == "agentMessage", item["questions"] is [Fields],
+                       let question = HubQuestion(.message, item, from: harness.name) {
+                        // This notification has no JSON-RPC id. Its answers must
+                        // arrive as a new user message on the current thread.
+                        emit(["type":"questionMessage", "question":question])
+                    }
                     let text = string(item["text"])
                     let offset = streamed[key] ?? streamed[""] ?? 0
                     if text.utf8.count > offset, let tail = String(bytes: text.utf8.dropFirst(offset), encoding: .utf8) {
@@ -1629,14 +1713,30 @@ private extension HarnessClient {
             }
         }
         guard prompting, !cancelled, !continuing, permissions.count < 16 else { reject(); return }
+        func ask(_ kind: HubQuestion.Kind, source: String? = nil) {
+            guard let question = HubQuestion(kind, params, from: source ?? harness.name),
+                  let key = question.card["id"] as? String else {
+                if kind == .form { reply(rpcID, ["action":"cancel"]) }
+                else { reject() }
+                return
+            }
+            permissions[key] = (rpcID, [:], question)
+            emit(["type":"permission", "permission":question.card])
+        }
         var text: [String] = [cwd]
         var responses: [String: Fields] = [:]
         var options: [[String: String]] = []
         if harness != .codex {
-            guard method == "session/request_permission", string(params["sessionId"]) == native,
+            guard string(params["sessionId"]) == native else { reject(); return }
+            if method == "elicitation/create" { ask(.form); return }
+            guard method == "session/request_permission",
                   let tool = params["toolCall"] as? Fields, let list = params["options"] as? [Fields],
                   list.count <= 100 else {
                 reject(); return
+            }
+            if harness == .antigravity && string(tool["toolCallId"]).hasPrefix("interaction_") {
+                ask(.choice)
+                return
             }
             let previous = tools[string(tool["toolCallId"])]
             text += [string(tool["title"]), describe(tool["rawInput"]), string(previous)]
@@ -1648,12 +1748,21 @@ private extension HarnessClient {
                 options.append(["id": key, "label": label])
             }
         } else {
-            guard string(params["threadId"]) == native, turn.isEmpty || string(params["turnId"]) == turn else {
+            let elicitation = method == "mcpServer/elicitation/request"
+            guard string(params["threadId"]) == native, turn.isEmpty || string(params["turnId"]) == turn ||
+                    (elicitation && string(params["turnId"]).isEmpty) else {
                 reject(); return
             }
             let key = string(params["itemId"])
             text += [string(params["reason"]), string(params["cwd"])]
             switch method {
+            case "item/tool/requestUserInput":
+                ask(.codex)
+                return
+            case "mcpServer/elicitation/request":
+                let server = string(params["serverName"])
+                ask(.form, source: server.isEmpty ? "Codex · MCP" : "Codex · MCP · " + server)
+                return
             case "item/commandExecution/requestApproval":
                 text += [string(params["command"] ?? tools[key]), describe(params["networkApprovalContext"])]
             case "item/fileChange/requestApproval":
@@ -1673,7 +1782,7 @@ private extension HarnessClient {
         // Do not allow an action whose details would be hidden by truncation.
         guard !options.isEmpty, detail != cwd, detail.utf8.count <= 64 * 1024 else { reject(); return }
         let key = UUID().uuidString
-        permissions[key] = (rpcID, responses)
+        permissions[key] = (rpcID, responses, nil)
         let permission: Fields = ["id": key, "text": detail, "options": options]
         emit(["type": "permission", "permission": permission])
     }

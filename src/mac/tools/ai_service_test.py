@@ -106,6 +106,27 @@ def fake_codex():
                 complete('completed')
                 continue
             prompt = check_prompt(blocks,'codex')
+            if prompt.startswith('ask-'):
+                assert experimental
+                item = dict(threadId=thread,turnId=turn,itemId='abc')
+                if prompt=='ask-message':
+                    notify('item/completed', turnId=turn, item=dict(type='agentMessage',id='msg',text='Color?',
+                           delivery='async',questions=[dict(title='Color?',options=['Green','Blue'])]))
+                    complete('completed')
+                    continue
+                if prompt=='ask-mcp':
+                    emit(id='form',method='mcpServer/elicitation/request',params=dict(threadId=thread,turnId=None,
+                         serverName='calendar',mode='form',message='Add reminder?',requestedSchema=dict(type='object',properties={})))
+                    continue
+                fields = [dict(id='first',header='Select',question='Pick',options=[dict(label='A',description='First')]),
+                          dict(id='secret',header='Private',question='Enter text',options=None,isSecret=True)]
+                emit(id=810,method='item/tool/requestUserInput',params=dict(**item,isBlocking=prompt!='ask-mixed',questions=fields))
+                if prompt=='ask-expire':
+                    notify('serverRequest/resolved',requestId=810)
+                    complete('completed')
+                if prompt=='ask-mixed':
+                    emit(id='approval',method='item/commandExecution/requestApproval',params=dict(**item,command='echo mixed'))
+                continue
             if prompt.startswith('branch-'):
                 prior = request['params']['input'][0]['text']
                 if prompt == 'branch-native':
@@ -177,6 +198,21 @@ def fake_codex():
             continue
         elif method == 'turn/interrupt':
             complete('interrupted')
+        elif key=='approval':
+            assert request['result']==dict(decision='decline')
+            continue
+        elif key=='form':
+            assert request['result']==dict(action='decline')
+            complete('completed')
+            continue
+        elif key==810:
+            if prompt=='ask-skip':
+                assert request['result']==dict(answers={})
+            else:
+                assert request['result']==dict(answers={'first':dict(answers=['A']), 'secret':dict(answers=['user_note: private-xyz'])})
+            notify('serverRequest/resolved',requestId=810)
+            complete('completed')
+            continue
         elif key in (800, 801, 802):
             assert request['result']['decision'] == 'decline'
             if key != 801:
@@ -261,6 +297,7 @@ def fake_acp(agy=False):
         if method == 'initialize':
             assert params['protocolVersion'] == 1
             caps = dict(sessionCapabilities=dict(resume={})) if modern else dict(loadSession=True)
+            forms = request['params']['clientCapabilities'].get('elicitation')
             vision = agy or not modern or (home/'native-steering').exists()
             caps['promptCapabilities'] = dict(image=vision)
             result = dict(protocolVersion=1, agentCapabilities=caps)
@@ -312,6 +349,23 @@ def fake_acp(agy=False):
                 continue
             assert params['sessionId'] == sid and selected['model'] == model
             prompt = check_prompt(params['prompt'],vision)
+            if prompt.startswith('ask-'):
+                assert forms==dict(form={})
+                pending=key
+                if prompt=='ask-fixed':
+                    assert agy
+                    emit(id='fixed',method='session/request_permission',params=dict(sessionId=sid,
+                         toolCall=dict(toolCallId='interaction_42',title='Choose target'),
+                         options=[dict(optionId='item2',name='macOS',kind='allow_once')]))
+                    continue
+                values = [dict(title=s,const=s) for s in ['One','Two','Three']]
+                fields = dict(q0=dict(type='string',oneOf=values,title='Pick one'),
+                              q1=dict(type='array',items=dict(anyOf=values),minItems=1,maxItems=2),
+                              q2=dict(type='boolean'),q3=dict(type='integer',minimum=2,maximum=4),
+                              q4=dict(type='string',minLength=2),q5=dict(type='string',enum=['a','b']))
+                emit(id='form',method='elicitation/create',params=dict(mode='form',sessionId=sid,
+                     message='Answer questions',requestedSchema=dict(type='object',properties=fields,required=list(fields)[:5])))
+                continue
             if prompt in ('full', 'revert'):
                 if agy:
                     assert launch_full == (prompt == 'full')
@@ -374,6 +428,15 @@ def fake_acp(agy=False):
             else:
                 emit(id=pending, result=dict(stopReason='cancelled'))
             continue
+        elif key in ('form','fixed'):
+            if key=='fixed':
+                assert request['result']==dict(outcome=dict(outcome='selected',optionId='item2'))
+            elif prompt=='ask-cancel':
+                assert request['result']==dict(action='cancel')
+            else:
+                assert request['result']==dict(action='accept',content=dict(q0='Two',q1=['One','Three'],q2=False,q3=3,q4='语言'))
+            chunk('answered')
+            key,result = pending,dict(stopReason='end_turn')
         elif key == 'access':
             outcome = request['result']['outcome']
             if outcome['outcome'] == 'cancelled':
@@ -879,6 +942,8 @@ def check_branches(binary, root, path):
         assert s['groupId']==group and s['cwd']==folder and s['forkSource']==source and s['status']=='idle'
         assert s['model']=='configured' and s['effort']=='high' and s['provider']=='codex'
         assert [m['text'] for m in page['messages']] == ['branch-marker','你好']
+        for original, copied in zip(before['messages'],page['messages']):
+            assert copied['sentAt'] == original['sentAt'] and copied.get('elapsed') == original.get('elapsed')
         assert page['messages'][-1]['seq'] == s['forkSeq'] != first and 'thread-1' not in str(page)
         call('fork',id=branch,seq=first,title='Wrong chat',error='AI_INVALID_REQUEST')
         call('send',id=branch,text='branch-native')
@@ -911,6 +976,8 @@ def check_branches(binary, root, path):
             db.executescript("""
                 DROP INDEX byFork;
                 ALTER TABLE messages DROP COLUMN reply;
+                ALTER TABLE messages DROP COLUMN sentAt;
+                ALTER TABLE messages DROP COLUMN elapsed;
                 ALTER TABLE sessions DROP COLUMN forkSource;
                 ALTER TABLE sessions DROP COLUMN forkSeq;
                 UPDATE sessions SET status='error';
@@ -921,6 +988,7 @@ def check_branches(binary, root, path):
         db.close()
     with Service(binary, root, 'legacy') as client:
         rows = client.call('history',id=sid)['messages']
+        assert all('sentAt' not in m and 'elapsed' not in m for m in rows)
         assert [n for n,m in enumerate(rows) if m.get('forkable')] == [3]
         child = client.call('fork',id=sid,seq=rows[3]['seq'],title='Legacy')['id']
         fork = client.call('history',id=child)
@@ -950,6 +1018,79 @@ def check_catalog(client, root):
     assert not list(root.glob('lt-catalog-*'))
 
 
+def check_questions(binary, root, path):
+    with Service(binary, root, 'questions') as client:
+        call = client.call
+        cwd = call('addDirectory',path=path)['path']
+        sid = call('create',provider='codex',cwd=cwd,mode='full-access')['id']
+
+        def ask(prompt):
+            call('send',id=sid,text=prompt)
+            return client.event('permission')['permission']
+
+        def respond(q,values=None,decision='accept',error=None):
+            return call('answer',id=sid,requestId=q['id'],decision=decision,values=values,error=error)
+
+        def done():
+            assert client.event('done')['status']=='idle'
+            page=call('history',id=sid)
+            assert 'permission' not in page and 'private-xyz' not in json.dumps(page)
+
+        valid=[['A',''],['','private-xyz']]
+        q=ask('ask-chat')
+        assert q['kind']=='question' and q['fields'][1]['secret'] and q['blocking']
+        assert call('history',id=sid)['permission']==q
+        assert call('state')['sessions'][0]['asking']
+        call('send',id=sid,text='overlap',steer=True,error='AI_BUSY')
+        call('approve',id=sid,requestId=q['id'],optionId='accept',error='AI_PERMISSION_EXPIRED')
+        respond(q,[['bad',''],['','foo']],error='AI_INVALID_REQUEST')
+        respond(q,valid)
+        done()
+        respond(q,valid,error='AI_PERMISSION_EXPIRED')
+        q=ask('ask-mixed')
+        assert not q['blocking']
+        approval=client.event('permission')['permission']
+        assert 'echo mixed' in approval['text']
+        respond(q,valid,error='AI_PERMISSION_EXPIRED')
+        call('approve',id=sid,requestId=approval['id'],optionId='decline')
+        assert client.event('permission')['permission']==q
+        assert call('history',id=sid)['session']['status']=='running'
+        respond(q,valid)
+        done()
+        q=ask('ask-expire')
+        done()
+        respond(q,valid,error='AI_PERMISSION_EXPIRED')
+        respond(ask('ask-skip'),decision='cancel')
+        done()
+        q=ask('ask-mcp')
+        assert 'calendar' in q['source']
+        respond(q,decision='decline')
+        done()
+        q=ask('ask-message')
+        assert client.event('done')['permission']==q and q['message']
+        call('update',id=sid,draft='not sent')
+        respond(q,[['Blue','']])
+        done()
+        history=call('history',id=sid)
+        assert history['session']['draft']=='not sent' and history['messages'][-2]['text']=='Color?\nBlue'
+        for provider in ('qoder','antigravity','dsh'):
+            sid = call('create',provider=provider,cwd=cwd,model='large',mode='full-access')['id']
+            q=ask('ask-form')
+            assert q['form'] and [a['id'] for a in q['fields']]==['q0','q1','q2','q3','q4','q5']
+            values=[['Two'],['One','Three'],['false'],['3'],['语言'],[]]
+            for i,bad in enumerate([['bad'],['One','One'],['other'],['8'],['x'],['c']]):
+                respond(q,values[:i]+[bad]+values[i+1:],error='AI_INVALID_REQUEST')
+            respond(q,values)
+            done()
+            respond(ask('ask-cancel'),decision='cancel')
+            done()
+            if provider=='antigravity':
+                q=ask('ask-fixed')
+                assert q['kind']=='question' and q['fields'][0]['options'][0]['label']=='macOS'
+                respond(q,[['item2']])
+                done()
+
+
 def check_steering(binary, root, path):
     with Service(binary, root, 'steer') as client:
         call = client.call
@@ -958,9 +1099,14 @@ def check_steering(binary, root, path):
         (root/'slow-start').touch()
         call('send',id=sid,text='setup')
         call('send',id=sid,text='supplement',steer=True)
-        assert client.event('done')['status']=='idle'
+        done = client.event('done')
+        assert done['status']=='idle'
         (root/'slow-start').unlink()
-        assert [m['text'] for m in call('history',id=sid)['messages']]==['setup','supplement','both received']
+        rows = call('history',id=sid)['messages']
+        assert [m['text'] for m in rows]==['setup','supplement','both received']
+        assert rows[0]['sentAt'] <= rows[1]['sentAt'] <= rows[2]['sentAt']
+        assert rows[2]['elapsed'] >= .3 and all('elapsed' not in m for m in rows[:2])
+        assert done['timing'] == {key:rows[2][key] for key in ('seq','sentAt','elapsed')}
         client.events.clear()
         call('send',id=sid,text='steer-hold')
         assert client.event('message')['message']['text']=='steer-hold'
@@ -1045,12 +1191,14 @@ def check(binary, root):
         call('send', id=sid, text='x' * 524289, error='AI_LIMIT')
         assert call('history', id=sid)['session']['draft'] == '✍'
         call('send', id=sid, text='Hello')
-        assert client.event('done')['status'] == 'idle'
+        done = client.event('done')
+        assert done['status'] == 'idle'
         history = call('history', id=sid)
         assert history['session']['draft'] == '' and 'nativeId' not in history['session']
         assert [m['text'] for m in history['messages']] == ['Hello', '你好']
         streamed = [e['message'] for e in client.events if e['type'] == 'message']
-        assert dict(streamed[-1],forkable=1) == history['messages'][-1]
+        assert streamed[0] == history['messages'][0]
+        assert dict(streamed[-1],forkable=1,**done['timing']) == history['messages'][-1]
         unread = history['messages'][-1]['seq']
         assert history['session']['unread'] == unread
         assert call('state')['sessions'][0]['unread'] == unread
@@ -1143,6 +1291,7 @@ def check(binary, root):
     with Service(binary, root, 'aihub') as client:
         assert client.call('state')['sessions'][0]['unread'] > 0
     check_dsh_discovery(binary)
+    check_questions(binary, root, path)
     check_steering(binary, root, path)
     check_branches(binary, root, path)
     (root/'empty').touch()

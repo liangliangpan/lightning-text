@@ -59,7 +59,11 @@ body:has(.splitter.dragging) * {cursor:col-resize!important;user-select:none!imp
 .heading button:first-child,.row button:first-child {flex:1;justify-content:flex-start;min-width:0}
 .heading svg,.row svg,.metrics svg,.tools svg,.option svg {height:14px;width:14px}
 .heading button[aria-expanded=true] svg:first-child {transform:rotate(90deg)}
-.row {border-radius:7px;gap:0}
+.row {position:relative;border-radius:7px;gap:0}
+.age,.userMeta,.replyMeta {color:var(--sub);font-size:var(--caption);font-variant-numeric:tabular-nums}
+.row .age {margin-left:auto;padding-right:5px;flex:none}
+.row:not(:hover,:focus-within) .menu {position:absolute;right:0;pointer-events:none}
+.row:is(:hover,:focus-within) .age {display:none}
 .row button:first-child {padding:6px 4px 6px 12px;font-size:calc(var(--ui) - .5px)}
 .row:hover {background:var(--hot)}
 .row.active,.row.active button:hover {background:var(--tint);color:var(--accent)}
@@ -137,14 +141,24 @@ article.commentary {margin-bottom:12px}
 @keyframes pulse {50% {opacity:.3}}
 @media(prefers-reduced-motion) {#progress i {animation:none}}
 article {margin:17px 0 4px}
-article.user {margin-left:auto;width:fit-content;max-width:88%;white-space:pre-wrap;background:var(--field);border-radius:15px;padding:11px 16px}
+article.user {margin-left:auto;width:fit-content;max-width:88%}
+.userBubble {margin-left:auto;width:fit-content;max-width:100%;white-space:pre-wrap;background:var(--field);border-radius:15px;padding:11px 16px}
+.userMeta,.replyMeta {display:flex;align-items:center;gap:6px;line-height:1.5;flex-wrap:wrap;-webkit-user-select:none}
+.userMeta {justify-content:flex-end;opacity:0;pointer-events:none;padding-top:2px}
+.userMeta button {padding:4px}
+.userMeta svg {width:14px;height:14px}
+article.user:is(:hover,:focus-within) .userMeta {opacity:1;pointer-events:auto}
+article.user+article {margin-top:5px}
+.replyMeta span {white-space:nowrap}
+.replyMeta span::before {content:"·";margin-right:6px}
+.tools .replyMeta {margin-left:6px}
 article.tool,article.system {font-size:.9rem;color:var(--sub)}
 article.system {white-space:pre-wrap}
 summary {cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--sub)}
 summary:hover {color:var(--ink)}
 .tools {gap:0;margin:5px 0 0;color:var(--sub)}
 .tools button {padding:4px 5px}
-.tools.replyActions {opacity:1;gap:1px;margin-left:-5px;color:var(--sub)}
+.tools.replyActions {opacity:1;flex-wrap:wrap;gap:1px;margin-left:-5px;color:var(--sub)}
 .replyActions button {border-radius:7px}
 .replyActions .fork:hover,.replyActions .fork:focus-visible {background:var(--tint);color:var(--accent)}
 .branchOrigin {display:flex;gap:7px;align-items:center;margin:18px 0;color:var(--sub);font-size:var(--small)}
@@ -422,3 +436,47 @@ dialog button {padding:5px 16px;border:1px solid var(--line)}
 .childTurns button {padding:3px}
 
 .option.elevated span {color:var(--amber);font-weight:600}
+
+/* Questions are visually separate from permission prompts. Keep actions
+   outside the scrolling region, even for long multi-field forms. */
+.needsAnswer {color:var(--accent)}
+#permission.asking,#taskApproval.asking {padding:0;overflow:hidden;border-color:var(--accent);max-height:none}
+.questionForm {display:flex;flex-direction:column;max-height:min(46vh,480px);font-size:var(--ui);line-height:1.45}
+#taskApproval.asking {flex-shrink:0}
+#taskApproval .questionForm {max-height:52vh}
+.questionHeader,.questionActions {display:flex;align-items:center;gap:7px;padding:8px 13px;flex:none}
+.questionHeader {background:var(--tint);color:var(--accent)}
+.questionHeader strong {text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.questionHeader span {margin-left:auto;white-space:nowrap;font-size:var(--small)}
+.questionBody {min-height:0;overflow:auto;overscroll-behavior:contain;padding:10px 14px;overflow-wrap:anywhere}
+.questionBody fieldset {min-width:0;border:0;padding:0;margin:0}
+.questionBody fieldset+fieldset {margin-top:14px}
+.questionBody legend {padding:0;font-weight:600;white-space:pre-wrap}
+.questionBody p {margin:4px 0;white-space:pre-wrap;user-select:text;-webkit-user-select:text}
+.questionBody legend small {font-weight:400;margin-left:7px;color:var(--sub)}
+.answerChoice {display:flex;align-items:baseline;gap:9px;border:1px solid var(--line);border-radius:9px;
+  padding:8px 10px;margin-top:5px;cursor:pointer}
+.answerChoice:hover {background:var(--field)}
+.answerChoice:has(:checked) {background:var(--tint);border-color:var(--accent)}
+.answerChoice input {accent-color:var(--accent);flex:none;cursor:pointer;margin:0;align-self:flex-start;margin-top:3px}
+.answerChoice span {white-space:pre-wrap;font-weight:500}
+.answerChoice small {display:block;color:var(--sub);font-weight:400;font-size:var(--small)}
+.answerText {width:100%;background:var(--field);border:1px solid var(--line);border-radius:8px;resize:vertical;
+  min-height:32px;max-height:22vh;padding:7px 10px;margin-top:6px;display:block;user-select:text;-webkit-user-select:text}
+.answerText:focus {border-color:var(--accent)}
+.answerError {color:var(--red)}
+.answerError:empty {display:none}
+.questionActions {border-top:1px solid var(--line)}
+.questionActions span {margin-right:auto;color:var(--sub);font-size:var(--small)}
+.asking form button {font-size:var(--small)}
+#permission.asking button,#taskApproval.asking button {margin:0;padding:5px 10px;border:none}
+#permission.asking .clearChoice,#taskApproval.asking .clearChoice {color:var(--accent);padding:3px 0;margin-top:4px}
+#permission.asking .submitAnswer,#taskApproval.asking .submitAnswer {background:#2069da;color:white}
+#permission.asking .submitAnswer:hover:enabled,#taskApproval.asking .submitAnswer:hover:enabled {background:#195ec7}
+footer:has(.asking) #prompt {max-height:11vh}
+footer:has(.asking) #contexts {max-height:7vh}
+@media(max-height:450px) {
+  .questionForm {max-height:40vh}
+  .questionHeader,.questionActions {padding:4px 9px}
+  footer:has(.asking) #prompt {min-height:24px}
+}

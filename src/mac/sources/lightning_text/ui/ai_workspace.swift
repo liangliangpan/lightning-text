@@ -138,6 +138,7 @@ final class AIWorkspace {
                 switch event["type"] as? String {
                 case "task": running.insert(id); updateActivity()
                 case "permission": waiting.insert(id); updateActivity()
+                case "resolved": waiting.remove(id); updateActivity()
                 case "done": running.remove(id); waiting.remove(id); updateActivity()
                 default: break
                 }
@@ -181,13 +182,13 @@ final class AIWorkspace {
         guard text.utf8.count <= 2 << 20 else { reply(nil, "REQUEST_TOO_LARGE"); return }
         switch action {
         case "agentList", "agentSave", "agentDelete", "agentLimits", "team", "agentRun", "taskList", "promoteTask",
-             "state", "create", "fork", "history", "markRead", "send", "cancel", "approve", "update", "delete", "group", "deleteGroup", "stats", "qoderLogin", "antigravityLogin":
+             "state", "create", "fork", "history", "markRead", "send", "cancel", "approve", "answer", "update", "delete", "group", "deleteGroup", "stats", "qoderLogin", "antigravityLogin":
             if action == "state" { fields["project"] = host.projectRoot?.path }
             request(action, fields) { value, error in
                 if value != nil, action == "qoderLogin" || action == "antigravityLogin" { self.logins.insert(action) }
                 if value != nil, let id = options["id"] as? String {
                     if action == "send" { self.running.insert(id); self.updateActivity() }
-                    if action == "approve" { self.waiting.remove(id); self.updateActivity() }
+                    if action == "answer", value?["started"] as? Bool == true { self.running.insert(id); self.updateActivity() }
                 }
                 result(value, error)
             }

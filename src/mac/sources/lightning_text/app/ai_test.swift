@@ -71,6 +71,25 @@ enum AIWorkspaceTest {
             if !ok { print("AI UI \(js("document.body.innerText.slice(-450)+document.getElementById('notice')?.textContent"))") }
             check(ok, name)
         }
+        // Background WebViews may not own the system pointer. Exercise the
+        // shipping hover selectors and mouse handlers without moving it.
+        func hover(_ selector: String, enter: Bool = true) {
+            let result = js("""
+                (() => {
+                  for (const sheet of document.styleSheets) for (const rule of sheet.cssRules) {
+                    if (rule.selectorText?.includes(':hover') && !rule.selectorText.includes('.testHover') &&
+                        /[.]row|article[.]user/.test(rule.selectorText)) {
+                      rule.selectorText=rule.selectorText.replaceAll(':hover',':is(:hover,.testHover)')
+                    }
+                  }
+                  const target=document.querySelector('\(selector)')
+                  target.classList.toggle('testHover',\(enter))
+                  target.dispatchEvent(new MouseEvent(\(enter)?'mouseenter':'mouseleave'))
+                  return 'ok'
+                })()
+                """)
+            check(result == "ok","hover \(selector) \(result)")
+        }
         func screenshot(_ name: String) {
             guard let prefix = ProcessInfo.processInfo.environment["LT_AI_PREVIEW"],
                   let web = controller.activeWebEditor?.webView else { return }
@@ -195,6 +214,19 @@ enum AIWorkspaceTest {
                         assert p.returncode==1 and json.loads(p.stdout)['error']=='AI_COLLAB_DENIED'
                         marker.with_suffix('.denied').touch()
                     elif user['text']=='批复':
+                        import subprocess
+                        assert 'aihub ask' in context['text'] and 'AIHUB_GRANT' not in os.environ
+                        invalid = dict(os.environ,AIHUB_INPUT='not-a-valid-token')
+                        assert subprocess.run(['aihub','ask','test'],env=invalid,capture_output=True).returncode!=0
+                        local = subprocess.run(['aihub','ask','Which layout?','Compact','Wide','--json'],
+                                               text=True,capture_output=True,timeout=10)
+                        assert local.returncode==0 and json.loads(local.stdout)==dict(text='Compact')
+                        fields=dict(q0=dict(type='array',title='Features',description='Choose components',minItems=1,maxItems=2,
+                                         items=dict(anyOf=[dict(const='a',title='Alpha'),dict(const='b',title='Beta')])))
+                        form=dict(mode='form',sessionId='demo',message='Which parts?',requestedSchema=dict(type='object',properties=fields,required=['q0']))
+                        print(json.dumps(dict(id='parts',method='elicitation/create',params=form)),flush=True)
+                        response=json.loads(next(sys.stdin))
+                        assert response['id']=='parts' and response['result']==dict(action='accept',content=dict(q0=['a','b']))
                         perm=dict(sessionId='demo',toolCall=dict(title='Approve child',toolCallId='x'),options=[dict(optionId='reject',name='Reject',kind='reject_once')])
                         print(json.dumps(dict(id=999,method='session/request_permission',params=perm)),flush=True)
                         decision=json.loads(next(sys.stdin))
@@ -295,7 +327,22 @@ enum AIWorkspaceTest {
             for line in sys.stdin:
                 r=json.loads(line)
                 if 'id' not in r: continue
+                if r['id']=='ask-1':
+                    assert r['result']==dict(answers=dict(color=dict(answers=['Green','user_note: 明亮']),city=dict(answers=['user_note: 苏州'])))
+                    print(json.dumps(dict(method='serverRequest/resolved',params=dict(threadId='test',requestId='ask-1'))),flush=True)
+                    print(json.dumps(dict(method='item/agentMessage/delta',params=dict(threadId='test',turnId='1',itemId='msg',delta='Answer received'))),flush=True)
+                    print(json.dumps(dict(method='turn/completed',params=dict(threadId='test',turn=dict(id='1',status='completed')))),flush=True)
+                    continue
                 result=dict(data=[dict(model='test-codex')]) if r['method']=='model/list' else {}
+                if r['method']=='thread/start': result=dict(thread=dict(id='test'))
+                if r['method']=='turn/start':
+                    print(json.dumps(dict(id=r['id'],result=dict(turn=dict(id='1')))),flush=True)
+                    options=[dict(label='Blue',description='Deep blue'),dict(label='Green',description='Mint')]
+                    params=dict(threadId='test',turnId='1',itemId='input',isBlocking=True,questions=[
+                      dict(id='color',header='配色',question='请选择主题色',options=options,isOther=True),
+                      dict(id='city',header='城市',question='请填写城市名称',options=None)])
+                    print(json.dumps(dict(id='ask-1',method='item/tool/requestUserInput',params=params)),flush=True)
+                    continue
                 print(json.dumps(dict(id=r['id'],result=result)),flush=True)
             """#.write(to: codex, atomically: true, encoding: .utf8)
             try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: codex.path)
@@ -675,9 +722,12 @@ enum AIWorkspaceTest {
               }
             """)
             expect("pinRow()?.offsetWidth>=22 && getComputedStyle(pinRow()).opacity==='1' && pinRow().getAttribute('aria-label')==='Unpin'", "reveal quick pin on hover")
+            expect("Array.from(document.querySelectorAll('#sessions .active')).every(row=>row.querySelector('.age')?.textContent) && [120,36000,259200,20736000].map(n=>relativeTime(0,n)).join()==='2m,10h,3d,8mo'", "abbreviated ages on every copy")
+            hover("#sessions .active")
+            expect("!document.querySelector('#sessions .active .age').offsetWidth && document.querySelector('#sessions .active .pinChat')?.offsetWidth>0 && getComputedStyle(document.querySelector('#sessions .active .menu')).opacity==='1' && document.querySelector('#sessions .active .pinChat').getBoundingClientRect().right<=document.querySelector('#sessions .active .menu').getBoundingClientRect().left", "actions replace age on hover")
             screenshot("-pin")
-            js("pinRow().parentElement.dispatchEvent(new MouseEvent('mouseleave'))")
-            expect("!document.querySelector('#sessions .active .pinChat')", "hide quick action on exit")
+            hover("#sessions .active", enter:false)
+            expect("!document.querySelector('#sessions .active .pinChat') && document.querySelector('#sessions .active .age').offsetWidth>0", "restore age on exit")
             js("window.pinID=current.id;pinRow().click()")
             expect("!document.querySelector('#sessions .pinned') && current.id===pinID && pinRow()?.getAttribute('aria-pressed')==='false'", "unpin without navigating")
             js("pinRow().click()")
@@ -857,7 +907,11 @@ enum AIWorkspaceTest {
             js("q('prompt').value='/all 批复';q('prompt').dispatchEvent(new Event('input'));q('send').click()")
             expect("q('teamDialog').open && q('teamRows').children.length===1","confirm /all scope")
             js("q('teamOK').click()")
-            expect("!q('taskApproval').hidden && q('taskApproval').querySelector('button')","child approval shown in task panel")
+            expect("q('taskApproval').textContent.includes('Which layout?') && q('taskApproval').querySelectorAll('input[type=radio]').length===2", "DSH fallback prompts the owning child without delegation access")
+            js("q('taskApproval').querySelector('input').click();q('taskApproval').querySelector('.submitAnswer').click()")
+            expect("q('taskApproval').querySelectorAll('input[type=checkbox]').length===2 && q('taskApproval').querySelector('.submitAnswer').disabled","child form shown separately from approvals")
+            js("q('taskApproval').querySelectorAll('input[type=checkbox]').forEach(b=>b.click());q('taskApproval').querySelector('.submitAnswer').click()")
+            expect("!q('taskApproval').hidden && !q('taskApproval').classList.contains('asking') && q('taskApproval').querySelector('button')","child approval shown in task panel")
             js("q('taskApproval').querySelector('button')?.click()")
             expect("q('taskApproval').hidden && document.querySelectorAll('.jobCard .jobRow.idle').length===4","child approval routed to owning task")
             js("q('prompt').value='/Review hold-child';q('prompt').dispatchEvent(new Event('input'));q('send').click()")
@@ -875,6 +929,32 @@ enum AIWorkspaceTest {
             js("document.querySelector('#sidebar>.splitter').dispatchEvent(new KeyboardEvent('keydown',{key:'Home'}))")
             expect("document.getElementById('sidebar').offsetWidth===202", "keyboard resizes sidebar")
             js("window.q=id=>document.getElementById(id)")
+            js("q('newSession').click();q('provider').value='codex';q('provider').dispatchEvent(new Event('change'));q('prompt').value='请问我两个问题';q('prompt').dispatchEvent(new Event('input'));q('send').click()")
+            expect("current?.status==='waiting' && q('permission').querySelectorAll('fieldset').length===2 && q('permission').textContent.includes('Mint') && q('permission').querySelector('.submitAnswer').disabled","Codex questions with no implicit selection")
+            js("window.askChat=current.id; q('newSession').click()")
+            expect("!current && q('permission').hidden && q('sessions').querySelector('.needsAnswer')","other chats remain usable during a question")
+            js("void openSession(askChat)")
+            expect("!loading && current?.id===askChat && q('permission').querySelectorAll('input[type=radio]').length===2","recover prompt when opening chat again")
+            js("""
+               q('prompt').value='保留草稿';q('prompt').dispatchEvent(new Event('input'))
+               q('permission').querySelectorAll('input[type=radio]')[1].click()
+               q('permission').querySelectorAll('textarea').forEach((t,i)=>{t.value=i?'苏州':'明亮';t.dispatchEvent(new Event('input',{bubbles:true}))})
+               """)
+            expect("!q('permission').querySelector('.submitAnswer').disabled && q('send').disabled && q('permission').querySelector('input:checked').value==='Green'","answer readiness independent from chat composer")
+            screenshot("-questions")
+            js("q('permission').querySelector('.submitAnswer').click()")
+            expect("current.status==='idle' && q('permission').hidden && q('messages').textContent.includes('Answer received') && q('prompt').value==='保留草稿'", "Codex answer round trip preserves draft")
+            expect("['.userMeta time','.replyMeta time'].every(sel=>/^\\d{2}:\\d{2}:\\d{2}$/.test(q('messages').querySelector(sel)?.textContent)) && q('messages').querySelector('.replyActions .fork ~ .replyMeta:last-child span') && duration(3675)==='1h 1m 15s'", "second precision and turn duration follow reply actions")
+            js("window.userHeight=q('messages').offsetHeight")
+            hover("#messages article.user")
+            expect("getComputedStyle(q('messages').querySelector('.userMeta')).opacity==='1' && q('messages').offsetHeight===userHeight", "reveal message actions without a layout jump")
+            screenshot("-time")
+            hover("#messages article.user", enter:false)
+            expect("getComputedStyle(q('messages').querySelector('.userMeta')).opacity==='0' && q('messages').offsetHeight===userHeight","hide metadata on exit")
+            hover("#messages article.user")
+            js("q('messages').querySelector('.userMeta button').click()")
+            check(wait { controller.pasteboard.string(forType:.string) == "请问我两个问题" }, "copy only the original user text")
+            js("q('newSession').click();q('provider').value='dsh';q('provider').dispatchEvent(new Event('change'))")
             _ = beginHold("hold-steer")
             expect("busy(current) && !q('stopTurn').hidden && q('send').hidden", "a running session keeps its stop action")
             js("""
@@ -888,6 +968,7 @@ enum AIWorkspaceTest {
             js("pressEnter()")
             expect("current?.id===steeredID && current.status==='idle' && !q('prompt').value && q('stopTurn').hidden && document.querySelectorAll('#messages article.user').length===2 && q('messages').textContent.includes('In progress') && q('messages').textContent.includes('追加指令') && q('messages').querySelector('.fork')",
                    "Enter steers a live session without replacing partial output")
+            expect("q('messages').querySelectorAll('.replyMeta').length===1 && q('messages').querySelectorAll('.userMeta time').length===2","one duration across steers")
             _ = beginHold("hold-steer-stop")
             js("q('prompt').value='unsent'; q('prompt').dispatchEvent(new Event('input')); q('stopTurn').click()")
             expect("current.status==='interrupted' && q('prompt').value==='unsent' && document.querySelectorAll('#messages article.user').length===1",

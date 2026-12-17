@@ -170,6 +170,10 @@ See the [full comparison](report/sublime_text_comparison.en.md) for ranges, key-
 
 ## AI Hub
 
+The chat list shows time since last activity, such as **2m**, **10h**, **3d** or **8mo**. Hover to reveal the chat actions. Hover over your own message to see the local send time and copy the original text. Completed replies show the finish time and the duration of the turn, including time spent waiting for input. Hover over a time to see the date. Older messages without timestamps keep their original content.
+
+When a supported agent asks a structured question, choose an option or enter your answer in the card. Press **⌘ Enter** to submit. This leaves drafts intact and keeps tool approvals separate. Ordinary questions in plain text still use the composer.
+
 While an agent is working, type an update and press **Enter** to steer it. **Shift + Enter** inserts a line break. The square button stops the task and keeps your draft. Codex and ACP agents with native steering accept updates within the current turn. Other ACP agents stop the current response and continue in the same session, which can interrupt a running tool. Resolve pending approvals before sending an update.
 
 Click the sparkle on the tab bar. **AI Hub** starts enabled and pinned. You can disable it in **Settings → Plug-ins**. Saved plug-in choices take precedence. The tool starts only when opened. It uses your local Codex, DeepSeek Harness, Qoder or Antigravity CLI, including supported desktop app installations. Each CLI needs its own sign-in or API configuration. Only use trusted directories and review tool permissions.

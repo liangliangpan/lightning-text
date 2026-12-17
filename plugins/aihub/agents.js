@@ -204,12 +204,12 @@ const crew = (() => {
     $('teamPick').textContent = count ? count+' '+t('agents','个智能体')+' ▾' : '▾'
     $('teamPick').disabled = submitting || loading
     tip($('teamPick'),t('Select agents','选择智能体'))
-    const waiting = tasks.filter(a=>a.status==='waiting').length
+    const waiting = tasks.filter(a=>a.status==='waiting' || a.asking).length
     const live = tasks.filter(active).length
     const status = $('jobStatus')
     status.hidden = !tasks.length
     status.classList.toggle('attention',!!waiting)
-    status.textContent = waiting ? waiting+t(' need approval',' 项待授权') : live ?
+    status.textContent = waiting ? waiting+t(' need input',' 项待处理') : live ?
       live+t(' active',' 项进行中') : tasks.length+t(' tasks',' 项任务')
     $('tasksTab').textContent = t('Agents','子任务')+(live ? ' · '+live : '')
   }
@@ -510,7 +510,7 @@ const crew = (() => {
     $('teamPick').onclick = attempt(()=>chooseTeam())
     $('teamManage').onclick = () => { $('teamDialog').close(); settings() }
     $('teamCancel').onclick = () => $('teamDialog').close()
-    $('jobStatus').onclick = $('tasksTab').onclick = () => showTask(tasks.find(a=>a.status==='waiting')?.id || selectedId)
+    $('jobStatus').onclick = $('tasksTab').onclick = () => showTask(tasks.find(a=>a.status==='waiting' || a.asking)?.id || selectedId)
   }
   const statusName = state => t(...({
     queued:['Queued','排队中'],running:['Working','执行中'],waiting:['Needs approval','等待授权'],idle:['Done','已完成'],
@@ -527,7 +527,7 @@ const crew = (() => {
     row.className = 'jobRow '+job.status
     row.dataset.task = job.id
     const symbol = {idle:'check',error:'close',timeout:'close',waiting:'pin',cancelled:'stop',interrupted:'stop'}
-    const mark = symbol[job.status] ? icon(symbol[job.status]) : el('i',job.status==='queued'?'dot':'spinner')
+    const mark = job.asking ? icon('question') : symbol[job.status] ? icon(symbol[job.status]) : el('i',job.status==='queued'?'dot':'spinner')
     const timer = el('time')
     timer.dataset.elapsed = job.started || job.created
     timer.dataset.end = job.ended || ''
@@ -620,6 +620,7 @@ const crew = (() => {
     const item = el('article','assistant')
     item.dataset.seq = m.seq
     item.append(rich(m.text))
+    if (Number.isFinite(m.sentAt)) item.append(replyMeta(m.sentAt,m.elapsed))
     return item
   }
   async function showDetails() {
@@ -690,8 +691,8 @@ const crew = (() => {
     }
     add(data,false)
     if (follow) body.scrollTop = body.scrollHeight
-    approval.replaceChildren()
     const perm = data.permission
+    if (questionCard(approval,id,perm,schedule)) return
     approval.hidden = !perm
     if (perm) {
       approval.append(el('b','',job.name+' · '+t('Approval required','请求授权')),el('p','plain',perm.text))
@@ -706,7 +707,7 @@ const crew = (() => {
       if (!e.visible) clearInterval(clock)
       return
     }
-    if (e.parent && e.parent===current?.id || e.type==='permission' && tasks.some(j=>j.id===e.id)) schedule()
+    if (e.parent && e.parent===current?.id || ['permission','resolved'].includes(e.type) && tasks.some(j=>j.id===e.id)) schedule()
     if (e.type==='taskFinished' && e.parent===current?.id && !busy(current) && visible) {
       const task = tasks.find(j=>j.id===e.id)
       if (task) notify(task.name+t(' · task finished',' · 任务已结束'))

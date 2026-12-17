@@ -34,6 +34,9 @@ func canonicalDirectory(_ path: String) throws -> String {
 }
 
 final class Turn {
+    // A steer continues the same turn. Measure its duration independently of clock changes.
+    let started = ContinuousClock.now
+    var lastAnswer: Int?
     var submitted = 0
     var revoked = false
     var authorized = Set<String>()
@@ -50,6 +53,7 @@ final class Turn {
     var bytes = 0
     var cancelling = false
     var permissions = [Object]()
+    var blocked: Bool { permissions.contains { $0["blocking"] as? Bool != false } }
 }
 
 final class AIWorkspace {
@@ -65,6 +69,22 @@ final class AIWorkspace {
     }
     var limits = AIWorkspace.defaults
     var turns = [String: Turn]()
+    // Async agentMessage questions have no RPC to resolve. Keep the live
+    // controls available until the next message. The text remains in history.
+    private var followUps = [String: [HubQuestion]]()
+
+    private func pending(_ id: String) -> Object? {
+        turns[id]?.permissions.first ?? followUps[id]?.first?.card
+    }
+
+    private func markQuestions(_ rows: [Object]) -> [Object] {
+        rows.map { row in
+            guard let id = row["id"] as? String, pending(id)?["kind"] as? String == "question" else { return row }
+            var copy = row
+            copy["asking"] = true
+            return copy
+        }
+    }
     var busy: Bool { !jobs.isEmpty || !turns.isEmpty || providers.signingIn }
     private var cachedChoices = [String: Object]()
 
@@ -180,14 +200,14 @@ final class AIWorkspace {
         case "taskList":
             let parent = try string(options,"id")
             let session = try store.session(parent)
-            return ["tasks": try taskRows(parent), "team": session["team"] as? String ?? "",
+            return ["tasks": markQuestions(try taskRows(parent)), "team": session["team"] as? String ?? "",
                     "temporary": try temporary(session)]
         case "promoteTask": return try promoteTask(string(options,"id"))
         case "agentList", "agentLimits", "agentSave", "agentDelete", "team": return try registry(action, options)
         case "state":
             var state: Object = ["defaultDirectory": Self.defaultDirectory]
             if let project = options["project"] as? String { state["project"] = try? addDirectory(project) }
-            state["sessions"] = try store.sessions(query: string(options, "query", default: "", max: 1024))
+            state["sessions"] = markQuestions(try store.sessions(query: string(options, "query", default: "", max: 1024)))
             state["groups"] = try store.run("SELECT * FROM groups ORDER BY rowid")
             state["directories"] = try store.run("SELECT path FROM directories ORDER BY rowid DESC")
                 .compactMap { $0["path"] as? String }
@@ -276,7 +296,7 @@ final class AIWorkspace {
             }
             let provider = (reply["session"] as? Object)?["provider"] as? String
             reply["provider"] = providerList().first { $0["id"] as? String == provider }
-            reply["permission"] = turns[id]?.permissions.first
+            reply["permission"] = pending(id)
             reply["activity"] = turns[id]?.activity
             reply["activeSeq"] = turns[id]?.seq
             return reply
@@ -310,16 +330,19 @@ final class AIWorkspace {
             let id = try string(options, "id")
             guard turns[id] == nil, !jobs.contains(where: { $0.parent == id || $0.id == id }) else { throw WorkspaceError.busy }
             try store.run("DELETE FROM sessions WHERE id=?", [id])
+            followUps[id] = nil
             providers.close(id)
             changed()
         case "send":
             let id = try string(options, "id")
+            let old = pending(id)
             if options["steer"] as? Bool == true, let turn = turns[id] {
                 try steer(id, turn, options)
             } else {
                 // The original turn may have finished between keydown and delivery.
                 try start(options)
             }
+            if followUps.removeValue(forKey: id) != nil { try updatePrompt(id, old) }
         case "cancel":
             let id = try string(options, "id")
             if let job = jobs.first(where:{ $0.id == id }) {
@@ -332,37 +355,60 @@ final class AIWorkspace {
                 turn.permissions.removeAll()
                 providers.cancel(id)
             }
-        case "approve":
+        case "approve", "answer":
             let id = try string(options, "id")
             let request = try string(options, "requestId")
-            let option = try string(options, "optionId")
-            guard let turn = turns[id], !turn.cancelling,
-                  let first = turn.permissions.first, first["id"] as? String == request,
-                  let choices = first["options"] as? [Object],
-                  choices.contains(where: { $0["id"] as? String == option }) else {
-                throw WorkspaceError.expired
-            }
-            try providers.approve(id, requestId: request, optionId: option)
-            guard turns[id] === turn else { return [:] }
-            turn.permissions.removeFirst()
-            if let next = turn.permissions.first {
-                // The host clears its waiting indicator on the approval reply.
-                // Deliver the next prompt after that reply, never before it.
-                DispatchQueue.main.async { [weak self, weak turn] in
-                    guard let self, let turn, self.turns[id] === turn,
-                          turn.permissions.first?["id"] as? String == next["id"] as? String else { return }
-                    self.notify(["type": "permission", "id": id, "permission": next])
+            guard let first = pending(id), first["id"] as? String == request,
+                  turns[id]?.cancelling != true,
+                  (first["kind"] as? String == "question") == (action == "answer")
+            else { throw WorkspaceError.expired }
+            if first["message"] as? Bool == true, let question = followUps[id]?.first {
+                let response = try question.response(options)
+                if options["decision"] as? String == "accept", let answers = response["answers"] as? Object {
+                    let lines = try question.fields.map { row -> String in
+                        guard let key = row["id"] as? String, let item = answers[key] as? Object,
+                              let values = item["answers"] as? [String] else { throw WorkspaceError.invalid }
+                        return (row["text"] as? String ?? "") + "\n" + values.joined(separator: "\n")
+                    }
+                    let message: Object = ["id":id, "text":lines.joined(separator:"\n\n"), "typed":""]
+                    if let turn = turns[id] { try steer(id, turn, message, answering: true) }
+                    else { try start(message, answering: true) }
                 }
+                followUps[id]?.removeFirst()
+                if followUps[id]?.isEmpty == true { followUps[id] = nil }
             } else {
-                try store.run("UPDATE sessions SET status='running' WHERE id=?", [id])
-                changed()
+                guard let turn = turns[id] else { throw WorkspaceError.expired }
+                if action == "answer" { try providers.answer(id, request: request, input: options) }
+                else {
+                    let option = try string(options, "optionId")
+                    guard let choices = first["options"] as? [Object],
+                          choices.contains(where: { $0["id"] as? String == option }) else { throw WorkspaceError.expired }
+                    try providers.approve(id, requestId: request, optionId: option)
+                }
+                guard turns[id] === turn else { return [:] }
+                turn.permissions.removeFirst()
             }
+            try updatePrompt(id, first)
+            if first["message"] as? Bool == true, turns[id] != nil { return ["started":true] }
         default: throw WorkspaceError.invalid
         }
         return [:]
     }
 
-    func start(_ options: Object, child: AgentTask? = nil) throws {
+    // Announce changes to all connected windows, including remote resolution
+    // and expiry. A required approval takes precedence over an optional reply.
+    private func updatePrompt(_ id: String, _ old: Object?) throws {
+        let next = pending(id)
+        guard old?["id"] as? String != next?["id"] as? String else { return }
+        if let turn = turns[id] {
+            try store.run("UPDATE sessions SET status=? WHERE id=?", [turn.blocked ? "waiting":"running", id])
+        }
+        if let next { notify(["type":"permission", "id":id, "permission":next]) }
+        else if let old { notify(["type":"resolved", "id":id, "requestId":old["id"] ?? ""]) }
+        changed()
+    }
+
+    func start(_ options: Object, child: AgentTask? = nil, answering: Bool = false) throws {
         let id = try string(options, "id")
         guard turns[id] == nil, turns.count < 8 else { throw WorkspaceError.busy }
         let text = try content(options, "text")
@@ -401,13 +447,15 @@ final class AIWorkspace {
         }
         let now = Date().timeIntervalSince1970
         var seq = 0
+        let turn = Turn()
         var started = false
         do {
             try store.transaction {
                 try store.run("""
-                    UPDATE sessions SET model=?, effort=?, mode=?, updated=?, status='running', unread=0, draft='' WHERE id=?
-                    """, [session["model"], session["effort"], session["mode"], now, id])
-                if child == nil { seq = try store.append(id, "user", text) }
+                    UPDATE sessions SET model=?, effort=?, mode=?, updated=?, status='running', unread=0,
+                        draft=CASE WHEN ?=1 THEN draft ELSE '' END WHERE id=?
+                    """, [session["model"], session["effort"], session["mode"], now, answering ? 1 : 0, id])
+                if child == nil { seq = try store.append(id, "user", text, at: now) }
                 try providers.send(session: session, prompt: prompt)
                 started = true
             }
@@ -416,18 +464,18 @@ final class AIWorkspace {
             if started { providers.close(id) }
             throw error
         }
-        turns[id] = Turn()
+        turns[id] = turn
         turns[id]?.authorized = Set(members.compactMap { $0["id"] as? String })
         turns[id]?.requestSeq = seq
         turns[id]?.startingBranch = session["forkSeq"] != nil && session["nativeId"] == nil
-        if child == nil { message(id, seq, "user", text) }
+        if child == nil { message(id, seq, "user", text, at: now) }
         changed()
     }
 
-    private func steer(_ id: String, _ turn: Turn, _ options: Object) throws {
-        guard !turn.cancelling, turn.permissions.isEmpty else { throw WorkspaceError.busy }
+    private func steer(_ id: String, _ turn: Turn, _ options: Object, answering: Bool = false) throws {
+        guard !turn.cancelling, !turn.blocked else { throw WorkspaceError.busy }
         let session = try store.session(id)
-        guard session["parentId"] == nil else { throw WorkspaceError.forbidden }
+        guard answering || session["parentId"] == nil else { throw WorkspaceError.forbidden }
         let text = try content(options, "text")
         let typed = options["typed"] as? String
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -438,23 +486,28 @@ final class AIWorkspace {
         // Separate the two sides of a user message even if the CLI keeps
         // streaming deltas for the very same item. Commit before posting RPC.
         try flush(id, turn)
+        let now = Date().timeIntervalSince1970
         var seq = 0
         try store.transaction {
-            seq = try store.append(id, "user", text)
-            try store.run("UPDATE sessions SET draft='',updated=? WHERE id=?", [Date().timeIntervalSince1970, id])
+            seq = try store.append(id, "user", text, at: now)
+            try store.run("UPDATE sessions SET draft=CASE WHEN ?=1 THEN draft ELSE '' END,updated=? WHERE id=?",
+                          [answering ? 1 : 0, now, id])
         }
         turn.requestSeq = seq
+        turn.lastAnswer = nil
         turn.role = ""
         turn.seq = nil
         turn.buffer = ""
         turn.activity = nil
-        message(id, seq, "user", text)
+        message(id, seq, "user", text, at: now)
         deliver()
         changed()
     }
 
-    func message(_ id: String, _ seq: Int, _ role: String, _ text: String) {
-        notify(["type": "message", "id": id, "message": ["seq": seq, "role": role, "text": text]])
+    func message(_ id: String, _ seq: Int, _ role: String, _ text: String, at sentAt: Double? = nil) {
+        var message: Object = ["seq": seq, "role": role, "text": text]
+        message["sentAt"] = sentAt
+        notify(["type": "message", "id": id, "message": message])
     }
 
     private func flush(_ id: String, _ turn: Turn) throws {
@@ -466,6 +519,7 @@ final class AIWorkspace {
         } else {
             seq = try store.append(id, turn.role, turn.buffer)
             turn.seq = seq
+            if turn.role == "assistant" { turn.lastAnswer = seq }
         }
         turn.dirty = false
         message(id, seq, turn.role, turn.buffer)
@@ -547,19 +601,28 @@ final class AIWorkspace {
                 guard let used = event["used"] as? Int, let size = event["size"] as? Int else { return }
                 try store.run("UPDATE sessions SET used=?,size=? WHERE id=?", [used, size, id])
                 notify(["type": "usage", "id": id, "used": used, "size": size])
+            case "questionMessage":
+                guard !turn.cancelling, let question = event["question"] as? HubQuestion,
+                      (followUps[id]?.count ?? 0) < 8, followUps[id] != nil || followUps.count < 32 else { return }
+                let old = pending(id)
+                followUps[id, default: []].append(question)
+                try updatePrompt(id, old)
+            case "resolved":
+                guard let request = event["requestId"] as? String else { return }
+                let old = pending(id)
+                turn.permissions.removeAll { $0["id"] as? String == request }
+                try updatePrompt(id, old)
             case "permission":
                 guard !turn.cancelling else { return }
                 try flush(id, turn)
                 guard let permission = event["permission"] as? Object,
                       let request = permission["id"] as? String, !request.isEmpty,
-                      let choices = permission["options"] as? [Object], !choices.isEmpty,
                       turn.permissions.count < 16 else { throw WorkspaceError.limit }
-                turn.permissions.append(permission)
-                if turn.permissions.count == 1 {
-                    try store.run("UPDATE sessions SET status='waiting' WHERE id=?", [id])
-                    notify(["type": "permission", "id": id, "permission": permission])
-                    changed()
-                }
+                let old = pending(id)
+                let index = permission["blocking"] as? Bool == false ? turn.permissions.endIndex :
+                    turn.permissions.firstIndex { $0["blocking"] as? Bool == false } ?? turn.permissions.endIndex
+                turn.permissions.insert(permission, at: index)
+                try updatePrompt(id, old)
             case "done":
                 try flush(id, turn)
                 let status = turn.cancelling ? "interrupted" : event["status"] as? String ?? "error"
@@ -581,28 +644,38 @@ final class AIWorkspace {
             let row = try store.run("SELECT max(seq) AS last FROM messages WHERE sessionId=?", [id]).first
             unread = row?["last"] as? Int ?? 0
         }
+        let ended = Date().timeIntervalSince1970
+        var timing: Object?
         var point: Int?
         try store.transaction {
             if status == "idle" {
                 if let (native,resumable) = turn?.binding {
                     try store.run("UPDATE sessions SET nativeId=?,resumable=? WHERE id=?", [native,resumable,id])
                 }
-                if let reply, let turn, turn.requestSeq != 0, turn.role == "assistant", let seq = turn.seq {
-                    try store.run("UPDATE messages SET reply=? WHERE sessionId=? AND seq=?", [jsonText(reply),id,seq])
-                    point = seq
+                if let turn, let seq = turn.lastAnswer {
+                    let duration = turn.started.duration(to: .now).components
+                    let seconds = Double(duration.seconds) + Double(duration.attoseconds) / 1e18
+                    timing = ["seq": seq, "sentAt": ended, "elapsed": seconds]
+                    let forkable = reply != nil && turn.requestSeq != 0 && turn.role == "assistant" && seq == turn.seq
+                    if forkable { point = seq }
+                    try store.run("UPDATE messages SET sentAt=?,elapsed=?,reply=? WHERE sessionId=? AND seq=?",
+                                  [ended, seconds, forkable ? reply.map(jsonText) : nil, id, seq])
                 }
             }
             try store.run("UPDATE sessions SET status=?,updated=?,unread=? WHERE id=?",
-                          [status, Date().timeIntervalSince1970, unread, id])
+                          [status, ended, unread, id])
         }
-        completed(id, status, unread, point)
+        completed(id, status, unread, point, timing)
     }
 
-    private func completed(_ id: String, _ status: String, _ unread: Int = 0, _ point: Int? = nil) {
+    private func completed(_ id: String, _ status: String, _ unread: Int = 0, _ point: Int? = nil, _ timing: Object? = nil) {
         turns.removeValue(forKey: id)
+        if status != "idle" || jobs.contains(where: { $0.id == id }) { followUps[id] = nil }
         taskFinished(id,status)
         var event: Object = ["type": "done", "id": id, "status": status, "unread": unread]
+        event["timing"] = timing
         event["forkableSeq"] = point
+        event["permission"] = pending(id)
         notify(event)
         changed()
     }

@@ -49,8 +49,8 @@ extension WorkspaceStore {
                 """, [id,title,point["model"],point["effort"],elevatedModes.contains(mode) ? "" : mode,
                       Date().timeIntervalSince1970,source])
             try run("""
-                INSERT INTO messages(sessionId,role,text,reply)
-                SELECT ?,role,text,reply FROM messages WHERE sessionId=? AND seq<=? ORDER BY seq
+                INSERT INTO messages(sessionId,role,text,reply,sentAt,elapsed)
+                SELECT ?,role,text,reply,sentAt,elapsed FROM messages WHERE sessionId=? AND seq<=? ORDER BY seq
                 """, [id,source,seq])
             try run("UPDATE sessions SET forkSeq=last_insert_rowid() WHERE id=?", [id])
         }

@@ -72,7 +72,7 @@ extension AIWorkspace {
         try store.transaction {
             if turn == nil {
                 guard display.utf8.count <= 524288 else { throw WorkspaceError.limit }
-                seq = try store.append(parent, "user", display)
+                seq = try store.append(parent, "user", display, at: now)
                 try store.run("UPDATE sessions SET draft='',updated=? WHERE id=?", [now, parent])
             }
             if let prior {
@@ -99,10 +99,10 @@ extension AIWorkspace {
                     """
                     INSERT INTO agent_tasks(id,turnSeq,agentId,snapshot,created,conversation) VALUES(?,?,?,?,?,?)
                     """, [task.id, seq, a["id"], jsonText(a), now, task.conversation])
-                _ = try store.append(task.id, "user", query)
+                _ = try store.append(task.id, "user", query, at: now)
             }
         }
-        if turn == nil { message(parent, seq, "user", display) }
+        if turn == nil { message(parent, seq, "user", display, at: now) }
         turn?.submitted += tasks.count
         jobs += tasks
         for task in tasks {

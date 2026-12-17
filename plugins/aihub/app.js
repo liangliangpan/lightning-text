@@ -47,10 +47,11 @@ const words = {
   AI_DEFAULT_DIRECTORY:['Cannot use ~/Documents/aihub/. Check permissions or choose another directory.','无法使用 ~/Documents/aihub/，请检查访问权限或选择其他目录。'],
   AI_BUSY:['A reply is still in progress','会话仍在运行中'], AI_DIRECTORY_REQUIRED:['Choose a working directory','请选择工作目录'],
   AI_PROVIDER_UNAVAILABLE:['Harness unavailable','智能体不可用'], AI_LIMIT:['Content too large or limit reached','内容过大或达到上限'],
-  AI_PERMISSION_EXPIRED:['This permission request has expired','此授权请求已过期'], AI_STORAGE_ERROR:['Cannot access local history','无法访问本地历史记录']
+  AI_PERMISSION_EXPIRED:['This request has expired or was already answered','此请求已过期或已处理'], AI_STORAGE_ERROR:['Cannot access local history','无法访问本地历史记录']
 }
 const word = key => Object.hasOwn(words, key) ? t(...words[key]) : key
 const paths = {
+  question:'M5 18.5a9 9 0 1 1 4 2L4 22l1-3.5ZM9.5 9a2.5 2.5 0 1 1 4 2l-1.5 1.2V14M12 17h.01',
   shield:'M12 3 4 6v6q0 6 8 10 8-4 8-10V6zM9 12l2 2 4-5',
   bars:'M4 20v-4m5 4v-8m5 8V8m5 12V4',
   image:'M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M15 8h.1',
@@ -230,7 +231,30 @@ function sessionMenu(s,anchor) {
   menu(anchor,rows)
 }
 const folderLabel = path => path === defaultDirectory ? 'default' : nameOf(path)
+function relativeTime(updated,now) {
+  const seconds = now - updated
+  if (seconds < 60) return t('now','刚刚')
+  if (seconds < 3600) return Math.floor(seconds/60)+'m'
+  if (seconds < 86400) return Math.floor(seconds/3600)+'h'
+  const days = Math.floor(seconds/86400)
+  if (days < 30) return days+'d'
+  return days < 365 ? Math.min(11,Math.floor(days/30))+'mo' : Math.floor(days/365)+'y'
+}
+// One minute tick for the visible list, including copies in pinned and recent.
+let ageTimer
+function scheduleAges(update = false) {
+  clearTimeout(ageTimer)
+  const list = $('sessions')
+  if (!visible || $('sidebar').hidden || !list.querySelector('.age')) return
+  const now = Date.now()
+  if (update) for (const age of list.querySelectorAll('.age')) {
+    const label = relativeTime(Number(age.dataset.updated),now/1000)
+    if (age.textContent !== label) age.textContent = label
+  }
+  ageTimer = setTimeout(()=>scheduleAges(true),60000-now%60000)
+}
 function renderSessions() {
+  const now = Date.now()/1000
   const list = $('sessions')
   const sections = new Map()
   const section = (key,title,symbol,group) => {
@@ -312,7 +336,13 @@ function renderSessions() {
       open.title = [s.title,s.provider,s.cwd,new Date(s.updated*1000).toLocaleString()].join('\n')
       if (s.forkSeq) open.prepend(icon('fork'))
       if (s.teamed) open.append(icon('team'))
-      if (busy(s) || s.jobs || s.unread) {
+      if (s.asking) {
+        const mark = icon('question')
+        mark.classList.add('needsAnswer')
+        open.prepend(mark)
+        open.title = t('Question','待回答')+' · '+open.title
+        open.setAttribute('aria-label',t('Question','待回答')+' · '+s.title)
+      } else if (busy(s) || s.jobs || s.unread) {
         const status = busy(s) || s.jobs ? s.status === 'waiting' ? t('Waiting for approval','等待授权') : t('Working','运行中')
           : s.status === 'error' ? t('Unread error','未读错误') : t('Unread reply','未读回复')
         const mark = el('i',(busy(s) || s.jobs ? 'spinner ' : 'dot unread ')+s.status)
@@ -343,12 +373,16 @@ function renderSessions() {
         pin?.remove()
         pin = null
       }
+      const age = el('time','age',relativeTime(s.updated,now))
+      age.dataset.updated = s.updated
+      open.append(age)
       row.append(open,more)
       rows.append(row)
     }
   }
   if (!sessions.length && $('search').value) body.append(el('div','note',t('No matches','无匹配结果')))
   list.replaceChildren(body)
+  scheduleAges()
 }
 
 // The percentage beside the harness is CPU. Only the bars below it represent quota.
@@ -494,7 +528,8 @@ function updateProgress() {
   const elapsed = Math.max(0,Math.floor(Date.now()/1000 - current.updated)) || 0
   bar.querySelector('time').textContent = Math.floor(elapsed/60)+':'+String(elapsed%60).padStart(2,'0')
   const stage = current.status === 'waiting' ? 'waiting' : activity?.stage
-  const label = stage === 'waiting' ? t('Waiting for approval','等待授权') :
+  const label = stage === 'waiting' ? (permission?.kind==='question' ?
+    t('Waiting for your reply','等待你回答') : t('Waiting for approval','等待授权')) :
     stage === 'thinking' ? t('Thinking…','正在思考…') :
     stage === 'tool' ? t('Running tools…','正在执行工具…') :
     stage === 'output' ? t('Receiving output','正在接收输出')+' · '+Math.ceil(activity.bytes/1024)+' KB' :
@@ -568,7 +603,8 @@ function controls() {
   $('stopTurn').disabled = lock
   tip($('send'),running ? t('Steer current task','追加指令') : word('send'))
   const native = p?.id === 'codex' || p?.steering
-  $('hint').textContent = current?.status === 'waiting' ? t('Handle the approval before sending','请先处理授权请求，再发送消息')
+  $('hint').textContent = permission?.kind==='question' ? t('⌘ Enter to submit answers','⌘ 回车提交回答')
+    : current?.status === 'waiting' ? t('Handle the approval before sending','请先处理授权请求，再发送消息')
     : running ? native ? t('Enter to steer the current task','回车追加指令，继续当前任务')
       : t('Enter to interrupt this response and continue in the same chat','回车追加指令，将中断本轮回复并在原会话继续')
     : !p ? (current
@@ -609,7 +645,7 @@ async function refresh() {
       }
     }
     Object.assign(current,session)
-    if (permission && session.status !== 'waiting') {
+    if (permission && session.status !== 'waiting' && permission.blocking!==false) {
       permission = null
       renderPermission()
     }
@@ -624,8 +660,8 @@ function refreshSoon(delay = 90) {
   if (visible) stateTimer = setTimeout(attempt(refresh),delay)
 }
 
-function actions(text) {
-  return ['copy','insert','diff'].map(op => button(op === 'insert'?'tabs':op,word(op),async () => {
+function actions(text,ops = ['copy','insert','diff']) {
+  return ops.map(op => button(op === 'insert'?'tabs':op,word(op),async () => {
     await api(op,op === 'diff' ? {text,id:current?.id} : {text})
     if (op === 'copy') notify(t('Copied','已复制'))
   }))
@@ -669,6 +705,26 @@ function steps(m, prior) {
   return box
 }
 const answerRole = role => role === 'assistant' || role === 'commentary'
+function messageTime(sentAt) {
+  const date = new Date(sentAt*1000)
+  const clock = date.toTimeString().slice(0,8)
+  const stamp = el('time','',clock)
+  stamp.dateTime = date.toISOString()
+  stamp.title = date.toLocaleDateString()+' '+clock
+  return stamp
+}
+function duration(elapsed) {
+  if (elapsed < 1) return '<1s'
+  const total = Math.floor(elapsed), minutes = Math.floor(total/60)
+  return (minutes >= 60 ? Math.floor(minutes/60)+'h ' : '')+
+    (minutes ? minutes%60+'m ' : '')+total%60+'s'
+}
+function replyMeta(sentAt,elapsed) {
+  const meta = el('span','replyMeta')
+  meta.append(messageTime(sentAt))
+  if (Number.isFinite(elapsed)) meta.append(el('span','',t('Took ','用时 ')+duration(elapsed)))
+  return meta
+}
 function messageNode(m,streaming,prior) {
   const node = el('article',m.role)
   node.dataset.seq = m.seq
@@ -679,6 +735,11 @@ function messageNode(m,streaming,prior) {
       answer.textContent = m.text
     } else answer.append(rich(m.text,'',memoryAction))
     node.append(answer)
+  } else if (m.role === 'user') {
+    const meta = el('div','userMeta')
+    if (Number.isFinite(m.sentAt)) meta.append(messageTime(m.sentAt))
+    meta.append(...actions(m.text,['copy']))
+    node.append(el('div','userBubble',m.text),meta)
   } else if (['tool','summary','plan'].includes(m.role)) {
     node.classList.add('steps')
     node.append(steps(m,prior))
@@ -723,7 +784,7 @@ function decorate() {
   const nodes = $('messages')
   nodes.querySelectorAll('article>.tools .retry').forEach(node => node.remove())
   let lastPrompt
-  for (const {role,text,node,streaming,forkable,seq} of messages.values()) {
+  for (const {role,text,node,streaming,forkable,seq,sentAt,elapsed} of messages.values()) {
     if (role === 'user') lastPrompt = text
     if (role !== 'assistant' || streaming) continue
     let tools = node.querySelector(':scope > .tools')
@@ -736,7 +797,11 @@ function decorate() {
       const fork = button('fork',word('fork'),() => forkChat(seq))
       fork.className = 'fork'
       tools.classList.add('replyActions')
-      tools.append(fork)
+      tools.insertBefore(fork,tools.querySelector('.replyMeta'))
+    }
+    if (Number.isFinite(sentAt) && !tools.querySelector('.replyMeta')) {
+      tools.classList.add('replyActions')
+      tools.append(replyMeta(sentAt,elapsed))
     }
     if (seq === current?.forkSeq && !node.querySelector('.branchOrigin')) branchMarker(node)
   }
@@ -746,7 +811,7 @@ function decorate() {
     if (!tools) last.append(tools = el('div','tools'))
     const retry = button('refresh',word('retry'),() => send(lastPrompt))
     retry.className = 'retry'
-    tools.append(retry)
+    tools.insertBefore(retry,tools.querySelector('.replyMeta'))
   }
 }
 function merge(page, replace = false) {
@@ -821,7 +886,7 @@ function finalize() {
 }
 function renderPermission() {
   const panel = $('permission')
-  panel.replaceChildren()
+  if (questionCard(panel,current?.id,permission,() => attempt(reconcile)())) return
   panel.hidden = !permission
   if (!permission) return
   const id = current.id, requestId = permission.id
@@ -1265,6 +1330,7 @@ function bindSplitter(handle) {
 function toggleSidebar(show) {
   if (!show) hideMetricInfo()
   $('sidebar').hidden = !show
+  scheduleAges(show)
   layoutPanes()
   $('toggleSidebar').setAttribute('aria-pressed',String(show))
   if (show && narrow()) togglePreview(false)
@@ -1436,6 +1502,7 @@ async function eventReceived(event) {
     updateProgress()
     if (!visible) {
       clearTimeout(statsTimer)
+      clearTimeout(ageTimer)
       hideMetricInfo()
       save()
     } else {
@@ -1466,15 +1533,24 @@ async function eventReceived(event) {
       break
     case 'permission':
       permission = event.permission
-      current.status = 'waiting'
+      if (permission.blocking!==false) current.status = 'waiting'
+      else if (current.status==='waiting') current.status='running'
       controls()
       renderPermission()
+      break
+    case 'resolved':
+      if (permission?.id!==event.requestId) break
+      permission = null
+      if (current.status==='waiting') current.status='running'
+      renderPermission()
+      controls()
       break
     case 'done':
       current.status = event.status
       current.unread = event.unread
+      if (event.timing && messages.has(event.timing.seq)) Object.assign(messages.get(event.timing.seq),event.timing)
       if (event.forkableSeq && messages.has(event.forkableSeq)) messages.get(event.forkableSeq).forkable = true
-      permission = null
+      permission = event.permission || null
       renderPermission()
       controls()
       finalize()

@@ -11,6 +11,7 @@ func jsonText(_ object: Any) throws -> String {
 // Short-lived client of the already running service. Never open SQLite here.
 enum AgentCLI {
     static let usage = """
+        aihub ask QUESTION [CHOICE ...] [--json] (active DeepSeek Harness only)
         aihub agents | tasks | status ID | wait ID | result ID | cancel ID
         aihub run NAME QUERY [--async] [--timeout SECONDS] [--cwd DIR]
         aihub run --temp t1 QUERY [--title TITLE]
@@ -68,6 +69,10 @@ enum AgentCLI {
                 }
             }
             switch op {
+            case "ask":
+                guard let question = rest.first, rest.count <= 21, opts.count == 1 else { fail(usage) }
+                opts["question"] = question
+                opts["choices"] = Array(rest.dropFirst())
             case "agents", "tasks": guard rest.isEmpty else { fail(usage) }
             case "status", "wait", "result", "cancel":
                 guard rest.count == 1 else { fail(usage) }
@@ -113,7 +118,8 @@ enum AgentCLI {
 
     private static func request(_ opts: Object) throws -> Object {
         let env = ProcessInfo.processInfo.environment
-        guard let root = env["AIHUB_HOME"], let token = env["AIHUB_GRANT"] else { throw WorkspaceError.forbidden }
+        let asking = opts["op"] as? String == "ask"
+        guard let root = env["AIHUB_HOME"], let token = env[asking ? "AIHUB_INPUT" : "AIHUB_GRANT"] else { throw WorkspaceError.forbidden }
         let fd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw WorkspaceError.unavailable }
         defer { close(fd) }
@@ -123,7 +129,7 @@ enum AgentCLI {
         guard getsockopt(link.fileDescriptor, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) == 0,
             HubSocket.trusted(link.fileDescriptor, peer: pid, executable: "LightningTextAI")
         else { throw WorkspaceError.forbidden }
-        let packet: Object = ["request": "cli", "action": "delegate", "grant": token, "options": opts]
+        let packet: Object = ["request": "cli", "action": asking ? "ask" : "delegate", "grant": token, "options": opts]
         try link.write(contentsOf: Data((try jsonText(packet) + "\n").utf8))
         var data = Data()
         while data.count < 8 << 20 {

@@ -71,8 +71,13 @@ final class WorkspaceStore {
                 CREATE TABLE IF NOT EXISTS messages (
                     seq INTEGER PRIMARY KEY AUTOINCREMENT,
                     sessionId TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-                    role TEXT NOT NULL, text TEXT NOT NULL)
+                    role TEXT NOT NULL, text TEXT NOT NULL, sentAt REAL, elapsed REAL)
                 """)
+            // Session updates cannot accurately date legacy messages.
+            let messageColumns = try run("PRAGMA table_info(messages)").compactMap { $0["name"] as? String }
+            for column in ["sentAt", "elapsed"] where !messageColumns.contains(column) {
+                try run("ALTER TABLE messages ADD COLUMN \(column) REAL")
+            }
             // Existing conversations start read. The latest completed message's
             // sequence doubles as a token for stale acknowledgements.
             if try !run("PRAGMA table_info(sessions)").contains(where: { $0["name"] as? String == "unread" }) {
@@ -248,7 +253,7 @@ final class WorkspaceStore {
         var session = try session(id)
         session.removeValue(forKey: "nativeId")
         let rows = try run("""
-            SELECT seq,role,text,CASE WHEN reply IS NOT NULL THEN 1 END AS forkable
+            SELECT seq,role,text,sentAt,elapsed,CASE WHEN reply IS NOT NULL THEN 1 END AS forkable
             FROM messages WHERE sessionId=? AND seq<? ORDER BY seq DESC LIMIT ?
             """, [id, before, limit], byteBudget: 768 * 1024)
         let oldest = rows.last?["seq"] as? Int ?? before
@@ -256,8 +261,8 @@ final class WorkspaceStore {
         return ["session": session, "messages": Array(rows.reversed()), "more": more]
     }
 
-    func append(_ id: String, _ role: String, _ text: String) throws -> Int {
-        try run("INSERT INTO messages(sessionId,role,text) VALUES(?,?,?)", [id, role, text])
+    func append(_ id: String, _ role: String, _ text: String, at sentAt: Double? = nil) throws -> Int {
+        try run("INSERT INTO messages(sessionId,role,text,sentAt) VALUES(?,?,?,?)", [id, role, text, sentAt])
         return Int(sqlite3_last_insert_rowid(db))
     }
 }
