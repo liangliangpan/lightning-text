@@ -102,6 +102,7 @@ const crew = (() => {
     const update = (keep,levelsOnly=false,selectedModel=a.model,selectedEffort=a.effort) => {
       const p = providers.find(p => p.id === harness.value)
       if (!levelsOnly) picker(model,p?.models,p?.modelLabels,keep && selectedModel)
+      loadEfforts(p,model.value)
       picker(effort,p?.modelEfforts?.[model.value || p?.preferredModel] || p?.efforts,null,keep && selectedEffort)
     }
     update(true)
@@ -325,6 +326,7 @@ const crew = (() => {
           tip(name,model || name.textContent)
           label.append(input,name)
           row.append(label)
+          if (item) loadEfforts(p,model)
           const values = levels(p,model)
           if (missing) row.append(el('small','danger',t('Unavailable','不可用')))
           else if (item && (values.length || item.effort)) {
@@ -371,7 +373,7 @@ const crew = (() => {
         dialog.close()
       } catch(e) { update(); showError(word(e.message || String(e))) }
     })
-    const catalog = () => JSON.stringify(providers.map(p=>[p.id,p.models,p.efforts,p.modelEfforts,p.fullAccessMode]))
+    const catalog = () => JSON.stringify(providers.map(p=>[p.id,p.models,p.efforts,p.modelEfforts,p.fullAccessMode,p.discovering]))
     let signature = catalog()
     dialog.redraw = () => {
       const next = catalog()

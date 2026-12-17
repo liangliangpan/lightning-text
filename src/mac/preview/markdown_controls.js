@@ -44,6 +44,10 @@
             min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain;
             outline: none;
         }
+        .markdown-body .lt-inline-scroll {
+            width: fit-content; max-width: 100%; overflow: auto; margin-bottom: var(--base-size-16);
+        }
+        .markdown-body .lt-inline-scroll > table,
         .markdown-body .lt-table-scroll > table {
             /* Embedded HTML tables may bring their own inline scroll rules. */
             display: table !important; max-width: none !important; overflow: visible !important;
@@ -53,22 +57,27 @@
             position: sticky; top: 0; z-index: 1; background: var(--bgColor-muted);
             box-shadow: inset 0 -1px var(--borderColor-default);
         }
-        .lt-table-scroll.lt-sized > table {
+        :where(.markdown-body) th:has(> .lt-column-grip) { position: relative; }
+        .markdown-body .lt-sized > table {
             width: var(--lt-table-width) !important; table-layout: fixed; overflow-wrap: anywhere;
         }
         .lt-column-grip {
-            position: absolute; inset-block: 0; inset-inline-end: -1px; width: 11px;
+            position: absolute; inset-block: 0; inset-inline-end: -1px; width: 11px; z-index: 1;
             cursor: col-resize; touch-action: none; -webkit-user-select: none;
         }
         .lt-column-grip::after {
             content: ""; position: absolute; inset-block: 25%; inset-inline-end: 2px;
             width: 2px; border-radius: 2px;
         }
+        /* Center the hit area on interior rules. Keep the outermost
+           grip inside the table to avoid creating a scrollbar on hover. */
+        th:not(:last-child) > .lt-column-grip { inset-inline-end: -6px; }
+        th:not(:last-child) > .lt-column-grip::after { inset-inline-end: 5px; }
         th:hover > .lt-column-grip::after { background: var(--borderColor-default); }
         .lt-column-grip:is(:hover, :focus-visible, .lt-dragging)::after {
             inset-block: 0; background: var(--fgColor-accent);
         }
-        .lt-table-scroll:has(.lt-dragging) { cursor: col-resize; -webkit-user-select: none; }
+        .markdown-body.lt-resizing { cursor: col-resize; -webkit-user-select: none; }
         .lt-table-rail {
             max-width: 100%; height: 14px; overflow-x: scroll;
             overflow-y: hidden; overscroll-behavior: contain;
@@ -102,7 +111,7 @@
         el.firstChild.firstChild.setAttribute("d", collapse ? "M17 3l-6 6m0-5v5h5M3 17l6-6m-5 0h5v5"
                                                            : "M11 9l6-6m-5 0h5v5M9 11l-6 6m0-5v5h5");
     }
-    let hovered, active, frame;
+    let hovered, active, frame, drag;
     const width = button("lt-width", actions);
     const expand = button("lt-table-expand", actions);
     expand.hidden = true;
@@ -149,7 +158,7 @@
         caption.textContent = labels[4];
         sheet.setAttribute("aria-label", labels[4]);
         controlLabels = labels;
-        for (const grip of active?.grips ?? []) grip.title = labels[5];
+        for (const grip of (active ?? hovered)?.grips ?? []) grip.title = labels[5];
     };
     globalThis.setControlLabels(controlLabels);
     width.onclick = () => {
@@ -171,12 +180,13 @@
     // on initial render, and no resize/scroll work when away from a table.
     function position() {
         frame = 0;
-        if (!hovered || hovered.scrollWidth <= hovered.clientWidth ||
-            !["auto", "scroll"].includes(getComputedStyle(hovered).overflowX)) {
+        const box = hovered?.box ?? hovered?.table;
+        if (!box || box.scrollWidth <= box.clientWidth ||
+            !["auto", "scroll"].includes(getComputedStyle(box).overflowX)) {
             expand.hidden = true;
             return;
         }
-        const rect = hovered.getBoundingClientRect();
+        const rect = box.getBoundingClientRect();
         const top = Math.max(6, rect.top + 2);
         expand.hidden = rect.bottom < top + 32 || rect.top >= innerHeight;
         if (!expand.hidden) {
@@ -187,68 +197,121 @@
     function refresh() {
         if (hovered && !frame) frame = requestAnimationFrame(position);
     }
+    // The ordinary Markdown table doubles as its own scrolling block.
+    // Only a resized table needs a separate viewport and a fixed colgroup.
+    const inlineLayouts = new WeakMap();
     function track(element) {
-        if (active || expand.contains(element)) return;
-        const table = element?.closest?.("table");
-        if (hovered === table) return;
-        hovered = table;
+        if (active || drag || expand.contains(element) || (element && element === hovered?.box)) return;
+        const table = element?.closest?.("table") ?? null;
+        if ((hovered?.table ?? null) === table) return;
+        if (hovered?.grips) {
+            for (const grip of hovered.grips) grip.remove();
+            hovered.grips = hovered.cells = null;
+        }
+        hovered = table ? inlineLayouts.get(table) ?? {table} : null;
+        if (hovered) attachGrips(hovered);
         if (frame) cancelAnimationFrame(frame);
         position();
     }
     document.addEventListener("mouseover", event => track(event.target));
     document.addEventListener("mouseout", event => { if (!event.relatedTarget) track(null); });
     document.addEventListener("focusin", event => track(event.target));
-    window.addEventListener("scroll", event => { if (event.target !== hovered) refresh(); }, true);
+    // On a quick return from outside the table, WebKit can hit-test the
+    // header just before the mouseover handler installs the separators.
+    document.addEventListener("pointerdown", event => {
+        if (active || drag || event.button !== 0 || !event.target.closest?.("th")) return;
+        track(event.target);
+        if (!hovered?.grips || hovered.grips.includes(event.target)) return;
+        const hit = document.elementFromPoint(event.clientX, event.clientY);
+        if (hovered.grips.includes(hit)) hit.onpointerdown(event);
+    });
+    window.addEventListener("scroll", event => { if (event.target !== hovered?.table && event.target !== hovered?.box) refresh(); }, true);
     window.addEventListener("resize", refresh);
 
-    // Cache only numbers against the original DOM node. Live updates discard
-    // old tables, and inline Markdown always uses its automatic column widths.
-    const widths = new WeakMap();
-    let drag;
-    function fixColumns() {
-        const {table, cells} = active;
-        let saved = widths.get(table);
-        if (!saved) {
+    // Inline and full-screen views can have very different natural widths.
+    // Keep them independent and let a live render discard both with the table.
+    const sheetWidths = new WeakMap();
+    function insertGroup(view) {
+        const {table, group} = view;
+        table.insertBefore(group, table.caption?.nextSibling ?? table.firstChild);
+    }
+    function fixColumns(view) {
+        const {table, cells} = view;
+        if (!view.saved) {
             const initial = cells.map(cell => cell.getBoundingClientRect().width);
-            saved = {initial, current: initial.slice(), total: table.getBoundingClientRect().width};
-            widths.set(table, saved);
+            // In block layout the visible table width omits off-screen columns.
+            const total = Math.max(table.scrollWidth, table.getBoundingClientRect().width);
+            view.saved = {initial, current: initial.slice(), total};
         }
-        const group = document.createElement("colgroup");
-        for (const width of saved.current) {
+        const {current, total} = view.saved;
+        const group = view.group = document.createElement("colgroup");
+        for (const width of current) {
             group.appendChild(document.createElement("col")).style.width = width + "px";
         }
-        active.group = group;
-        table.insertBefore(group, table.caption?.nextSibling ?? table.firstChild);
-        scroller.classList.add("lt-sized");
-        scroller.style.setProperty("--lt-table-width", saved.total + "px");
-        return saved;
+        const left = table.scrollLeft;
+        if (view === active) {
+            sheetWidths.set(table, view.saved);
+        } else {
+            const box = view.box = document.createElement("div");
+            box.className = "lt-inline-scroll";
+            table.replaceWith(box);
+            box.append(table);
+            inlineLayouts.set(table, view);
+        }
+        insertGroup(view);
+        view.box.classList.add("lt-sized");
+        view.box.style.setProperty("--lt-table-width", total + "px");
+        if (view !== active) view.box.scrollLeft = left;
     }
-    function resizeColumn(index, width) {
-        const saved = active.group ? widths.get(active.table) : fixColumns();
+    function resizeColumn(view, index, width) {
+        if (!view.group) fixColumns(view);
+        const {saved, box} = view;
         const minimum = Math.min(64, saved.initial[index]);
         const next = Math.max(minimum, width ?? saved.initial[index]);
         if (next === saved.current[index]) return;
         saved.total += next - saved.current[index];
         saved.current[index] = next;
-        active.group.children[index].style.width = next + "px";
-        scroller.style.setProperty("--lt-table-width", saved.total + "px");
-        active.grips[index].setAttribute("aria-valuenow", Math.round(next));
+        view.group.children[index].style.width = next + "px";
+        box.style.setProperty("--lt-table-width", saved.total + "px");
+        view.grips[index].setAttribute("aria-valuenow", Math.round(next));
+        if (view !== active) refresh();
+    }
+    function finishResize(view) {
+        if (view === active || !view.group) return;
+        const {table, box, saved} = view;
+        if (saved.current.every((value, i) => value === saved.initial[i])) {
+            // Return to responsive automatic layout after the last reset.
+            const left = box.scrollLeft;
+            view.group.remove();
+            box.replaceWith(table);
+            table.scrollLeft = left;
+            inlineLayouts.delete(table);
+            view.box = view.group = view.saved = null;
+        }
+        if (frame) cancelAnimationFrame(frame);
+        position();
     }
     function endDrag() {
         if (!drag) return;
-        cancelAnimationFrame(drag.frame);
-        drag.grip.classList.remove("lt-dragging");
+        const {view, grip, frame, events} = drag;
+        cancelAnimationFrame(frame);
+        events.abort();
+        grip.classList.remove("lt-dragging");
+        document.body.classList.remove("lt-resizing");
         drag = null;
+        finishResize(view);
     }
-    function attachGrips(table) {
+    function attachGrips(view) {
+        const {table} = view;
         const row = table.tHead?.rows[0];
-        if (!row || table.querySelector(":scope > colgroup")) return;
+        if (!row || table.tHead.rows.length !== 1 ||
+            (!view.group && table.querySelector(":scope > colgroup"))) return;
         const cells = Array.from(row.cells);
         // GFM has one header per column. Preserve complex embedded HTML.
-        if (cells.some(cell => cell.colSpan !== 1 || cell.rowSpan !== 1)) return;
-        active.cells = cells;
+        if (cells.some(cell => cell.localName !== "th" || cell.colSpan !== 1 || cell.rowSpan !== 1)) return;
+        view.cells = cells;
         const direction = getComputedStyle(table).direction === "rtl" ? -1 : 1;
-        active.grips = cells.map((cell, index) => {
+        view.grips = cells.map((cell, index) => {
             const grip = document.createElement("span");
             grip.className = "lt-column-grip";
             grip.title = controlLabels[5];
@@ -260,52 +323,66 @@
             grip.onpointerdown = event => {
                 if (event.button !== 0 || drag) return;
                 event.preventDefault();
-                if (event.isTrusted) grip.setPointerCapture(event.pointerId);
-                drag = {grip, id: event.pointerId, start: event.clientX, width: cell.getBoundingClientRect().width};
+                // The first inline resize reparents the table. Capture on a
+                // stable ancestor so WebKit keeps delivering this gesture.
+                const id = event.pointerId, start = event.clientX;
+                const width = cell.getBoundingClientRect().width;
+                const events = new AbortController();
+                const options = {signal: events.signal};
+                if (event.isTrusted) (view.group ? grip : document.body).setPointerCapture(id);
+                drag = {view, grip, events};
                 grip.classList.add("lt-dragging");
+                document.body.classList.add("lt-resizing");
+                let x;
+                function apply() {
+                    drag.frame = 0;
+                    resizeColumn(view, index, width + direction * (x - start));
+                }
+                document.addEventListener("pointermove", e => {
+                    if (e.pointerId !== id || (x === undefined && e.clientX === start)) return;
+                    const first = x === undefined;
+                    x = e.clientX;
+                    if (first) apply();
+                    else if (!drag.frame) drag.frame = requestAnimationFrame(apply);
+                }, options);
+                document.addEventListener("pointerup", e => {
+                    if (e.pointerId !== id) return;
+                    cancelAnimationFrame(drag.frame);
+                    if (x !== undefined || e.clientX !== start) {
+                        x = e.clientX;
+                        apply();
+                    }
+                    endDrag();
+                }, options);
+                document.addEventListener("pointercancel", e => {
+                    if (e.pointerId !== id) return;
+                    if (view.group) resizeColumn(view, index, width);
+                    endDrag();
+                }, options);
+                document.addEventListener("lostpointercapture", e => {
+                    if (e.pointerId === id) endDrag();
+                }, options);
             };
-            // Apply the first movement synchronously for immediate feedback,
-            // then coalesce continuous movement. Pointer-up commits the final
-            // position even if WebKit suspends frames during a window change.
-            function apply() {
-                drag.frame = 0;
-                resizeColumn(index, drag.width + direction * (drag.x - drag.start));
-            }
-            grip.onpointermove = event => {
-                if (drag?.grip !== grip || drag.id !== event.pointerId) return;
-                const first = drag.x === undefined;
-                drag.x = event.clientX;
-                if (first) apply();
-                else if (!drag.frame) drag.frame = requestAnimationFrame(apply);
+            grip.ondblclick = () => {
+                if (!view.group) return;
+                resizeColumn(view, index);
+                finishResize(view);
             };
-            grip.onpointerup = event => {
-                if (drag?.grip !== grip || drag.id !== event.pointerId) return;
-                cancelAnimationFrame(drag.frame);
-                drag.x = event.clientX;
-                if (drag.x !== drag.start || active.group) apply();
-                endDrag();
-            };
-            grip.onpointercancel = event => {
-                if (drag?.grip !== grip || drag.id !== event.pointerId) return;
-                if (active.group) resizeColumn(index, drag.width);
-                endDrag();
-            };
-            grip.onlostpointercapture = endDrag;
-            grip.ondblclick = () => { if (active.group) resizeColumn(index); };
             grip.onkeydown = event => {
                 if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
                 event.preventDefault();
                 const step = (event.key === "ArrowRight" ? 1 : -1) * (event.shiftKey ? 1 : 8);
-                resizeColumn(index, cell.getBoundingClientRect().width + direction * step);
+                resizeColumn(view, index, cell.getBoundingClientRect().width + direction * step);
+                finishResize(view);
             };
             return cell.appendChild(grip);
         });
-        if (widths.has(table)) fixColumns();
+        if (view.saved && !view.group) fixColumns(view);
     }
     window.addEventListener("blur", endDrag);
     function restore() {
         if (!active) return;
-        const {table, spacer, left, x, y} = active;
+        const {table, spacer, left, x, y, origin} = active;
         endDrag();
         sizes.disconnect();
         for (const grip of active.grips ?? []) grip.remove();
@@ -318,8 +395,13 @@
         rail.hidden = true;
         sheet.remove();
         root.classList.remove("lt-table-open");
-        spacer.replaceWith(table);
-        table.scrollLeft = left;
+        if (origin) {
+            insertGroup(origin);
+            origin.box.append(table);
+        }
+        const box = origin?.box ?? table;
+        spacer.replaceWith(box);
+        box.scrollLeft = left;
         window.scrollTo(x, y);
         window.webkit.messageHandlers.previewTable.postMessage(false);
     }
@@ -329,6 +411,7 @@
     }
     globalThis.closePreviewTable = dismiss;
     globalThis.resetPreviewTable = () => {
+        endDrag();
         track(null);
         if (active) restore();
     };
@@ -349,23 +432,28 @@
     });
     close.onclick = dismiss;
     expand.onclick = event => {
-        const table = hovered;
-        if (!table || table.scrollWidth <= table.clientWidth) return;
+        if (!hovered || drag) return;
+        const {table} = hovered;
+        const origin = inlineLayouts.get(table);
+        const box = origin?.box ?? table;
+        if (box.scrollWidth <= box.clientWidth) return;
         // Move the existing table, keeping its original place and scroll
         // offsets. Only the viewport scrolls, even for very tall tables.
         const spacer = document.createElement("div");
-        spacer.style.height = table.getBoundingClientRect().height + "px";
-        spacer.style.margin = getComputedStyle(table).margin;
+        spacer.style.height = box.getBoundingClientRect().height + "px";
+        spacer.style.margin = getComputedStyle(box).margin;
         track(null);
-        active = {table, spacer, left: table.scrollLeft, x: scrollX, y: scrollY};
-        table.replaceWith(spacer);
+        active = {table, spacer, origin, box: scroller, saved: sheetWidths.get(table),
+                  left: box.scrollLeft, x: scrollX, y: scrollY};
+        box.replaceWith(spacer);
+        origin?.group.remove();
         scroller.append(table);
         actions.append(sheet);
         root.classList.add("lt-table-open");
         window.webkit.messageHandlers.previewTable.postMessage(true);
         // The overlay also works when the system blocks element fullscreen.
         if (event.isTrusted && document.fullscreenEnabled) sheet.requestFullscreen().catch(() => {});
-        attachGrips(table);
+        attachGrips(active);
         scroller.focus({preventScroll: true});
         scroller.scrollTo(active.left, 0);
         sizes.observe(scroller);

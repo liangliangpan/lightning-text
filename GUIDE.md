@@ -796,14 +796,16 @@ choice lasts for the lifetime of the preview, including live edits.
 In a full preview the hidden editor waits until you return to source
 before recalculating line wraps for the new window width.
 
+In ordinary Markdown preview or full screen, drag a header's right edge to
+resize its column. Double-click the divider to reset it. A focused divider
+also responds to the left and right arrow keys. Resetting the last adjusted
+column restores automatic layout on the page. Each view retains its own
+widths until the document is rendered again. The source stays unchanged.
+
 Hover over a table that scrolls horizontally and click the top-left button
 to view it full screen. If system full screen is unavailable, the table
 fills the preview pane. The header stays visible and wide tables scroll
 horizontally using a separate scrollbar fixed at the bottom of the window.
-Drag a Markdown header's right edge to adjust one column. Double-click
-that edge to reset the width. A focused separator also responds to the
-left and right arrow keys. The current preview remembers widths while
-the table is collapsed. Rebuilding the document resets them.
 Press **Esc** or click the
 top-right button to restore the page and the table's scroll position.
 

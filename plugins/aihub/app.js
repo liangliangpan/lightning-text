@@ -9,7 +9,8 @@ const t = (en, cn) => LT.locale === 'zh-Hans' ? cn : en
 const words = {
   fork:['Branch chat from here','从此处分支对话'],
   AI_BRANCH_TOO_LARGE:['Branch history exceeds the transfer limit. Nothing was sent.','分支历史超过传输上限，未发送消息。'],
-  start:['New chat','新建对话'], newGroup:['New group','新建分组'], conversations:['Conversations','会话列表'],
+  start:['New chat','新建对话'], newGroup:['New group','新建分组'], search:['Search conversations','搜索会话'],
+  conversations:['Conversations','会话列表'],
   sidebarWidth:['Conversation list width · Double-click to reset','会话栏宽度 · 双击恢复默认'],
   previewWidth:['Side panel width · Double-click to reset','右侧面板宽度 · 双击恢复默认'],
   resources:['Usage & quota','资源与额度'], refresh:['Refresh models and usage','刷新模型和用量'], export:['Export chat','导出会话'],
@@ -55,7 +56,8 @@ const paths = {
   shield:'M12 3 4 6v6q0 6 8 10 8-4 8-10V6zM9 12l2 2 4-5',
   bars:'M4 20v-4m5 4v-8m5 8V8m5 12V4',
   image:'M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M15 8h.1',
-  codex:'M7 19a5 5 0 0 1-2-9 7 7 0 0 1 14 0 5 5 0 0 1-2 9H7zM8 10l3 3-3 3m5 0h3',
+  // OpenAI Blossom belongs to OpenAI. Official vector at https://openai.com/brand/
+  codex:'M508.749 317.399C516.777 287.314 508.991 253.884 485.389 230.282C461.788 206.681 428.36 198.895 398.273 206.923C376.231 184.928 343.39 174.956 311.148 183.596C278.906 192.234 255.45 217.292 247.36 247.361C217.291 255.451 192.233 278.91 183.595 311.149C174.957 343.391 184.927 376.232 206.924 398.274C198.896 428.359 206.683 461.789 230.284 485.391C253.885 508.992 287.313 516.779 317.401 508.75C339.442 530.745 372.286 540.717 404.525 532.079C436.767 523.441 460.223 498.384 468.313 468.315C498.383 460.224 523.44 436.766 532.078 404.526C540.716 372.285 530.747 339.443 508.749 317.402V317.399ZM470.899 244.776C486.892 260.77 493.488 282.601 490.687 303.412L415.577 260.046C412.411 258.218 408.509 258.218 405.345 260.046L317.401 310.82V277.526C317.401 275.191 318.652 273.005 320.676 271.837L387.644 233.174C414.178 218.353 448.346 222.223 470.901 244.776H470.899ZM357.837 311.144L398.275 334.491V381.185L357.837 404.532L317.398 381.185V334.491L357.837 311.144ZM264.776 269.693C265.207 239.305 285.644 211.649 316.453 203.393C338.3 197.54 360.505 202.744 377.127 215.573L302.014 258.937C298.848 260.764 296.898 264.144 296.898 267.798V369.346L268.065 352.699C266.043 351.531 264.776 349.353 264.776 347.017V269.691V269.693ZM203.391 316.454C209.244 294.608 224.854 277.978 244.276 269.999V356.73C244.276 360.384 246.226 363.763 249.392 365.591L337.337 416.365L308.503 433.013C306.481 434.181 303.961 434.188 301.939 433.02L234.971 394.357C208.868 378.789 195.138 347.261 203.391 316.454ZM244.775 470.9C228.781 454.906 222.186 433.075 224.986 412.264L300.096 455.63C303.263 457.457 307.164 457.457 310.328 455.63L398.273 404.856V438.149C398.273 440.485 397.022 442.671 394.997 443.839L328.029 482.502C301.495 497.322 267.327 493.452 244.772 470.9H244.775ZM450.897 445.982C450.466 476.371 430.029 504.027 399.22 512.283C377.373 518.136 355.168 512.932 338.547 500.102L413.659 456.738C416.826 454.911 418.775 451.532 418.775 447.877V346.329L447.609 362.977C449.631 364.145 450.897 366.323 450.897 368.659V445.985V445.982ZM512.282 399.221C506.429 421.068 490.819 437.697 471.397 445.676V358.946C471.397 355.292 469.448 351.912 466.281 350.085L378.336 299.311L407.17 282.663C409.192 281.495 411.712 281.487 413.734 282.655L480.702 321.318C506.805 336.887 520.536 368.415 512.282 399.221Z',
   dsh:'M3 11c5-6 11-3 14 1 1-4 2-5 5-5-1 4-2 5-4 6-1 6-9 9-15-2zm0 0c4 1 5 6 12 6M10 11h.1',
   qoder:'M20 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0zm-7 2 8 8h-5l-5-5',
   antigravity:'M2 18C7 18 7 5 12 5s5 13 10 13M4 18c4-1 5-6 8-6s4 5 8 6',
@@ -91,7 +93,7 @@ function el(tag, style, body) {
 function icon(name) {
   const ns = 'http://www.w3.org/2000/svg'
   const svg = document.createElementNS(ns, 'svg')
-  svg.setAttribute('viewBox','0 0 24 24')
+  svg.setAttribute('viewBox',name === 'codex' ? '0 0 716 716' : '0 0 24 24')
   svg.setAttribute('aria-hidden','true')
   const path = document.createElementNS(ns, 'path')
   path.setAttribute('d',paths[name])
@@ -468,6 +470,17 @@ function renderStats() {
   clearTimeout(statsTimer)
   if (visible && (busy(current) || sessions.some(busy))) statsTimer = setTimeout(attempt(refreshStats),8000)
 }
+// Qoder advertises levels for just one model per ACP session. Discover
+// selected models lazily, including those used by saved and temporary agents.
+const effortLookups = new Set()
+function loadEfforts(p,model) {
+  if (p?.id!=='qoder' || !p.qoderModelFlag || !model || !p.models?.includes(model) ||
+      p.discovering || p.signingIn || !visible || p.modelEfforts?.[model] || effortLookups.has(model)) return
+  effortLookups.add(model)
+  api('stats',{qoderModel:model}).then(result=>{
+    if (result.deferred) effortLookups.delete(model)
+  }).catch(()=>effortLookups.delete(model))
+}
 async function refreshStats(manual = false) {
   if (!visible || $('refresh').disabled) return
   $('refresh').disabled = true
@@ -476,7 +489,10 @@ async function refreshStats(manual = false) {
     providers = result.providers
     $('teamDialog').redraw?.()
     $('settingsContent').redraw?.()
-    if (manual) await crew.load()
+    if (manual) {
+      effortLookups.clear()
+      await crew.load()
+    }
     renderStats()
     controls()
   } finally { $('refresh').disabled = false }
@@ -548,6 +564,7 @@ function controls() {
   const p = selectedProvider()
   const lock = submitting || loading
   const running = busy(current)
+  if (!running && !lock) loadEfforts(p,selected.model)
   if (!current && p && selected.mode == null) selected.mode = p.defaultChatMode || ''
   const dirs = [...new Set([defaultDirectory,selected.cwd,...directories].filter(Boolean))]
   const agents = p ? providers.map(p => [p.id,p.name]) :
@@ -570,7 +587,11 @@ function controls() {
     const label = key === 'mode' ? t('Harness default','智能体默认模式') : t('Default ','默认')+word(key)+(preferred ? ' · '+preferred : '')
     choose(key,[['',label,preferred || word(key)],...rows],lock || running || !opts?.length)
     if (!opts?.length) {
+      const qoder = key==='effort' && p?.id==='qoder'
       $(key).parentElement.title = p?.discovering ? t('Loading options…','正在加载选项…') :
+        qoder && (selected.model || p.preferredModel)==='auto' && p.models?.includes('ultimate') ?
+          t('Auto manages reasoning. Choose Ultimate to adjust effort.','Auto 自动管理思考强度。选择 Ultimate 可手动调节。') :
+        qoder ? t('No levels reported for this model. Choose another model or refresh.','该模型未返回思考档位，请切换模型或刷新。') :
         t('No options reported. Check sign-in and refresh models and usage.','智能体未返回选项。请检查登录状态并刷新模型和用量。')
     }
   }
@@ -1327,6 +1348,19 @@ function bindSplitter(handle) {
     e.stopPropagation()
   }
 }
+function toggleSearch(show) {
+  const input = $('search')
+  $('searchBox').hidden = !show
+  $('toggleSearch').setAttribute('aria-expanded',String(show))
+  if (show) input.focus()
+  else {
+    $('toggleSearch').focus()
+    if (input.value) {
+      input.value = ''
+      refreshSoon(0)
+    }
+  }
+}
 function toggleSidebar(show) {
   if (!show) hideMetricInfo()
   $('sidebar').hidden = !show
@@ -1459,7 +1493,8 @@ function language() {
     if (node.dataset.icon) node.prepend(icon(node.dataset.icon))
   }
   for (const node of document.querySelectorAll('[data-tip]')) tip(node,word(node.dataset.tip))
-  $('search').placeholder = t('Search conversations','搜索会话')
+  $('search').placeholder = word('search')
+  $('search').setAttribute('aria-label',word('search'))
   $('prompt').placeholder = t('Ask anything, or type @ for context','输入问题，或用 @ 添加上下文')
   const shortcuts = [
     ['file',t('Explain file','解读当前文件'),t('Explain the current file.','请解读当前文件。')],
@@ -1566,6 +1601,7 @@ function bind() {
   crew.bind()
   $('newSession').onclick = $('compactNew').onclick = () => newSession()
   $('addGroup').onclick = () => editGroup()
+  $('toggleSearch').onclick = () => toggleSearch($('searchBox').hidden)
   $('search').oninput = () => refreshSoon(200)
   $('refresh').onclick = attempt(() => refreshStats(true))
   $('monitor').onscroll = hideMetricInfo
@@ -1690,7 +1726,10 @@ function bind() {
       else if (e.key === 'ArrowDown') (item?.nextElementSibling || box.firstElementChild).focus()
       else (item?.previousElementSibling || box.lastElementChild).focus()
     } else if (e.key === 'Escape') {
-      if (!$('metricInfo').hidden) hideMetricInfo()
+      if (e.target === $('search')) {
+        e.preventDefault()
+        toggleSearch(false)
+      } else if (!$('metricInfo').hidden) hideMetricInfo()
       else if (!$('preview').hidden) togglePreview(false)
       else if (narrow()) toggleSidebar(false)
     } else if (e.target === $('prompt') && e.key === 'Enter' && !e.shiftKey && !e.altKey) {
@@ -1699,7 +1738,7 @@ function bind() {
     } else if (e.metaKey && e.key === 'f') {
       e.preventDefault()
       toggleSidebar(true)
-      $('search').focus()
+      toggleSearch(true)
     }
   })
   let compact = narrow()

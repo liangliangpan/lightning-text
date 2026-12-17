@@ -45,6 +45,9 @@ body:has(.splitter.dragging) * {cursor:col-resize!important;user-select:none!imp
 #newSession {flex:1;justify-content:flex-start;font-weight:550;color:var(--ink);background:var(--bg);
   border:1px solid var(--edge);box-shadow:0 1px 2px #0001;padding:6px 10px}
 #newSession:hover {border-color:var(--accent)}
+#newSession span {overflow:hidden;text-overflow:ellipsis}
+#addGroup,#toggleSearch {flex:none}
+#toggleSearch[aria-expanded=true] {background:var(--tint);color:var(--accent)}
 #compactNew {display:none}
 #startupError {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 14px;
   border-bottom:1px solid var(--line);color:var(--red);background:var(--field);overflow-wrap:anywhere}
@@ -111,7 +114,7 @@ article:hover .tools,.tools:focus-within {opacity:1}
 .largeUI .metrics b {grid-column:2 / -1}
 .largeUI .metrics span:first-of-type {grid-column:2}
 .largeUI #metricInfo {width:min(380px,100vw - 16px)}
-.largeUI #hubSettings :is(span,small),.largeUI #newSession span {overflow:hidden;text-overflow:ellipsis}
+.largeUI #hubSettings :is(span,small) {overflow:hidden;text-overflow:ellipsis}
 .track {flex:1;min-width:20px;background:var(--line);height:4px;border-radius:2px;overflow:hidden}
 .track div {background:var(--accent);height:100%}
 .column {margin:0 auto;width:100%;max-width:880px;padding:0 clamp(12px,3vw,38px)}
@@ -242,7 +245,9 @@ footer.column {padding-top:8px;position:relative}
 #picker button[aria-pressed=true] {background:var(--tint);font-weight:500}
 #picker .emptyChoices {text-align:center;color:var(--sub)}
 svg[data-harness] {width:17px;height:17px;stroke-width:1.85}
-svg[data-harness=codex] {color:var(--ink)}
+/* The official 716-unit canvas includes clear space on all four sides. */
+svg[data-harness=codex] {width:32px;height:32px;margin:-8px;stroke:none;fill:black}
+.dark svg[data-harness=codex] {fill:white}
 svg[data-harness=dsh] {color:var(--accent)}
 svg[data-harness=qoder] {color:var(--green)}
 svg[data-harness=antigravity] {color:#8654d5}

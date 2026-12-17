@@ -15,10 +15,11 @@
   <aside id="sidebar">
     <div class="splitter" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="sidebar" data-tip="sidebarWidth"></div>
     <div class="bar">
-      <button id="newSession" data-icon="add" data-label="start"></button>
+      <button id="newSession" data-icon="add"><span data-label="start"></span></button>
       <button id="addGroup" data-icon="folderPlus" data-tip="newGroup"></button>
+      <button id="toggleSearch" data-icon="search" data-tip="search" aria-expanded="false" aria-controls="searchBox"></button>
     </div>
-    <label class="search" data-icon="search"><input id="search" type="search" autocomplete="off"></label>
+    <label id="searchBox" class="search" data-icon="search" hidden><input id="search" type="search" autocomplete="off"></label>
     <nav id="sessions"></nav>
     <section id="monitor">
       <div class="heading"><span data-label="resources"></span>

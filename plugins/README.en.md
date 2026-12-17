@@ -815,3 +815,11 @@ These operations are private to bundled AI Hub. The public SDK, manifest fields 
 - With a running DeepSeek Harness task and shell access, an agent can run `aihub ask 'Which color?' Green Blue --json`. Omit choices for free text. This local command grants no delegation rights. Never use it for secrets or approvals. Plain-text chat remains available when the harness cannot run the command.
 - Stale, repeated or mismatched requests return `AI_PERMISSION_EXPIRED`. Invalid fields return `AI_INVALID_REQUEST`. The 64 KiB response limit returns `AI_LIMIT`. Unavailable or unauthorized local input can return `AI_BUSY` or `AI_COLLAB_DENIED`.
 - User messages carry `sentAt` in Unix seconds. A completed reply can include `done.timing` with `seq`, `sentAt` and `elapsed` in seconds. History and forks retain these optional values. A steering message continues the original timer. Legacy records omit missing values.
+
+### 11.10 AI Hub 1.10 reasoning effort by Qoder model
+
+This extension is private to the bundled AI Hub. The API 2 manifest, public SDK and permissions are unchanged.
+
+- Choose Qoder **Ultimate** in the model picker. When `qoderModelFlag` is true, the page can request `LT.ai.request('stats',{qoderModel:'ultimate'})` on demand. The model must appear in Qoder’s current `models` list. An invalid model returns `AI_INVALID_REQUEST`. A true `deferred` means no new lookup was scheduled, for example when one is already running.
+- On a `state` event, read `providers` again. The default model is `preferredModel`. Look up its ID in `modelEfforts`. An empty array means the model reported no levels. Discovery may leave an empty session in Qoder. It sends no chat content.
+- Compatible Qoder CLIs use `--model` for the current session only. AI Hub resumes the same session when switching models and sets the chosen effort via ACP before sending. If Qoder reports a different level, AI Hub stops the send and suggests refreshing models.
