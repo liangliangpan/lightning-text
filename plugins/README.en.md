@@ -823,3 +823,9 @@ This extension is private to the bundled AI Hub. The API 2 manifest, public SDK 
 - Choose Qoder **Ultimate** in the model picker. When `qoderModelFlag` is true, the page can request `LT.ai.request('stats',{qoderModel:'ultimate'})` on demand. The model must appear in Qoder’s current `models` list. An invalid model returns `AI_INVALID_REQUEST`. A true `deferred` means no new lookup was scheduled, for example when one is already running.
 - On a `state` event, read `providers` again. The default model is `preferredModel`. Look up its ID in `modelEfforts`. An empty array means the model reported no levels. Discovery may leave an empty session in Qoder. It sends no chat content.
 - Compatible Qoder CLIs use `--model` for the current session only. AI Hub resumes the same session when switching models and sets the chosen effort via ACP before sending. If Qoder reports a different level, AI Hub stops the send and suggests refreshing models.
+
+### 11.11 AI Hub 1.10.1 web links
+
+- Click the title of `[Example](https://example.org/guide?q=1#intro)` in a reply or focus the link and press Return. The bundled AI Hub calls `LT.ai.request('openWebLink',{url:'https://example.org/guide?q=1#intro'})` to open it in the default browser. The conversation stays in place. AI Hub reads no content from the site.
+- Only the active, enabled AI Hub can use this operation. It accepts HTTP or HTTPS URLs up to 8192 UTF-8 bytes with a host and no username or password. Success returns `{opened:true}`. Invalid URLs and unauthorized requests return `PERMISSION_DENIED`. Failure to launch the browser returns `OPEN_FAILED`.
+- The API 2 manifest, public SDK and third-party permissions are unchanged. Both `preview` and `openDocument` still accept only local files. Code, remote images and raw HTML stay inert.

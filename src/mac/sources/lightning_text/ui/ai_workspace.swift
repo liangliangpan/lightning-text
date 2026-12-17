@@ -14,7 +14,7 @@ final class AIWorkspace {
     var pidForTest: pid_t { service?.pid ?? 0 }
     var chooseForTest: ((String, NSSavePanel) -> URL?)?
     #endif
-    var openHTML: (URL, @escaping (Bool) -> Void) -> Void = { url, completion in
+    var openInBrowser: (URL, @escaping (Bool) -> Void) -> Void = { url, completion in
         // Resolve the browser for HTTPS, regardless of the user's .html file association.
         let workspace = NSWorkspace.shared
         guard let scheme = URL(string: "https://example.com/"),
@@ -219,6 +219,18 @@ final class AIWorkspace {
             host.addTab(document: document)
         case "pickDirectory", "pickAttachments", "export":
             panel(action, text, host, editor, result)
+        case "openWebLink":
+            // This is a browser handoff only. Never read a URL as a local
+            // document or allow the plug-in WebView to navigate to it.
+            guard host.activeWebEditor === editor, let raw = options["url"] as? String,
+                  raw.utf8.count <= 8192, !raw.contains("\\"),
+                  raw.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil,
+                  let url = URL(string: raw), let scheme = url.scheme?.lowercased(),
+                  scheme == "https" || scheme == "http", url.host?.isEmpty == false,
+                  url.user == nil, url.password == nil else { reply(nil, "PERMISSION_DENIED"); return }
+            openInBrowser(url) { ok in
+                if ok { result(["opened": true], nil) } else { result(nil, "OPEN_FAILED") }
+            }
         case "preview", "openDocument", "context", "diff":
             let source = options["source"] as? String
             if action == "context" && source == "pick" {
@@ -273,7 +285,7 @@ final class AIWorkspace {
                     if ok { result(["opened": true], nil) } else { result(nil, "OPEN_FAILED") }
                 }
                 if type == .html {
-                    self.openHTML(url, opened)
+                    self.openInBrowser(url, opened)
                 } else if inside && (type != .markdown || preferPanel) {
                     AIContext.read(path: path, in: base, result: result)
                 } else {

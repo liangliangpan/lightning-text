@@ -267,10 +267,10 @@ enum AIWorkspaceTest {
                             push('tool_call_update',toolCallId='01',status='completed')
                             push('tool_call',toolCallId='02',title='Check dependencies')
                             push('tool_call_update',toolCallId='02',status='completed')
-                            push('agent_message_chunk',content=dict(type='text',text='In '))
+                            push('agent_message_chunk',content=dict(type='text',text='In progress [Reference](https://exam'))
                             time.sleep(.3)
                         partial={'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'In progress '}}
-                        if user['text']=='hold-reconnect': partial['content']['text']='progress '
+                        if user['text']=='hold-reconnect': partial['content']['text']='ple.org/help) '
                         print(json.dumps(dict(method='session/update',params=dict(sessionId='demo',update=partial))),flush=True)
                         if user['text'].startswith('hold-steer'):
                             held=r['id']
@@ -280,7 +280,7 @@ enum AIWorkspaceTest {
                     else:
                         assert 'secret-test-marker' in context['text'] and 'selected text' in user['text']
                         time.sleep(1.0)
-                    update={'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'[Local note](Read%20me.md)\n\n```aihub-memory\nSave this preference\n```'}}
+                    update={'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'[Local note](Read%20me.md)\n\n[《编译 Skill 后的 19.5% 提速》](https://example.org/notes?a=one%20two&b=2#results)\n\n```aihub-memory\nSave this preference\n```'}}
                     print(json.dumps(dict(method='session/update',params=dict(sessionId='demo',update=update))),flush=True)
                     answer={'stopReason':'end_turn'}
                 print(json.dumps(dict(id=r['id'],result=answer)),flush=True)
@@ -610,17 +610,53 @@ enum AIWorkspaceTest {
             let externalText = home.appendingPathComponent("other.txt")
             try "<h1>Fixture</h1>".write(to:html,atomically:true,encoding:.utf8)
             try "external".write(to:externalText,atomically:true,encoding:.utf8)
-            let openHTML = AIWorkspace.shared.openHTML
-            var browserDocument: URL?
-            AIWorkspace.shared.openHTML = { url,done in browserDocument = url; done(true) }
-            defer { AIWorkspace.shared.openHTML = openHTML }
+            let openInBrowser = AIWorkspace.shared.openInBrowser
+            var browserDocuments = [URL]()
+            AIWorkspace.shared.openInBrowser = { url,done in browserDocuments.append(url); done(true) }
+            defer { AIWorkspace.shared.openInBrowser = openInBrowser }
             let beforeLinks = controller.tabs.count
+            let destination = "https://example.org/notes?a=one%20two&b=2#results"
+            js("window.webNote=document.querySelector('#messages .answer a.link')")
+            expect("webNote?.textContent==='《编译 Skill 后的 19.5% 提速》' && webNote.href===webNote.title && webNote.href==='\(destination)' && webNote.tabIndex===0", "Markdown web link in conversation history keeps the title, query and fragment")
+            screenshot("-links")
+            js("webNote?.click()")
+            check(wait { browserDocuments.first?.absoluteString == destination }, "clicking a reply opens the exact URL in the default browser")
+            expect("!elById('messages').hidden && elById('preview').hidden && webNote.isConnected && location.protocol==='slplugin:'", "a web link does not replace the chat or open the file pane")
+            js(#"""
+                window.webChecks=''
+                ;(async()=>{
+                  const invalid=['javascript:alert(1)','data:text/plain,hi','//remote.invalid/notes',
+                    'https://','https://name:pass@example.org/','https://bad host','ftp://example.org']
+                  let denied=0
+                  for(const url of invalid) {
+                    if (rich('[bad]('+url+')').querySelector('.link')) return
+                    try { await api('openWebLink',{url}) } catch { denied++ }
+                  }
+                  for(const url of ['file:///tmp/note','/tmp/note','../note.md']) {
+                    try { await api('openWebLink',{url}) } catch { denied++ }
+                  }
+                  window.webChecks=String(denied)
+                })()
+            """#)
+            expect("webChecks==='10'", "reject unsafe web targets in Markdown and in the native bridge")
+            expect(#"""
+                (() => {
+                  const example='[Sample](https://example.org/path)'
+                  const noLink=s=>!rich(s).querySelector('a')
+                  const doc=rich('**[Help](http://example.org/wiki/Help_(intro))** and '+example)
+                  const a=doc.querySelector('strong a')
+                  return a?.href==='http://example.org/wiki/Help_(intro)' && doc.querySelectorAll('a').length===2 &&
+                    noLink('!'+example) && noLink('`'+example+'`') && noLink('```txt\n'+example+'\n```') &&
+                    noLink('[cut](https://example.org/path(') && !rich('[<b>title</b>](https://example.org)').querySelector('b')
+                })()
+                """#, "balanced URLs, emphasis and multiple links, with inert code, HTML and images")
+            check(browserDocuments.count==1 && controller.tabs.count==beforeLinks, "no browser handoff while rendering or rejecting links")
             js("document.querySelector('#messages .answer .link')?.click()")
             check(wait { linkOwner.editors.contains { $0.activeDocument.url?.path == md.resolvingSymlinksInPath().path && $0.preview != nil } }, "project Markdown opens in a separate preview window")
             js("window.clickLink=path=>rich('[Report]('+path+')').querySelector('.link')?.click();clickLink('../private.md#heading')")
             check(wait { linkOwner.editors.contains { $0.activeDocument.url?.path == outside.resolvingSymlinksInPath().path && $0.preview != nil } }, "cross-project Markdown opens in native preview")
             js("clickLink('../Report%20%E7%BB%83%E4%B9%A0.HTML')")
-            check(wait { browserDocument?.lastPathComponent == html.lastPathComponent }, "HTML handed to default browser route")
+            check(wait { browserDocuments.last?.lastPathComponent == html.lastPathComponent }, "HTML handed to default browser route")
             js("clickLink('../other.txt')")
             check(wait { linkOwner.editors.contains { $0.activeDocument.url?.lastPathComponent == externalText.lastPathComponent && $0.preview == nil } }, "external text opens in the native editor")
             js("""
@@ -1016,6 +1052,7 @@ enum AIWorkspaceTest {
             let manager = AIWorkspace.shared.pidForTest
             guard agent > 0, manager > 0 else { print("AI FAIL missing child"); return 1 }
             expect("document.querySelector('#messages .answer strong') && document.querySelector('#messages .answer.plain')?.innerText.includes('In progress') && !document.getElementById('progress').hidden && document.querySelector('#progress time').textContent", "live reply with earlier formatted message and elapsed time")
+            expect("document.querySelector('.answer.plain a')?.href==='https://example.org/help' && document.querySelector('.answer.plain a').textContent==='Reference'", "a web link split across streaming chunks becomes clickable before completion")
             expect("document.querySelectorAll('#messages .plan').length===1 && document.querySelector('#messages .plan summary')?.innerText.includes('1/2') && document.querySelector('#messages .tool summary')?.innerText.includes('Check dependencies')", "live plan and latest grouped action")
             js("document.querySelector('#messages .tool summary')?.click()")
             expect("document.querySelector('#messages .tool details[open]')?.innerText.includes('Read project files') && !document.getElementById('messages').textContent.includes('private-fixture')","expand progress without raw thoughts")
@@ -1033,6 +1070,7 @@ enum AIWorkspaceTest {
             try Data().write(to: home.appendingPathComponent("hold-reconnect"))
             expect("!document.querySelector('.spinner') && document.querySelector('#messages .link') && document.querySelectorAll('article.user').length===1", "finish without replay")
             expect("!document.querySelector('#messages .answer.plain') && document.querySelectorAll('#messages .tool').length===1 && document.querySelectorAll('#messages .answer').length===2 && document.getElementById('progress').hidden","replayed steps and final Markdown exactly once")
+            expect("document.querySelectorAll('#messages .answer a').length===2 && document.querySelector('.answer a')?.href==='https://example.org/help'", "restored history retains both external links without duplication")
             expect("document.querySelectorAll('#messages .fork').length===1 && document.querySelector('#messages .fork').getAttribute('aria-label')==='从此处分支对话'","one localized fork for the completed answer")
             js("""
               window.originID=current.id

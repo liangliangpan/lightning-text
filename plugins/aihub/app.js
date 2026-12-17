@@ -32,7 +32,7 @@ const words = {
   INVALID_UTF8:['The file is binary or not UTF-8','文件是二进制或非 UTF-8 格式'], NOT_FOUND:['File not found','文件不存在'],
   FILE_TOO_LARGE:['The file or selection is too large','文件或选区过大'], READ_FAILED:['Cannot read this file','无法读取文件'],
   PERMISSION_DENIED:['Cannot access this file.','无法访问该文件。'],
-  OPEN_FAILED:['Could not open this document.','无法打开此文档。'],
+  OPEN_FAILED:['Could not open this document or link.','无法打开此文档或链接。'],
   DOCUMENT_CONFLICT:['A tab already has that file open','此文件已在其他标签页打开'],
   REQUEST_TOO_LARGE:['Content exceeds 2 MB','内容超过 2 MB'], DRAFT_TOO_LARGE:['Shorten the message or remove context to stay under 512 KB.','请精简消息或移除上下文，使总大小不超过 512 KB。'],
   memory:['Memory','全局记忆'], reloadMemory:['Refresh memory','刷新记忆'], editMemory:['Open in editor','在编辑器中打开'],
@@ -697,8 +697,10 @@ function memoryAction(text,kind) {
   save.className = 'remember'
   return save
 }
+const openWeb = attempt(url => api('openWebLink',{url}))
 function rich(text, base = '', memoryAction) {
-  return markdown(text,{actions,base,memoryAction,open:attempt((path,alt) => openFile(path,false,alt || !!base))})
+  return markdown(text,{actions,base,memoryAction,openWeb,
+    open:attempt((path,alt) => openFile(path,false,alt || !!base))})
 }
 function toolLabel(text) {
   const labels = {commandExecution:t('Command','命令'),fileChange:t('Edit','编辑'),webSearch:t('Search','搜索'),
@@ -753,7 +755,7 @@ function messageNode(m,streaming,prior) {
     const answer = el('div','answer')
     if (streaming) {
       answer.classList.add('plain')
-      answer.textContent = m.text
+      appendStream(answer,m.text,0,openWeb)
     } else answer.append(rich(m.text,'',memoryAction))
     node.append(answer)
   } else if (m.role === 'user') {
@@ -881,9 +883,7 @@ function upsert(m) {
   let node
   if (prev && prev.streaming && m.text.startsWith(prev.text)) {
     node = prev.node
-    const answer = node.firstChild
-    if (!answer.firstChild) answer.textContent = m.text
-    else answer.firstChild.appendData(m.text.slice(prev.text.length))
+    appendStream(node.firstChild,m.text,prev.text.length,openWeb)
   } else {
     node = messageNode(m,streaming,prev?.node)
     if (prev) prev.node.replaceWith(node)

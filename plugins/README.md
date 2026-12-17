@@ -823,3 +823,9 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 - 在模型菜单中选择 Qoder 的 **Ultimate**。若 `qoderModelFlag` 为真，页面可按需调用 `LT.ai.request('stats',{qoderModel:'ultimate'})`。模型必须在当前 Qoder 的 `models` 中，错误的模型名返回 `AI_INVALID_REQUEST`。返回的 `deferred` 为真表示本次未安排新的查询，例如已有查询在运行。
 - 收到 `state` 事件后重新读取 `providers`。默认模型为 `preferredModel`。按模型 ID 从 `modelEfforts` 读取思考强度，空数组表示该模型未提供档位。查询可能在 Qoder 留下空会话，过程中不发送聊天内容。
 - 支持 `--model` 的 Qoder CLI 仅为当前会话指定模型。更换模型时恢复原会话，发送前通过 ACP 设置所选强度。若 CLI 报告的档位不符，停止发送并提示刷新模型。
+
+### 11.11 AI Hub 1.10.1 网页链接
+
+- 在回复中点击 `[示例](https://example.org/guide?q=1#intro)` 的标题，或聚焦链接后按回车。内置 AI Hub 调用 `LT.ai.request('openWebLink',{url:'https://example.org/guide?q=1#intro'})`，交给系统默认浏览器打开。会话页面保持原位，不从网页读取内容。
+- 此操作仅限当前启用且处于活动状态的内置 AI Hub。仅接受带主机名、无账号和密码的 HTTP 或 HTTPS 地址，上限为 8192 个 UTF-8 字节。成功返回 `{opened:true}`。地址或权限无效返回 `PERMISSION_DENIED`，浏览器无法打开时返回 `OPEN_FAILED`。
+- API 2 清单、公共 SDK 和第三方插件权限保持不变。`preview` 和 `openDocument` 仍只处理本地文件。代码、远程图片和原始 HTML 保持为文本。
