@@ -200,7 +200,22 @@ enum AIWorkspaceTest {
                     elif user['text'].startswith('hold-'):
                         key = pathlib.Path(__file__).parent / user['text']
                         key.with_suffix('.pid').write_text(str(os.getpid()))
+                        if user['text']=='hold-reconnect':
+                            def push(kind,**fields):
+                                event=dict(sessionUpdate=kind,**fields)
+                                print(json.dumps(dict(method='session/update',params=dict(sessionId='demo',update=event))),flush=True)
+                            push('agent_thought_chunk',content=dict(type='text',text='private-fixture'))
+                            push('agent_message_chunk',content=dict(type='text',text='I will review the **project**.'))
+                            push('plan',entries=[dict(status='in_progress',content='Check files')])
+                            push('plan',entries=[dict(status='completed',content='Check files'),dict(status='in_progress',content='Verify build')])
+                            push('tool_call',toolCallId='01',title='Read project files')
+                            push('tool_call_update',toolCallId='01',status='completed')
+                            push('tool_call',toolCallId='02',title='Check dependencies')
+                            push('tool_call_update',toolCallId='02',status='completed')
+                            push('agent_message_chunk',content=dict(type='text',text='In '))
+                            time.sleep(.3)
                         partial={'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'In progress '}}
+                        if user['text']=='hold-reconnect': partial['content']['text']='progress '
                         print(json.dumps(dict(method='session/update',params=dict(sessionId='demo',update=partial))),flush=True)
                         until = time.monotonic()+20
                         while not key.exists() and time.monotonic()<until: time.sleep(.03)
@@ -292,6 +307,17 @@ enum AIWorkspaceTest {
             try fm.moveItem(at: moved, to: agy)
             js("elById('refresh').click()")
             expect("elById('provider').querySelector('option[value=antigravity]') && elById('stats').innerText.includes('Antigravity')", "rediscover installed CLI without restarting")
+            expect("providers.every(p=>p.chatModes.filter(m=>m==='full-access').length===1)","full access on all four main harnesses")
+            js("window.pickFull=()=>{elById('mode').value='full-access';elById('mode').dispatchEvent(new Event('change'))};pickFull()")
+            expect("elById('dialog').open && elById('mode').value==='' && elById('question').textContent.length>10","explicit full access warning")
+            js("elById('dismiss').click()")
+            expect("!elById('dialog').open && !selected.mode","cancel keeps ordinary permissions")
+            js("pickFull()")
+            expect("elById('dialog').open","confirm request can be reopened")
+            js("elById('accept').click()")
+            expect("modelOptions().mode==='full-access' && elById('mode').parentElement.classList.contains('elevated')","full access visibly selected")
+            js("window.sampleDraft=elById('prompt').value;newSession();elById('prompt').value=window.sampleDraft;resizePrompt()")
+            expect("!modelOptions().mode && !elById('mode').value","new chat never inherits full access")
             // Exercise an empty machine even when the test Mac has system-wide installations.
             expect("""
                 (() => {
@@ -404,6 +430,44 @@ enum AIWorkspaceTest {
             controller.newPlugin(ai)
             expect("elById('prompt').value==='草稿' && elById('title').textContent==='Pinned note'", "draft after tab switch")
             check(controller.tabs.count == tabCount, "reuse workspace")
+            // Exercise the same recovery file used by Cmd+Q without touching the user's windows.
+            let hubSave = home.appendingPathComponent("hub-session.json")
+            let hubTab = controller.tabs[tabCount - 1]
+            let hubOnly = try EditorSession(tabs: [hubTab], activeIndex: 0, root: nil)
+            try RecoveryStore(url: hubSave).flush(hubOnly)
+            let encodedHub = try String(contentsOf: hubSave, encoding: .utf8)
+            check(!encodedHub.contains("草稿") && !encodedHub.contains("secret-test-marker") &&
+                  !encodedHub.contains("Pinned note"), "editor recovery omits conversation data")
+            let chatID = js("current.id")
+            check(hubOnly.entries.count == 1 && hubOnly.entries.first?.aiChatID == chatID, "sole AI Hub captured")
+            let reopened = MainWindowController(pasteboard: .withUniqueName())
+            try reopened.restoreSession(from: hubSave)
+            reopened.showWindow(nil)
+            check(wait { reopened.activeWebEditor?.ready == true } && reopened.tabs.count == 1 &&
+                  reopened.activeDocument.webDocument?.plugin.isAI == true, "restore sole hub on launch")
+            func restoredTitle() -> String? {
+                guard let view = reopened.activeWebEditor?.webView else { return nil }
+                var title: String?
+                let block: @convention(block) (AnyObject?, NSError?) -> Void = { value, _ in title = value as? String ?? "" }
+                _ = view.perform(NSSelectorFromString("evaluateJavaScript:completionHandler:"),
+                                 with: "document.getElementById('title')?.textContent", with: block)
+                wait { title != nil }
+                return title
+            }
+            check(wait { restoredTitle() == "Pinned note" }, "restore the previously selected idle conversation")
+            let textTab = EditorTab(document: Document(string: "draft"), host: controller)
+            textTab.document.insertPastedText("other")
+            let mixed = try EditorSession(tabs: [textTab, hubTab, hubTab], activeIndex: 2, root: nil)
+            try reopened.installSession(mixed, switching: true)
+            check(reopened.tabs.count == 2 && reopened.tabs.last?.document === reopened.activeDocument &&
+                  reopened.activeDocument.webDocument?.plugin.isAI == true, "restore active hub only once")
+            var background = mixed
+            background.active = 0
+            try reopened.installSession(background, switching: true)
+            check(reopened.isTextEditor && reopened.tabs.count == 2 && reopened.tabs.last?.webEditor?.webView == nil &&
+                  reopened.tabs.last?.webEditor?.chatForRecovery == chatID, "background hub stays unloaded")
+            reopened.window?.close()
+            controller.showWindow(nil)
             controller.selectTab(at: tabCount - 2)
             let oldPage = controller.tabs.last?.webEditor
             oldPage?.releaseIfHidden()
@@ -543,6 +607,11 @@ enum AIWorkspaceTest {
             let agent = beginHold("hold-reconnect")
             let manager = AIWorkspace.shared.pidForTest
             guard agent > 0, manager > 0 else { print("AI FAIL missing child"); return 1 }
+            expect("document.querySelector('#messages .answer strong') && document.querySelector('#messages .answer.plain')?.innerText.includes('In progress') && !document.getElementById('progress').hidden && document.querySelector('#progress time').textContent", "live reply with earlier formatted message and elapsed time")
+            expect("document.querySelectorAll('#messages .plan').length===1 && document.querySelector('#messages .plan summary')?.innerText.includes('1/2') && document.querySelector('#messages .tool summary')?.innerText.includes('Check dependencies')", "live plan and latest grouped action")
+            js("document.querySelector('#messages .tool summary')?.click()")
+            expect("document.querySelector('#messages .tool details[open]')?.innerText.includes('Read project files') && !document.getElementById('messages').textContent.includes('private-fixture')","expand progress without raw thoughts")
+            screenshot("-stream")
             controller.closeTab()
             RunLoop.main.run(until: Date().addingTimeInterval(0.85))
             check(kill(agent, 0) == 0 && kill(manager, 0) == 0 && AIWorkspace.activity != nil, "running turn survives closing last hub")
@@ -552,6 +621,7 @@ enum AIWorkspaceTest {
             check(controller.tabs.count == before && AIWorkspace.shared.pidForTest == manager && kill(agent, 0) == 0, "same manager and CLI")
             try Data().write(to: home.appendingPathComponent("hold-reconnect"))
             expect("!document.querySelector('.spinner') && document.querySelector('#messages .link') && document.querySelectorAll('article.user').length===1", "finish without replay")
+            expect("!document.querySelector('#messages .answer.plain') && document.querySelectorAll('#messages .tool').length===1 && document.querySelectorAll('#messages .answer').length===2 && document.getElementById('progress').hidden","replayed steps and final Markdown exactly once")
             let second = MainWindowController(pasteboard: .withUniqueName())
             second.showWindow(nil)
             second.newPlugin(ai)
@@ -575,6 +645,10 @@ enum AIWorkspaceTest {
             expect("Array.from(document.querySelectorAll('#sessions .row')).some(n=>n.innerText.includes('hold-unseen') && n.querySelector('.unread'))", "background reply survives process exit")
             try library.update(ai) { $0.enabled = false }
             check(AIWorkspace.activity == nil && oldPage?.webView == nil, "deactivation")
+            let disabled = MainWindowController(pasteboard: .withUniqueName())
+            try disabled.restoreSession(from: hubSave)
+            check(disabled.tabs.count == 1 && disabled.isTextEditor, "disabled hub cannot be restored")
+            disabled.window?.close()
 
             let pipes = [Pipe(), Pipe()]
             let clients = [Process(), Process()]

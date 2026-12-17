@@ -757,3 +757,11 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 - `team` 的空 `id` 仅保存草稿选择偏好。`agentList.recent` 供下次打开面板时确认。`taskList` 同时返回当前 `team` 和 `temporary`。临时编号如 `t1` 仅在主会话内有效。取消授权会阻止新任务。模型消失或强度不可用时返回 `AI_PROVIDER_UNAVAILABLE`。
 - 在已授权的主会话内运行 `aihub agents` 查看可用项。选择 DSH 默认模型后，可使用 `aihub run --harness dsh --title '审查' --json '检查改动'`。显式组合加上 `--model ID --effort LEVEL`，也可直接用 `aihub run --temp t1 '检查改动'`。角色名、编号、完整组合与续聊参数互斥，不能通过命令覆盖权限。错误组合或越权返回 `AI_COLLAB_DENIED`，冲突参数返回用法错误或 `AI_INVALID_REQUEST`。
 - 同步与异步调用都返回每轮的 `taskId` 和跨轮稳定的 `sessionId`。通过 `tasks` 或 `status ID` 找回编号，再运行 `aihub run --resume-session-id SESSION_ID '按刚才的建议修改'`。也支持 `--resumeSessionId`。内置工具使用 `{op:"run",resumeSessionId:"SESSION_ID",query:"继续修改"}`。仅允许同一主会话、同一工作目录、原角色与授权配置恢复。上一轮仍在执行时返回 `AI_BUSY`，不支持恢复时返回 `AI_RESUME_UNAVAILABLE`。历史任务独立保留，仅最近一轮可以移为独立会话。移出后主会话失去续聊权。
+
+### 11.4 AI Hub 1.5 标签恢复、运行模式与流式输出
+
+私有接口沿用 API 2 清单、权限与第三方访问限制。窗口恢复只记录 AI Hub 标签和本地会话 ID。ID 为空时显示新对话，停用插件时跳过该标签。恢复历史不会重新发送请求。
+
+- `state` 和 `stats` 的 `chatModes` 列出主会话模式。选择「运行模式 → 完全访问」、确认权限后发送消息，使用 `mode: "full-access"`。空值恢复默认模式。子任务权限继续按上节单独配置。
+- Codex 使用 `danger-full-access` 和 `never`。Qoder 需返回 `yolo` 等对应的 ACP 模式。DSH 仅在当前进程设置 `DSH_PERMISSION_MODE`。Antigravity 使用 `agy acp --dangerously-skip-permissions`。变更进程启动权限时需要恢复原生会话。无法续聊或应用模式时会报错。不会修改 CLI 的持久配置。
+- 在可信目录中让智能体列出文件并总结。每条 `message` 替换相同序号的内容。除正文和工具记录外，还可收到 `commentary`、`summary` 和 `plan` 角色。临时 `activity` 事件包含阶段和输出字节数。重连时 `history` 可包含 `activity` 和 `activeSeq`。只使用公开摘要，不保存原始推理和命令输出。

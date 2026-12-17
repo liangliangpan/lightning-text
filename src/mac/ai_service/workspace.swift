@@ -40,6 +40,8 @@ final class Turn {
     var requestSeq = 0
     var seq: Int?
     var role = ""
+    var item = ""
+    var activity: Object?
     var buffer = ""
     var dirty = false
     var scheduled = false
@@ -114,7 +116,10 @@ final class AIWorkspace {
             return provider.merging(prior) { live, _ in live }
         }.map { (item: Object) -> Object in
             var result = item
+            // Keep child policy tied to advertised capabilities. Main chats
+            // also support launch-time policies before the first ACP handshake.
             result["fullAccessMode"] = fullAccessMode(item)
+            result["chatModes"] = ((item["modes"] as? [String]) ?? []).filter { !elevatedModes.contains($0) } + ["full-access"]
             return result
         }
     }
@@ -243,6 +248,8 @@ final class AIWorkspace {
             let provider = (reply["session"] as? Object)?["provider"] as? String
             reply["provider"] = providerList().first { $0["id"] as? String == provider }
             reply["permission"] = turns[id]?.permissions.first
+            reply["activity"] = turns[id]?.activity
+            reply["activeSeq"] = turns[id]?.seq
             return reply
         case "update":
             let id = try string(options, "id")
@@ -386,15 +393,20 @@ final class AIWorkspace {
         message(id, seq, turn.role, turn.buffer)
     }
 
-    private func delta(_ id: String, _ turn: Turn, _ role: String, _ text: String) throws {
+    private func delta(_ id: String, _ turn: Turn, _ role: String, _ text: String, item: String = "") throws {
         guard !text.isEmpty else { return }
         turn.bytes += text.utf8.count
         guard turn.bytes <= 16 * 1024 * 1024 else { throw WorkspaceError.limit }
+        // An item boundary separates two independent messages even when
+        // their role is identical. Plan updates replace a snapshot in place.
+        if role == "plan" && turn.role == role { turn.buffer = "" }
+        if role != "tool" { turn.activity = nil }
         var rest = text[...]
         while !rest.isEmpty {
-            if role != turn.role || turn.buffer.utf8.count + rest.utf8.count > messageBytes {
+            if role != turn.role || item != turn.item || turn.buffer.utf8.count + rest.utf8.count > messageBytes {
                 try flush(id, turn)
                 turn.role = role
+                turn.item = item
                 turn.seq = nil
                 turn.buffer = ""
             }
@@ -410,6 +422,9 @@ final class AIWorkspace {
             }
             turn.dirty = true
         }
+        // Paint the first chunk immediately. Coalesce the following tokens
+        // so a fast generator cannot force a database write per token.
+        if turn.seq == nil { try flush(id, turn) }
         guard !turn.scheduled else { return }
         turn.scheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) { [weak self, weak turn] in
@@ -436,9 +451,14 @@ final class AIWorkspace {
                 try store.run("UPDATE sessions SET nativeId=?,resumable=? WHERE id=?",
                               [native, event["resumable"] as? Bool == true ? 1 : 0, id])
             case "delta":
-                guard let role = event["role"] as? String, ["assistant","tool","system"].contains(role),
+                guard let role = event["role"] as? String, ["assistant","commentary","summary","plan","tool","system"].contains(role),
                       let text = event["text"] as? String else { throw WorkspaceError.invalid }
-                try delta(id, turn, role, text)
+                try delta(id, turn, role, text, item: event["item"] as? String ?? "")
+            case "activity":
+                var signal = event
+                signal["id"] = id
+                turn.activity = signal
+                notify(signal)
             case "usage":
                 guard let used = event["used"] as? Int, let size = event["size"] as? Int else { return }
                 try store.run("UPDATE sessions SET used=?,size=? WHERE id=?", [used, size, id])

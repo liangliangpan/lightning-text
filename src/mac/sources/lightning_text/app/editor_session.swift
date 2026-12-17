@@ -39,6 +39,8 @@ struct EditorSession: Codable {
         var previewMode: EditorTab.PreviewMode?
         var origin: RemoteOrigin?
         var explicitSyntax: Bool?
+        // nil for ordinary tabs, empty for AI Hub's new-chat page. Chat contents stay in AI Hub.
+        var aiChatID: String?
 
         static func capture(_ tab: EditorTab, draft: Document.Draft? = nil) -> Entry {
             let doc = tab.document
@@ -56,12 +58,16 @@ struct EditorSession: Codable {
                          primary: doc.selections.primaryIndex,
                          scrollY: tab.pendingScrollY ?? tab.scrollView?.contentView.bounds.minY ?? tab.loadedEditor?.scrollY ?? tab.scrollY,
                          previewMode: tab.previewMode, origin: draft == nil ? nil : doc.remote.map(RemoteOrigin.init),
-                         explicitSyntax: doc.hasExplicitSyntax ? true : nil)
+                         explicitSyntax: doc.hasExplicitSyntax ? true : nil,
+                         aiChatID: tab.webEditor?.chatForRecovery)
         }
 
         func makeTab(host: MainWindowController, loaded: Document? = nil) throws -> EditorTab? {
             guard let document = try restore(loaded: loaded) else { return nil }
             let tab = EditorTab(document: document, host: host)
+            if let aiChatID, document.webDocument?.plugin.isAI == true {
+                tab.webEditor?.restoreChat(aiChatID)
+            }
             tab.restorePreviewMode(previewMode)
             tab.scrollY = max(0, scrollY)
             if tab.scrollView != nil { tab.pendingScrollY = tab.scrollY }
@@ -75,6 +81,11 @@ struct EditorSession: Codable {
         }
 
         func restore(loaded: Document? = nil) throws -> Document? {
+            if aiChatID != nil, path == nil, draft == nil {
+                guard let plugin = PluginLibrary.shared.enabled(PluginLibrary.aiID),
+                      plugin.isAI, plugin.canOpen else { return nil }
+                return Document(webDocument: WebDocumentBuffer(content: "", plugin: plugin, isNew: true))
+            }
             let url = path.map { URL(fileURLWithPath: $0) }
             let preferred = explicitEncoding.map(String.Encoding.init(rawValue:))
             let doc: Document
@@ -118,7 +129,7 @@ struct EditorSession: Codable {
         projectRoot = root?.path
         for (index, tab) in tabs.enumerated() {
             let doc = tab.document
-            guard doc.url != nil || doc.isDirty else { continue }
+            guard doc.url != nil || doc.isDirty || doc.webDocument?.plugin.isAI == true else { continue }
             if index == activeIndex { active = entries.count }
             entries.append(try Entry.capture(tab, draft: doc.draft()))
         }

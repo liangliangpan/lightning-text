@@ -149,12 +149,13 @@ function menu(anchor, rows, keyboard = false) {
   box.style.top = Math.max(4,below+box.offsetHeight < innerHeight ? below : above)+'px'
   if (keyboard) box.firstElementChild.focus()
 }
-function ask(title, value, action, question = '', inspect = false) {
+function ask(title, value, action, question = '', inspect = false, accept = '') {
   const remove = !!question
   $('dialog').classList.toggle('edit', inspect)
   $('inspection').hidden = !inspect
   $('inspection').value = inspect ? value : ''
   $('dialog').onclose = () => {
+    if ($('dialog').open) return // A queued close can arrive after a quick reopen.
     $('inspection').value = ''
     $('accept').onclick = null
   }
@@ -163,7 +164,7 @@ function ask(title, value, action, question = '', inspect = false) {
   $('question').textContent = question
   $('entry').hidden = remove || inspect
   $('entry').value = inspect ? '' : value
-  $('accept').textContent = word(remove ? 'del':'ok')
+  $('accept').textContent = accept || word(remove ? 'del':'ok')
   $('accept').onclick = attempt(() => {
     const result = inspect ? $('inspection').value : $('entry').value.trim()
     if (!remove && !result.trim()) return
@@ -358,6 +359,25 @@ function choose(key, rows, disabled) {
   parent.title = word(key)+' · '+item[1]+(disabled && current && (key === 'provider'||key === 'cwd')
     ? t(' (locked for this chat)','（会话已绑定）') : '')
 }
+let progressTimer, activity
+function updateProgress() {
+  const bar = $('progress'), running = busy(current)
+  bar.hidden = !running
+  clearTimeout(progressTimer)
+  if (!visible || !running) return
+  const elapsed = Math.max(0,Math.floor(Date.now()/1000 - current.updated)) || 0
+  bar.querySelector('time').textContent = Math.floor(elapsed/60)+':'+String(elapsed%60).padStart(2,'0')
+  const stage = current.status === 'waiting' ? 'waiting' : activity?.stage
+  const label = stage === 'waiting' ? t('Waiting for approval','等待授权') :
+    stage === 'thinking' ? t('Thinking…','正在思考…') :
+    stage === 'tool' ? t('Running tools…','正在执行工具…') :
+    stage === 'output' ? t('Receiving output','正在接收输出')+' · '+Math.ceil(activity.bytes/1024)+' KB' :
+    stage === 'writing' ? t('Writing…','正在回复…') :
+    (selectedProvider()?.name || '') + t(' is working…',' 正在处理…')
+  const text = bar.querySelector('span')
+  if (text.textContent !== label) text.textContent = label
+  progressTimer = setTimeout(updateProgress,1000)
+}
 function controls() {
   // Only new conversations can change harness. Keep a missing harness's
   // history readable without accidentally showing or sending to another CLI.
@@ -376,11 +396,12 @@ function controls() {
     ...dirs.map(dir => [dir,dir,nameOf(dir)]),['+',t('Add directory…','新增目录…')]
   ],!!current || lock)
   for (const key of ['model','effort','mode']) {
-    const opts = key === 'effort' ? p?.modelEfforts?.[selected.model || p?.preferredModel] || p?.efforts : p?.[key+'s']
+    const opts = key === 'mode' ? p?.chatModes || p?.modes : key === 'effort' ? p?.modelEfforts?.[selected.model || p?.preferredModel] || p?.efforts : p?.[key+'s']
     // A live capability refresh can retire a cached model or change its reasoning options.
     if (opts?.length && selected[key] && !opts.includes(selected[key])) selected[key] = ''
     const rows = [...new Set([...(opts||[]),selected[key]].filter(Boolean))]
-      .map(s => [s,key === 'model' && Object.hasOwn(p?.modelLabels || {},s) ? p.modelLabels[s] : s])
+      .map(s => [s,key === 'mode' && s === 'full-access' ? t('Full Access','完全访问 (Full Access)') :
+        key === 'model' && Object.hasOwn(p?.modelLabels || {},s) ? p.modelLabels[s] : s])
     const preferred = key === 'model' ? p?.modelLabels?.[p?.preferredModel] :
       key === 'effort' && (!selected.model || selected.model === p?.preferredModel) ? p?.preferredEffort : ''
     const label = t('Default ','默认')+word(key)+(preferred ? ' · '+preferred : '')
@@ -390,6 +411,7 @@ function controls() {
         (p?.id === 'codex' ? t(' Refresh usage for Codex models.','刷新用量也可获取 Codex 模型。') : '')
     }
   }
+  $('mode').parentElement.classList.toggle('elevated',selected.mode === 'full-access')
   const title = current?.title || word('start')
   $('title').textContent = title
   $('title').title = title
@@ -403,9 +425,7 @@ function controls() {
   $('prompt').disabled = lock
   $('context').disabled = lock
   $('newSession').disabled = $('compactNew').disabled = lock
-  $('progress').hidden = !running
-  $('progress').lastElementChild.textContent = current?.status === 'waiting'
-    ? t('Waiting for approval','等待授权') : (p?.name||'')+t(' is working…',' 正在处理…')
+  updateProgress()
   $('send').classList.toggle('stop',running)
   $('send').replaceChildren(icon(running ? 'stop':'up'))
   tip($('send'),word(running ? 'stop':'send'))
@@ -466,20 +486,45 @@ function memoryAction(text,kind) {
   return save
 }
 function rich(text, base = '', memoryAction) { return markdown(text,{actions,open:attempt(openFile),base,memoryAction}) }
-function messageNode(m,streaming) {
+function toolLabel(text) {
+  const labels = {commandExecution:t('Command','命令'),fileChange:t('Edit','编辑'),webSearch:t('Search','搜索'),
+    mcpToolCall:t('Tool','工具'),dynamicToolCall:t('Tool','工具')}
+  return text.replace(/^((?:✕ )?)(\w+) · (.*)$/,(_,mark,type,name) =>
+    mark+(name === 'aihub' ? t('Agent collaboration','多智能体协作') :
+      (Object.hasOwn(labels,type) ? labels[type] : type)+' · '+name))
+}
+function steps(m, prior) {
+  const box = el('details'), head = el('summary')
+  const lines = m.text.trim().split('\n').filter(Boolean)
+  const plan = m.role === 'plan', summary = m.role === 'summary'
+  const last = lines.at(-1) || ''
+  const failed = lines.some(s=>s.startsWith('✕'))
+  const actions = lines.filter(s=>!s.startsWith('↳') && !s.startsWith('✕')).length
+  let title = summary ? t('Summary','进度摘要') : plan ? t('Plan','计划') :
+    actions > 1 ? t(actions+' actions',actions+' 项操作') : t('Tool','工具')
+  if (plan) title += ' '+lines.filter(s=>s.startsWith('✓')).length+'/'+lines.length
+  if (failed) title += t(' · Failed',' · 有失败')
+  const detail = plan ? lines.find(s=>s.startsWith('›'))?.slice(2) || last.slice(2) : summary ? last : toolLabel(last)
+  head.append(icon(plan ? 'check' : summary ? 'star' : 'code'),el('strong',failed ? 'error' : '',title),
+    el('span','',detail),icon('next'))
+  box.append(head,el('div','plain',plan || summary ? m.text : lines.map(toolLabel).join('\n')))
+  box.open = prior?.querySelector('details')?.open ?? false
+  return box
+}
+const answerRole = role => role === 'assistant' || role === 'commentary'
+function messageNode(m,streaming,prior) {
   const node = el('article',m.role)
   node.dataset.seq = m.seq
-  if (m.role === 'assistant') {
+  if (answerRole(m.role)) {
     const answer = el('div','answer')
     if (streaming) {
       answer.classList.add('plain')
       answer.textContent = m.text
     } else answer.append(rich(m.text,'',memoryAction))
     node.append(answer)
-  } else if (m.role === 'tool') {
-    const info = el('details')
-    info.append(el('summary','',m.text.slice(0,180).split('\n',1)[0]||t('Tool','工具')),el('div','plain',m.text))
-    node.append(info)
+  } else if (['tool','summary','plan'].includes(m.role)) {
+    node.classList.add('steps')
+    node.append(steps(m,prior))
   } else node.textContent = m.text
   return node
 }
@@ -487,9 +532,9 @@ function decorate() {
   const nodes = $('messages')
   nodes.querySelectorAll('article>.tools .retry').forEach(node => node.remove())
   let lastPrompt
-  for (const {role,text,node} of messages.values()) {
+  for (const {role,text,node,streaming} of messages.values()) {
     if (role === 'user') lastPrompt = text
-    if (role === 'assistant' && !node.querySelector(':scope > .tools')) {
+    if (role === 'assistant' && !streaming && !node.querySelector(':scope > .tools')) {
       const tools = el('div','tools')
       tools.append(...actions(text))
       node.append(tools)
@@ -505,13 +550,15 @@ function decorate() {
   }
 }
 function merge(page, replace = false) {
+  if (replace) activity = page.activity
   const body = document.createDocumentFragment()
   const data = new Map()
   for (const m of page.messages) {
     const prev = messages.get(m.seq)
     // Retain unchanged DOM (including expanded tools) on a page refresh.
-    const node = prev && prev.text === m.text && !prev.streaming ? prev.node : messageNode(m,false)
-    data.set(m.seq,{...m,node})
+    const streaming = replace && page.activeSeq === m.seq && answerRole(m.role)
+    const node = prev && prev.text === m.text && !!prev.streaming === streaming ? prev.node : messageNode(m,streaming,prev?.node)
+    data.set(m.seq,{...m,node,streaming})
     body.append(node)
   }
   if (replace) {
@@ -536,7 +583,15 @@ function scrollLatest() {
 function upsert(m) {
   const follow = bottom() || m.role === 'user'
   const prev = messages.get(m.seq)
-  const streaming = m.role === 'assistant'
+  const streaming = answerRole(m.role)
+  if (!prev) {
+    // Render completed paragraphs as Markdown as soon as the next step starts.
+    const last = messages.get(Number($('messages').lastElementChild?.dataset.seq))
+    if (last?.streaming) finishMessage(last)
+  }
+  if (streaming) activity = {stage:'writing'}
+  else if (m.role !== 'tool') activity = null
+  updateProgress()
   let node
   if (prev && prev.streaming && m.text.startsWith(prev.text)) {
     node = prev.node
@@ -544,22 +599,23 @@ function upsert(m) {
     if (!answer.firstChild) answer.textContent = m.text
     else answer.firstChild.appendData(m.text.slice(prev.text.length))
   } else {
-    node = messageNode(m,streaming)
+    node = messageNode(m,streaming,prev?.node)
     if (prev) prev.node.replaceWith(node)
     else $('messages').append(node)
   }
   messages.set(m.seq,{...m,node,streaming})
   if (follow) scrollLatest()
+  else $('latest').hidden = false
+}
+function finishMessage(m) {
+  const node = messageNode(m,false)
+  m.node.replaceWith(node)
+  m.node = node
+  m.streaming = false
 }
 function finalize() {
   const follow = bottom()
-  for (const m of messages.values()) {
-    if (!m.streaming) continue
-    const node = messageNode(m,false)
-    m.node.replaceWith(node)
-    m.node = node
-    m.streaming = false
-  }
+  for (const m of messages.values()) if (m.streaming) finishMessage(m)
   decorate()
   if (follow) scrollLatest()
 }
@@ -644,7 +700,8 @@ function editedDraft() {
 function reset() {
   ++generation
   clearTimeout(draftTimer)
-  current = permission = null
+  current = permission = activity = null
+  if (selected.mode === 'full-access') selected.mode = ''
   crew.reset()
   files = []
   file = null
@@ -706,6 +763,7 @@ async function openSession(id, restore = null) {
     current = page.session
     selected = {provider:current.provider,cwd:current.cwd}
     for (const key of ['model','effort','mode']) selected[key] = restore?.[key] ?? current[key]
+    if (selected.mode && selected.mode === page.provider?.fullAccessMode) selected.mode = 'full-access'
     patchProvider(page.provider)
     $('prompt').value = restore?.draft ?? current.draft ?? ''
     permission = page.permission
@@ -765,6 +823,8 @@ async function send(retry) {
       collapsed.delete(current.cwd)
       remember()
     }
+    activity = null
+    current.updated = Date.now()/1000
     current.status = 'running'
     controls()
     await api('send',{id:current.id,text,typed:!retry && attachments.length ? $('prompt').value : undefined,...modelOptions()})
@@ -1007,8 +1067,8 @@ function language() {
   renderContexts()
   if (!$('preview').hidden && $('tasksView').hidden) memoryMode ? loadMemory() : renderFile()
   for (const m of messages.values()) {
-    if (m.role !== 'assistant' || m.streaming) continue
-    const node = messageNode(m,false)
+    if ((!answerRole(m.role) && !m.node.classList.contains('steps')) || m.streaming) continue
+    const node = messageNode(m,false,m.node)
     m.node.replaceWith(node)
     m.node = node
   }
@@ -1024,6 +1084,7 @@ async function eventReceived(event) {
   if (event.type === 'visibility') {
     crew.event(event)
     visible = event.visible
+    updateProgress()
     if (!visible) {
       clearTimeout(statsTimer)
       save()
@@ -1044,6 +1105,10 @@ async function eventReceived(event) {
   if (event.type === 'state') return refreshSoon()
   if (!current || event.id !== current.id) return
   switch (event.type) {
+    case 'activity':
+      activity = event
+      updateProgress()
+      break
     case 'message': upsert(event.message); break
     case 'usage':
       Object.assign(current,{used:event.used,size:event.size})
@@ -1140,6 +1205,18 @@ function bind() {
   for (const key of settings) $(key).onchange = attempt(async () => {
     if ($(key).disabled) { controls(); return }
     let value = $(key).value
+    if (key === 'mode' && value === 'full-access') {
+      const token = generation, provider = selectedProvider()
+      controls()
+      ask(t('Full Access','完全访问')+' · '+provider.name,'',() => {
+        if (token !== generation || selected.provider !== provider.id || busy(current) || submitting || loading) return
+        selected.mode = value
+        controls()
+        remember()
+      },t('This harness may run commands, change files outside the working directory and access the network without approval. This choice applies to this chat until you change it.',
+          '智能体可能无需逐次确认就执行命令、修改工作目录外的文件及访问网络。仅对本会话生效，直到你切换模式。'),false,t('Allow Full Access','允许完全访问'))
+      return
+    }
     if (key === 'cwd' && value === '+') {
       $(key).value = selected.cwd
       const token = generation
@@ -1204,7 +1281,8 @@ async function initialize() {
     await crew.load()
     $('startupError').hidden = true
     if (restore.id && sessions.some(s => s.id === restore.id)) await openSession(restore.id,restore)
-    else if (!restore.id && restore.draft) $('prompt').value = restore.draft
+    else if (restore.id) reset()
+    else if (restore.draft) $('prompt').value = restore.draft
     else if (restore.resume !== undefined) {
       // A newly created tab attaches through history and subsequent events.
       // Never call send or launch a second CLI to reconnect.

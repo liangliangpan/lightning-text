@@ -16,7 +16,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
 <!-- /online-only -->
 
-Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 28**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
+Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 29**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
 
 ## Try it on a real request
 
@@ -181,7 +181,11 @@ The selector and usage panel show installed CLIs only. After installing a CLI, c
 
 AI Hub looks for [Antigravity CLI](https://antigravity.google/docs/cli/acp/) on your PATH and in standard locations such as `~/.local/bin` and `~/.gemini/bin` first. It also checks desktop apps in `/Applications` and `~/Applications` for a bundled `agy`. An editor launcher alone does not enable Antigravity. AI Hub starts `agy acp` on demand and reuses the CLI’s sign-in. You can also click **Sign in to Antigravity** to continue with Google.
 
-Each window can have one AI Hub tab. LightningText processes using the same profile share one local connection manager. Closing the tab keeps running and pending turns alive. Reopen AI Hub to rejoin a live chat. The helper exits after the last client disconnects and the last task ends.
+Choose **Mode → Full Access** and confirm to let the main agent run commands, access the network and modify files outside the working directory without individual approval. Use this only with trusted projects. Switch modes before the next message to revoke it. A new chat starts with the default permissions. Child agents keep their own permissions.
+
+During a turn, AI Hub streams replies, shows plans and groups tool calls. Click a group to see earlier actions. Scroll up to pause following the reply, then use the down arrow to return to the latest output.
+
+Quit with AI Hub selected to reopen it on the same conversation. Each window can have one AI Hub tab. LightningText processes using the same profile share one local connection manager. Closing the tab keeps running and pending turns alive. Reopen AI Hub to rejoin a live chat. The helper exits after the last client disconnects and the last task ends.
 
 ### Multi-agent collaboration
 

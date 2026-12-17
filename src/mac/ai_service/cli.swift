@@ -150,7 +150,7 @@ enum AgentCLI {
                 frame["result"] =
                     [
                         "protocolVersion": params["protocolVersion"] as? String ?? "2025-03-26",
-                        "serverInfo": ["name": "aihub", "version": "1.4"], "capabilities": ["tools": Object()],
+                        "serverInfo": ["name": "aihub", "version": "1.5"], "capabilities": ["tools": Object()],
                     ] as Object
             case "ping": frame["result"] = Object()
             case "tools/list": frame["result"] = ["tools": [collaborationTool(kind).filter { $0.key != "type" }]]

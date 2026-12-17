@@ -93,6 +93,16 @@ final class WebEditorView: NSView {
     private var postmanSession: String?
     private var aiDraft: [String: Any]?
 
+    var chatForRecovery: String? {
+        guard buffer.plugin.isAI else { return nil }
+        return (aiDraft?["id"] as? String).flatMap(UUID.init(uuidString:))?.uuidString ?? ""
+    }
+
+    func restoreChat(_ id: String) {
+        // The page resolves this identifier against its existing history. Never replay a prompt.
+        aiDraft = ["id": UUID(uuidString: id)?.uuidString ?? ""]
+    }
+
     func aiEvent(_ event: [String: Any]) {
         guard buffer.plugin.isAI, ready, window != nil || event["type"] as? String == "visibility" else { return }
         send(["action": "aiEvent", "event": event])

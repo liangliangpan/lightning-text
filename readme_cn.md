@@ -16,7 +16,7 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 ![LightningText 编辑 Swift 文件](screenshots/editor.png)
 <!-- /online-only -->
 
-按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 **1.0 构建号 28**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
+按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 **1.0 构建号 29**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
 
 ## 快速上手
 
@@ -235,7 +235,11 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 
 AI Hub 优先在 PATH 和 `~/.local/bin`、`~/.gemini/bin` 等常用位置查找 [Antigravity CLI](https://antigravity.google/docs/cli/acp/)，也会检查 `/Applications` 和 `~/Applications` 下的桌面应用是否内置 `agy`。只有编辑器启动器时不会显示 Antigravity。AI Hub 按需启动 `agy acp`，可复用 CLI 登录状态，也可点击「连接 Antigravity」使用 Google 账号授权。
 
-每个窗口只打开一个 AI Hub 标签。使用同一配置的多个 LightningText 进程共用一个本地连接管理进程。关闭标签不会打断执行中或等待授权的会话，重开时会自动接回。最后一个客户端断开且任务全部结束后，管理进程自动退出。
+在输入框下方选择**运行模式 → 完全访问（Full Access）**并确认后，主智能体可能无需逐次授权即可执行命令、联网和修改工作目录外的文件。请仅在可信项目中使用。发送下一条消息前切换模式即可撤回。新对话使用默认权限，子智能体的权限单独设置。
+
+对话中会逐步显示回复、计划进度和工具调用。点击操作摘要可展开查看此前步骤。向上滚动可暂停跟随，点击向下箭头返回最新输出。
+
+在 AI Hub 页面退出应用，下次打开会恢复这个标签和所选会话。每个窗口只打开一个 AI Hub 标签。使用同一配置的多个 LightningText 进程共用一个本地连接管理进程。关闭标签不会打断执行中或等待授权的会话，重开时会自动接回。最后一个客户端断开且任务全部结束后，管理进程自动退出。
 
 ### 多 Agent 协作
 

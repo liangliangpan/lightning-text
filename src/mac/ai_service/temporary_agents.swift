@@ -1,10 +1,11 @@
 import Foundation
 
 // Use only advertised IDs. Merely opening the picker must never launch a harness.
+let elevatedModes = ["full-access", "danger-full-access", "bypassPermissions", "bypass_permissions", "yolo"]
+
 func fullAccessMode(_ provider: Object) -> String? {
     if provider["id"] as? String == "codex" { return "danger-full-access" }
-    let supported = ["full-access", "danger-full-access", "bypassPermissions", "yolo"]
-    return (provider["modes"] as? [String])?.first(where: supported.contains)
+    return (provider["modes"] as? [String])?.first(where: elevatedModes.contains)
 }
 
 extension AIWorkspace {

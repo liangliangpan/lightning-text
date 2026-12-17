@@ -212,7 +212,9 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     private(set) weak var diffSource: Document?
     weak var aiSource: Document?
     var aiPending: [String: Any]?
-    var aiLastSession: String?
+    var aiLastSession: String? {
+        didSet { if oldValue != aiLastSession { scheduleRecovery() } }
+    }
     private(set) var diffWindows: [UUID: DiffWindow] = [:]
 
     private var recovery: RecoveryStore?

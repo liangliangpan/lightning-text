@@ -9,6 +9,11 @@ private func failure(_ message: String) -> Error {
 
 private func string(_ value: Any?) -> String { value as? String ?? "" }
 
+private func unrestricted(_ session: Fields) -> Bool {
+    if let child = session["childAccess"] as? String { return child == "full-access" }
+    return elevatedModes.contains(string(session["mode"]))
+}
+
 // Discovery is deliberately passive. Never run a login shell, scan a project for
 // executables or start a CLI to populate the sidebar.
 private enum Harness: String, CaseIterable {
@@ -245,6 +250,13 @@ final class AIProviders {
         }
         guard harness.entry != nil || clients[id] != nil else { throw WorkspaceError.unavailable }
         let collaborating = string(session["collaboration"])
+        let launchFull = (harness == .dsh || harness == .antigravity) && unrestricted(session)
+        if let live = clients[id], live.launchFull != launchFull {
+            guard !live.busy, session["resumable"] as? Bool == true else {
+                throw failure("Changing permissions requires a resumable session. Start a new chat.")
+            }
+            close(id)
+        }
         if let live = clients[id], !live.busy,
            live.collaborating != collaborating || (harness == .codex && live.guide != prompt.guidance),
            session["resumable"] as? Bool == true {
@@ -261,7 +273,7 @@ final class AIProviders {
         }
         let client = try HarnessClient(owner: self, id: id, harness: harness, cwd: cwd, native: native,
                                        policy: harness == .qoder ? prompt.instructions : nil,
-                                       access: session["childAccess"] as? String, collaborating: collaborating)
+                                       access: session["childAccess"] as? String, collaborating: collaborating, launchFull: launchFull)
         clients[id] = client
         client.begin(session, prompt)
     }
@@ -300,11 +312,12 @@ private final class Transport {
 
     deinit { removeOverlay() }
 
-    init(_ harness: Harness, _ cwd: String, desktop: DSHModels?, policy: String?, home: String, grant: String?, readOnly: Bool, codexResume: String) throws {
+    init(_ harness: Harness, _ cwd: String, desktop: DSHModels?, policy: String?, home: String, grant: String?, readOnly: Bool, launchFull: Bool, codexResume: String) throws {
         guard let launch = harness.entry else { throw failure(harness.rawValue + " CLI not found") }
         let output = Pipe()
         process.executableURL = launch.url
         var arguments = launch.args
+        if harness == .antigravity && launchFull { arguments.append("--dangerously-skip-permissions") }
         // The bundled Qoder worker supports this flag alongside --acp. Never
         // include private memory contents in process arguments.
         if launch.electron, let policy { arguments += ["--append-system-prompt", policy] }
@@ -340,6 +353,9 @@ private final class Transport {
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = Harness.paths.joined(separator: ":")
         if launch.electron { environment["ELECTRON_RUN_AS_NODE"] = "1" }
+        if harness == .dsh {
+            environment["DSH_PERMISSION_MODE"] = launchFull ? "danger-full-access" : nil
+        }
         environment["AIHUB_GRANT"] = grant
         environment["AIHUB_HOME"] = grant == nil ? nil : home
         if grant != nil {
@@ -475,7 +491,11 @@ private final class HarnessClient {
 
     // Codex
     private var turn = ""
-    private var streamed: Set<String> = []
+    private var streamed = [String: Int]()
+    private var commentary = Set<String>()
+    private var lastProgress = ""
+    private var outputBytes = 0
+    private var nextOutputUpdate: TimeInterval = 0
     private var defaultModel = ""
     private var defaultEffort: String?
     private var defaultEfforts: [String: String] = [:]
@@ -488,9 +508,10 @@ private final class HarnessClient {
 
     let grant: String?
     let collaborating: String
+    let launchFull: Bool
     private(set) var guide = ""
     init(owner: AIProviders, id: String, harness: Harness, cwd: String, native: String, policy: String? = nil,
-         access: String? = nil, collaborating: String = "") throws {
+         access: String? = nil, collaborating: String = "", launchFull: Bool = false) throws {
         self.owner = owner
         self.id = id
         self.harness = harness
@@ -499,9 +520,10 @@ private final class HarnessClient {
         // A token alone never grants access. The matching parent must be in a live,
         // authorized turn. Children and sign-in/discovery processes receive no token.
         self.collaborating = collaborating
+        self.launchFull = launchFull
         grant = access == nil && !id.isEmpty && (!collaborating.isEmpty || harness != .codex) ? UUID().uuidString + UUID().uuidString : nil
         transport = try Transport(harness, cwd, desktop: harness == .dsh ? owner.desktop : nil, policy: policy,
-                                  home: owner.home, grant: grant, readOnly: access == "read-only",
+                                  home: owner.home, grant: grant, readOnly: access == "read-only", launchFull: launchFull,
                                   codexResume: harness == .codex && !native.isEmpty ? collaborating : "")
         transport.receive = { [weak self] messages in
             for message in messages { self?.receive(message) }
@@ -634,7 +656,7 @@ private final class HarnessClient {
                 if id.isEmpty { return }
                 var options: Fields = ["cwd": cwd, "sandbox": "read-only", "approvalPolicy": "on-request",
                                        "approvalsReviewer": "user"]
-                if session["childAccess"] as? String == "full-access" {
+                if unrestricted(session) {
                     options["sandbox"] = "danger-full-access"
                     options["approvalPolicy"] = "never"
                 }
@@ -697,8 +719,35 @@ private final class HarnessClient {
         }
     }
 
-    private func delta(_ text: String, _ role: String = "assistant") {
-        if !text.isEmpty { emit(["type": "delta", "role": role, "text": text]) }
+    private func delta(_ text: String, _ role: String = "assistant", item: String = "") {
+        guard !text.isEmpty else { return }
+        if role != "tool" { lastProgress = "" }
+        emit(["type": "delta", "role": role, "text": text, "item": item])
+    }
+
+    // Keep raw thought blocks, tool output and arguments out of history.
+    // Only public summaries and a bounded, transient activity signal reach the UI.
+    private func progress(_ stage: String, bytes: Int = 0) {
+        if bytes > 0 {
+            outputBytes += bytes
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now >= nextOutputUpdate else { return }
+            nextOutputUpdate = now + 0.25
+        } else if stage == lastProgress { return }
+        lastProgress = stage
+        emit(["type": "activity", "stage": stage, "bytes": outputBytes])
+    }
+
+    private func plan(_ entries: Any?) {
+        guard let rows = entries as? [Fields] else { return }
+        let steps = rows.prefix(64).compactMap { row -> String? in
+            let step = string(row["step"] ?? row["content"])
+            guard !step.isEmpty else { return nil }
+            let status = string(row["status"])
+            let mark = status == "completed" ? "✓" : ["inProgress","in_progress"].contains(status) ? "›" : "○"
+            return mark + " " + step.prefix(500).split(whereSeparator: \.isNewline).joined(separator: " ")
+        }
+        delta(steps.joined(separator: "\n"), "plan")
     }
 
     private func usage(_ used: Any?, _ size: Any?) {
@@ -715,6 +764,10 @@ private final class HarnessClient {
         session = [:]
         turn = ""
         streamed.removeAll()
+        commentary.removeAll()
+        lastProgress = ""
+        outputBytes = 0
+        nextOutputUpdate = 0
         permissions.removeAll()
         tools.removeAll()
         var event: Fields = ["type": "done", "status": cancelled ? "interrupted" : status]
@@ -838,7 +891,7 @@ private extension HarnessClient {
             "sandboxPolicy": ["type": writable ? "workspaceWrite" : "readOnly", "networkAccess": false],
             "approvalPolicy": "on-request", "approvalsReviewer": "user"
         ]
-        if session["childAccess"] as? String == "full-access" {
+        if unrestricted(session) {
             params["sandboxPolicy"] = ["type":"dangerFullAccess"]
             params["approvalPolicy"] = "never"
         }
@@ -860,20 +913,44 @@ private extension HarnessClient {
         let reported = params["turnId"] as? String ?? string(eventTurn?["id"])
         if !reported.isEmpty && !turn.isEmpty && reported != turn { return }
         switch method {
-        case "item/agentMessage/delta":
+        case "turn/plan/updated": plan(params["plan"])
+        case "item/commandExecution/outputDelta", "item/fileChange/outputDelta":
+            progress("output", bytes: string(params["delta"]).utf8.count)
+        case "item/mcpToolCall/progress":
+            let message = string(params["message"])
+            if !message.isEmpty { delta("↳ \(message.prefix(300))\n", "tool") }
+        case "item/reasoning/summaryTextDelta":
+            delta(string(params["delta"]), "summary", item: string(params["itemId"]) + "-" + String(params["summaryIndex"] as? Int ?? 0))
+        case "item/agentMessage/delta", "item/plan/delta":
+            let key = string(params["itemId"])
             let text = string(params["delta"])
-            if !text.isEmpty { streamed.insert(string(params["itemId"])); delta(text) }
+            streamed[key, default: 0] += text.utf8.count
+            delta(text, commentary.contains(key) ? "commentary" : "assistant", item: key)
         case "item/started", "item/completed":
             guard let item = params["item"] as? Fields else { return }
             let key = string(item["id"])
             let type = string(item["type"])
-            if method == "item/completed" {
-                if type == "agentMessage", !streamed.contains(key), !streamed.contains("") {
-                    delta(string(item["text"]))
+            if type == "reasoning" {
+                if method == "item/started" { progress("thinking") }
+                return
+            }
+            if type == "agentMessage" || type == "plan" {
+                if string(item["phase"]) == "commentary" { commentary.insert(key) }
+                if method == "item/completed" {
+                    // Some servers only stream a prefix, or only send the completed item.
+                    let text = string(item["text"])
+                    let offset = streamed[key] ?? streamed[""] ?? 0
+                    if text.utf8.count > offset, let tail = String(bytes: text.utf8.dropFirst(offset), encoding: .utf8) {
+                        delta(tail, commentary.contains(key) ? "commentary" : "assistant", item: key)
+                    }
                 }
-                if tools.removeValue(forKey: key) != nil, string(item["status"]) == "failed" {
-                    delta("✕ \(type)\n", "tool")
-                }
+                return
+            }
+            let done = method == "item/completed"
+            let failed = ["failed", "declined"].contains(string(item["status"]))
+            if done, let title = tools.removeValue(forKey: key) {
+                if failed { delta("✕ \(type) · \(title.prefix(120))\n", "tool") }
+                if tools.isEmpty { progress("working") }
                 return
             }
             var summary: String
@@ -887,8 +964,9 @@ private extension HarnessClient {
             case "dynamicToolCall": summary = string(item["tool"])
             default: return
             }
-            tools[key] = summary
-            delta("\(type) · \(summary.prefix(500))\n", "tool")
+            if !done { tools[key] = summary; progress("tool") }
+            let title = summary.prefix(500).split(whereSeparator: \.isNewline).joined(separator: " ")
+            delta((failed ? "✕ " : "") + "\(type) · \(title)\n", "tool")
         case "thread/tokenUsage/updated":
             if let stats = params["tokenUsage"] as? Fields {
                 usage((stats["last"] as? Fields)?["totalTokens"], stats["modelContextWindow"])
@@ -967,6 +1045,23 @@ private extension HarnessClient {
         while !pendingSettings.isEmpty {
             let key = pendingSettings.removeFirst()
             var value = string(session[key])
+            if key == "mode" {
+                if unrestricted(session) {
+                    if launchFull { continue }
+                    guard let mode = choices[key]?.first(where: elevatedModes.contains) else {
+                        finish("error", "\(harness.name) does not offer Full Access for this session.")
+                        return
+                    }
+                    value = mode
+                } else if elevatedModes.contains(value) {
+                    finish("error", "Full Access is not allowed by the task policy.")
+                    return
+                } else if value.isEmpty && elevatedModes.contains(defaults[key] ?? "") {
+                    // A resumed native session may report the previous YOLO
+                    // mode as current. Never treat that as the safe default.
+                    value = "default"
+                }
+            }
             if value.isEmpty, harness == .dsh, let desktop = owner.desktop, let preferred = desktop.preferred {
                 if key == "model" { value = preferred }
                 if key == "effort", values["model"] == preferred, let effort = desktop.reasoning,
@@ -990,6 +1085,12 @@ private extension HarnessClient {
             }
             return
         }
+        // A model change can refresh configOptions and reset the mode.
+        // Never send the prompt if the agent reported a different permission level.
+        if !launchFull && unrestricted(session) != elevatedModes.contains(values["mode"] ?? "") {
+            finish("error", "\(harness.name) did not apply the requested permissions.")
+            return
+        }
         guard let prompt = self.prompt else { return }
         prompting = true
         call("session/prompt", ["sessionId": native, "prompt": prompt.blocks(codex: false)])
@@ -1003,11 +1104,15 @@ private extension HarnessClient {
         switch string(update["sessionUpdate"]) {
         case "agent_message_chunk":
             if let block = update["content"] as? Fields, string(block["type"]) == "text" {
-                delta(string(block["text"]))
+                delta(string(block["text"]), item: string(update["messageId"]))
             }
+        case "agent_thought_chunk": progress("thinking")
+        case "plan": plan(update["entries"])
         case "tool_call", "tool_call_update":
-            if let title = update["title"] as? String, tools[key] == nil {
-                delta(title + "\n", "tool")
+            let title = string(update["title"] ?? update["kind"])
+            if !title.isEmpty && tools[key]?.components(separatedBy: "\n").first != title {
+                progress("tool")
+                delta(String(title.prefix(500)) + "\n", "tool")
                 tools[key] = title
             }
             if let args = update["rawInput"] {
@@ -1020,6 +1125,7 @@ private extension HarnessClient {
             case "completed": tools[key] = nil
             default: break
             }
+            if tools.isEmpty { progress("working") }
         case "usage_update": usage(update["used"], update["size"])
         case "config_option_update": configure(update)
         case "current_mode_update": values["mode"] = update["currentModeId"] as? String

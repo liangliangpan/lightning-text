@@ -71,6 +71,31 @@ def fake_codex():
             turn = str(number)
             emit(id=key, result={'turn': {'id': turn}})
             prompt = check_prompt(request['params']['input'])
+            if prompt == 'live steps':
+                def event(name, **params):
+                    notify(name, turnId=turn, **params)
+                event('item/started', item=dict(type='reasoning', id='r'))
+                event('item/reasoning/textDelta', itemId='r', delta='private-fixture')
+                event('item/reasoning/summaryTextDelta', itemId='r', summaryIndex=0, delta='Reviewing')
+                event('item/reasoning/summaryTextDelta', itemId='r', summaryIndex=0, delta=' modules')
+                event('turn/plan/updated', plan=[dict(step='Build', status='inProgress')])
+                event('item/started', item=dict(type='agentMessage', id='c',phase='commentary'))
+                event('item/agentMessage/delta', itemId='c',delta='Checking')
+                event('item/completed', item=dict(type='agentMessage',id='c',text='Checking now'))
+                event('item/started', item=dict(type='commandExecution',id='cmd',command='run check'))
+                event('item/commandExecution/outputDelta',itemId='cmd',delta='private-fixture')
+                event('item/completed', item=dict(type='commandExecution',id='cmd',status='completed'))
+                event('item/agentMessage/delta',itemId='a',delta='First message')
+                event('item/completed',item=dict(type='agentMessage',id='a',text='First message'))
+                event('item/agentMessage/delta',itemId='b',delta='Last')
+                time.sleep(.3)
+                event('item/agentMessage/delta',itemId='b',delta=' answer')
+                event('item/completed',item=dict(type='agentMessage',id='b',text='Last answer'))
+                complete('completed')
+                continue
+            if prompt in ('full', 'revert'):
+                assert request['params']['sandboxPolicy']['type'] == ('dangerFullAccess' if prompt == 'full' else 'readOnly')
+                assert request['params']['approvalPolicy'] == ('never' if prompt == 'full' else 'on-request')
             if prompt in ('approve', 'queued'):
                 for approval in ([801, 802] if prompt == 'queued' else [800]):
                     emit(id=approval, method='item/commandExecution/requestApproval',
@@ -112,9 +137,10 @@ def fake_acp(agy=False):
         route = layer['config']['providers']['demo']
         assert route['apiKeyEnv'] == 'DEMO_KEY' and 'apiKey' not in route
         assert route['models'][0]['contextWindow'] == 4096
-    modern = overlay or sys.argv[2:] == ['acp']
+    launch_full = agy and sys.argv[2:] == ['acp', '--dangerously-skip-permissions']
+    modern = overlay or launch_full or sys.argv[2:] == ['acp']
     if agy:
-        assert sys.argv[2:] == ['acp']
+        assert launch_full or sys.argv[2:] == ['acp']
     assert modern or sys.argv[2:] == ['--acp']
     sid = 'native-session'
     selected = {'model': 'small', 'reasoning_effort': 'low', 'thought_level': 'low', 'mode': 'default' if agy else 'ask'}
@@ -132,7 +158,7 @@ def fake_acp(agy=False):
     def config():
         if not modern:
             return dict(models=dict(currentModelId=selected['model'], availableModels=[dict(modelId='large')]),
-                        modes=dict(currentModeId=selected['mode'], availableModes=[dict(id='plan')]))
+                        modes=dict(currentModeId=selected['mode'], availableModes=[dict(id=x) for x in ('default', 'plan', 'yolo')]))
         if agy:
             return dict(configOptions=[dict(id='model', type='select', currentValue=selected['model'],
                                             options=[dict(value='small'), dict(value='large',name='Gemini demo')]),
@@ -185,12 +211,22 @@ def fake_acp(agy=False):
             result = {}
         elif method == 'session/prompt':
             assert params['sessionId'] == sid and selected['model'] == model
+            prompt = check_prompt(params['prompt'])
+            if prompt in ('full', 'revert'):
+                if agy:
+                    assert launch_full == (prompt == 'full')
+                elif modern:
+                    assert os.getenv('DSH_PERMISSION_MODE') == ('danger-full-access' if prompt == 'full' else None)
+                else:
+                    assert selected['mode'] == ('yolo' if prompt == 'full' else 'plan')
+                chunk('verified ' + prompt)
+                emit(id=key, result=dict(stopReason='end_turn'))
+                continue
             if agy:
                 assert selected['thought_level'] == 'high' and selected['mode'] == 'plan'
                 assert '/memory/' in params['prompt'][0]['text']
             else:
                 assert selected['reasoning_effort'] == 'high' if modern else selected['mode'] == 'plan'
-            prompt = check_prompt(params['prompt'])
             if prompt.startswith('check memory'):
                 chunk('checked')
                 result = dict(stopReason='end_turn')
@@ -313,6 +349,10 @@ def check_acp(binary, root, path):
             if provider == 'antigravity':
                 assert page['provider']['modelLabels']['large'] == 'Gemini demo'
                 assert page['provider']['efforts'] == ['low', 'high']
+            for mode, text in [('full-access', 'full'), (settings.get('mode', ''), 'revert')]:
+                call('send', id=sid, mode=mode, text=text)
+                assert client.event('done')['status'] == 'idle'
+                assert call('history', id=sid)['messages'][-1]['text'] == 'verified ' + text
             call('send', id=sid, text='cancel')
             client.event('permission')
             call('cancel', id=sid)
@@ -574,6 +614,20 @@ def check(binary, root):
         assert call('state')['sessions'][0]['unread'] == 0
         assert len({m['seq'] for m in streamed}) == 2
         assert call('state', query='你好')['sessions'][0]['id'] == sid
+        for mode, text in [('full-access', 'full'), ('', 'revert')]:
+            call('send', id=sid, mode=mode, text=text)
+            assert client.event('done')['status'] == 'idle'
+        call('send', id=sid, text='live steps')
+        assert client.event('activity')['stage'] == 'thinking'
+        assert client.event('activity')['stage'] == 'tool'
+        assert client.event('activity')['stage'] == 'output'
+        assert client.event('done')['status'] == 'idle'
+        history = call('history', id=sid)['messages'][-6:]
+        assert [(m['role'], m['text'].strip()) for m in history] == [
+            ('summary','Reviewing modules'), ('plan','› Build'), ('commentary','Checking now'),
+            ('tool','commandExecution · run check'), ('assistant','First message'), ('assistant','Last answer')], history
+        assert any(e.get('message',{}).get('text') == 'Last' for e in client.events)
+        assert 'private-fixture' not in str(client.events)
         call('send', id=sid, text='queued')
         permission = client.event('permission')['permission']
         assert 'echo 801' in permission['text']

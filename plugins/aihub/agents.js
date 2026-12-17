@@ -715,8 +715,8 @@ const crew = (() => {
     const m = e.message
     const prior = body.querySelector('[data-seq="'+m.seq+'"]')
     const follow = body.scrollHeight - body.scrollTop - body.clientHeight < 60
-    const node = el('article','plain '+m.role,m.text)
-    node.dataset.seq = m.seq
+    const node = messageNode(m,true,prior)
+    if (answerRole(m.role)) node.classList.add('plain')
     if (prior) prior.replaceWith(node)
     else body.append(node)
     if (follow) body.scrollTop = body.scrollHeight

@@ -89,6 +89,19 @@ article:hover .tools,.tools:focus-within {opacity:1}
 #shortcuts svg {color:var(--sub)}
 #more,#progress {display:flex;gap:9px;align-items:center;font-size:12px;color:var(--sub);margin:14px auto}
 #progress i {animation:pulse 1.5s infinite}
+#progress time {font-variant-numeric:tabular-nums;border-left:1px solid var(--line);padding-left:9px}
+.steps {margin:10px 0;color:var(--sub);font-size:12px}
+.steps summary {display:flex;align-items:center;gap:7px;padding:5px 0;width:fit-content;max-width:100%}
+.steps summary::-webkit-details-marker {display:none}
+.steps summary svg {flex:none;width:14px;height:14px}
+.steps summary strong {font-weight:500;flex:none}
+.steps summary span {overflow:hidden;text-overflow:ellipsis;opacity:.9}
+.steps summary svg:last-child {width:12px;opacity:.7}
+.steps details[open] summary svg:last-child {transform:rotate(90deg)}
+.steps details>div {margin:4px 0 10px 6px;padding:2px 14px;line-height:1.8;border-left:2px solid var(--line);color:var(--ink)}
+.tool.steps details>div {font:12px/1.8 ui-monospace,monospace}
+.answer.plain::after {content:"";display:inline-block;width:6px;height:12px;border-radius:2px;background:var(--accent);margin-left:3px;vertical-align:-1px}
+article.commentary {margin-bottom:12px}
 @keyframes pulse {50% {opacity:.3}}
 @media(prefers-reduced-motion) {#progress i {animation:none}}
 article {margin:17px 0 4px}
@@ -100,7 +113,7 @@ summary:hover {color:var(--ink)}
 .tools {gap:0;margin:5px 0 0;color:var(--sub)}
 .tools button {padding:4px 5px}
 article,#previewBody,#question,#permission {overflow-wrap:anywhere;-webkit-user-select:text}
-article.assistant,article.user,#previewBody {font-size:14px;line-height:1.65}
+article.assistant,article.commentary,article.user,#previewBody {font-size:14px;line-height:1.65}
 p,ol,ul,blockquote,h1,h2,h3,h4,h5,h6 {margin:.8em 0}
 article>:first-child,.answer>:first-child {margin-top:0}
 article>:last-child,.answer>:last-child {margin-bottom:0}
@@ -324,3 +337,5 @@ dialog button {padding:5px 16px;border:1px solid var(--line)}
 }
 .childTurns {display:flex;align-items:center;gap:6px;color:var(--sub);font-size:12px}
 .childTurns button {padding:3px}
+
+.option.elevated span {color:var(--amber);font-weight:600}
