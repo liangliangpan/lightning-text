@@ -11,6 +11,7 @@
 </head>
 <body hidden>
   <aside id="sidebar">
+    <div class="splitter" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="sidebar" data-tip="sidebarWidth"></div>
     <div class="bar">
       <button id="newSession" data-icon="add" data-label="start"></button>
       <button id="addGroup" data-icon="folderPlus" data-tip="newGroup"></button>
@@ -22,6 +23,7 @@
         <button id="refresh" data-icon="refresh" data-tip="refresh"></button>
       </div>
       <div id="stats"></div>
+      <div id="metricInfo" role="tooltip" hidden></div>
     </section>
     <button id="hubSettings" data-icon="settings"><span></span><small></small></button>
   </aside>
@@ -78,6 +80,7 @@
     </footer>
   </main>
   <aside id="preview" hidden>
+    <div class="splitter" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="preview" data-tip="previewWidth"></div>
     <header class="bar" id="panelTabs">
       <button id="filesTab" data-icon="file" data-label="preview"></button>
       <button id="memoryTab" data-icon="book" data-label="memory"></button>

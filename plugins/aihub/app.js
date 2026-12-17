@@ -7,7 +7,11 @@ function api(action, options = {}) {
 }
 const t = (en, cn) => LT.locale === 'zh-Hans' ? cn : en
 const words = {
+  fork:['Branch chat from here','从此处分支对话'],
+  AI_BRANCH_TOO_LARGE:['Branch history exceeds the transfer limit. Nothing was sent.','分支历史超过传输上限，未发送消息。'],
   start:['New chat','新建对话'], newGroup:['New group','新建分组'], conversations:['Conversations','会话列表'],
+  sidebarWidth:['Conversation list width · Double-click to reset','会话栏宽度 · 双击恢复默认'],
+  previewWidth:['Side panel width · Double-click to reset','右侧面板宽度 · 双击恢复默认'],
   resources:['Usage & quota','资源与额度'], refresh:['Refresh usage','刷新用量'], export:['Export chat','导出会话'],
   preview:['File preview','文件预览'], older:['Load earlier messages','加载更早的消息'], latest:['Jump to latest','回到最新消息'],
   welcome:['What would you like to work on?','今天想做点什么？'], attach:['Add context','添加上下文'],
@@ -24,7 +28,8 @@ const words = {
   NO_GIT_DIFF:['No Git changes available','没有可用的 Git 更改'], NO_DIRECTORY:['Choose a working directory','请选择工作目录'],
   INVALID_UTF8:['The file is binary or not UTF-8','文件是二进制或非 UTF-8 格式'], NOT_FOUND:['File not found','文件不存在'],
   FILE_TOO_LARGE:['The file or selection is too large','文件或选区过大'], READ_FAILED:['Cannot read this file','无法读取文件'],
-  PERMISSION_DENIED:['Access denied. Preview is limited to files in the working directory.','无权访问。仅支持预览工作目录内的文件。'],
+  PERMISSION_DENIED:['Cannot access this file.','无法访问该文件。'],
+  OPEN_FAILED:['Could not open this document.','无法打开此文档。'],
   DOCUMENT_CONFLICT:['A tab already has that file open','此文件已在其他标签页打开'],
   REQUEST_TOO_LARGE:['Content exceeds 2 MB','内容超过 2 MB'], DRAFT_TOO_LARGE:['Shorten the message or remove context to stay under 512 KB.','请精简消息或移除上下文，使总大小不超过 512 KB。'],
   memory:['Memory','全局记忆'], reloadMemory:['Refresh memory','刷新记忆'], editMemory:['Open in editor','在编辑器中打开'],
@@ -37,12 +42,14 @@ const words = {
   AI_COLLAB_DENIED:['Delegation is not allowed for this session.','该会话未授权此协作任务。'],
   AI_AGENT_EXISTS:['Choose a different agent name.','智能体名称已存在，请更换名称。'],
   AI_INVALID_REQUEST:['Invalid request','无效请求'], AI_NOT_FOUND:['Conversation or file not found','未找到会话或文件'],
+  AI_DEFAULT_DIRECTORY:['Cannot use ~/Documents/aihub/. Check permissions or choose another directory.','无法使用 ~/Documents/aihub/，请检查访问权限或选择其他目录。'],
   AI_BUSY:['A reply is still in progress','会话仍在运行中'], AI_DIRECTORY_REQUIRED:['Choose a working directory','请选择工作目录'],
   AI_PROVIDER_UNAVAILABLE:['Harness unavailable','智能体不可用'], AI_LIMIT:['Content too large or limit reached','内容过大或达到上限'],
   AI_PERMISSION_EXPIRED:['This permission request has expired','此授权请求已过期'], AI_STORAGE_ERROR:['Cannot access local history','无法访问本地历史记录']
 }
 const word = key => Object.hasOwn(words, key) ? t(...words[key]) : key
 const paths = {
+  fork:'M6 8v8m0-8a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Zm0 8a2.5 2.5 0 1 0 0 5 2.5 2.5 0 1 0 0-5Zm0 0c0-6 12 0 12-8m0 0a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Z',
   settings:'M10 3h4l.6 2.6 2.4 1.3 2.6-.7 2 3.5-1.9 1.9v1.9l1.9 1.8-2 3.5-2.7-.7-2.3 1.3L14 22h-4l-.6-2.6-2.3-1.3-2.7.7-2-3.5 1.9-1.8v-1.9L2.4 9.7l2-3.5 2.6.7 2.4-1.3ZM15.5 12.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
   team:'M3 20v-2q0-5 6-5t6 5v2M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 4a3 3 0 0 1 0 6m1 3q5 0 5 6',
   sliders:'M4 6h6m4 0h6M4 12h11m4 0h1M4 18h2m4 0h10M10 4v4m5 2v4m-6 2v4',
@@ -62,6 +69,7 @@ const paths = {
   copy:'M9 9h11v12H9zM5 15H3V3h11v2',diff:'M9 6h12m-4-4 4 4-4 4M15 18H3m4 4-4-4 4-4',
   pin:'M7 4h10M9 4v6l-4 5h14l-4-5V4M12 15v6',edit:'M4 16 17 3l4 4L8 20l-5 1zm10-10 4 4',
   del:'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+  history:'M3 5v5h5M3.4 10a9 9 0 1 1 1 6M12 7v5l3 2',
   archive:'M3 4h18v5H3zM5 9v11h14V9M10 13h4',check:'M4 12l5 5L20 6'
 }
 function el(tag, style, body) {
@@ -109,19 +117,19 @@ function theme({dark, colors}) {
     root.style.setProperty('--'+variable, colors[key] || '')
 }
 
-let visible = true, sessions = [], groups = [], providers = [], directories = []
+let visible = true, sessions = [], groups = [], providers = [], directories = [], defaultDirectory = ''
 let current = null, permission = null, selected = {}, loading = false, submitting = false
 let generation = 0, stateRequest = 0, stateTimer, statsTimer, draftTimer
 let permissionBusy = false, atIndex = null, composing = false, queuedCompose = false
 let messages = new Map(), attachments = [], files = [], file = null, raw = false, previewCounter = 0
 const settings = ['provider','cwd','model','effort','mode']
-const collapsed = new Set(['archived'])
+const collapsed = new Set(['archived','recent'])
 const narrow = () => window.innerWidth <= 680
 const nameOf = path => path?.split('/').filter(Boolean).pop() || path
 const busy = session => ['running','waiting'].includes(session?.status)
 const selectedProvider = () => providers.find(p => p.id === selected.provider)
 const loginAction = p => p?.id === 'qoder' ? 'qoderLogin' : p?.id === 'antigravity' ? 'antigravityLogin' : null
-const edited = () => settings.reduce((a,k) => ({...a, [k]:selected[k]||''}), {})
+const edited = () => settings.reduce((a,k) => ({...a, [k]:selected[k]||''}), {groupId:selected.groupId || ''})
 const modelOptions = () => ({model:selected.model||'',effort:selected.effort||'',mode:selected.mode||''})
 function closeMenu() {
   $('menu').hidden = true
@@ -212,6 +220,7 @@ function sessionMenu(s,anchor) {
   ]
   menu(anchor,rows)
 }
+const folderLabel = path => path === defaultDirectory ? 'default' : nameOf(path)
 function renderSessions() {
   const list = $('sessions')
   const sections = new Map()
@@ -220,12 +229,17 @@ function renderSessions() {
     return sections.get(key)
   }
   section('pinned',t('Pinned','置顶'))
+  const recent = []
   for (const g of groups) section('g'+g.id,g.name,'folder',g)
   for (const s of sessions) {
     if (s.archived) continue
+    // The store already orders the unique session list by last activity.
+    if (recent.length < 7) recent.push(s)
     if (s.pinned) sections.get('pinned').items.push(s)
-    else (sections.get('g'+s.groupId) || section(s.cwd,nameOf(s.cwd),'folder')).items.push(s)
+    const group = sections.get('g'+s.groupId) || section(s.cwd,folderLabel(s.cwd),'folder')
+    group.items.push(s)
   }
+  if (recent.length && !$('search').value.trim()) section('recent',t('Recent','最近会话'),'history').items = recent
   const archived = sessions.filter(s => s.archived)
   if (archived.length) section('archived',t('Archived','归档'),'archive').items = archived
   const body = document.createDocumentFragment()
@@ -239,6 +253,12 @@ function renderSessions() {
       rows.setAttribute('aria-label',title)
       body.append(rows)
     } else {
+      if (key === 'recent') {
+        rows = el('div','recent')
+        rows.setAttribute('role','group')
+        rows.setAttribute('aria-label',title)
+        body.append(rows)
+      }
       const head = el('div','heading')
       const toggle = button('next',title,() => {
         if (collapsed.has(key)) collapsed.delete(key)
@@ -249,6 +269,18 @@ function renderSessions() {
       toggle.setAttribute('aria-expanded',String(!collapsed.has(key)))
       toggle.append(icon(symbol),el('span','',title))
       head.append(toggle)
+      if (symbol === 'folder') {
+        const add = button('add',t('New chat in ','在此新建对话 · ')+title,() => {
+          if (loading || submitting) return
+          collapsed.delete(key)
+          // A named group can span several working folders. Do not guess between them.
+          const folders = group && !$('search').value.trim() ? new Set(items.map(s=>s.cwd)) : null
+          const folder = group ? (folders?.size === 1 ? items[0].cwd : defaultDirectory) : key
+          newSession(folder || defaultDirectory,group?.id)
+        })
+        add.className = 'menu addChat'
+        head.append(add)
+      }
       if (group) {
         const actions = button('menu',word('rename'),() => menu(actions,[
           ['edit',word('rename'),() => editGroup(group)],
@@ -260,7 +292,7 @@ function renderSessions() {
         actions.className = 'menu'
         head.append(actions)
       }
-      body.append(head)
+      rows.append(head)
       if (collapsed.has(key)) continue
       if (!items.length) body.append(el('div','note',t('No conversations','暂无会话')))
     }
@@ -269,6 +301,7 @@ function renderSessions() {
       row.dataset.id = s.id
       const open = button('',s.title,() => openSession(s.id),true)
       open.title = [s.title,s.provider,s.cwd,new Date(s.updated*1000).toLocaleString()].join('\n')
+      if (s.forkSeq) open.prepend(icon('fork'))
       if (s.teamed) open.append(icon('team'))
       if (busy(s) || s.jobs || s.unread) {
         const status = busy(s) || s.jobs ? s.status === 'waiting' ? t('Waiting for approval','等待授权') : t('Working','运行中')
@@ -293,31 +326,82 @@ function renderSessions() {
   list.replaceChildren(body)
 }
 
+// The percentage beside the harness is CPU. Only the bars below it represent quota.
+function showMetricInfo(group,p,cpu,memory) {
+  const info = $('metricInfo')
+  info.replaceChildren(el('strong','',p.name))
+  const pair = (name,value,cls='') => {
+    const line = el('div',cls)
+    line.append(el('span','',name),el('b','',value))
+    info.append(line)
+  }
+  pair(t('CPU usage','CPU 使用率'),cpu)
+  pair(t('Resident memory','驻留内存'),memory)
+  info.append(el('small','',t('Only CLI processes started by AI Hub. One fully used core is 100%.',
+    '仅统计 AI Hub 启动的 CLI 进程。单个核心满载为 100%。')))
+  const quotas = (p.quotas||[]).filter(item => !item.reset || item.reset*1000 > Date.now())
+  if (quotas.length) {
+    info.append(el('strong','quotaTitle',t('Quota · bars show remaining','额度 · 进度条表示剩余')))
+    for (const item of quotas) {
+      const left = Math.round(item.remaining)
+      const label = item.label === 'primary' ? t('Primary','主要') : item.label === 'secondary' ? t('Secondary','次要') : item.label
+      pair(label,t(left+'% remaining · '+(100-left)+'% used','剩余 '+left+'% · 已用 '+(100-left)+'%'),'balance')
+      if (item.reset) {
+        const when = new Date(item.reset*1000).toLocaleString(t('en','zh-CN'),{dateStyle:'medium',timeStyle:'short'})
+        info.append(el('small','',t('Resets ','重置时间 ')+when+t(' (local)','（本地）')))
+      }
+    }
+  } else info.append(el('small','quotaTitle',t('No quota data reported','未提供额度数据')))
+  if (p.reason) info.append(el('small','',p.reason))
+  info.hidden = false
+  const box = group.getBoundingClientRect(), w = info.offsetWidth, h = info.offsetHeight
+  const beside = box.right+w+22 <= innerWidth
+  info.style.left = (beside ? box.right+14 : Math.max(8,Math.min(box.left,innerWidth-w-8)))+'px'
+  info.style.top = Math.max(8,Math.min(innerHeight-h-8,beside ? box.bottom-h : box.top-h-6))+'px'
+  info.dataset.provider = p.id
+}
+function hideMetricInfo() {
+  $('metricInfo').hidden = true
+}
 function renderStats() {
   const stats = $('stats')
-  stats.replaceChildren()
-  if (!providers.length) stats.append(el('div','note',t('No local harnesses found','未检测到本机智能体')))
-  for (const p of providers) {
+  const info = $('metricInfo')
+  const shown = !info.hidden && info.dataset.provider
+  hideMetricInfo()
+  if (!providers.length) stats.replaceChildren(el('div','note',t('No local harnesses found','未检测到本机智能体')))
+  providers.forEach((p,i) => {
+    let group = stats.children[i]
+    if (group?.dataset.provider !== p.id) {
+      const next = el('div','metricGroup')
+      next.dataset.provider = p.id
+      next.tabIndex = 0
+      next.setAttribute('role','group')
+      next.setAttribute('aria-label',p.name)
+      next.setAttribute('aria-describedby','metricInfo')
+      if (group) group.replaceWith(next)
+      else stats.append(next)
+      group = next
+    }
     const row = el('div','metrics ready')
-    row.title = p.reason || p.name
-    const cpu = el('span','',p.cpu == null ? '—' : p.cpu.toFixed(1)+'%')
-    const memory = el('span','',p.memory == null ? '—' : Math.round(p.memory/1048576)+' MB')
-    cpu.title = 'CPU'
-    memory.title = t('Resident memory','驻留内存')
-    row.append(el('i','dot'),el('b','',p.name),cpu,memory)
-    stats.append(row)
+    const cpu = p.cpu == null ? '—' : p.cpu.toFixed(1)+'%'
+    const memory = p.memory == null ? '—' : Math.round(p.memory/1048576)+' MiB'
+    row.append(el('i','dot'),el('b','',p.name),el('span','',cpu),el('span','',memory))
+    group.replaceChildren(row)
     for (const item of p.quotas||[]) {
+      if (item.reset && item.reset*1000 <= Date.now()) continue
       const line = el('div','quota')
       const track = el('div','track')
       const fill = el('div')
       fill.style.width = Math.max(0,Math.min(100,item.remaining))+'%'
       track.append(fill)
       line.append(el('span','',item.label),track,el('span','',Math.round(item.remaining)+'%'))
-      line.title = t('Quota remaining','剩余额度') + (item.reset ? ' · '+t('Resets ','重置于 ')+new Date(item.reset*1000).toLocaleString() : '')
-      stats.append(line)
+      group.append(line)
     }
-    if (!p.quotas?.length) row.title += ' · '+t('Quota not reported','未报告剩余额度')
-  }
+    group.onmouseenter = group.onfocus = () => showMetricInfo(group,p,cpu,memory)
+    group.onmouseleave = group.onblur = hideMetricInfo
+  })
+  while (stats.children.length > Math.max(1,providers.length)) stats.lastElementChild.remove()
+  if (shown) Array.from(stats.children).find(g=>g.dataset.provider===shown)?.onmouseenter()
   clearTimeout(statsTimer)
   if (visible && (busy(current) || sessions.some(busy))) statsTimer = setTimeout(attempt(refreshStats),8000)
 }
@@ -365,7 +449,8 @@ function choose(key, rows, disabled) {
   select.previousElementSibling.textContent = item[2] || item[1]
   const parent = select.parentElement
   parent.classList.toggle('locked',disabled)
-  parent.title = word(key)+' · '+item[1]+(disabled && current && (key === 'provider'||key === 'cwd')
+  const title = key === 'cwd' && defaultDirectory && item[0] === defaultDirectory ? 'default · ~/Documents/aihub/' : item[1]
+  parent.title = word(key)+' · '+title+(disabled && current && (key === 'provider'||key === 'cwd')
     ? t(' (locked for this chat)','（会话已绑定）') : '')
 }
 let progressTimer, activity
@@ -391,37 +476,44 @@ function controls() {
   // Only new conversations can change harness. Keep a missing harness's
   // history readable without accidentally showing or sending to another CLI.
   if (!current && !selectedProvider()) {
-    selected = {cwd:selected.cwd,provider:providers[0]?.id}
+    selected = {cwd:selected.cwd,groupId:selected.groupId,provider:providers[0]?.id}
   }
   const p = selectedProvider()
   const lock = submitting || loading
   const running = busy(current)
-  const dirs = [...new Set([selected.cwd,...directories].filter(Boolean))]
+  if (!current && p && selected.mode == null) selected.mode = p.defaultChatMode || ''
+  const dirs = [...new Set([defaultDirectory,selected.cwd,...directories].filter(Boolean))]
   const agents = p ? providers.map(p => [p.id,p.name]) :
     [['',current ? t('Unavailable','不可用') : t('No harness','无可用智能体')]]
   choose('provider',agents,!!current || lock || !p)
   choose('cwd',[
     ...(!selected.cwd ? [['',t('Choose folder','选择目录'),'',true]]:[]),
-    ...dirs.map(dir => [dir,dir,nameOf(dir)]),['+',t('Add directory…','新增目录…')]
+    ...dirs.map(dir => [dir,dir === defaultDirectory ? 'default' : dir,folderLabel(dir)]),['+',t('Add directory…','新增目录…')]
   ],!!current || lock)
   for (const key of ['model','effort','mode']) {
     const opts = key === 'mode' ? p?.chatModes || p?.modes : key === 'effort' ? p?.modelEfforts?.[selected.model || p?.preferredModel] || p?.efforts : p?.[key+'s']
     // A live capability refresh can retire a cached model or change its reasoning options.
-    if (opts?.length && selected[key] && !opts.includes(selected[key])) selected[key] = ''
+    if (opts?.length && selected[key] && !opts.includes(selected[key]) &&
+        !(current?.forkSeq && selected[key] === current[key] && key !== 'mode')) selected[key] = ''
     const rows = [...new Set([...(opts||[]),selected[key]].filter(Boolean))]
       .map(s => [s,key === 'mode' && s === 'full-access' ? t('Full Access','完全访问 (Full Access)') :
         key === 'model' && Object.hasOwn(p?.modelLabels || {},s) ? p.modelLabels[s] : s])
     const preferred = key === 'model' ? p?.modelLabels?.[p?.preferredModel] :
       key === 'effort' && (!selected.model || selected.model === p?.preferredModel) ? p?.preferredEffort : ''
-    const label = t('Default ','默认')+word(key)+(preferred ? ' · '+preferred : '')
+    const label = key === 'mode' ? t('Harness default','智能体默认模式') : t('Default ','默认')+word(key)+(preferred ? ' · '+preferred : '')
     choose(key,[['',label,preferred || word(key)],...rows],lock || running || !opts?.length)
     if (!opts?.length) {
       $(key).parentElement.title = t('Options are reported by the harness after the first message.','首次发送后，智能体会返回可用选项。') +
         (p?.id === 'codex' ? t(' Refresh usage for Codex models.','刷新用量也可获取 Codex 模型。') : '')
     }
   }
-  $('mode').parentElement.classList.toggle('elevated',selected.mode === 'full-access')
-  const title = current?.title || word('start')
+  const mode = $('mode').parentElement
+  mode.classList.toggle('elevated',selected.mode === 'full-access')
+  if (selected.mode === 'full-access') mode.title += t(
+    ' · May run commands, access the network and modify files outside this folder without individual approvals.',
+    ' · 可不经逐次确认执行命令、联网并修改工作目录外的文件。')
+  const group = !current && groups.find(g=>g.id===selected.groupId)
+  const title = current?.title || (group ? word('start')+' · '+group.name : word('start'))
   $('title').textContent = title
   $('title').title = title
   const login = $('signIn')
@@ -458,10 +550,20 @@ async function refresh() {
   const state = await api('state',{query:$('search').value.trim()})
   if (request !== stateRequest) return
   ;({groups,sessions,providers,directories} = state)
+  defaultDirectory = state.defaultDirectory || ''
+  if (!current && selected.groupId && !groups.some(g=>g.id===selected.groupId)) selected.groupId = ''
   $('teamDialog').redraw?.()
-  if (!selected.cwd) selected.cwd = state.project || directories[0] || ''
+  if (!selected.cwd) selected.cwd = defaultDirectory || state.project || directories[0] || ''
   const session = current && sessions.find(s => s.id === current.id)
   if (session) {
+    if (current.forkSeq && current.forkSource !== session.forkSource) {
+      current.forkSource = session.forkSource
+      const row = messages.get(current.forkSeq)?.node
+      if (row?.querySelector('.branchOrigin')) {
+        row.querySelector('.branchOrigin').remove()
+        branchMarker(row)
+      }
+    }
     Object.assign(current,session)
     if (permission && session.status !== 'waiting') {
       permission = null
@@ -494,7 +596,9 @@ function memoryAction(text,kind) {
   save.className = 'remember'
   return save
 }
-function rich(text, base = '', memoryAction) { return markdown(text,{actions,open:attempt(openFile),base,memoryAction}) }
+function rich(text, base = '', memoryAction) {
+  return markdown(text,{actions,base,memoryAction,open:attempt((path,alt) => openFile(path,false,alt || !!base))})
+}
 function toolLabel(text) {
   const labels = {commandExecution:t('Command','命令'),fileChange:t('Edit','编辑'),webSearch:t('Search','搜索'),
     mcpToolCall:t('Tool','工具'),dynamicToolCall:t('Tool','工具')}
@@ -537,19 +641,62 @@ function messageNode(m,streaming,prior) {
   } else node.textContent = m.text
   return node
 }
+async function forkChat(seq) {
+  if (loading || submitting || !current || !messages.get(seq)?.forkable) return
+  const id = current.id
+  const prefix = t('Branch · ','分支 · ')
+  const title = prefix + Array.from(current.title.replace(/^(Branch|分支) · /,'')).slice(0,90).join('')
+  loading = true
+  controls()
+  let result
+  try {
+    result = await api('fork',{id,seq,title})
+    collapsed.delete(current.groupId ? 'g'+current.groupId : current.cwd)
+    $('search').value = ''
+  } finally {
+    loading = false
+    controls()
+  }
+  await openSession(result.id)
+  refreshSoon(0)
+  if (current?.id !== result.id) return
+  $('prompt').focus()
+  if (result.resetAccess) notify(t('Full Access is off in this branch.','分支未继承完全访问权限。'))
+}
+function branchMarker(node) {
+  const marker = el('div','branchOrigin')
+  const source = current.forkSource
+  const label = t('Branched from','分支来自')
+  if (source) {
+    const name = sessions.find(s=>s.id===source)?.title || t('Original chat','原会话')
+    const link = button('fork',label+' '+name,() => openSession(source),true)
+    link.append(icon('next'))
+    marker.append(link)
+  } else marker.append(icon('fork'),el('span','',t('Branch point','分支起点')))
+  node.append(marker)
+}
 function decorate() {
   const nodes = $('messages')
   nodes.querySelectorAll('article>.tools .retry').forEach(node => node.remove())
   let lastPrompt
-  for (const {role,text,node,streaming} of messages.values()) {
+  for (const {role,text,node,streaming,forkable,seq} of messages.values()) {
     if (role === 'user') lastPrompt = text
-    if (role === 'assistant' && !streaming && !node.querySelector(':scope > .tools')) {
-      const tools = el('div','tools')
+    if (role !== 'assistant' || streaming) continue
+    let tools = node.querySelector(':scope > .tools')
+    if (!tools) {
+      tools = el('div','tools')
       tools.append(...actions(text))
       node.append(tools)
     }
+    if (forkable && !tools.querySelector('.fork')) {
+      const fork = button('fork',word('fork'),() => forkChat(seq))
+      fork.className = 'fork'
+      tools.classList.add('replyActions')
+      tools.append(fork)
+    }
+    if (seq === current?.forkSeq && !node.querySelector('.branchOrigin')) branchMarker(node)
   }
-  if (lastPrompt && !busy(current)) {
+  if (lastPrompt && !busy(current) && Number(nodes.lastElementChild?.dataset.seq) > (current?.forkSeq || 0)) {
     const last = nodes.lastElementChild
     let tools = last.querySelector(':scope > .tools')
     if (!tools) last.append(tools = el('div','tools'))
@@ -680,6 +827,15 @@ async function exportChat() {
   await api('export',{text:'# '+title+'\n\n'+chunks.reverse().join('\n\n')+'\n'})
 }
 
+function applyFonts(fonts) {
+  if (!fonts) return
+  const follow = bottom()
+  const root = document.documentElement.style
+  root.fontSize = fonts.editor+'px'
+  root.setProperty('--ui',fonts.ui+'px')
+  resizePrompt()
+  if (follow) scrollLatest()
+}
 function resizePrompt() {
   const input = $('prompt')
   input.style.height = '0px'
@@ -706,11 +862,13 @@ function editedDraft() {
   clearTimeout(draftTimer)
   draftTimer = setTimeout(save,500)
 }
-function reset() {
+function reset(cwd = defaultDirectory,groupId = '') {
   ++generation
   clearTimeout(draftTimer)
   current = permission = activity = null
-  if (selected.mode === 'full-access') selected.mode = ''
+  if (cwd) selected.cwd = cwd
+  selected.groupId = groupId
+  selected.mode = undefined
   crew.reset()
   files = []
   file = null
@@ -731,10 +889,10 @@ function reset() {
   resizePrompt()
   controls()
 }
-function newSession() {
+function newSession(cwd,groupId) {
   if (submitting || loading) return
   save()
-  reset()
+  reset(cwd,groupId)
   remember()
   refreshSoon()
   $('prompt').focus()
@@ -829,7 +987,7 @@ async function send(retry) {
       current = await api('create',{...edited(),title,...crew.selection()})
       $('welcome').hidden = true
       $('search').value = ''
-      collapsed.delete(current.cwd)
+      collapsed.delete(current.groupId ? 'g'+current.groupId : current.cwd)
       remember()
     }
     activity = null
@@ -926,8 +1084,93 @@ async function compose() {
   $('prompt').focus()
 }
 
+// Keep the preferred widths separate from any temporary clamp in a small window.
+let paneWidths = {}
+const clamp = (n,min,max) => Math.max(min,Math.min(max,Math.round(n)))
+function layoutPanes() {
+  const w = innerWidth
+  const left = $('sidebar'), right = $('preview')
+  const sideOverlay = narrow(), previewOverlay = w <= 940
+  const docked = !previewOverlay && !right.hidden
+  const leftMin = Math.min(202,w-24), rightMin = Math.min(300,w-24)
+  const free = w-380
+  const a = clamp(paneWidths.sidebar || (sideOverlay ? 260 : clamp(w*.23,202,270)),
+    leftMin,sideOverlay ? w-24 : free-(docked ? rightMin : 0))
+  const rightMax = previewOverlay ? w-24 : free-(left.hidden ? 0 : a)
+  const b = clamp(paneWidths.preview || (previewOverlay ? 520 : clamp(w*.36,310,700)),rightMin,rightMax)
+  function apply(node,min,value,max) {
+    node.style.width = value+'px'
+    const handle = node.querySelector('.splitter')
+    handle.setAttribute('aria-valuemin',min)
+    handle.setAttribute('aria-valuemax',max)
+    handle.setAttribute('aria-valuenow',value)
+  }
+  apply(left,leftMin,a,sideOverlay ? w-24 : free-(docked ? b : 0))
+  apply(right,rightMin,b,rightMax)
+}
+function bindSplitter(handle) {
+  const pane = handle.getAttribute('aria-controls')
+  const direction = pane === 'sidebar' ? 1 : -1
+  const value = key => Number(handle.getAttribute('aria-value'+key))
+  const limit = width => clamp(width,value('min'),value('max'))
+  let drag, frame
+  function saveWidth(width) {
+    paneWidths[pane] = width
+    layoutPanes()
+    resizePrompt()
+    api('paneWidth',{pane,width:width||0}).catch(report)
+  }
+  function finish(cancel) {
+    if (!drag) return
+    cancelAnimationFrame(frame)
+    frame = null
+    const {original,target,start} = drag
+    drag = null
+    handle.classList.remove('dragging')
+    if (!cancel && start !== target) saveWidth(target)
+    else {
+      paneWidths[pane] = original
+      layoutPanes()
+    }
+  }
+  handle.onpointerdown = e => {
+    if (e.button !== 0 || drag) return
+    e.preventDefault()
+    const start = value('now')
+    drag = {id:e.pointerId,x:e.clientX,start,target:start,original:paneWidths[pane]}
+    handle.classList.add('dragging')
+    hideMetricInfo()
+    try { handle.setPointerCapture(e.pointerId) } catch {}
+  }
+  handle.onpointermove = e => {
+    if (!drag || drag.id !== e.pointerId) return
+    drag.target = limit(drag.start+direction*(e.clientX-drag.x))
+    if (!frame) frame = requestAnimationFrame(() => {
+      frame = null
+      paneWidths[pane] = drag.target
+      layoutPanes()
+    })
+  }
+  handle.onpointerup = e => { if (drag?.id === e.pointerId) finish(false) }
+  handle.onpointercancel = handle.onlostpointercapture = () => finish(true)
+  handle.ondblclick = () => saveWidth(0)
+  handle.onkeydown = e => {
+    const step = e.shiftKey ? 48 : 12
+    const size = value('now')
+    if (e.key === 'ArrowLeft') saveWidth(limit(size-direction*step))
+    else if (e.key === 'ArrowRight') saveWidth(limit(size+direction*step))
+    else if (e.key === 'Home') saveWidth(value('min'))
+    else if (e.key === 'End') saveWidth(value('max'))
+    else if (e.key === 'Enter') saveWidth(0)
+    else return
+    e.preventDefault()
+    e.stopPropagation()
+  }
+}
 function toggleSidebar(show) {
+  if (!show) hideMetricInfo()
   $('sidebar').hidden = !show
+  layoutPanes()
   $('toggleSidebar').setAttribute('aria-pressed',String(show))
   if (show && narrow()) togglePreview(false)
 }
@@ -1008,6 +1251,7 @@ async function loadMemory(key = memoryFile?.key || indexKey, refresh = true) {
 }
 function togglePreview(show, memory = memoryMode) {
   $('preview').hidden = !show
+  layoutPanes()
   $('togglePreview').setAttribute('aria-pressed',String(show))
   ++memoryRequest
   panelMode(memory)
@@ -1035,11 +1279,11 @@ function renderFile() {
   }
   body.scrollTop = 0
 }
-async function openFile(path,back = false) {
+async function openFile(path,back = false,preferPanel = false) {
   if (!current) return
   const token = ++previewCounter, id = current.id
-  const result = await api('preview',{id,path})
-  if (token !== previewCounter || current?.id !== id) return
+  const result = await api(back ? 'preview' : 'openDocument',{id,path,preferPanel})
+  if (result.opened || token !== previewCounter || current?.id !== id) return
   if (back) files.pop()
   else if (file && result.path !== file.path) files.push(file.path)
   file = result
@@ -1084,6 +1328,7 @@ function language() {
   decorate()
 }
 async function eventReceived(event) {
+  if (event.type === 'fonts') return applyFonts(event.fonts)
   if (event.type === 'qoderLogin' || event.type === 'antigravityLogin') {
     const name = event.type === 'qoderLogin' ? 'Qoder' : 'Antigravity'
     notify(event.success ? t('Signed in to '+name+'. Model access depends on your account.',name+' 已授权，可用模型取决于账号权限。')
@@ -1096,6 +1341,7 @@ async function eventReceived(event) {
     updateProgress()
     if (!visible) {
       clearTimeout(statsTimer)
+      hideMetricInfo()
       save()
     } else {
       if (!$('startupError').hidden) return initialize()
@@ -1132,6 +1378,7 @@ async function eventReceived(event) {
     case 'done':
       current.status = event.status
       current.unread = event.unread
+      if (event.forkableSeq && messages.has(event.forkableSeq)) messages.get(event.forkableSeq).forkable = true
       permission = null
       renderPermission()
       controls()
@@ -1143,12 +1390,14 @@ async function eventReceived(event) {
 }
 
 function bind() {
+  document.querySelectorAll('.splitter').forEach(bindSplitter)
   for (const node of document.querySelectorAll('[data-icon]')) node.prepend(icon(node.dataset.icon))
   crew.bind()
-  $('newSession').onclick = $('compactNew').onclick = newSession
+  $('newSession').onclick = $('compactNew').onclick = () => newSession()
   $('addGroup').onclick = () => editGroup()
   $('search').oninput = () => refreshSoon(200)
   $('refresh').onclick = attempt(() => refreshStats(true))
+  $('monitor').onscroll = hideMetricInfo
   $('reconnect').onclick = initialize
   $('toggleSidebar').onclick = () => toggleSidebar($('sidebar').hidden)
   $('export').onclick = attempt(exportChat)
@@ -1235,7 +1484,7 @@ function bind() {
       directories.unshift(value)
     }
     selected[key] = value
-    if (key === 'provider') Object.assign(selected,{model:'',effort:'',mode:''})
+    if (key === 'provider') Object.assign(selected,{model:'',effort:'',mode:undefined})
     if (key === 'model') selected.effort = ''
     controls()
     remember()
@@ -1246,6 +1495,16 @@ function bind() {
   })
   document.addEventListener('keydown',e => {
     if (inComposition(e) || document.querySelector('dialog[open]')) return
+    // AppKit handles menu equivalents first. WebKit may receive the keystroke
+    // directly while editing a textarea, particularly the unshifted Command-=.
+    if (!e.defaultPrevented && e.metaKey && !e.ctrlKey && !e.altKey) {
+      const step = {'+':'larger','=':'larger','-':'smaller','0':'reset'}[e.key]
+      if (step) {
+        e.preventDefault()
+        api('adjustFont',{step}).catch(report)
+        return
+      }
+    }
     const box = $('menu')
     if (!box.hidden && ['ArrowDown','ArrowUp','Escape','Enter'].includes(e.key)) {
       e.preventDefault()
@@ -1255,7 +1514,8 @@ function bind() {
       else if (e.key === 'ArrowDown') (item?.nextElementSibling || box.firstElementChild).focus()
       else (item?.previousElementSibling || box.lastElementChild).focus()
     } else if (e.key === 'Escape') {
-      if (!$('preview').hidden) togglePreview(false)
+      if (!$('metricInfo').hidden) hideMetricInfo()
+      else if (!$('preview').hidden) togglePreview(false)
       else if (narrow()) toggleSidebar(false)
     } else if (e.target === $('prompt') && e.key === 'Enter' && !e.shiftKey && !e.altKey) {
       e.preventDefault()
@@ -1268,11 +1528,13 @@ function bind() {
   })
   let compact = narrow()
   window.addEventListener('resize',() => {
+    hideMetricInfo()
     closeMenu()
     if (compact !== narrow()) {
       compact = narrow()
       toggleSidebar(!compact)
     }
+    layoutPanes()
     resizePrompt()
   })
   LT.on('languageChanged',language)
@@ -1284,7 +1546,9 @@ async function initialize() {
   if ($('reconnect').disabled) return
   $('reconnect').disabled = true
   try {
-    const restore = await api('recall')
+    const {paneWidths:sizes,...restore} = await api('recall')
+    paneWidths = sizes || {}
+    layoutPanes()
     if (restore.provider) selected = {...restore}
     await refresh()
     await crew.load()
@@ -1315,6 +1579,7 @@ LT.register({
     toggleSidebar(!narrow())
     togglePreview(false)
     document.body.hidden = false
+    applyFonts(LT.ai.fonts)
     await initialize()
   },
   copy:() => document.execCommand('copy'),

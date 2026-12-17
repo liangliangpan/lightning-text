@@ -4,8 +4,10 @@ import SQLite3
 enum WorkspaceError: String, LocalizedError {
     case forbidden = "AI_COLLAB_DENIED", duplicate = "AI_AGENT_EXISTS", timeout = "AI_TIMEOUT"
     case resume = "AI_RESUME_UNAVAILABLE"
+    case historyLimit = "AI_BRANCH_TOO_LARGE"
     case memory = "AI_MEMORY_ERROR"
     case invalid = "AI_INVALID_REQUEST", missing = "AI_NOT_FOUND", busy = "AI_BUSY"
+    case defaultDirectory = "AI_DEFAULT_DIRECTORY"
     case directory = "AI_DIRECTORY_REQUIRED", unavailable = "AI_PROVIDER_UNAVAILABLE"
     case limit = "AI_LIMIT", expired = "AI_PERMISSION_EXPIRED", storage = "AI_STORAGE_ERROR"
 
@@ -112,6 +114,7 @@ final class WorkspaceStore {
             try run("UPDATE sessions SET status='interrupted' WHERE status='queued'")
             try run("CREATE INDEX IF NOT EXISTS bySession ON messages(sessionId, seq)")
             try run("UPDATE sessions SET status = 'interrupted' WHERE status IN ('running', 'waiting')")
+            try prepareBranches()
         }
     }
 
@@ -221,7 +224,7 @@ final class WorkspaceStore {
 
     func sessions(query: String) throws -> [[String: Any]] {
         let sql = """
-            SELECT id,title,groupId,pinned,archived,provider,cwd,model,effort,mode,
+            SELECT id,title,groupId,pinned,archived,provider,cwd,model,effort,mode,forkSource,forkSeq,
                    updated,status,used,size,resumable,unread,length(team) AS teamed,
                    (SELECT count(*) FROM sessions c WHERE c.parentId=sessions.id AND c.status IN ('queued','running','waiting')) AS jobs
             FROM sessions WHERE parentId IS NULL
@@ -245,7 +248,8 @@ final class WorkspaceStore {
         var session = try session(id)
         session.removeValue(forKey: "nativeId")
         let rows = try run("""
-            SELECT seq,role,text FROM messages WHERE sessionId=? AND seq<? ORDER BY seq DESC LIMIT ?
+            SELECT seq,role,text,CASE WHEN reply IS NOT NULL THEN 1 END AS forkable
+            FROM messages WHERE sessionId=? AND seq<? ORDER BY seq DESC LIMIT ?
             """, [id, before, limit], byteBudget: 768 * 1024)
         let oldest = rows.last?["seq"] as? Int ?? before
         let more = try !run("SELECT 1 FROM messages WHERE sessionId=? AND seq<? LIMIT 1", [id, oldest]).isEmpty

@@ -14,6 +14,15 @@ final class AIWorkspace {
     var pidForTest: pid_t { service?.pid ?? 0 }
     var chooseForTest: ((String, NSSavePanel) -> URL?)?
     #endif
+    var openHTML: (URL, @escaping (Bool) -> Void) -> Void = { url, completion in
+        // Resolve the browser for HTTPS, regardless of the user's .html file association.
+        let workspace = NSWorkspace.shared
+        guard let scheme = URL(string: "https://example.com/"),
+              let browser = workspace.urlForApplication(toOpen: scheme) else { completion(false); return }
+        workspace.open([url], withApplicationAt: browser, configuration: .init()) { _, error in
+            DispatchQueue.main.async { completion(error == nil) }
+        }
+    }
     private var service: AIConnection?
     private var replies: [String: (Object?, String?) -> Void] = [:]
     private var running = Set<String>()
@@ -172,7 +181,7 @@ final class AIWorkspace {
         guard text.utf8.count <= 2 << 20 else { reply(nil, "REQUEST_TOO_LARGE"); return }
         switch action {
         case "agentList", "agentSave", "agentDelete", "agentLimits", "team", "agentRun", "taskList", "promoteTask",
-             "state", "create", "history", "markRead", "send", "cancel", "approve", "update", "delete", "group", "deleteGroup", "stats", "qoderLogin", "antigravityLogin":
+             "state", "create", "fork", "history", "markRead", "send", "cancel", "approve", "update", "delete", "group", "deleteGroup", "stats", "qoderLogin", "antigravityLogin":
             if action == "state" { fields["project"] = host.projectRoot?.path }
             request(action, fields) { value, error in
                 if value != nil, action == "qoderLogin" || action == "antigravityLogin" { self.logins.insert(action) }
@@ -209,7 +218,7 @@ final class AIWorkspace {
             host.addTab(document: document)
         case "pickDirectory", "export":
             panel(action, text, host, editor, result)
-        case "preview", "context", "diff":
+        case "preview", "openDocument", "context", "diff":
             let source = options["source"] as? String
             if action == "context" && source == "pick" {
                 panel("pick", text, host, editor, result)
@@ -225,6 +234,10 @@ final class AIWorkspace {
                         AIContext.git(base, result: result)
                     } else {
                         let path = options["path"] as? String ?? ""
+                        if action == "openDocument" {
+                            self.openDocument(path, base, options["preferPanel"] as? Bool == true, host, editor, result)
+                            return
+                        }
                         AIContext.read(path: path, in: base) { item, error in
                             if action == "diff", let item, let original = item["text"] as? String {
                                 host.showAIComparison(original: DiffSnapshot(title: path, detail: "", text: original,
@@ -236,6 +249,37 @@ final class AIWorkspace {
                 }
             }
         default: reply(nil, "INVALID_REQUEST")
+        }
+    }
+
+    private func openDocument(_ path: String, _ base: URL, _ preferPanel: Bool, _ host: MainWindowController,
+                              _ editor: WebEditorView, _ result: @escaping (Object?, String?) -> Void) {
+        guard !path.isEmpty, path.utf8.count <= 8192, !path.hasPrefix("//"), !path.contains("\\"),
+              !path.unicodeScalars.contains(where: { $0.value < 32 }),
+              URLComponents(string: path)?.scheme == nil else { result(nil, "PERMISSION_DENIED"); return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak host, weak editor] in
+            let local = path.hasPrefix("~/") ? (path as NSString).expandingTildeInPath : path
+            let url = URL(fileURLWithPath: local, isDirectory: false, relativeTo: base)
+                .absoluteURL.resolvingSymlinksInPath()
+            let regular = (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+            let root = base.resolvingSymlinksInPath().path
+            let inside = url.path.hasPrefix(root == "/" ? root : root + "/")
+            DispatchQueue.main.async {
+                guard let host, let editor, host.activeWebEditor === editor, editor.window != nil,
+                      regular else { result(nil, "READ_FAILED"); return }
+                let type = PreviewType(url: url)
+                let opened: (Bool) -> Void = { ok in
+                    if ok { result(["opened": true], nil) } else { result(nil, "OPEN_FAILED") }
+                }
+                if type == .html {
+                    self.openHTML(url, opened)
+                } else if inside && (type != .markdown || preferPanel) {
+                    AIContext.read(path: path, in: base, result: result)
+                } else {
+                    // Do not return external file contents to the web page or to the harness.
+                    opened(host.openAIHubDocument(url, markdown: type == .markdown))
+                }
+            }
         }
     }
 

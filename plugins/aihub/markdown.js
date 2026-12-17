@@ -48,8 +48,8 @@ function markdown(text, {open, actions, base, memoryAction}) {
           el.tabIndex = 0
           el.title = path
           el.setAttribute('role', 'link')
-          el.onclick = () => open(path)
-          el.onkeydown = e => { if (e.key === 'Enter') el.click() }
+          el.onclick = e => open(path,e.altKey)
+          el.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); open(path,e.altKey) } }
         }
         parent.append(el)
       }

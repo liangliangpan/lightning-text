@@ -38,6 +38,8 @@ final class Turn {
     var revoked = false
     var authorized = Set<String>()
     var requestSeq = 0
+    var binding: (String, Int)?
+    var startingBranch = false
     var seq: Int?
     var role = ""
     var item = ""
@@ -119,10 +121,17 @@ final class AIWorkspace {
             // Keep child policy tied to advertised capabilities. Main chats
             // also support launch-time policies before the first ACP handshake.
             result["fullAccessMode"] = fullAccessMode(item)
+            result["defaultChatMode"] = Self.defaultChatMode
             result["chatModes"] = ((item["modes"] as? [String]) ?? []).filter { !elevatedModes.contains($0) } + ["full-access"]
             return result
         }
     }
+
+    // Only a fresh main chat gets this default. Empty mode is an explicit
+    // request for the harness default, including when restoring older chats.
+    private static let defaultChatMode = "full-access"
+    private static let defaultDirectory = FileManager.default.homeDirectoryForCurrentUser
+        .resolvingSymlinksInPath().appendingPathComponent("Documents/aihub", isDirectory: true).path
 
     private func addDirectory(_ path: String) throws -> String {
         let cwd = try canonicalDirectory(path)
@@ -134,6 +143,18 @@ final class AIWorkspace {
     }
 
     func validateDirectory(_ path: String) throws {
+        // Merely listing workspaces must not touch Documents or trigger a privacy prompt.
+        if path == Self.defaultDirectory {
+            do {
+                if !FileManager.default.fileExists(atPath: path) {
+                    try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true,
+                                                            attributes: [.posixPermissions: 0o700])
+                }
+                guard try canonicalDirectory(path) == path else { throw WorkspaceError.defaultDirectory }
+            } catch { throw WorkspaceError.defaultDirectory }
+            _ = try addDirectory(path)
+            return
+        }
         guard try canonicalDirectory(path) == path,
               try !store.run("SELECT 1 FROM directories WHERE path=?", [path]).isEmpty else {
             throw WorkspaceError.directory
@@ -160,7 +181,7 @@ final class AIWorkspace {
         case "promoteTask": return try promoteTask(string(options,"id"))
         case "agentList", "agentLimits", "agentSave", "agentDelete", "team": return try registry(action, options)
         case "state":
-            var state = Object()
+            var state: Object = ["defaultDirectory": Self.defaultDirectory]
             if let project = options["project"] as? String { state["project"] = try? addDirectory(project) }
             state["sessions"] = try store.sessions(query: string(options, "query", default: "", max: 1024))
             state["groups"] = try store.run("SELECT * FROM groups ORDER BY rowid")
@@ -205,13 +226,17 @@ final class AIWorkspace {
             try store.run("DELETE FROM groups WHERE id=?", [string(options, "id")])
             changed()
             return [:]
+        case "fork":
+            let result = try store.branch(options)
+            changed()
+            return result
         case "create":
             let id = UUID().uuidString
             let provider = try string(options, "provider")
             guard providers.list().contains(where: { $0["id"] as? String == provider && $0["available"] as? Bool == true }) else {
                 throw WorkspaceError.unavailable
             }
-            let cwd = try string(options, "cwd", max: 1024)
+            let cwd = try string(options, "cwd", default: Self.defaultDirectory, max: 1024)
             try validateDirectory(cwd)
             let title = try options["title"] == nil ? provider : label(options, "title")
             try store.checkCapacity("sessions", max: 2000)
@@ -220,7 +245,7 @@ final class AIWorkspace {
                     INSERT INTO sessions(id,title,groupId,provider,cwd,model,effort,mode,updated,draft)
                     VALUES(?,?,?,?,?,?,?,?,?,?)
                     """, [id, title, groupID(options), provider, cwd, string(options, "model", default: ""),
-                          string(options, "effort", default: ""), string(options, "mode", default: ""),
+                          string(options, "effort", default: ""), string(options, "mode", default: Self.defaultChatMode),
                           Date().timeIntervalSince1970, options["draft"] == nil ? "" : content(options, "draft")])
                 if options["agents"] != nil {
                     _ = try saveTeam(store.session(id), options)
@@ -345,6 +370,17 @@ final class AIWorkspace {
             prompt.guidance = try childPolicy(child.agent)
             session["childAccess"] = child.agent["access"]
         } else {
+            if let seq = session["forkSeq"] as? Int, session["nativeId"] == nil {
+                let point = try store.branchPoint(id,seq)
+                let history = { [store] in try store.branchHistory(id,through:seq) }
+                session["sourceNative"] = point["thread"]
+                if session["provider"] as? String == "codex", point["thread"] != nil, point["turn"] != nil {
+                    session["sourceTurn"] = point["turn"]
+                    prompt.fallback = history
+                } else {
+                    prompt.branch = try history()
+                }
+            }
             members = try teamMembers(session)
             prompt.guidance = try parentPolicy(members)
             session["collaboration"] = Set(members.map { $0["temporary"] == nil ? "named" : "temporary" })
@@ -371,6 +407,7 @@ final class AIWorkspace {
         turns[id] = Turn()
         turns[id]?.authorized = Set(members.compactMap { $0["id"] as? String })
         turns[id]?.requestSeq = seq
+        turns[id]?.startingBranch = session["forkSeq"] != nil && session["nativeId"] == nil
         if child == nil { message(id, seq, "user", text) }
         changed()
     }
@@ -448,8 +485,14 @@ final class AIWorkspace {
             case "bound":
                 let native = try string(event, "nativeId", max: 1024)
                 guard !native.isEmpty else { throw WorkspaceError.invalid }
-                try store.run("UPDATE sessions SET nativeId=?,resumable=? WHERE id=?",
-                              [native, event["resumable"] as? Bool == true ? 1 : 0, id])
+                let resumable = event["resumable"] as? Bool == true ? 1 : 0
+                if turn.startingBranch {
+                    // If the first request fails before accepting the history,
+                    // a retry must still seed a fresh and independent branch.
+                    turn.binding = (native,resumable)
+                } else {
+                    try store.run("UPDATE sessions SET nativeId=?,resumable=? WHERE id=?", [native,resumable,id])
+                }
             case "delta":
                 guard let role = event["role"] as? String, ["assistant","commentary","summary","plan","tool","system"].contains(role),
                       let text = event["text"] as? String else { throw WorkspaceError.invalid }
@@ -483,27 +526,43 @@ final class AIWorkspace {
                     try delta(id, turn, "error", error)
                     try flush(id, turn)
                 }
-                try finish(id, status)
+                try finish(id, status, reply: event["reply"] as? Object)
             default: break
             }
         } catch { fail(id, error) }
     }
 
-    func finish(_ id: String, _ status: String) throws {
+    func finish(_ id: String, _ status: String, reply: Object? = nil) throws {
         var unread = 0
+        let turn = turns[id]
+        if status != "idle", turn?.startingBranch == true { providers.close(id) }
         if status == "idle" || status == "error" {
             let row = try store.run("SELECT max(seq) AS last FROM messages WHERE sessionId=?", [id]).first
             unread = row?["last"] as? Int ?? 0
         }
-        try store.run("UPDATE sessions SET status=?,updated=?,unread=? WHERE id=?",
-                      [status, Date().timeIntervalSince1970, unread, id])
-        completed(id, status, unread)
+        var point: Int?
+        try store.transaction {
+            if status == "idle" {
+                if let (native,resumable) = turn?.binding {
+                    try store.run("UPDATE sessions SET nativeId=?,resumable=? WHERE id=?", [native,resumable,id])
+                }
+                if let reply, let turn, turn.requestSeq != 0, turn.role == "assistant", let seq = turn.seq {
+                    try store.run("UPDATE messages SET reply=? WHERE sessionId=? AND seq=?", [jsonText(reply),id,seq])
+                    point = seq
+                }
+            }
+            try store.run("UPDATE sessions SET status=?,updated=?,unread=? WHERE id=?",
+                          [status, Date().timeIntervalSince1970, unread, id])
+        }
+        completed(id, status, unread, point)
     }
 
-    private func completed(_ id: String, _ status: String, _ unread: Int = 0) {
+    private func completed(_ id: String, _ status: String, _ unread: Int = 0, _ point: Int? = nil) {
         turns.removeValue(forKey: id)
         taskFinished(id,status)
-        notify(["type": "done", "id": id, "status": status, "unread": unread])
+        var event: Object = ["type": "done", "id": id, "status": status, "unread": unread]
+        event["forkableSeq"] = point
+        notify(event)
         changed()
     }
 

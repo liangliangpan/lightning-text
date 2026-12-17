@@ -16,7 +16,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
 <!-- /online-only -->
 
-Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 30**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
+Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 31**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
 
 ## Try it on a real request
 
@@ -170,18 +170,27 @@ See the [full comparison](report/sublime_text_comparison.en.md) for ranges, key-
 
 Click the sparkle on the tab bar. **AI Hub** starts enabled and pinned. You can disable it in **Settings → Plug-ins**. Saved plug-in choices take precedence. The tool starts only when opened. It uses your local Codex, DeepSeek Harness, Qoder or Antigravity CLI, including supported desktop app installations. Each CLI needs its own sign-in or API configuration. Only use trusted directories and review tool permissions.
 
-1. Choose a harness and a working folder below the composer. **Add directory…** remembers a folder for future chats. Both choices lock after the first message. Model and reasoning choices follow the CLI's reported capabilities. Refresh usage to discover Codex models. When the DSH ACP profile has no model override, AI Hub recognizes supported custom models and defaults configured in DSH Desktop. Other model lists update after session setup.
-2. Right-click text and choose **Send to AI**, or type **@** to attach context. Review the draft before sending. Click a local Markdown link in a reply to open the collapsible preview. Compare suggestions in the native diff window or open them in a new tab.
-3. Pin, group, rename, search or export chats. Pinned chats stay expanded at the top of the list. The ring shows context usage when available. The resource panel covers CLI processes launched by AI Hub and shows quotas only when reported. History and working directories are stored locally in an unencrypted SQLite database under `~/.lightning-text/aihub/`. Deleting a local conversation keeps its original CLI session.
+1. Choose a harness and a working folder below the composer. New chats start in **default** (`~/Documents/aihub/`). AI Hub creates it on first use. Existing chats keep their working folders. **Add directory…** remembers a folder for future chats. Both choices lock after the first message. Model and reasoning choices follow the CLI's reported capabilities. Refresh usage to discover Codex models. When the DSH ACP profile has no model override, AI Hub recognizes supported custom models and defaults configured in DSH Desktop. Other model lists update after session setup.
+2. Right-click text and choose **Send to AI**, or type **@** to attach context. Review the draft before sending. Click a local Markdown link in a reply to open a separate preview window. Option-click a Markdown file in the working folder to preview it in the right panel. Local HTML links use the default browser. Other files outside the working folder open in a LightningText window. Compare suggestions in the native diff window or open them in a new tab.
+3. Pin, group, rename, search or export chats. Pinned chats stay at the top and in their original workspace or group. Both entries open the same chat and share its unread status. The ring shows context usage when available. The resource panel covers CLI processes launched by AI Hub and shows quotas only when reported. History and working directories are stored locally in an unencrypted SQLite database under `~/.lightning-text/aihub/`. Deleting a local conversation keeps its original CLI session.
 
 4. A spinner beside the chat title indicates work in progress. A dot marks an unread result. Open the chat to clear it.
 5. Choose Qoder and click **Sign in to Qoder**. Complete authorization on the browser page opened by the CLI. Access to a model depends on your account. Signing in never resends a message.
+6. Click **Branch chat from here** below a completed reply to try another direction. The new chat includes everything through that reply, with its model, reasoning effort and working folder. Later messages and unsent drafts stay in the original chat. Click the source link to return. Confirm Full Access separately for each branch.
+
+Hover over a workspace heading and click **+** to start a chat in that folder. A chat started from a named group stays in that group. Expand **Recent** below the workspaces to see the seven most recently active unarchived chats, newest first. Drag the right edge of the chat list or the left edge of the preview to resize them independently. Double-click a divider to reset its width. Use Tab and the arrow keys for keyboard adjustments.
+
+Hover over a harness in **Usage & quota** to see CPU usage, resident memory and quota details. Bars show the remaining allowance. The tooltip shows both used and remaining percentages, with local reset times when reported.
+
+AI Hub checks for the CLI bundled with DeepSeek Harness in your user and system Applications folders before looking for a global `dsh` executable.
 
 The selector and usage panel show installed CLIs only. After installing a CLI, click **Refresh usage**. If a CLI is removed, its chats remain available for reading and export.
 
 AI Hub looks for [Antigravity CLI](https://antigravity.google/docs/cli/acp/) on your PATH and in standard locations such as `~/.local/bin` and `~/.gemini/bin` first. It also checks desktop apps in `/Applications` and `~/Applications` for a bundled `agy`. An editor launcher alone does not enable Antigravity. AI Hub starts `agy acp` on demand and reuses the CLI’s sign-in. You can also click **Sign in to Antigravity** to continue with Google.
 
-Choose **Mode → Full Access** and confirm to let the main agent run commands, access the network and modify files outside the working directory without individual approval. Use this only with trusted projects. Switch modes before the next message to revoke it. A new chat starts with the default permissions. Child agents keep their own permissions.
+**New main chats start in Full Access.** Codex, DeepSeek Harness, Qoder and Antigravity can run commands, use the network and change files outside the working folder without individual approval. Use trusted folders and switch modes before sending if needed. Existing chat permissions are preserved. Branches and child agents have separate access settings. Qoder must report a compatible mode.
+
+Chat text, the composer and preview track the editor font size. Use **⌘+**, **⌘−** or **⌘0** to enlarge, reduce or reset it. The sidebar and controls follow the interface font size.
 
 During a turn, AI Hub streams replies, shows plans and groups tool calls. Click a group to see earlier actions. Scroll up to pause following the reply, then use the down arrow to return to the latest output.
 

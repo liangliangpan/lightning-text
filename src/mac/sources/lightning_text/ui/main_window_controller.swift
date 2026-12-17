@@ -3622,6 +3622,23 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         }
     }
 
+    /// Keep a link outside the chat's read scope in a native editor.
+    func openAIHubDocument(_ url: URL, markdown: Bool) -> Bool {
+        guard let owner = editorOwner else { return false }
+        for other in owner.editors where other !== self {
+            if let index = other.tabs.firstIndex(where: { $0.document.url == url }) {
+                other.activate(index: index)
+                other.window?.makeKeyAndOrderFront(nil)
+                if markdown { other.showLinkedPreview("") }
+                return true
+            }
+        }
+        guard let editor = owner.createEditor() else { return false }
+        if markdown { editor.previewAfterOpen[url] = "" }
+        editor.requestOpen(url, asHex: false, encoding: nil, allowPreview: false)
+        return true
+    }
+
     private func showLinkedPreview(_ fragment: String) {
         guard DocumentPreview.available(for: activeDocument) else { return }
         if preview == nil && split?.live == nil { tabBarDidTogglePreview() }

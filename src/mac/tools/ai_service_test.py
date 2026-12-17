@@ -49,11 +49,23 @@ def fake_codex():
             continue
         key = request['id']
         result = {}
-        if method == 'model/list':
+        if method == 'initialize':
+            experimental = request['params'].get('capabilities', {}).get('experimentalApi', False)
+        elif method == 'model/list':
             result = {'data': [dict(model='small', isDefault=True, defaultReasoningEffort='low',
                                     supportedReasoningEfforts=[dict(reasoningEffort='low')])]}
         elif method == 'account/rateLimits/read':
             result = {'rateLimits': {'primary': dict(usedPercent=20, windowDurationMins=300)}}
+        elif method == 'thread/fork':
+            p = request['params']
+            assert p['threadId'] == 'thread-1' and p['lastTurnId'] == '1' and p['excludeTurns']
+            assert experimental and p['sandbox'] == 'read-only' and p['deferGoalContinuation']
+            thread = 'native-fork'
+            result = dict(thread=dict(id=thread), model='configured', reasoningEffort='high')
+        elif method == 'thread/turns/list':
+            assert request['params']['threadId'] == 'native-fork'
+            wrong = (Path(os.environ['HOME']) / 'old-cli').exists()
+            result = dict(data=[dict(id='later' if wrong else '1',status='completed')])
         elif method in ('thread/start', 'thread/resume'):
             assert Path(request['params']['cwd']).samefile(Path.cwd())
             assert 'AI Hub' in request['params']['developerInstructions']
@@ -62,7 +74,10 @@ def fake_codex():
             assert 'private-marker' not in policy
             resumed = method == 'thread/resume'
             if resumed:
-                assert request['params']['threadId'] == thread
+                thread = request['params']['threadId']
+                assert thread in ('thread-1','native-fork','portable-fork')
+            elif (Path(os.environ['HOME']) / 'old-cli').exists():
+                thread = 'portable-fork'
             # Local Codex defaults can differ from model/list's recommendation.
             result = {'thread': {'id': thread}, 'model': 'configured', 'reasoningEffort': 'high'}
         elif method == 'turn/start':
@@ -71,6 +86,15 @@ def fake_codex():
             turn = str(number)
             emit(id=key, result={'turn': {'id': turn}})
             prompt = check_prompt(request['params']['input'])
+            if prompt.startswith('branch-'):
+                prior = request['params']['input'][0]['text']
+                if prompt == 'branch-native':
+                    assert thread == 'native-fork' and 'Earlier conversation' not in prior
+                if prompt == 'branch-resume':
+                    assert resumed and thread == 'native-fork' and 'Earlier conversation' not in prior
+                if prompt == 'branch-fallback':
+                    assert thread == 'portable-fork' and 'Earlier conversation' in prior
+                    assert 'branch-marker' in prior and '你好' in prior and 'branch-later' not in prior
             if prompt == 'live steps':
                 def event(name, **params):
                     notify(name, turnId=turn, **params)
@@ -142,7 +166,7 @@ def fake_acp(agy=False):
     if agy:
         assert launch_full or sys.argv[2:] == ['acp']
     assert modern or sys.argv[2:] == ['--acp']
-    sid = 'native-session'
+    sid = 'native-' + str(os.getpid())
     selected = {'model': 'small', 'reasoning_effort': 'low', 'thought_level': 'low', 'mode': 'default' if agy else 'ask'}
     resumed = False
 
@@ -195,7 +219,8 @@ def fake_acp(agy=False):
             resumed = method != 'session/new'
             result = config()
             if resumed:
-                assert method == ('session/resume' if modern else 'session/load') and params['sessionId'] == sid
+                assert method == ('session/resume' if modern else 'session/load') and params['sessionId'].startswith('native-')
+                sid = params['sessionId']
                 if not modern:
                     chunk('replay must be ignored')
             else:
@@ -227,7 +252,16 @@ def fake_acp(agy=False):
                 assert '/memory/' in params['prompt'][0]['text']
             else:
                 assert selected['reasoning_effort'] == 'high' if modern else selected['mode'] == 'plan'
-            if prompt.startswith('check memory'):
+            if prompt.startswith('check memory branch'):
+                prior = params['prompt'][0]['text']
+                if prompt.endswith('once'):
+                    assert prior.count('Earlier conversation in this branch') == 1
+                    assert '权限已拒绝' in prior and 'inspect' in prior and 'verified full' not in prior
+                else:
+                    assert 'Earlier conversation in this branch' not in prior
+                chunk('from branch')
+                result = dict(stopReason='end_turn')
+            elif prompt.startswith('check memory'):
                 chunk('checked')
                 result = dict(stopReason='end_turn')
             elif prompt == 'resume':
@@ -309,10 +343,20 @@ def check_bundled_agy(client, root):
     bundle.unlink()
 
 
+def desktop_dsh(root):
+    cli = root / 'Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh'
+    cli.parent.mkdir(parents=True, exist_ok=True)
+    # A competing global executable must never win against the desktop bundle.
+    global_cli = root / 'dsh'
+    global_cli.write_text('#!/bin/sh\nexit 42\n')
+    global_cli.chmod(0o700)
+    return cli
+
+
 def check_acp(binary, root, path):
     command = shlex.join([sys.executable, str(Path(__file__).resolve()), '--acp-fake'])
     for name in ('dsh', 'qodercli', 'agy'):
-        cli = root / name
+        cli = desktop_dsh(root) if name == 'dsh' else root / name
         run = command.replace('--acp-fake', '--agy-fake') if name == 'agy' else command
         cli.write_text('#!/bin/sh\nexec ' + run + ' "$@"\n')
         cli.chmod(0o700)
@@ -336,7 +380,15 @@ def check_acp(binary, root, path):
             settings['effort'] = 'high'
         with Service(binary, root) as client:
             call = client.call
+            auto = call('create', provider=provider, cwd=path, model='large', effort=settings.get('effort',''))
+            assert auto['mode']=='full-access'
+            call('send',id=auto['id'],text='full')
+            assert client.event('done')['status']=='idle',call('history',id=auto['id'])['messages'][-1]
+            assert call('history',id=auto['id'])['messages'][-1]['text']=='verified full'
+            call('delete',id=auto['id'])
+            settings.setdefault('mode','')
             sid = call('create', provider=provider, cwd=path, model='large', **settings)['id']
+            assert call('history',id=sid)['session']['mode']==settings['mode']
             call('send', id=sid, text='ask')
             request = client.event('permission')['permission']
             assert 'file.txt' in request['text']
@@ -345,6 +397,7 @@ def check_acp(binary, root, path):
             page = call('history', id=sid)
             assert page['session']['used'] == 42 and page['session']['size'] == 4096
             assert page['messages'][-1]['text'] == '权限已拒绝'
+            boundary = page['messages'][-1]['seq']
             assert 'large' in page['provider']['models'] and page['provider']['memory'] > 0
             if provider == 'antigravity':
                 assert page['provider']['modelLabels']['large'] == 'Gemini demo'
@@ -353,6 +406,12 @@ def check_acp(binary, root, path):
                 call('send', id=sid, mode=mode, text=text)
                 assert client.event('done')['status'] == 'idle'
                 assert call('history', id=sid)['messages'][-1]['text'] == 'verified ' + text
+            fork = call('fork',id=sid,seq=boundary,title='ACP branch')['id']
+            for prompt in ('once','again'):
+                call('send',id=fork,text='check memory branch '+prompt)
+                assert client.event('done')['status']=='idle', call('history',id=fork)['messages'][-1]
+                assert call('history',id=fork)['messages'][-1]['text']=='from branch'
+            call('delete',id=fork)
             call('send', id=sid, text='cancel')
             client.event('permission')
             call('cancel', id=sid)
@@ -559,6 +618,100 @@ class Service:
                 return frame.get('result')
 
 
+def check_branches(binary, root, path):
+    with Service(binary, root, 'forks') as client:
+        call = client.call
+        folder = call('addDirectory',path=path)['path']
+        default = root / 'Documents' / 'aihub'
+        default_path = call('state')['defaultDirectory']
+        assert Path(default_path).resolve() == default and not default.exists(), default_path
+        default.parent.mkdir(exist_ok=True)
+        default.write_text('preserve')
+        call('create',provider='codex',error='AI_DEFAULT_DIRECTORY')
+        assert default.read_text() == 'preserve'
+        default.unlink()
+        chat = call('create',provider='codex')['id']
+        assert call('history',id=chat)['session']['mode']=='full-access'
+        call('send',id=chat,text='full')
+        assert client.event('done')['status']=='idle'
+        assert default.is_dir() and call('history',id=chat)['session']['cwd'] == default_path
+        assert call('addDirectory',path=str(default))['path'] == default_path
+        assert call('state')['directories'].count(default_path) == 1
+        call('delete',id=chat)
+        group = call('group',name='Notes')['id']
+        source = call('create',provider='codex',cwd=folder,groupId=group,title='Origin')['id']
+        call('send', id=source, text='branch-marker',mode='full-access')
+        first = client.event('done')['forkableSeq']
+        call('send', id=source, text='branch-later',mode='workspace-write')
+        later = client.event('done')['forkableSeq']
+        call('update',id=source,draft='unsent',pinned=True,archived=True)
+        call('fork',id=source,seq=first-1,title='User prompt',error='AI_INVALID_REQUEST')
+        call('fork',id=source,seq=later+1,title='Unknown',error='AI_INVALID_REQUEST')
+        call('send',id=source,text='queued')
+        client.event('permission')
+        call('fork',id=source,seq=later+2,title='Not finished',error='AI_INVALID_REQUEST')
+        call('cancel',id=source)
+        assert client.event('done')['status']=='interrupted'
+        call('update',id=source,draft='unsent')
+        before = call('history',id=source)
+        result = call('fork',id=source,seq=first,title='Branch')
+        branch = result['id']
+        assert branch != source and result['resetAccess']
+        page = call('history',id=branch)
+        s = page['session']
+        assert not s['mode'] and not s['draft'] and not s['pinned'] and not s['archived'] and not s['team']
+        assert s['groupId']==group and s['cwd']==folder and s['forkSource']==source and s['status']=='idle'
+        assert s['model']=='configured' and s['effort']=='high' and s['provider']=='codex'
+        assert [m['text'] for m in page['messages']] == ['branch-marker','你好']
+        assert page['messages'][-1]['seq'] == s['forkSeq'] != first and 'thread-1' not in str(page)
+        call('fork',id=branch,seq=first,title='Wrong chat',error='AI_INVALID_REQUEST')
+        call('send',id=branch,text='branch-native')
+        assert client.event('done')['status']=='idle'
+        after = call('history',id=source)
+        assert after['messages']==before['messages'] and after['session']==before['session']
+        nested = call('fork',id=branch,seq=s['forkSeq'],title='Nested')['id']
+        call('delete',id=source)
+    with Service(binary, root, 'forks') as client:
+        call = client.call
+        assert 'forkSource' not in call('history',id=branch)['session']
+        call('send',id=branch,text='branch-resume')
+        assert client.event('done')['status']=='idle'
+        call('delete',id=branch)
+        marker = root / 'old-cli'
+        marker.touch()
+        try:
+            call('send',id=nested,text='branch-fallback')
+            assert client.event('done')['status']=='idle',call('history',id=nested)['messages'][-1]
+            assert 'branch-later' not in str(call('history',id=nested))
+        finally:
+            marker.unlink()
+    # Restore a pre-branch schema. Only the completed final answer can be a fork point.
+    with Service(binary, root, 'legacy') as client:
+        folder = client.call('addDirectory',path=path)['path']
+        sid = client.call('create',provider='codex',cwd=folder,model='legacy-model',effort='low')['id']
+    db = sqlite3.connect(root / 'legacy' / 'workspace.sqlite3')
+    try:
+        with db:
+            db.executescript("""
+                DROP INDEX byFork;
+                ALTER TABLE messages DROP COLUMN reply;
+                ALTER TABLE sessions DROP COLUMN forkSource;
+                ALTER TABLE sessions DROP COLUMN forkSeq;
+                UPDATE sessions SET status='error';
+                """)
+            db.executemany("INSERT INTO messages(sessionId,role,text) VALUES(?,?,?)", [
+                (sid,role,role) for role in ('user','assistant','tool','assistant','user','assistant')])
+    finally:
+        db.close()
+    with Service(binary, root, 'legacy') as client:
+        rows = client.call('history',id=sid)['messages']
+        assert [n for n,m in enumerate(rows) if m.get('forkable')] == [3]
+        child = client.call('fork',id=sid,seq=rows[3]['seq'],title='Legacy')['id']
+        fork = client.call('history',id=child)
+        assert fork['session']['model']=='legacy-model' and len(fork['messages'])==4
+    print('Branch boundaries, settings, verified native fork, legacy history and portable fallback passed')
+
+
 def check(binary, root):
     # The helper looks up absolute PATH entries first. Keep both HOME and CWD isolated.
     cli = root / 'codex'
@@ -604,7 +757,7 @@ def check(binary, root):
         assert history['session']['draft'] == '' and 'nativeId' not in history['session']
         assert [m['text'] for m in history['messages']] == ['Hello', '你好']
         streamed = [e['message'] for e in client.events if e['type'] == 'message']
-        assert streamed[-1] == history['messages'][-1]
+        assert dict(streamed[-1],forkable=1) == history['messages'][-1]
         unread = history['messages'][-1]['seq']
         assert history['session']['unread'] == unread
         assert call('state')['sessions'][0]['unread'] == unread
@@ -670,6 +823,12 @@ def check(binary, root):
         combined = previous['messages'] + page['messages']
         assert combined[-3]['text'] == 'large'
         assert ''.join(m['text'] for m in combined[-2:]) == '雪' * 300000
+        call('fork',id=sid,seq=combined[-2]['seq'],title='Incomplete',error='AI_INVALID_REQUEST')
+        branch = call('fork',id=sid,seq=combined[-1]['seq'],title='Long')['id']
+        tail = call('history',id=branch)
+        head = call('history',id=branch,before=tail['messages'][0]['seq'])
+        assert [m['text'] for m in head['messages'] + tail['messages']] == [m['text'] for m in combined]
+        call('delete',id=branch)
         call('delete', id=sid)
         call('shutdown')
     with Service(binary, root, 'ai') as client:
@@ -689,6 +848,7 @@ def check(binary, root):
         assert client.event('done')['unread'] > 0
     with Service(binary, root, 'aihub') as client:
         assert client.call('state')['sessions'][0]['unread'] > 0
+    check_branches(binary, root, path)
     check_acp(binary, root, path)
     check_memory(binary, root, path)
     check_desktop_models(binary, root, path)

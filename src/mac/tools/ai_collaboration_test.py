@@ -9,11 +9,11 @@ import subprocess
 import sys
 import tempfile
 import time
-from ai_service_test import Service
+from ai_service_test import Service, desktop_dsh
 
 
 def fixture(root, name):
-    cli = root / name
+    cli = desktop_dsh(root) if name == 'dsh' else root / name
     cli.write_text('#!/bin/sh\nexec ' + shlex.join([sys.executable, '-B', str(Path(__file__).resolve()), '--actor', name]) + ' "$@"\n')
     cli.chmod(0o700)
 

@@ -1,4 +1,5 @@
 :root {
+  font-size:14px; --ui:13px; --small:calc(var(--ui) - 1px); --caption:calc(var(--ui) - 2px);
   color-scheme:light;
   --bg:#fff; --side:#f6f7f9; --field:#f3f5f7; --line:#e3e6ea; --edge:#d6dae1;
   --ink:#212935; --sub:#687483; --hot:#eaedf1; --accent:#2369da; --tint:#e4eeff;
@@ -14,14 +15,14 @@
 * {box-sizing:border-box}
 [hidden] {display:none!important}
 body {margin:0; height:100vh; display:flex; overflow:hidden; background:var(--bg); color:var(--ink);
-  font:13px/1.5 -apple-system,BlinkMacSystemFont,sans-serif; -webkit-user-select:none}
+  font:var(--ui)/1.5 -apple-system,BlinkMacSystemFont,sans-serif; -webkit-user-select:none}
 main,aside {display:flex;flex-direction:column;min-width:0}
 main {flex:1}
 strong,b {font-weight:600}
 button,input,select,textarea {font:inherit;color:inherit;min-width:0;outline:none;background:none;border:0}
 button,select {cursor:pointer}
 button,.option {display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:6px;
-  border-radius:7px;white-space:nowrap;line-height:17px}
+  border-radius:7px;white-space:nowrap;line-height:1.32}
 button:disabled {cursor:default;opacity:.45}
 button:hover:not(:disabled),.option:hover {background:var(--hot);color:var(--ink)}
 button:focus-visible,.option:focus-within,#usage:focus-visible {outline:2px solid var(--accent)}
@@ -30,8 +31,16 @@ svg {width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width
 .bar,.heading,.row,.search,#controls,.actions,#shortcuts,.tools,#contexts,.metrics {display:flex;align-items:center;gap:5px}
 .bar {padding:8px 11px;min-height:47px;color:var(--sub)}
 header {border-bottom:1px solid var(--line)}
-.bar strong {color:var(--ink);font-size:13px;margin:0 3px;flex:1}
+.bar strong {color:var(--ink);font-size:var(--ui);margin:0 3px;flex:1}
 .bar strong,.row span,.option>span,.heading span,#menu button span,.metrics b,#contexts span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+aside#sidebar,aside#preview {flex-shrink:0}
+#sidebar,#preview {position:relative}
+.splitter {position:absolute;inset-block:0;width:9px;touch-action:none;cursor:col-resize;z-index:2;outline:none}
+#sidebar>.splitter {right:-5px}
+#preview>.splitter {left:-5px}
+.splitter::before {content:"";position:absolute;inset:0 3px;border-radius:2px}
+.splitter:is(:hover,:focus-visible,.dragging)::before {background:var(--accent)}
+body:has(.splitter.dragging) * {cursor:col-resize!important;user-select:none!important}
 #sidebar {width:clamp(202px,23vw,270px);background:var(--side);border-right:1px solid var(--line)}
 #newSession {flex:1;justify-content:flex-start;font-weight:550;color:var(--ink);background:var(--bg);
   border:1px solid var(--edge);box-shadow:0 1px 2px #0001;padding:6px 10px}
@@ -42,22 +51,24 @@ header {border-bottom:1px solid var(--line)}
 #startupError button {color:var(--ink);flex:none;border:1px solid var(--edge)}
 #sidebar[hidden]+main #compactNew {display:flex}
 .search {margin:3px 12px 10px;padding:4px 8px;border-radius:7px;color:var(--sub);background:var(--hot)}
-.search input {flex:1;color:var(--ink);font-size:12px}
+.search input {flex:1;color:var(--ink);font-size:var(--small)}
 .search:focus-within {box-shadow:0 0 0 1px var(--accent)}
 #sessions,#feed,#previewBody {overflow:auto;flex:1;overscroll-behavior:contain}
 #sessions {padding:0 8px 15px}
-.heading {font-size:11px;font-weight:550;color:var(--sub);margin:7px 0 2px}
+.heading {font-size:var(--caption);font-weight:550;color:var(--sub);margin:7px 0 2px}
 .heading button:first-child,.row button:first-child {flex:1;justify-content:flex-start;min-width:0}
 .heading svg,.row svg,.metrics svg,.tools svg,.option svg {height:14px;width:14px}
 .heading button[aria-expanded=true] svg:first-child {transform:rotate(90deg)}
 .row {border-radius:7px;gap:0}
-.row button:first-child {padding:6px 4px 6px 12px;font-size:12.5px}
+.row button:first-child {padding:6px 4px 6px 12px;font-size:calc(var(--ui) - .5px)}
 .row:hover {background:var(--hot)}
 .row.active,.row.active button:hover {background:var(--tint);color:var(--accent)}
 .row .menu,.heading .menu,.tools {opacity:0}
 .row:hover .menu,.heading:hover .menu,.row:focus-within .menu,.heading:focus-within .menu,
 article:hover .tools,.tools:focus-within {opacity:1}
 .row .menu {padding:5px}
+.heading .addChat {color:var(--sub);padding:5px}
+.heading .addChat:is(:hover,:focus-visible) {color:var(--accent);background:var(--tint)}
 .dot,#progress i {flex:none;display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent)}
 #sessions .spinner {flex:none;width:12px;height:12px;border-radius:50%;border:1.6px solid currentColor;
   border-right-color:transparent;color:var(--accent);animation:turn .75s linear infinite}
@@ -67,15 +78,26 @@ article:hover .tools,.tools:focus-within {opacity:1}
 @media(prefers-reduced-motion) {#sessions .spinner {animation:none}}
 .error {color:var(--red)}
 .dot.error {background:var(--red)}
-.note,#hint {font-size:12px;color:var(--sub);padding:4px 12px}
+.note,#hint {font-size:var(--small);color:var(--sub);padding:4px 12px}
 #monitor {border-top:1px solid var(--line);padding:5px 14px 12px;max-height:36%;overflow:auto}
 #monitor .heading {justify-content:space-between;margin:0}
-.metrics {font-size:11px;line-height:1.6;padding:5px 0;gap:7px;color:var(--sub)}
-.metrics b {flex:1;font-size:12px;font-weight:500}
+.metricGroup {border-radius:6px;cursor:help;font-variant-numeric:tabular-nums}
+.metricGroup:hover,.metricGroup:focus-visible {background:var(--hot);box-shadow:0 0 0 4px var(--hot)}
+.metricGroup:focus-visible {outline:2px solid var(--accent)}
+#metricInfo {position:fixed;pointer-events:none;width:min(266px,100vw - 16px);padding:12px 14px;
+  font-size:var(--small);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#metricInfo strong {display:block;margin-bottom:6px}
+#metricInfo div {display:flex;justify-content:space-between;gap:8px;margin-top:3px}
+#metricInfo span,#metricInfo small {color:var(--sub)}
+#metricInfo small {display:block;font-size:var(--caption);line-height:1.45;margin-top:4px}
+#metricInfo .quotaTitle {border-top:1px solid var(--line);padding-top:8px;margin-top:9px}
+#metricInfo .balance b {color:var(--accent);font-weight:500}
+.metrics {font-size:var(--caption);line-height:1.6;padding:5px 0;gap:7px;color:var(--sub)}
+.metrics b {flex:1;font-size:var(--small);font-weight:500}
 .metrics.ready b {color:var(--ink)}
 .metrics .dot {background:var(--sub);width:6px;height:6px}
 .metrics.ready .dot {background:var(--green)}
-.quota {font-size:11px;display:flex;align-items:center;gap:6px;color:var(--sub);padding-left:13px}
+.quota {font-size:var(--caption);display:flex;align-items:center;gap:6px;color:var(--sub);padding-left:13px}
 .track {flex:1;min-width:20px;background:var(--line);height:4px;border-radius:2px;overflow:hidden}
 .track div {background:var(--accent);height:100%}
 .column {margin:0 auto;width:100%;max-width:880px;padding:0 clamp(12px,3vw,38px)}
@@ -85,12 +107,12 @@ article:hover .tools,.tools:focus-within {opacity:1}
 .brand svg {height:28px;width:28px;stroke-width:1.55}
 #welcome h1 {font-size:clamp(18px,2.3vw,25px);font-weight:590;letter-spacing:-.4px;margin:13px auto 19px}
 #shortcuts {flex-wrap:wrap;justify-content:center;gap:8px}
-#shortcuts button {font-size:12px;padding:7px 11px;border:1px solid var(--line);border-radius:9px}
+#shortcuts button {font-size:var(--small);padding:7px 11px;border:1px solid var(--line);border-radius:9px}
 #shortcuts svg {color:var(--sub)}
-#more,#progress {display:flex;gap:9px;align-items:center;font-size:12px;color:var(--sub);margin:14px auto}
+#more,#progress {display:flex;gap:9px;align-items:center;font-size:var(--small);color:var(--sub);margin:14px auto}
 #progress i {animation:pulse 1.5s infinite}
 #progress time {font-variant-numeric:tabular-nums;border-left:1px solid var(--line);padding-left:9px}
-.steps {margin:10px 0;color:var(--sub);font-size:12px}
+.steps {margin:10px 0;color:var(--sub);font-size:.9rem}
 .steps summary {display:flex;align-items:center;gap:7px;padding:5px 0;width:fit-content;max-width:100%}
 .steps summary::-webkit-details-marker {display:none}
 .steps summary svg {flex:none;width:14px;height:14px}
@@ -99,21 +121,31 @@ article:hover .tools,.tools:focus-within {opacity:1}
 .steps summary svg:last-child {width:12px;opacity:.7}
 .steps details[open] summary svg:last-child {transform:rotate(90deg)}
 .steps details>div {margin:4px 0 10px 6px;padding:2px 14px;line-height:1.8;border-left:2px solid var(--line);color:var(--ink)}
-.tool.steps details>div {font:12px/1.8 ui-monospace,monospace}
-.answer.plain::after {content:"";display:inline-block;width:6px;height:12px;border-radius:2px;background:var(--accent);margin-left:3px;vertical-align:-1px}
+.tool.steps details>div {font:.9rem/1.8 ui-monospace,monospace}
+.answer.plain::after {content:"";display:inline-block;width:.4em;height:.9em;border-radius:2px;background:var(--accent);margin-left:3px;vertical-align:-1px}
 article.commentary {margin-bottom:12px}
 @keyframes pulse {50% {opacity:.3}}
 @media(prefers-reduced-motion) {#progress i {animation:none}}
 article {margin:17px 0 4px}
 article.user {margin-left:auto;width:fit-content;max-width:88%;white-space:pre-wrap;background:var(--field);border-radius:15px;padding:11px 16px}
-article.tool,article.system {font-size:12px;color:var(--sub)}
+article.tool,article.system {font-size:.9rem;color:var(--sub)}
 article.system {white-space:pre-wrap}
 summary {cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--sub)}
 summary:hover {color:var(--ink)}
 .tools {gap:0;margin:5px 0 0;color:var(--sub)}
 .tools button {padding:4px 5px}
+.tools.replyActions {opacity:1;gap:1px;margin-left:-5px;color:var(--sub)}
+.replyActions button {border-radius:7px}
+.replyActions .fork:hover,.replyActions .fork:focus-visible {background:var(--tint);color:var(--accent)}
+.branchOrigin {display:flex;gap:7px;align-items:center;margin:18px 0;color:var(--sub);font-size:var(--small)}
+.branchOrigin::before,.branchOrigin::after {content:"";height:1px;flex:1;background:var(--line)}
+.branchOrigin svg {width:14px;height:14px;flex:none}
+.branchOrigin button {max-width:80%;padding:4px 7px;border-radius:7px}
+.branchOrigin button span {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.branchOrigin button:hover {color:var(--accent);background:var(--tint)}
+.row button:first-child>svg {flex:none}
 article,#previewBody,#question,#permission {overflow-wrap:anywhere;-webkit-user-select:text}
-article.assistant,article.commentary,article.user,#previewBody {font-size:14px;line-height:1.65}
+article.assistant,article.commentary,article.user,#previewBody {font-size:1rem;line-height:1.65}
 p,ol,ul,blockquote,h1,h2,h3,h4,h5,h6 {margin:.8em 0}
 article>:first-child,.answer>:first-child {margin-top:0}
 article>:last-child,.answer>:last-child {margin-bottom:0}
@@ -123,15 +155,15 @@ ol,ul {padding-left:1.6em}
 li+li {margin-top:4px}
 hr {border:none;border-top:1px solid var(--line)}
 blockquote {border-left:3px solid var(--edge);padding-left:1em;color:var(--sub)}
-code,pre {font:12.5px/1.55 var(--mono)}
+code,pre {font:.9rem/1.55 var(--mono)}
 code {background:var(--field);border-radius:4px;padding:2px 4px}
 pre {margin:0;white-space:pre;overflow:auto;padding:12px;tab-size:4}
 .code,.table {border-radius:10px;border:1px solid var(--line);overflow:auto;margin:10px 0}
 .code {background:var(--field)}
-.code .tools {opacity:1;font-size:11px;padding:4px 7px 4px 12px;border-bottom:1px solid var(--line);margin:0}
+.code .tools {opacity:1;font-size:var(--caption);padding:4px 7px 4px 12px;border-bottom:1px solid var(--line);margin:0}
 .code .tools>span,.code .remember {margin-right:auto}
-.code .remember {font-size:12px;color:var(--accent);background:var(--tint);padding:4px 8px}
-.table table {border-spacing:0;border-collapse:collapse;width:100%;font-size:13px}
+.code .remember {font-size:var(--small);color:var(--accent);background:var(--tint);padding:4px 8px}
+.table table {border-spacing:0;border-collapse:collapse;width:100%;font-size:.93rem}
 th,td {padding:6px 10px;min-width:70px;text-align:left;border-bottom:1px solid var(--line)}
 th {background:var(--field)}
 tr:last-child td {border-bottom:none}
@@ -148,12 +180,12 @@ footer.column {padding-top:8px;position:relative}
 #composer {border:1px solid var(--edge);border-radius:16px;box-shadow:0 1px 6px #0001;position:relative;padding:10px}
 #composer:focus-within {border-color:var(--accent)}
 #contexts {flex-wrap:wrap;max-height:15vh;overflow:auto}
-#contexts button {max-width:100%;padding:4px 6px;font-size:12px}
+#contexts button {max-width:100%;padding:4px 6px;font-size:var(--small)}
 #contexts .chip {display:flex;min-width:0;background:var(--field);margin-bottom:5px;border-radius:7px;align-items:center}
 #contexts .clear {margin-left:auto;color:var(--sub)}
 #prompt {resize:none;width:100%;display:block;min-height:48px;max-height:26vh;overflow:auto;
-  padding:2px 4px 5px;font-size:14px;line-height:21px}
-#controls {flex-wrap:wrap;gap:3px;color:var(--sub);font-size:12px}
+  padding:2px 4px 5px;font-size:1rem;line-height:1.5}
+#controls {flex-wrap:wrap;gap:3px;color:var(--sub);font-size:var(--small)}
 .option {min-width:0;max-width:min(145px,36%);gap:4px;padding:5px;position:relative}
 .option::after {content:"";border:solid currentColor;border-width:0 1.2px 1.2px 0;width:4px;height:4px;transform:translateY(-1px) rotate(45deg);margin:0 2px}
 .option.locked {cursor:default}
@@ -165,7 +197,7 @@ footer.column {padding-top:8px;position:relative}
   display:grid;place-items:center;position:relative}
 #usage::after {content:"";width:11px;height:11px;background:var(--bg);border-radius:50%}
 #usage>div {display:none;position:absolute;right:-24px;bottom:24px;min-width:150px;max-width:260px;
-  width:max-content;font-size:12px;padding:8px 11px;line-height:1.7;white-space:pre-line}
+  width:max-content;font-size:var(--small);padding:8px 11px;line-height:1.7;white-space:pre-line}
 #usage:hover>div,#usage:focus>div {display:block}
 #send,#accept {color:white;background:#2069da}
 #send {width:30px;height:30px;border-radius:50%}
@@ -173,15 +205,15 @@ footer.column {padding-top:8px;position:relative}
 #send:hover:enabled,#accept:hover {background:#195ec7;color:white}
 #send svg {stroke-width:2.3}
 #send.stop svg {fill:white}
-#hint {min-height:29px;text-align:center;font-size:11px}
+#hint {min-height:29px;text-align:center;font-size:var(--caption)}
 #preview {width:clamp(310px,36vw,700px);border-left:1px solid var(--line);background:var(--bg)}
-#panelTabs {gap:3px}
-#panelTabs button {font-size:12px;font-weight:500;white-space:nowrap;padding:6px 8px}
+#panelTabs {gap:3px;flex-wrap:wrap}
+#panelTabs button {font-size:var(--small);font-weight:500;white-space:nowrap;padding:6px 8px}
 #panelTabs button[aria-pressed=true] {background:var(--tint)}
 #closePreview {margin-left:auto}
 #memoryTree {background:var(--side);border-bottom:1px solid var(--line);max-height:38%;overflow:auto;padding:6px 11px 10px}
 #memoryTree .heading {justify-content:space-between;margin:0 5px 3px;position:sticky;top:-6px;background:var(--side)}
-#memoryList button {width:100%;font-size:12.5px;justify-content:flex-start;padding:5px 8px;gap:7px}
+#memoryList button {width:100%;font-size:calc(var(--ui) - .5px);justify-content:flex-start;padding:5px 8px;gap:7px}
 #memoryList button span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #memoryList button[aria-pressed=true] {background:var(--tint)}
 #memoryList button.child {padding-left:34px;position:relative}
@@ -189,11 +221,11 @@ footer.column {padding-top:8px;position:relative}
 #memoryList .folder:after {margin-left:auto;content:"";width:5px;height:5px;border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(-45deg)}
 #memoryList .folder[aria-expanded=true]:after {transform:rotate(45deg)}
 #fileTools {padding:4px 11px;min-height:38px;border-bottom:1px solid var(--line)}
-#fileTools strong {font-size:12px}
+#fileTools strong {font-size:var(--small)}
 #previewBody {padding:14px 18px}
-#previewBody .note {display:grid;place-items:center;height:100%;text-align:center;font-size:13px}
+#previewBody .note {display:grid;place-items:center;height:100%;text-align:center;font-size:var(--ui)}
 #previewBody>pre {padding:0}
-#menu,dialog,#usage>div,#notice {background:var(--bg);color:var(--ink);border:1px solid var(--edge);border-radius:10px;
+#menu,dialog,#usage>div,#metricInfo,#notice {background:var(--bg);color:var(--ink);border:1px solid var(--edge);border-radius:10px;
   box-shadow:0 7px 25px var(--shadow);z-index:10}
 #menu {position:fixed;padding:5px;min-width:165px;max-width:min(310px,97vw);max-height:70vh;overflow:auto}
 #menu button {width:100%;display:flex;justify-content:flex-start;gap:9px;border-radius:5px;padding:6px 9px}
@@ -222,11 +254,11 @@ dialog button {padding:5px 16px;border:1px solid var(--line)}
   #permission {max-height:20vh}
 }
 
-#hubSettings {padding:10px 14px;border-radius:0;border-top:1px solid var(--line);font-size:12px;flex:none}
-#hubSettings small {margin-left:auto;color:var(--sub);font-size:11px}
+#hubSettings {padding:10px 14px;border-radius:0;border-top:1px solid var(--line);font-size:var(--small);flex:none}
+#hubSettings small {margin-left:auto;color:var(--sub);font-size:var(--caption)}
 #agentSettings {width:min(760px,94vw);padding:0;overflow:hidden;border-radius:15px}
 #agentSettings .bar {padding:10px 16px}
-#agentSettings button {padding:6px 9px;border:0;font-size:12px}
+#agentSettings button {padding:6px 9px;border:0;font-size:var(--small)}
 #agentSettings button.primary {background:#2069da;color:white;padding-inline:14px}
 #settingsPage {display:flex;height:min(560px,78vh)}
 #settingsPage nav {background:var(--side);border-right:1px solid var(--line);padding:14px 9px;flex:none}
@@ -239,13 +271,13 @@ dialog button {padding:5px 16px;border:1px solid var(--line)}
 #agentSettings input[type=checkbox] {width:auto;display:inline-block;accent-color:var(--accent);margin:0 6px}
 .agentBar,.agentRecord,.agentButtons,.agentFields {display:flex;align-items:center;gap:6px}
 .agentBar {justify-content:space-between;margin-bottom:14px}
-.agentField {display:block;color:var(--sub);font-size:12px;margin-bottom:9px;min-width:0;flex:1}
+.agentField {display:block;color:var(--sub);font-size:var(--small);margin-bottom:9px;min-width:0;flex:1}
 .agentRecord {border:1px solid var(--line);border-radius:12px;margin-bottom:9px;padding:6px}
 .agentRecord .agentInfo {flex:1;min-width:0;display:grid;justify-content:stretch;text-align:left;gap:4px;white-space:normal;overflow-wrap:anywhere}
-.agentRecord small,#agentSettings .note {color:var(--sub);font-size:11px}
+.agentRecord small,#agentSettings .note {color:var(--sub);font-size:var(--caption)}
 #agentSettings .note {display:block;margin:0 0 12px}
 .agentButtons {margin-top:14px;flex-wrap:wrap}
-.agentButtons label {margin-right:auto;font-size:12px}
+.agentButtons label {margin-right:auto;font-size:var(--small)}
 #agentError {color:var(--red);padding:8px 18px;margin:0;border-top:1px solid var(--line)}
 @media(max-width:610px) {
   #settingsPage {flex-direction:column}
@@ -255,15 +287,15 @@ dialog button {padding:5px 16px;border:1px solid var(--line)}
   .agentFields label {min-width:95px}
 }
 
-#collaboration {display:flex;align-items:center;flex-wrap:wrap;color:var(--sub);gap:4px;font-size:11px;min-height:29px}
+#collaboration {display:flex;align-items:center;flex-wrap:wrap;color:var(--sub);gap:4px;font-size:var(--caption);min-height:29px}
 #collaboration label {display:flex;align-items:center;gap:4px;cursor:pointer}
 #collaboration input {accent-color:var(--accent)}
-#collaboration button {font-size:11px;padding:3px 5px}
+#collaboration button {font-size:var(--caption);padding:3px 5px}
 #collaboration #hint {min-height:0;margin-left:auto}
 #jobStatus {color:var(--accent)}
 #jobStatus.attention,.jobRow.waiting {color:var(--amber)}
 #teamDialog {width:min(465px,94vw)}
-#teamDialog p {color:var(--sub);font-size:12px}
+#teamDialog p {color:var(--sub);font-size:var(--small)}
 #teamDialog #teamQuery {max-height:20vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--field);padding:10px;border-radius:7px}
 #teamManage {margin-right:auto;border:none;color:var(--accent);padding-inline:2px}
 #teamOK {color:white;background:#2069da}
@@ -272,14 +304,14 @@ dialog button {padding:5px 16px;border:1px solid var(--line)}
 .member input {margin:0;width:auto;accent-color:var(--accent)}
 .member span {flex:1;min-width:0;overflow-wrap:anywhere}
 .member small {color:var(--sub);display:block}
-.jobCard {border:1px solid var(--line);margin:12px 0;padding:8px 10px;border-radius:11px;background:var(--side);font-size:12px}
+.jobCard {border:1px solid var(--line);margin:12px 0;padding:8px 10px;border-radius:11px;background:var(--side);font-size:var(--small)}
 .jobCard summary {display:flex;align-items:center;gap:8px;padding:4px}
 .jobCard summary b {color:var(--ink)}
 .jobCard summary span {margin-left:auto}
 .jobCard summary:after {content:"›";margin-inline:3px;font-size:15px}
 .jobCard[open] summary:after {transform:rotate(90deg)}
 .jobCard progress {width:100%;height:5px;accent-color:var(--accent);margin:0 0 5px}
-.jobRow {display:flex;width:100%;font-size:12px;gap:8px;padding:7px 9px;align-items:center}
+.jobRow {display:flex;width:100%;font-size:var(--small);gap:8px;padding:7px 9px;align-items:center}
 .jobRow b {text-align:left;margin-right:auto;min-width:0;text-overflow:ellipsis;overflow:hidden}
 .jobRow time {font-variant-numeric:tabular-nums;color:var(--sub)}
 .jobRow.idle svg {color:var(--green)}
@@ -304,17 +336,17 @@ dialog button {padding:5px 16px;border:1px solid var(--line)}
 #teamSearch {margin:0 0 5px;background:var(--field);border:1px solid var(--edge)}
 #teamSearch:focus {border-color:var(--accent)}
 .teamActions,#teamScope,.tempRow,.tempRow label {display:flex;align-items:center;gap:7px}
-.teamActions button {font-size:12px;padding:3px 4px;border:0;color:var(--accent)}
+.teamActions button {font-size:var(--small);padding:3px 4px;border:0;color:var(--accent)}
 #teamRefresh {margin-left:auto}
 #teamScroll {overflow:auto;overscroll-behavior:contain;min-height:70px}
 .picking #teamScroll {padding:4px 0;border-block:1px solid var(--line)}
 .picking #teamRows {max-height:none;overflow:visible}
-#teamScroll strong {color:var(--sub);font-size:11px;display:block;padding:6px 5px}
+#teamScroll strong {color:var(--sub);font-size:var(--caption);display:block;padding:6px 5px}
 .providerGroup summary {cursor:pointer;display:flex;align-items:center;gap:8px;padding:6px 7px;border-radius:6px}
 .providerGroup summary::-webkit-details-marker {display:none}
 .providerGroup summary::before {content:"";width:6px;height:6px;border:solid var(--sub);border-width:0 1.4px 1.4px 0;transform:rotate(-45deg)}
 .providerGroup[open] summary::before {transform:rotate(45deg) translateY(-2px)}
-.providerGroup summary span {margin-left:auto;background:var(--tint);color:var(--accent);border-radius:10px;font-size:11px;padding:1px 7px}
+.providerGroup summary span {margin-left:auto;background:var(--tint);color:var(--accent);border-radius:10px;font-size:var(--caption);padding:1px 7px}
 .providerGroup summary span:empty {display:none}
 .providerGroup summary small,.providerGroup>.note {color:var(--sub)}
 .providerGroup>.note {display:block;margin:1px 12px 9px 27px}
@@ -324,18 +356,18 @@ dialog button {padding:5px 16px;border:1px solid var(--line)}
 .tempRow input {width:auto;margin:0;accent-color:var(--accent)}
 .providerGroup summary:hover,.tempRow:hover,.picking .member:hover {background:var(--hot)}
 .tempRow:has(input:checked) {background:var(--tint)}
-#teamDialog select {font-size:12px;max-width:46%;padding:3px;background:var(--bg);border:1px solid var(--edge);border-radius:6px}
+#teamDialog select {font-size:var(--small);max-width:46%;padding:3px;background:var(--bg);border:1px solid var(--edge);border-radius:6px}
 #teamDialog select:focus-visible,#teamDialog input:focus-visible {outline:2px solid var(--accent)}
-#teamScope {justify-content:space-between;font-size:12px}
+#teamScope {justify-content:space-between;font-size:var(--small)}
 #teamDialog .danger,#teamDialog #teamAlert {color:var(--red)}
 #teamAlert {max-height:9vh;overflow:auto;overflow-wrap:anywhere}
-.jobRow small {display:block;color:var(--sub);font-weight:400;font-size:11px}
+.jobRow small {display:block;color:var(--sub);font-weight:400;font-size:var(--caption)}
 .childId {font:11px var(--mono);user-select:text;-webkit-user-select:text;overflow-wrap:anywhere}
 @media(max-height:480px) {
   #teamDialog.picking[open] {bottom:5px;max-height:97vh;overflow:auto}
   #teamDialog.picking #teamScroll {min-height:120px}
 }
-.childTurns {display:flex;align-items:center;gap:6px;color:var(--sub);font-size:12px}
+.childTurns {display:flex;align-items:center;gap:6px;color:var(--sub);font-size:var(--small)}
 .childTurns button {padding:3px}
 
 .option.elevated span {color:var(--amber);font-weight:600}

@@ -73,8 +73,13 @@ final class WebEditorView: NSView {
         let locale = Localizer.chinese ? "zh-Hans" : "en"
         let name = SettingsStore.shared.settings.colorScheme
         let theme = SettingsStore.shared.settings.currentTheme
+        let fonts: [String: CGFloat]?
         var dark: Bool { theme.base != "Light" }
         var json: [String: Any] { ["name": name, "dark": dark, "colors": theme.colors] }
+    }
+    private func currentInterface() -> Interface {
+        let settings = SettingsStore.shared.settings
+        return Interface(fonts: buffer.plugin.isAI ? ["editor":settings.fontSize, "ui":settings.uiFontSize] : nil)
     }
     private var lastInterface: Interface?
     private var environment: PluginEnvironment?
@@ -330,11 +335,12 @@ final class WebEditorView: NSView {
     // queues this command behind the initial snapshot.
     @objc private func syncInterface() {
         guard window != nil, let previous = lastInterface else { return }
-        let next = Interface()
+        let next = currentInterface()
         guard previous != next, registered?.canOpen == true else { return }
         lastInterface = next
         var update: [String: Any] = ["action": "interface", "locale": next.locale]
         if previous.name != next.name || previous.theme != next.theme { update["theme"] = next.json }
+        if previous.fonts != next.fonts { update["fonts"] = next.fonts }
         send(update)
     }
 
@@ -445,7 +451,27 @@ final class WebEditorView: NSView {
                 host.aiLastSession = options["id"] as? String
                 reply("{}", nil)
             } else if action == "recall" {
-                AIWorkspace.respond(aiDraft ?? ["resume": host.aiLastSession ?? ""], reply)
+                var state = aiDraft ?? ["resume": host.aiLastSession ?? ""]
+                state["paneWidths"] = UserDefaults.standard.dictionary(forKey: "aihub.paneWidths") ?? [:]
+                AIWorkspace.respond(state, reply)
+            } else if action == "adjustFont" {
+                guard host.activeWebEditor === self else { reply(nil, "PERMISSION_DENIED"); return }
+                switch options["step"] as? String {
+                case "larger": host.increaseFontSize(nil)
+                case "smaller": host.decreaseFontSize(nil)
+                case "reset": host.resetFontSize(nil)
+                default: reply(nil, "AI_INVALID_REQUEST"); return
+                }
+                reply("{}", nil)
+            } else if action == "paneWidth" {
+                guard let pane = options["pane"] as? String, pane == "sidebar" || pane == "preview",
+                      let width = options["width"] as? Int, (0...65535).contains(width)
+                else { reply(nil, "AI_INVALID_REQUEST"); return }
+                let defaults = UserDefaults.standard
+                var sizes = defaults.dictionary(forKey: "aihub.paneWidths") as? [String: Int] ?? [:]
+                sizes[pane] = width == 0 ? nil : width
+                defaults.set(sizes, forKey: "aihub.paneWidths")
+                reply("{}", nil)
             } else {
                 AIWorkspace.shared.perform(action, options, host: host, editor: self, reply: reply)
             }
@@ -508,13 +534,14 @@ final class WebEditorView: NSView {
             previousValues = current.effectiveValues
             authorized = current.canOpen ? current.grants ?? [] : []
             cliApprovals = current.cliApprovals
-            let interface = Interface()
+            let interface = currentInterface()
             lastInterface = interface
             var options: [String: Any] = ["action": "load", "settings": previousValues.mapValues(\.object), "environment": context.json,
                   "tabId": document.pluginTabID, "mode": buffer.isNew ? "new" : (buffer.isDirty ? "restore" : "open"),
                   "text": postmanSession ?? buffer.content, "ai": plugin.isAI, "postman": plugin.isPostman, "converter": plugin.isConverter,
                   "embeddedEditor": plugin.isDrawIO, "tool": plugin.manifest.isTool, "locale": interface.locale,
                   "dark": interface.dark, "theme": interface.json]
+            options["fonts"] = interface.fonts
             if plugin.isSuperQ { options["progress"] = GameProgress.current }
             if plugin.isConverter { options["selectedMode"] = ConverterMode.selected.rawValue }
             if plugin.isMindMap { options["mindMap"] = true }

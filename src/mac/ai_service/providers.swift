@@ -85,7 +85,11 @@ private enum Harness: String, CaseIterable {
             candidates += ["/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
                            "/Applications/Codex.app/Contents/Resources/codex"]
         case .dsh:
-            candidates.append("/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh")
+            // Use the desktop runtime that owns the user's DSH profile before any PATH install.
+            let bundled = [Self.home + "/Applications", "/Applications"].map {
+                $0 + "/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"
+            }
+            candidates.insert(contentsOf: bundled, at: 0)
         case .qoder, .antigravity: break
         }
         for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
@@ -491,6 +495,7 @@ private final class HarnessClient {
 
     // Codex
     private var turn = ""
+    private var forkID = ""
     private var streamed = [String: Int]()
     private var commentary = Set<String>()
     private var lastProgress = ""
@@ -570,7 +575,10 @@ private final class HarnessClient {
             params["protocolVersion"] = 1
             params["clientCapabilities"] = Fields()
         }
-        if harness == .codex && grant != nil { params["capabilities"] = ["experimentalApi":true] }
+        // Codex gates deferGoalContinuation and dynamic tools on this capability.
+        if harness == .codex && (grant != nil || session["sourceTurn"] != nil) {
+            params["capabilities"] = ["experimentalApi":true]
+        }
         call("initialize", params)
     }
 
@@ -627,6 +635,10 @@ private final class HarnessClient {
             }
             return
         }
+        if message["error"] != nil && (method == "thread/fork" || method == "thread/turns/list") {
+            startWithHistory()
+            return
+        }
         if let error = message["error"] as? Fields {
             let reason = string(error["message"])
             var hint = ""
@@ -654,19 +666,18 @@ private final class HarnessClient {
                 call("model/list")
                 call("account/rateLimits/read")
                 if id.isEmpty { return }
-                var options: Fields = ["cwd": cwd, "sandbox": "read-only", "approvalPolicy": "on-request",
-                                       "approvalsReviewer": "user"]
-                if unrestricted(session) {
-                    options["sandbox"] = "danger-full-access"
-                    options["approvalPolicy"] = "never"
-                }
-                if let prompt { options["developerInstructions"] = prompt.instructions + prompt.guidance }
-                if native.isEmpty && grant != nil && prompt?.guidance.isEmpty == false {
-                    options["dynamicTools"] = [collaborationTool(collaborating)]
-                }
                 resume = "thread/resume"
-                if !native.isEmpty { options["threadId"] = native; options["excludeTurns"] = true }
-                call(native.isEmpty ? "thread/start" : resume, options)
+                var options = threadOptions()
+                if let source = session["sourceNative"], let boundary = session["sourceTurn"], native.isEmpty {
+                    options["threadId"] = source
+                    options["lastTurnId"] = boundary
+                    options["excludeTurns"] = true
+                    options["deferGoalContinuation"] = true
+                    call("thread/fork",options)
+                } else {
+                    if !native.isEmpty { options["threadId"] = native; options["excludeTurns"] = true }
+                    call(native.isEmpty ? "thread/start" : resume, options)
+                }
             } else {
                 let caps = result["agentCapabilities"] as? Fields ?? [:]
                 let sessions = caps["sessionCapabilities"] as? Fields
@@ -680,13 +691,27 @@ private final class HarnessClient {
                 }
                 call(native.isEmpty ? "session/new" : resume, options)
             }
-        case "thread/start", "thread/resume":
+        case "thread/turns/list":
+            // An older CLI might silently ignore lastTurnId. Never submit a
+            // prompt until the fork's actual last completed turn is verified.
+            guard let last = (result["data"] as? [Fields])?.first,
+                  string(last["id"]) == string(session["sourceTurn"]), string(last["status"]) == "completed"
+            else { startWithHistory(); return }
+            bind(forkID)
+        case "thread/start", "thread/resume", "thread/fork":
             let thread = result["thread"] as? Fields
             // The thread reflects local configuration. The public catalog's
             // default may differ and can arrive before or after this reply.
             defaultModel = string(result["model"])
             defaultEffort = result["reasoningEffort"] as? String
-            bind(string(thread?["id"]))
+            let threadID = string(thread?["id"])
+            if method == "thread/fork" {
+                guard !threadID.isEmpty && threadID != string(session["sourceNative"]) else { startWithHistory(); return }
+                forkID = threadID
+                call("thread/turns/list", ["threadId":threadID, "sortDirection":"desc", "limit":1, "itemsView":"notLoaded"])
+            } else {
+                bind(threadID)
+            }
         case "session/new", "session/resume", "session/load":
             configure(result)
             bind(result["sessionId"] as? String ?? native)
@@ -703,7 +728,31 @@ private final class HarnessClient {
         }
     }
 
+    private func threadOptions() -> Fields {
+        var options: Fields = ["cwd": cwd, "sandbox": unrestricted(session) ? "danger-full-access" : "read-only",
+                               "approvalPolicy": unrestricted(session) ? "never" : "on-request", "approvalsReviewer": "user"]
+        if let prompt { options["developerInstructions"] = prompt.instructions + prompt.guidance }
+        if native.isEmpty && grant != nil && prompt?.guidance.isEmpty == false {
+            options["dynamicTools"] = [collaborationTool(collaborating)]
+        }
+        return options
+    }
+
+    private func startWithHistory() {
+        guard var input = prompt, let history = input.fallback, !cancelled else { abort("Cannot fork this thread."); return }
+        do { input.branch = try history() }
+        catch { abort(error.localizedDescription); return }
+        input.fallback = nil
+        prompt = input
+        forkID = ""
+        call("thread/start", threadOptions())
+    }
+
     private func bind(_ key: String) {
+        if let source = session["sourceNative"] as? String, key == source {
+            abort("The harness did not create an independent session.")
+            return
+        }
         guard !key.isEmpty, native.isEmpty || key == native else { abort("Invalid native session ID"); return }
         connected = true
         native = key
@@ -760,6 +809,9 @@ private final class HarnessClient {
         guard busy else { return }
         busy = false
         prompting = false
+        var point = ["model":string(session["model"]), "effort":string(session["effort"]), "mode":string(session["mode"])]
+        if !native.isEmpty { point["thread"] = native }
+        if harness == .codex && !turn.isEmpty { point["turn"] = turn }
         self.prompt = nil
         session = [:]
         turn = ""
@@ -772,6 +824,7 @@ private final class HarnessClient {
         tools.removeAll()
         var event: Fields = ["type": "done", "status": cancelled ? "interrupted" : status]
         if !cancelled { event["error"] = error }
+        if !cancelled && status == "idle" { event["reply"] = point }
         emit(event)
         if !resume.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 90) { [weak self, generation] in
@@ -901,6 +954,8 @@ private extension HarnessClient {
         let effort = string(session["effort"])
         let configured = model == defaultModel ? defaultEffort : nil
         params["effort"] = effort.isEmpty ? configured ?? defaultEfforts[model] : effort
+        if !model.isEmpty { session["model"] = model }
+        if let effort = params["effort"] { session["effort"] = effort }
         prompting = true
         call("turn/start", params)
         self.prompt = nil
@@ -1092,6 +1147,9 @@ private extension HarnessClient {
             return
         }
         guard let prompt = self.prompt else { return }
+        for key in ["model","effort"] where string(session[key]).isEmpty {
+            if let value = values[key], !value.isEmpty && value.utf8.count <= 256 { session[key] = value }
+        }
         prompting = true
         call("session/prompt", ["sessionId": native, "prompt": prompt.blocks(codex: false)])
         self.prompt = nil

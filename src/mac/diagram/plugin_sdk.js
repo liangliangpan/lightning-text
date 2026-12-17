@@ -46,13 +46,17 @@
     scheduleCheckpoint()
   }
   let serial = 0, settings = Object.freeze({}), environment, tabId
-  let locale, theme, ai
+  let locale, theme, ai, fonts
   function setInterface(next) {
     const oldLocale = locale, oldTheme = theme
     locale = next.locale
     if (next.theme) {
       Object.freeze(next.theme.colors)
       theme = Object.freeze(next.theme)
+    }
+    if (ai && next.fonts) {
+      fonts = Object.freeze(next.fonts)
+      if (oldTheme) emit('aiEvent', {type:'fonts',fonts})
     }
     if (!oldTheme) return
     if (locale !== oldLocale) emit('languageChanged', locale, oldLocale)
@@ -229,6 +233,7 @@
         break
       case 'load': {
         if (command.ai) ai = Object.freeze({
+          get fonts() { return fonts },
           request: (action, options = {}) => request({op: 'ai', action, options}),
           on: listener => on('aiEvent', listener)
         })

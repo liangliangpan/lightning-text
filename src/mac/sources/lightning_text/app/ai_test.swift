@@ -101,6 +101,10 @@ enum AIWorkspaceTest {
             try fm.createDirectory(at: other, withIntermediateDirectories: true)
             let export = home.appendingPathComponent("export.md")
             let fake = home.appendingPathComponent("dsh")
+            let desktopCLI = home.appendingPathComponent("Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh")
+            try fm.createDirectory(at: desktopCLI.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.createSymbolicLink(at: desktopCLI, withDestinationURL: fake)
+            setenv("CFFIXED_USER_HOME", home.path, 1)
             try #"""
             #!/usr/bin/python3
             import sys, json
@@ -146,7 +150,7 @@ enum AIWorkspaceTest {
                         assert invoke('wait',task['taskId'])['sessionId']==session
                         nextjob=invoke('run','--temp','t1','temp-first')
                         assert nextjob['sessionId']!=session and len(invoke('tasks')['tasks'])==3
-                        (pathlib.Path(__file__).parent/'temp-returned').touch()
+                        (pathlib.Path(__file__).resolve().parent/'temp-returned').touch()
                     elif user['text']=='lead-task':
                         import subprocess
                         assert 'AI Hub collaboration' in context['text'] and 'child-role' not in context['text']
@@ -170,11 +174,11 @@ enum AIWorkspaceTest {
                         cancel=invoke('run','Review','hold-cancel','--async')['taskId']
                         invoke('cancel',cancel)
                         assert invoke('wait',cancel,success=False)['status']=='cancelled'
-                        mark=pathlib.Path(__file__).parent / 'agent-returned'
+                        mark=pathlib.Path(__file__).resolve().parent / 'agent-returned'
                         mark.touch()
                     elif user['text']=='revoke-task':
                         import subprocess
-                        marker=pathlib.Path(__file__).parent / 'revoke'
+                        marker=pathlib.Path(__file__).resolve().parent / 'revoke'
                         marker.with_suffix('.ready').touch()
                         until=time.monotonic()+8
                         while not marker.exists() and time.monotonic()<until: time.sleep(.03)
@@ -197,8 +201,10 @@ enum AIWorkspaceTest {
                         print(json.dumps(dict(method='session/update',params=dict(sessionId='demo',update=update))),flush=True)
                         print(json.dumps(dict(id=r['id'],result=answer)),flush=True)
                         continue
+                    elif user['text']=='group message':
+                        assert pathlib.Path.cwd().name=='notes 练习'
                     elif user['text'].startswith('hold-'):
-                        key = pathlib.Path(__file__).parent / user['text']
+                        key = pathlib.Path(__file__).resolve().parent / user['text']
                         key.with_suffix('.pid').write_text(str(os.getpid()))
                         if user['text']=='hold-reconnect':
                             def push(kind,**fields):
@@ -276,6 +282,7 @@ enum AIWorkspaceTest {
             let menu = NSMenu()
             controller.appendAIMenu(to: menu)
             guard let send = menu.items.first?.submenu?.items.first else { print("AI FAIL menu"); return 1 }
+            SettingsStore.shared.mutate { $0.fontSize = 17.5; $0.uiFontSize = 15 }
             controller.composeAI(send)
             guard wait({ controller.activeWebEditor?.ready == true }) else {
                 print("AI FAIL load", js("document.body.innerText.slice(-300)"))
@@ -286,9 +293,14 @@ enum AIWorkspaceTest {
             let memory = data.deletingLastPathComponent().appendingPathComponent("Agents.md")
             check(fm.fileExists(atPath: memory.path), "private memory exists")
             try "secret-test-marker".write(to: memory, atomically: true, encoding: .utf8)
-            js("window.elById = id => document.getElementById(id)")
+            js("window.elById = id => document.getElementById(id);window.fontOf = s=>parseFloat(getComputedStyle(document.querySelector(s)).fontSize)")
+            expect("fontOf('#prompt')===17.5 && fontOf('#newSession')===15 && LT.ai.fonts.editor===17.5","initial editor and interface font sizes")
+            SettingsStore.shared.mutate { $0.fontSize = 14; $0.uiFontSize = 13 }
+            expect("fontOf('#prompt')===14 && fontOf('#newSession')===13", "live font settings before first turn")
             expect("elById('prompt').value.includes('selected text') && !elById('prompt').value.includes('suffix') && !elById('provider').disabled", "draft without sending")
-            expect("elById('cwd').value.endsWith('练习') && elById('cwd').lastElementChild.value==='+'", "project and add directory")
+            expect("elById('cwd').value.endsWith('/Documents/aihub') && elById('cwd').options[0].text==='default' && elById('cwd').previousElementSibling.textContent==='default' && elById('cwd').lastElementChild.value==='+'", "default directory and add directory")
+            js("window.projectPath=Array.from(elById('cwd').options).find(o=>o.value.endsWith('练习')).value;elById('cwd').value=window.projectPath;elById('cwd').dispatchEvent(new Event('change'))")
+            expect("elById('cwd').value.endsWith('练习')", "editor project still available")
             expect("elById('provider').querySelector('option[value=antigravity]') && elById('stats').innerText.includes('Antigravity')", "discover agy")
             js("elById('provider').value='antigravity';elById('provider').dispatchEvent(new Event('change'))")
             expect("!elById('signIn').hidden && elById('signIn').innerText.includes('Antigravity')", "Antigravity sign-in button")
@@ -308,6 +320,12 @@ enum AIWorkspaceTest {
             js("elById('refresh').click()")
             expect("elById('provider').querySelector('option[value=antigravity]') && elById('stats').innerText.includes('Antigravity')", "rediscover installed CLI without restarting")
             expect("providers.every(p=>p.chatModes.filter(m=>m==='full-access').length===1)","full access on all four main harnesses")
+            for harness in ["codex", "dsh", "qoder", "antigravity"] {
+                js("elById('provider').value='\(harness)';elById('provider').dispatchEvent(new Event('change'))")
+                expect("selected.provider==='\(harness)' && modelOptions().mode==='full-access' && elById('mode').value==='full-access' && elById('mode').parentElement.classList.contains('elevated')", "default main mode for \(harness)")
+            }
+            js("elById('mode').value='';elById('mode').dispatchEvent(new Event('change'))")
+            expect("selected.mode==='' && !elById('mode').parentElement.classList.contains('elevated')","explicit lower mode before first message")
             js("window.pickFull=()=>{elById('mode').value='full-access';elById('mode').dispatchEvent(new Event('change'))};pickFull()")
             expect("elById('dialog').open && elById('mode').value==='' && elById('question').textContent.length>10","explicit full access warning")
             js("elById('dismiss').click()")
@@ -317,8 +335,28 @@ enum AIWorkspaceTest {
             js("elById('accept').click()")
             expect("modelOptions().mode==='full-access' && elById('mode').parentElement.classList.contains('elevated')","full access visibly selected")
             js("window.sampleDraft=elById('prompt').value;newSession();elById('prompt').value=window.sampleDraft;resizePrompt()")
-            expect("!modelOptions().mode && !elById('mode').value","new chat never inherits full access")
+            expect("modelOptions().mode==='full-access' && elById('mode').value==='full-access'","new chat selects Full Access")
             expect("!elById('sessions').children.length","empty pinned area has no header or placeholder")
+            js("""
+                window.metric=id=>document.querySelector('#stats .metricGroup[data-provider='+id+']')
+                window.showQuota=()=>{
+                  const p=providers.find(p=>p.id==='codex')
+                  delete p.reason; p.cpu=121.3; p.memory=147*1048576
+                  p.quotas=[{label:'5h',remaining:80,reset:Math.floor(Date.now()/1000)+3600},
+                            {label:'7d',remaining:0},{label:'expired',remaining:90,reset:1}]
+                  renderStats()
+                  window.metric('codex').dispatchEvent(new MouseEvent('mouseenter'))
+                }
+                window.showQuota()
+            """)
+            expect("!elById('metricInfo').hidden && elById('metricInfo').textContent.includes('80% remaining · 20% used') && elById('metricInfo').textContent.includes('0% remaining · 100% used') && elById('metricInfo').textContent.includes('Resets') && !elById('metricInfo').textContent.includes('expired') && window.metric('codex').querySelectorAll('.quota').length===2", "hover reports both quota windows, reset and expiration")
+            expect("elById('metricInfo').textContent.includes('121.3%') && elById('metricInfo').textContent.includes('147 MiB') && elById('metricInfo').getBoundingClientRect().bottom<=innerHeight", "local CPU and memory units, bounded tooltip")
+            js("window.metric('codex').dispatchEvent(new MouseEvent('mouseleave'))")
+            expect("elById('metricInfo').hidden", "hover ends on mouse leave")
+            js("window.metric('dsh').focus()")
+            expect("!elById('metricInfo').hidden && elById('metricInfo').textContent.includes('No quota data reported') && !elById('metricInfo').querySelector('.balance')", "focus shows unavailable quota without inventing a percentage")
+            js("window.metric('dsh').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
+            expect("elById('metricInfo').hidden","escape dismisses usage info")
             // Exercise an empty machine even when the test Mac has system-wide installations.
             expect("""
                 (() => {
@@ -344,7 +382,8 @@ enum AIWorkspaceTest {
                 if action == "pick" { return open.canChooseFiles && !open.canChooseDirectories ? md : nil }
                 return open.canChooseDirectories && !open.canChooseFiles ? other : nil
             }
-            js("window.projectPath=elById('cwd').value;elById('cwd').value='+';elById('cwd').dispatchEvent(new Event('change'))")
+            expect("elById('cwd').value.endsWith('/Documents/aihub')","new chat resets directory to default")
+            js("elById('cwd').value='+';elById('cwd').dispatchEvent(new Event('change'))")
             expect("elById('cwd').value.endsWith('other project')", "add folder through native picker")
             js("LT.ai.request('state').then(r=>window.known=r.directories.includes(elById('cwd').value));void 0")
             expect("window.known","persist directory")
@@ -361,9 +400,16 @@ enum AIWorkspaceTest {
             js("elById('provider').value='dsh';elById('provider').dispatchEvent(new Event('change'))")
             expect("!elById('send').disabled && elById('provider').value==='dsh'", "choose provider")
             js("elById('send').click()")
+            expect("current?.mode==='full-access'","first chat carries full access to the helper")
             expect("document.querySelector('#sessions .row .spinner') && !elById('newSession').disabled", "running session spinner")
             js("elById('newSession').click()")
             expect("document.querySelector('#sessions .row .unread') && !document.querySelector('#sessions .spinner')", "unread completion outside active session")
+            js("window.projectAdd=()=>document.querySelector('#sessions .heading .addChat');projectAdd()?.focus()")
+            expect("projectAdd()?.getAttribute('aria-label').includes('练习') && (projectAdd().focus(),document.activeElement===projectAdd()) && !document.querySelector('#sessions .pinned .addChat')", "workspace add icon on keyboard focus")
+            js("document.querySelector('#sessions .heading button').click()")
+            expect("document.querySelector('#sessions .heading button').getAttribute('aria-expanded')==='false'","collapse folder before creating a chat")
+            js("projectAdd().click()")
+            expect("!current && elById('cwd').value===projectPath && !elById('cwd').disabled && document.activeElement===elById('prompt') && document.querySelector('#sessions .heading button').getAttribute('aria-expanded')==='true' && sessions.length===1","workspace shortcut opens a draft in that folder without sending")
             js("document.querySelector('#sessions .row button').click()")
             expect("document.querySelector('#messages .link') && elById('provider').disabled && elById('cwd').disabled", "stream and lock")
             expect("!document.querySelector('#sessions .row .unread')", "opening completed session marks it read")
@@ -377,9 +423,105 @@ enum AIWorkspaceTest {
                 let expected = save ? "secret-test-marker\nSave this preference\n" : "secret-test-marker"
                 check(wait { (try? String(contentsOf: memory, encoding: .utf8)) == expected }, save ? "confirmed append" : "cancel memory")
             }
+            let linkOwner = AppDelegate()
+            linkOwner.primarySession = home.appendingPathComponent("link-restore.json")
+            controller.editorOwner = linkOwner
+            let html = home.appendingPathComponent("Report 练习.HTML")
+            let externalText = home.appendingPathComponent("other.txt")
+            try "<h1>Fixture</h1>".write(to:html,atomically:true,encoding:.utf8)
+            try "external".write(to:externalText,atomically:true,encoding:.utf8)
+            let openHTML = AIWorkspace.shared.openHTML
+            var browserDocument: URL?
+            AIWorkspace.shared.openHTML = { url,done in browserDocument = url; done(true) }
+            defer { AIWorkspace.shared.openHTML = openHTML }
+            let beforeLinks = controller.tabs.count
             js("document.querySelector('#messages .answer .link')?.click()")
+            check(wait { linkOwner.editors.contains { $0.activeDocument.url?.path == md.resolvingSymlinksInPath().path && $0.preview != nil } }, "project Markdown opens in a separate preview window")
+            js("window.clickLink=path=>rich('[Report]('+path+')').querySelector('.link')?.click();clickLink('../private.md#heading')")
+            check(wait { linkOwner.editors.contains { $0.activeDocument.url?.path == outside.resolvingSymlinksInPath().path && $0.preview != nil } }, "cross-project Markdown opens in native preview")
+            js("clickLink('../Report%20%E7%BB%83%E4%B9%A0.HTML')")
+            check(wait { browserDocument?.lastPathComponent == html.lastPathComponent }, "HTML handed to default browser route")
+            js("clickLink('../other.txt')")
+            check(wait { linkOwner.editors.contains { $0.activeDocument.url?.lastPathComponent == externalText.lastPathComponent && $0.preview == nil } }, "external text opens in the native editor")
+            js("""
+              window.boundary='';(async()=>{
+                const r=await api('openDocument',{id:current.id,path:'../private.md'})
+                let denied=0
+                for(const path of ['https://example.com','//host/share','..','../missing.md','javascript:alert(1)']){
+                  try{await api('openDocument',{id:current.id,path})}catch{denied++}
+                }
+                window.boundary=Object.keys(r).join()+denied
+              })()
+            """)
+            expect("window.boundary==='opened5' && elById('preview').hidden","no external file data in hub and no scheme or directory handling")
+            check(linkOwner.editors.count==3 && controller.tabs.count==beforeLinks, "reopen reuses external window and leaves AI Hub intact")
+            for window in linkOwner.editors { window.window?.close() }
+            controller.editorOwner = nil
+            controller.window?.makeKeyAndOrderFront(nil)
+            js("document.querySelector('#messages .answer .link')?.dispatchEvent(new MouseEvent('click',{altKey:true}))")
             expect("document.querySelector('#previewBody h1')?.textContent==='Local note' && !document.querySelector('#previewBody script')", "safe Markdown")
             screenshot("-preview")
+            js("window.fontChat=current.id;window.priorAnswer=document.querySelector('#messages .answer');elById('prompt').value='font draft';elById('prompt').focus()")
+            SettingsStore.shared.mutate { $0.fontSize = 21.5; $0.uiFontSize = 16 }
+            expect("fontOf('#prompt')===21.5 && fontOf('#messages article.assistant')===21.5 && fontOf('#messages article.user')===21.5 && fontOf('#previewBody')===21.5 && fontOf('#messages pre')>19 && fontOf('#sessions .row button')>15", "live text, code, sidebar and preview sizes")
+            screenshot("-fonts")
+            js("window.zoomKey=k=>elById('prompt').dispatchEvent(new KeyboardEvent('keydown',{key:k,metaKey:true,bubbles:true,cancelable:true}));zoomKey('+')")
+            expect("fontOf('#prompt')===22.5 && LT.ai.fonts.editor===22.5", "Command-plus in composer updates global font once")
+            js("zoomKey('-')")
+            expect("fontOf('#prompt')===21.5", "Command-minus in composer")
+            js("zoomKey('=')")
+            expect("fontOf('#prompt')===22.5", "unshifted Command-equals in composer")
+            js("zoomKey('0')")
+            expect("fontOf('#prompt')===14 && current.id===fontChat && elById('prompt').value==='font draft' && priorAnswer===document.querySelector('#messages .answer')", "Command-zero resets without losing draft or reloading the page")
+            check(SettingsStore.shared.settings.fontSize == 14, "the app receives the font commands")
+            js("elById('prompt').value=''")
+            SettingsStore.shared.mutate { $0.uiFontSize = 13 }
+            expect("fontOf('#newSession')===13","restore control size")
+            js("""
+                window.grip = pane => elById(pane).querySelector('.splitter')
+                window.widthOf = pane => elById(pane).offsetWidth
+                window.restoreWidths = () => document.querySelectorAll('.splitter').forEach(
+                    h=>h.dispatchEvent(new MouseEvent('dblclick',{bubbles:true})))
+                window.restoreWidths()
+                window.initialWidths = [widthOf('sidebar'),widthOf('preview')]
+            """)
+            expect("['sidebar','preview'].every(p=>{const g=grip(p), r=g.getBoundingClientRect();return g.getAttribute('aria-label') && document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===g})", "both separator hit targets")
+            func dragPane(_ key: String, by dx: CGFloat) {
+                guard let web = controller.activeWebEditor?.webView, let window = web.window,
+                      let x = Double(js("String(grip('\(key)').getBoundingClientRect().left+4.5)")) else {
+                    check(false,"separator geometry"); return
+                }
+                // The accessory test window can be inactive. Deliver AppKit mouse
+                // events directly to WebKit and let it hit-test and capture the pointer.
+                let origin = web.convert(NSPoint(x:x,y:web.bounds.midY),to:nil)
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
+                    let point = NSPoint(x:origin.x + (type == .leftMouseDown ? 0 : dx),y:origin.y)
+                    if let event = NSEvent.mouseEvent(with:type,location:point,modifierFlags:[],
+                            timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,
+                            context:nil,eventNumber:1,clickCount:1,pressure:type == .leftMouseUp ? 0 : 1) {
+                        if type == .leftMouseDown { web.mouseDown(with:event) }
+                        else if type == .leftMouseDragged { web.mouseDragged(with:event) }
+                        else { web.mouseUp(with:event) }
+                        RunLoop.main.run(until:Date().addingTimeInterval(0.05))
+                    }
+                }
+            }
+            dragPane("sidebar", by:-16)
+            expect("widthOf('sidebar')===initialWidths[0]-16 && widthOf('preview')===initialWidths[1]", "native drag changes only the left pane")
+            dragPane("preview", by:16)
+            expect("widthOf('preview')===initialWidths[1]-16 && widthOf('sidebar')===initialWidths[0]-16", "native drag changes only the right pane")
+            js("void LT.ai.request('recall').then(s=>window.savedWidths=s.paneWidths)")
+            expect("savedWidths?.sidebar===widthOf('sidebar') && savedWidths?.preview===widthOf('preview')", "save both widths on pointer release")
+            js("toggleSidebar(false);toggleSidebar(true);togglePreview(false);togglePreview(true)")
+            expect("widthOf('sidebar')===savedWidths.sidebar && widthOf('preview')===savedWidths.preview", "restore pane widths after collapse")
+            controller.window?.setContentSize(NSSize(width:850,height:735))
+            expect("innerWidth<=940 && getComputedStyle(elById('preview')).position==='fixed' && widthOf('preview')<=innerWidth-24", "narrow window uses a bounded overlay")
+            controller.window?.setContentSize(NSSize(width:1300,height:735))
+            expect("innerWidth>940 && widthOf('sidebar')===savedWidths.sidebar && widthOf('preview')===savedWidths.preview", "window resize preserves preferred widths")
+            js("grip('preview').dispatchEvent(new KeyboardEvent('keydown',{key:'End'}))")
+            expect("document.querySelector('main').offsetWidth>=380 && widthOf('preview')>=300", "constrain panel to leave space for chat")
+            js("window.restoreWidths()")
+            expect("widthOf('sidebar')===initialWidths[0] && widthOf('preview')===initialWidths[1]", "double-click resets both pane widths")
             let note = memory.deletingLastPathComponent().appendingPathComponent("memory/projects.md")
             try "# Project conventions\n\nUse small changes.".write(to: note, atomically: true, encoding: .utf8)
             try "Save this preference\n\n[Project conventions](memory/projects.md)".write(to: memory, atomically: true, encoding: .utf8)
@@ -422,6 +564,7 @@ enum AIWorkspaceTest {
             js("document.querySelector('#sessions .heading button').click()")
             expect("document.querySelector('#sessions .heading button')?.getAttribute('aria-expanded')==='false' && document.querySelector('#sessions .pinned .row')?.offsetHeight>0","pinned chat stays visible when its group collapses")
             js("document.querySelector('#sessions .heading button').click()")
+            expect("Array.from(document.querySelectorAll('#sessions .active')).filter(r=>r.dataset.id===current.id && r.innerText.includes('Pinned note')).length===2", "pinned chat remains selected in the expanded custom group")
             check(controller.pasteboard.string(forType: .string) == "selected text", "copy")
             check(controller.diffWindows.count == 1, "native comparison")
             controller.diffWindows.values.first?.close()
@@ -429,6 +572,10 @@ enum AIWorkspaceTest {
             expect("document.documentElement.lang==='zh-Hans' && !LT.theme.dark", "live language and theme")
             expect("document.querySelector('#sessions .pinned')?.getAttribute('aria-label')==='置顶' && !elById('sessions').innerText.includes('置顶') && !elById('sessions').innerText.includes('Pinned\\n')","accessible pinned label stays visually hidden after locale change")
             screenshot("-light")
+            js("window.showQuota();renderStats()")
+            expect("!elById('metricInfo').hidden && elById('metricInfo').textContent.includes('剩余 80% · 已用 20%') && elById('metricInfo').textContent.includes('CPU 使用率')", "localized usage info survives live refresh")
+            screenshot("-quota")
+            js("window.metric('codex').dispatchEvent(new MouseEvent('mouseleave'));void refresh()")
             js("elById('prompt').value='草稿';elById('prompt').dispatchEvent(new Event('input'))")
             let tabCount = controller.tabs.count
             controller.selectTab(at: tabCount - 2)
@@ -610,13 +757,19 @@ enum AIWorkspaceTest {
             expect("document.querySelector('.jobCard .running') && document.getElementById('title').textContent==='lead-task'","reattach to child without a running lead")
             try Data().write(to:home.appendingPathComponent("hold-child"))
             expect("document.querySelectorAll('.jobCard .jobRow.idle').length===5 && !document.querySelector('.spinner')","reattached child completes once")
+            js("document.querySelector('#sidebar>.splitter').dispatchEvent(new KeyboardEvent('keydown',{key:'Home'}))")
+            expect("document.getElementById('sidebar').offsetWidth===202", "keyboard resizes sidebar")
             let agent = beginHold("hold-reconnect")
+            js("void change(current,{pinned:true})")
+            expect("document.querySelectorAll('#sessions .active .spinner').length===2 && document.querySelector('#sessions .pinned .active')?.dataset.id===current.id", "pin running chat without removing its workspace row")
+            expect("Array.from(document.querySelectorAll('#sessions .heading span')).some(n=>n.textContent==='default') && document.getElementById('cwd').value.endsWith('/Documents/aihub') && Array.from(document.getElementById('cwd').options).filter(o=>o.text==='default').length===1", "default workspace label and deduplicated menu")
             let manager = AIWorkspace.shared.pidForTest
             guard agent > 0, manager > 0 else { print("AI FAIL missing child"); return 1 }
             expect("document.querySelector('#messages .answer strong') && document.querySelector('#messages .answer.plain')?.innerText.includes('In progress') && !document.getElementById('progress').hidden && document.querySelector('#progress time').textContent", "live reply with earlier formatted message and elapsed time")
             expect("document.querySelectorAll('#messages .plan').length===1 && document.querySelector('#messages .plan summary')?.innerText.includes('1/2') && document.querySelector('#messages .tool summary')?.innerText.includes('Check dependencies')", "live plan and latest grouped action")
             js("document.querySelector('#messages .tool summary')?.click()")
             expect("document.querySelector('#messages .tool details[open]')?.innerText.includes('Read project files') && !document.getElementById('messages').textContent.includes('private-fixture')","expand progress without raw thoughts")
+            expect("!document.querySelector('#messages .fork')", "no fork for streaming or intermediate text")
             screenshot("-stream")
             controller.closeTab()
             RunLoop.main.run(until: Date().addingTimeInterval(0.85))
@@ -625,9 +778,25 @@ enum AIWorkspaceTest {
             controller.newPlugin(ai)
             expect("document.getElementById('title').textContent==='hold-reconnect' && document.querySelector('.spinner') && document.getElementById('messages').textContent.includes('In progress')", "reattach to running turn")
             check(controller.tabs.count == before && AIWorkspace.shared.pidForTest == manager && kill(agent, 0) == 0, "same manager and CLI")
+            expect("document.getElementById('sidebar').offsetWidth===202 && paneWidths.sidebar===202", "restore sidebar width after reopening AI Hub")
+            js("document.querySelector('#sidebar>.splitter').dispatchEvent(new MouseEvent('dblclick'))")
             try Data().write(to: home.appendingPathComponent("hold-reconnect"))
             expect("!document.querySelector('.spinner') && document.querySelector('#messages .link') && document.querySelectorAll('article.user').length===1", "finish without replay")
             expect("!document.querySelector('#messages .answer.plain') && document.querySelectorAll('#messages .tool').length===1 && document.querySelectorAll('#messages .answer').length===2 && document.getElementById('progress').hidden","replayed steps and final Markdown exactly once")
+            expect("document.querySelectorAll('#messages .fork').length===1 && document.querySelector('#messages .fork').getAttribute('aria-label')==='从此处分支对话'","one localized fork for the completed answer")
+            js("""
+              window.originID=current.id
+              document.getElementById('prompt').value='source draft'
+              document.getElementById('prompt').dispatchEvent(new Event('input'))
+              document.querySelector('#messages .fork').click()
+            """)
+            expect("current?.forkSource===originID && current.id!==originID && !selected.mode && !loading && !document.getElementById('prompt').value && document.querySelector('.branchOrigin button')?.textContent.includes('hold-reconnect')","open independent branch with a return link")
+            expect("document.getElementById('model').value==='alpha' && document.getElementById('effort').value==='low' && document.querySelectorAll('article.user').length===1 && document.querySelectorAll('#messages .tool').length===1 && !document.querySelector('#messages .retry')","inherit settings and visible history without replay")
+            expect("document.querySelector('#sessions .active')?.innerText.includes('分支') && document.activeElement===document.getElementById('prompt')","select branch and focus composer")
+            expect("document.getElementById('cwd').previousElementSibling.textContent==='default' && !document.querySelector('#sessions .pinned .active')", "branch keeps default directory without inheriting pin")
+            screenshot("-branch")
+            js("document.querySelector('.branchOrigin button')?.click()")
+            expect("current?.id===originID && !loading && document.getElementById('prompt').value==='source draft' && !document.querySelector('.branchOrigin')","return to original chat and recover unsent draft")
             let second = MainWindowController(pasteboard: .withUniqueName())
             second.showWindow(nil)
             second.newPlugin(ai)
@@ -642,6 +811,8 @@ enum AIWorkspaceTest {
             controller.newPlugin(ai)
             expect("document.getElementById('newSession') && !document.getElementById('newSession').disabled && document.querySelector('#sessions .row')", "reopen idle hub")
             let finishing = beginHold("hold-unseen")
+            js("void change(current,{pinned:true})")
+            expect("document.querySelectorAll('#sessions .active .spinner').length===2", "both pinned and workspace rows show progress")
             let finalManager = AIWorkspace.shared.pidForTest
             guard finishing > 0, finalManager > 0 else { print("AI FAIL missing background CLI"); return 1 }
             controller.closeTab()
@@ -649,6 +820,45 @@ enum AIWorkspaceTest {
             check(wait { kill(finalManager, 0) != 0 && kill(finishing, 0) != 0 }, "last background task releases helper")
             controller.newPlugin(ai)
             expect("Array.from(document.querySelectorAll('#sessions .row')).some(n=>n.innerText.includes('hold-unseen') && n.querySelector('.unread'))", "background reply survives process exit")
+            expect("Array.from(document.querySelectorAll('#sessions .row')).filter(n=>n.innerText.includes('hold-unseen') && n.querySelector('.unread')).length===2", "pinned and workspace rows share unread status")
+            js("Array.from(document.querySelectorAll('#sessions > .row')).find(r=>r.innerText.includes('hold-unseen')).firstElementChild.click()")
+            expect("document.querySelectorAll('#sessions .active').length===2 && !document.querySelector('#sessions .active .unread') && !loading", "opening the workspace row clears unread in both places")
+            js("void change(current,{pinned:false})")
+            expect("document.querySelectorAll('#sessions .active').length===1 && !document.querySelector('#sessions .pinned .active')", "unpin keeps the original workspace row")
+            js("""
+              window.addHere=name=>Array.from(document.querySelectorAll('#sessions .heading')).find(n=>n.innerText.includes(name)).querySelector('.addChat').click()
+              window.addHere('default')
+            """)
+            expect("!current && !selected.groupId && selected.cwd===defaultDirectory && document.activeElement===document.getElementById('prompt')","new default workspace draft")
+            js("addHere('Projects')")
+            expect("!current && selected.groupId && selected.cwd.endsWith('练习') && document.getElementById('title').textContent.includes('Projects')","new chat in named group with one working directory")
+            js("document.getElementById('prompt').value='group message';document.getElementById('prompt').dispatchEvent(new Event('input'));document.getElementById('send').click()")
+            expect("current?.groupId===selected.groupId && current?.title==='group message' && !busy(current) && document.querySelector('#messages .fork')","first message created in the selected group")
+            js("document.getElementById('newSession').click()")
+            expect("!current && !selected.groupId && selected.cwd===defaultDirectory","top button resets group and folder")
+            js("""
+                window.recentToggle = ()=>document.querySelector('#sessions .recent .heading button')
+                window.recentIDs = ()=>Array.from(document.querySelectorAll('#sessions .recent .row'),r=>r.dataset.id)
+                ;(async()=>{
+                  const ids=[]
+                  for(let i=0;i<9;i++){
+                    const chat=await LT.ai.request('create',{provider:'dsh',cwd:defaultDirectory,title:'Recent '+i})
+                    ids.unshift(chat.id)
+                  }
+                  await LT.ai.request('update',{id:ids[1],archived:true})
+                  await LT.ai.request('update',{id:ids[2],pinned:true})
+                  ids.splice(1,1)
+                  await refresh()
+                  window.latestChats=ids.slice(0,7)
+                })()
+            """)
+            expect("window.latestChats && recentToggle()?.getAttribute('aria-expanded')==='false' && recentIDs().length===0 && !document.querySelector('.recent .addChat') && !document.querySelector('#sessions .recent ~ .heading .addChat')", "recent follows workspaces and starts collapsed")
+            js("recentToggle().click()")
+            expect("recentToggle().getAttribute('aria-expanded')==='true' && recentIDs().join()===latestChats.join()", "seven latest chats, newest first, excluding archived and without duplicate pins")
+            js("document.querySelector('.recent .row button').click()")
+            expect("current?.id===latestChats[0] && !loading && document.querySelector('.recent .active')?.dataset.id===current.id", "open existing chat from recent")
+            js("recentToggle().click()")
+            expect("recentIDs().length===0 && current?.id===latestChats[0] && document.querySelector('#sessions > .active')?.dataset.id===current.id", "collapse recent without disturbing workspace or current chat")
             try library.update(ai) { $0.enabled = false }
             check(AIWorkspace.activity == nil && oldPage?.webView == nil, "deactivation")
             let disabled = MainWindowController(pasteboard: .withUniqueName())

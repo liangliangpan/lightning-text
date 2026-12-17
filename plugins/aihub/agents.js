@@ -484,7 +484,7 @@ const crew = (() => {
           current = await api('create',{...edited(),title,...selection()})
           $('welcome').hidden = true
           $('search').value = ''
-          collapsed.delete(current.cwd)
+          collapsed.delete(current.groupId ? 'g'+current.groupId : current.cwd)
         }
         const result = await api('agentRun',{id:current.id,agents:chosen,query})
         if (clear) {
@@ -607,6 +607,7 @@ const crew = (() => {
     panelMode(false)
     if (narrow()) toggleSidebar(false)
     $('preview').hidden = false
+    layoutPanes()
     $('togglePreview').setAttribute('aria-pressed','true')
     $('filesTab').setAttribute('aria-pressed','false')
     $('tasksTab').setAttribute('aria-pressed','true')

@@ -719,7 +719,7 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 仅启用并打开内置 AI Hub 时，宿主才为它的主页面提供 `LT.ai`。其他插件中该值为 `undefined`，伪造原生请求会收到 `PERMISSION_DENIED`。可在第 1 节的示例工具中用 `LT.log.info(String(typeof LT.ai))` 检查隔离效果。官方源码见 [aihub](https://github.com/liangliangpan/lightning-text/blob/main/plugins/aihub/manifest.json)。
 
 - `LT.ai.request(action, options)` 返回 Promise。`state`、`history` 和 `stats` 返回本地数据，`create`、`send`、`cancel`、`approve` 管理会话与授权。`LT.ai.on(callback)` 订阅消息、状态、用量、授权和可见性变化，返回取消订阅函数。该通道属于内置实现，不接受任意命令或 SQL。
-- 宿主只允许使用当前项目和用户通过 `pickDirectory` 选择的目录。点击本地链接后，`preview` 按会话目录读取不超过 1 MiB 的 UTF-8 文本，拒绝越界、符号链接和远程 URL。Markdown 转为页面节点，原始 HTML 按文本显示。用户还可以主动选择文件、附加编辑器内容或 Git 差异，在发送前查看和编辑。对比和新建标签都不改写源文档。
+- 工作目录可选 default、当前项目和用户通过 `pickDirectory` 选择的目录。侧栏预览接口 `preview` 按会话目录读取不超过 1 MiB 的 UTF-8 文本，拒绝越界、符号链接和远程 URL。Markdown 转为页面节点，原始 HTML 按文本显示。用户还可以主动选择文件、附加编辑器内容或 Git 差异，在发送前查看和编辑。对比和新建标签都不改写源文档。
 - 工作目录约束用于 AI Hub 的预览和会话选择。外部 CLI 按自身配置执行，可能联网和访问文件。只在可信目录使用，逐项检查代理提出的授权。Codex 使用 app-server，DeepSeek Harness、Qoder 和 Antigravity 使用 ACP。登录与额度由各 CLI 管理。
 - 历史、会话标识、工作目录、分组、已建会话草稿和模型选项存入 `~/.lightning-text/aihub/workspace.sqlite3`。本地数据库未加密。删除会话仅清理本地副本。单条发送与草稿上限 512 KiB，默认每页 60 条，最多同时处理 8 个请求回合。
 - 失败时请求会拒绝并返回错误，例如 `AI_DIRECTORY_REQUIRED`（目录无效）、`AI_PROVIDER_UNAVAILABLE`（CLI 不可用）、`AI_BUSY`（忙）、`AI_PERMISSION_EXPIRED`（审批失效）、`AI_LIMIT`（超限）或 `AI_STORAGE_ERROR`（本地存储错误）。停用插件会断开当前客户端，未完成的请求可收到 `SERVICE_CLOSED`。
@@ -762,6 +762,20 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 
 私有接口沿用 API 2 清单、权限与第三方访问限制。窗口恢复只记录 AI Hub 标签和本地会话 ID。ID 为空时显示新对话，停用插件时跳过该标签。恢复历史不会重新发送请求。
 
-- `state` 和 `stats` 的 `chatModes` 列出主会话模式。选择「运行模式 → 完全访问」、确认权限后发送消息，使用 `mode: "full-access"`。空值恢复默认模式。子任务权限继续按上节单独配置。
+- `state` 和 `stats` 的 `chatModes` 列出主会话模式。完全访问使用 `mode: "full-access"`，空字符串使用智能体默认模式。子任务权限继续按上节单独配置。
 - Codex 使用 `danger-full-access` 和 `never`。Qoder 需返回 `yolo` 等对应的 ACP 模式。DSH 仅在当前进程设置 `DSH_PERMISSION_MODE`。Antigravity 使用 `agy acp --dangerously-skip-permissions`。变更进程启动权限时需要恢复原生会话。无法续聊或应用模式时会报错。不会修改 CLI 的持久配置。
 - 在可信目录中让智能体列出文件并总结。每条 `message` 替换相同序号的内容。除正文和工具记录外，还可收到 `commentary`、`summary` 和 `plan` 角色。临时 `activity` 事件包含阶段和输出字节数。重连时 `history` 可包含 `activity` 和 `activeSeq`。只使用公开摘要，不保存原始推理和命令输出。
+
+### 11.5 AI Hub 1.6 工作目录、置顶和对话分支
+
+沿用 API 2 清单、SDK 和权限。以下字段和操作仅限内置 AI Hub，不向第三方插件开放。
+
+- 新建对话时，目录菜单首项为 `default`。私有 `state.defaultDirectory` 返回 `~/Documents/aihub/` 的绝对路径。`create` 省略 `cwd` 时使用此目录，首次使用时才创建。目录不可用时返回 `AI_DEFAULT_DIRECTORY`，可在菜单中另选目录。已有会话的 `cwd` 保持不变。
+- 置顶后，同一会话 ID 同时出现在顶部和原工作区或分组中。折叠分组不影响顶部入口，取消置顶只移除顶部入口。
+- 向智能体提问两次，在第一条已完成回复下点击「从此处分支对话」。新会话只显示截至该回复的历史，点击分支来源可以返回。成功完成时，`done.forkableSeq` 标记可分支的最终回复，历史记录中对应消息含 `forkable`。调用 `fork` 并传入 `{id,seq,title}`，返回 `{id,resetAccess}`。无效的分支点返回 `AI_INVALID_REQUEST`。新会话的 `forkSource` 和 `forkSeq` 分别表示来源会话和分支内的本地分界序号。
+- 分支保留目录、分组、智能体、模型和思考强度，旧记录采用原会话最后保存的配置。完全访问权限和协作授权需重新确认。创建分支不发送请求。首次续聊时，Codex 优先使用经校验的原生分支，无法验证分界或使用其他智能体时，在新会话中将此前记录作为引用上下文提供。引用超过 16 MiB 时返回 `AI_BRANCH_TOO_LARGE`，本地历史仍可查看。
+- 拖动侧栏或预览面板的分隔线，松开后通过私有操作 `paneWidth` 保存 `{pane,width}`。仅接受 `sidebar` 或 `preview`，宽度为 0 到 65535 的整数，0 恢复默认值。非法参数返回 `AI_INVALID_REQUEST`。`recall.paneWidths` 返回保存的宽度，配置保存在本机应用偏好中。
+- 悬停智能体可查看 CPU 使用率、驻留内存和已上报的额度详情。进度条显示 `quotas[].remaining`，重置时间使用本地时间。DSH 优先使用用户或系统「应用程序」内 DeepSeek Harness 的 `Contents/Resources/runtime/cli/bin/dsh`，不可执行时回退到全局命令。
+- 点击回复中的本地文档链接时，私有 `openDocument` 接受 `{id,path,preferPanel}`。Markdown 默认在 LightningText 窗口中预览，按 Option 点击可在工作目录内使用右侧预览。HTML 交给系统默认浏览器。其他本地文件在目录内沿用 `preview`，目录外由原生窗口打开。独立打开仅返回 `{opened:true}`，不向页面返回文件内容。远程地址和无效目标返回 `PERMISSION_DENIED` 或 `READ_FAILED`，启动失败返回 `OPEN_FAILED`。原有读取、附加上下文与对比权限保持不变。
+- 从构建号 31 起，新建主会话预选 `defaultChatMode`。省略 `create.mode` 时使用 `full-access`，可无需逐次确认执行命令、联网和跨目录写入。明确传入空字符串可选用智能体默认模式。现有会话、分支和子任务均不自动提权。Qoder 未提供兼容模式时停止发送并显示原因。
+- 仅内置 AI Hub 的 `LT.ai.fonts` 提供只读的 `{editor,ui}`。界面字号或编辑器字号变化时，`LT.ai.on` 收到 `{type:"fonts",fonts}`。输入框中按 ⌘+、⌘− 或 ⌘0 可调用原生字号命令。私有 `adjustFont` 仅接受当前 AI Hub 的 `step` 参数 `larger`、`smaller` 或 `reset`，非法值返回 `AI_INVALID_REQUEST`。第三方插件权限不变。
