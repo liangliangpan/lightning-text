@@ -242,6 +242,8 @@ def fake_acp(agy=False):
         time.sleep(0.4)
         print('device code must stay private')
         sys.exit(1 if (Path(os.environ['HOME']) / 'fail').exists() else 0)
+    if sys.argv[2:3] == ['--acp'] and (home/'qoder-tier').exists():
+        return qoder_tier()
     # dsh advertises configOptions grouped by provider; exercise loadSession
     # and legacy selectors separately for compatibility with other ACP agents.
     overlay = sys.argv[2:4] == ['acp', '--patch']
@@ -1018,6 +1020,74 @@ def check_catalog(client, root):
     assert not list(root.glob('lt-catalog-*'))
 
 
+def qoder_tier():
+    # Qoder can have a working built-in tier even if availableModels is empty.
+    name = sys.argv[4] if sys.argv[3:4] == ['--model'] else 'auto'
+    assert name in ('auto','ultimate')
+    level = 'xhigh'
+    sid = 'native-qoder'
+    def config():
+        items = [dict(id='model', category='model', currentValue=name, options=[])]
+        if name == 'ultimate':
+            items.append(dict(id='reasoning_effort', category='thought_level', currentValue=level,
+                              options=[dict(value=v) for v in ('xhigh','high','low','max','medium')]))
+        return dict(configOptions=items)
+    for line in sys.stdin:
+        r = json.loads(line)
+        method, params = r['method'],r['params']
+        if method=='initialize':
+            result = dict(protocolVersion=1,agentInfo=dict(name='qoder-cli'),agentCapabilities=dict(sessionCapabilities=dict(resume={})))
+        elif method in ('session/new','session/resume'):
+            if method=='session/resume': assert params['sessionId']==sid
+            result = dict(config(),sessionId=sid)
+        elif method=='session/set_config_option':
+            assert params['configId']=='reasoning_effort' and name=='ultimate'
+            if params['value']!='max': level=params['value']  # exercise a rejected change
+            result=config()
+        elif method=='session/prompt':
+            assert not Path.cwd().name.startswith('lt-catalog-')
+            msg=name+' / '+(level if name!='auto' else 'default')
+            update=dict(sessionUpdate='agent_message_chunk',content=dict(type='text',text=msg))
+            print(json.dumps(dict(method='session/update',params=dict(sessionId=sid,update=update))),flush=True)
+            result=dict(stopReason='end_turn')
+        else: raise AssertionError(method)
+        print(json.dumps(dict(id=r['id'],result=result)),flush=True)
+
+
+def check_qoder_efforts(binary, root, path):
+    marker = root/'qoder-tier'
+    marker.touch()
+    try:
+        with Service(binary,root,'qoder-levels') as client:
+            def catalog():
+                for _ in range(125):
+                    info=next(p for p in client.call('stats')['providers'] if p['id']=='qoder')
+                    if not info.get('discovering'): return info
+                    time.sleep(.04)
+                raise AssertionError('Qoder probe timed out')
+            call=client.call
+            call('stats',refresh=True)
+            info=catalog()
+            assert info['models']==['auto','ultimate'] and info['modelEfforts']=={'auto':[]}
+            call('stats',qoderModel='--unknown',error='AI_INVALID_REQUEST')
+            call('stats',qoderModel='ultimate')
+            levels=catalog()['modelEfforts']
+            assert levels==dict(auto=[],ultimate=['low','medium','high','xhigh','max'])
+            assert not call('state')['sessions']
+            cwd=call('addDirectory',path=path)['path']
+            sid=call('create',provider='qoder',cwd=cwd,mode='')['id']
+            for model,effort,expected in [('auto','','default'),('ultimate','high','high'),
+                                          ('ultimate','low','low'),('ultimate','','xhigh'),('auto','','default')]:
+                call('send',id=sid,model=model,effort=effort,text='check')
+                assert client.event('done')['status']=='idle',call('history',id=sid)
+                assert call('history',id=sid)['messages'][-1]['text']==model+' / '+expected
+            call('send',id=sid,model='ultimate',effort='max',text='reject mismatched acknowledgement')
+            assert client.event('done')['status']=='error'
+            assert 'did not apply' in call('history',id=sid)['messages'][-1]['text']
+    finally:
+        marker.unlink()
+
+
 def check_questions(binary, root, path):
     with Service(binary, root, 'questions') as client:
         call = client.call
@@ -1292,6 +1362,7 @@ def check(binary, root):
         assert client.call('state')['sessions'][0]['unread'] > 0
     check_dsh_discovery(binary)
     check_questions(binary, root, path)
+    check_qoder_efforts(binary, root, path)
     check_steering(binary, root, path)
     check_branches(binary, root, path)
     (root/'empty').touch()

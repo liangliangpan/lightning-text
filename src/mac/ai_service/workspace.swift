@@ -113,6 +113,10 @@ final class AIWorkspace {
     private func choices(_ details: Object) -> Object {
         var result = Object()
         for key in ["models", "modes", "efforts"] { result[key] = details[key] as? [String] }
+        if details["id"] as? String == "qoder" {
+            result["preferredModel"] = details["preferredModel"] as? String
+            result["qoderModelFlag"] = details["qoderModelFlag"] as? Bool
+        }
         result["modelEfforts"] = details["modelEfforts"] as? [String: [String]]
         result["modelLabels"] = details["modelLabels"] as? [String: String]
         return result
@@ -120,9 +124,19 @@ final class AIWorkspace {
 
     private func cacheChoices(_ id: String) {
         guard let details = providers.list().first(where: { $0["id"] as? String == id }) else { return }
-        // Fresh capabilities replace the previous snapshot, including removed selectors.
+        // A Qoder probe can return just one model's reasoning levels without
+        // a catalog. Preserve other models until a full refresh replaces them.
+        var current = choices(details)
+        if id == "qoder", let prior = cachedChoices[id] {
+            if (current["models"] as? [String] ?? []).isEmpty {
+                for key in ["models", "modelLabels"] { current[key] = prior[key] }
+            }
+            if let old = prior["modelEfforts"] as? [String:[String]],
+               let levels = current["modelEfforts"] as? [String:[String]] {
+                current["modelEfforts"] = old.merging(levels) { _, new in new }
+            }
+        }
         cachedChoices[id] = nil
-        let current = choices(details)
         guard let data = try? JSONSerialization.data(withJSONObject: current, options: [.sortedKeys]),
               data.count <= 128 * 1024 else { return }
         _ = try? store.run("""
@@ -135,11 +149,22 @@ final class AIWorkspace {
         providers.list().compactMap { provider in
             guard provider["available"] as? Bool == true else { return nil }
             guard let id = provider["id"] as? String, let prior = cachedChoices[id] else { return provider }
-            return provider.merging(prior) { live, _ in live }
+            var merged = provider.merging(prior) { live, _ in live }
+            if id == "qoder", let saved = prior["modelEfforts"] as? [String:[String]],
+               let live = provider["modelEfforts"] as? [String:[String]] {
+                merged["modelEfforts"] = saved.merging(live) { _, current in current }
+            }
+            return merged
         }.map { (item: Object) -> Object in
             var result = item
             if item["id"] as? String == "dsh" { providers.includeDesktop(in: &result) }
-            if (item["models"] as? [String] ?? []).isEmpty, let current = item["currentModel"] as? String {
+            let models = item["models"] as? [String] ?? []
+            // Qoder can report only Auto, including in a cached catalog.
+            // Ultimate is a built-in, opt-in CLI tier.
+            if item["qoderModelFlag"] as? Bool == true,
+               item["preferredModel"] as? String == "auto", models.isEmpty || models == ["auto"] {
+                result["models"] = ["auto","ultimate"]
+            } else if models.isEmpty, let current = item["currentModel"] as? String {
                 result["models"] = [current]
             }
             // Keep child policy tied to advertised capabilities. Main chats
@@ -222,6 +247,13 @@ final class AIWorkspace {
         case "qoderLogin": try providers.signIn()
         case "antigravityLogin": try providers.signInAntigravity()
         case "stats":
+            if let model = options["qoderModel"] as? String {
+                let provider = providerList().first { $0["id"] as? String == "qoder" }
+                guard provider?["qoderModelFlag"] as? Bool == true,
+                      (provider?["models"] as? [String])?.contains(model) == true,
+                      model.utf8.count <= 256, !model.hasPrefix("-") else { throw WorkspaceError.invalid }
+                return ["deferred": !providers.discoverQoderEfforts(model)]
+            }
             if options["refresh"] as? Bool == true { providers.refresh(automatic: options["automatic"] as? Bool == true) }
             return ["providers": providerList()]
         case "addDirectory": return ["path": try addDirectory(string(options, "path", max: 1024))]

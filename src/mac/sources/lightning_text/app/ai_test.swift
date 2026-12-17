@@ -137,6 +137,7 @@ enum AIWorkspaceTest {
                 m=r.get('method')
                 answer={}
                 if m=='initialize': answer={'protocolVersion':1,'agentCapabilities':{'sessionCapabilities':{'resume':{}},'promptCapabilities':{'image':True}}}
+                if m=='initialize' and '--acp' in sys.argv: answer['agentInfo']={'name':'qoder-cli'}
                 if m in ('session/new','session/resume'):
                     resumed=m=='session/resume'
                     if resumed: assert r['params']['sessionId']=='demo'
@@ -144,6 +145,11 @@ enum AIWorkspaceTest {
                     answer=dict(sessionId='demo',configOptions=[
                       dict(id='model',category='model',currentValue=models[0],options=[dict(value=x,name=x) for x in models]),
                       dict(id='effort',category='thought_level',currentValue='low',options=[dict(value=x,name=x) for x in ('low','high')])])
+                    if '--acp' in sys.argv:
+                        if '--model' in sys.argv:
+                            answer['configOptions'][0]['currentValue']=sys.argv[sys.argv.index('--model')+1]
+                        if answer['configOptions'][0]['currentValue']=='q-one':
+                            answer['configOptions'].pop()
                 if m=='session/prompt':
                     context, user, *images = r['params']['prompt']
                     if '[Local image]' in user['text']:
@@ -388,11 +394,28 @@ enum AIWorkspaceTest {
             expect("elById('cwd').value.endsWith('/Documents/aihub') && elById('cwd').options[0].text==='default' && elById('cwd').previousElementSibling.textContent==='default' && elById('cwd').lastElementChild.value==='+'", "default directory and add directory")
             js("elById('modelChoice').click()")
             expect("!elById('picker').hidden && document.querySelectorAll('#harnesses button').length===4 && document.querySelectorAll('#choiceList button').length>1 && [...document.querySelectorAll('#controls select')].every(o=>!o.offsetWidth)", "combined model picker with four harnesses and no native popups")
+            js("document.querySelector('#harnesses [data-provider=codex]').click()")
+            expect("""
+                ['#harnesses','#choiceList'].every(s=>{
+                  const svg=document.querySelector(s+' svg[data-harness=codex]')
+                  return svg?.viewBox.baseVal.width===716 && getComputedStyle(svg).stroke==='none' &&
+                    getComputedStyle(svg).fill==='rgb(255, 255, 255)' && svg.firstChild.getBoundingClientRect().width>=15
+                })
+                ""","dark Codex picker uses the white OpenAI mark in both columns")
+            screenshot("-codex")
             js("document.querySelector('#harnesses [data-provider=qoder]').click()")
             expect("[...elById('choiceList').children].every(b=>b.querySelector('svg[data-harness=qoder]') && b.textContent.startsWith('(Qoder) '))", "each model row includes its harness icon and prefix")
             screenshot("-picker")
             js("elById('filterChoices').value='q-two';elById('filterChoices').dispatchEvent(new Event('input'));elById('filterChoices').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))")
             expect("elById('picker').hidden && selected.provider==='qoder' && selected.model==='q-two' && document.querySelector('#modelChoice>svg[data-harness=qoder]') && document.querySelector('#modelChoice>span').textContent.includes('(Qoder)')", "select harness and model together by keyboard")
+            expect("!elById('effort').disabled && [...elById('effort').options].map(o=>o.value).join()===',low,high'", "Qoder loads per-model levels before sending")
+            js("elById('effort').parentElement.click()")
+            expect("!elById('picker').hidden && elById('choiceList').lastChild.textContent.includes('high')","Qoder reasoning picker opens")
+            screenshot("-effort")
+            js("elById('choiceList').lastChild.click()")
+            expect("selected.effort==='high' && modelOptions().effort==='high'", "send the selected Qoder effort")
+            js("elById('modelChoice').click();document.querySelector('#harnesses [data-provider=qoder]').click();elById('choiceList').children[1].click()")
+            expect("selected.model==='q-one' && !selected.effort && elById('effort').disabled", "Qoder model without levels clears the old choice")
             js("elById('cwd').parentElement.click()")
             expect("!elById('picker').hidden && elById('harnesses').hidden && document.querySelector('#choiceList button[aria-selected=true] svg')", "custom folder list shows selected entry")
             js("picker.close()")
@@ -545,6 +568,18 @@ enum AIWorkspaceTest {
             expect("document.querySelector('#sessions .row .spinner') && !elById('newSession').disabled", "running session spinner")
             js("elById('newSession').click()")
             expect("document.querySelector('#sessions .row .unread') && !document.querySelector('#sessions .spinner')", "unread completion outside active session")
+            js("window.searchButton=elById('toggleSearch');window.searchInput=elById('search')")
+            expect("elById('addGroup').nextElementSibling===searchButton && searchButton.getAttribute('aria-expanded')==='false' && !searchInput.getClientRects().length", "conversation search collapsed after new group by default")
+            js("searchButton.click()")
+            expect("document.activeElement===searchInput && searchInput.getClientRects().length && searchButton.getAttribute('aria-expanded')==='true' && getComputedStyle(searchButton).color!==getComputedStyle(elById('addGroup')).color", "search opens with focus and highlights its icon")
+            js("searchInput.value='no-session-has-this-name';searchInput.dispatchEvent(new Event('input'))")
+            expect("!sessions.length && document.querySelector('#sessions .note')", "filter the conversation list")
+            js("searchButton.click()")
+            expect("searchButton.getAttribute('aria-expanded')==='false' && !searchInput.value && !searchInput.getClientRects().length && document.querySelector('#sessions .row .unread')", "closing search restores all conversations and unread state")
+            js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'f',metaKey:true}))")
+            expect("document.activeElement===searchInput && searchButton.getAttribute('aria-expanded')==='true'", "Command-F opens hidden search")
+            js("searchInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
+            expect("document.activeElement===searchButton && elById('searchBox').hidden", "Escape closes search and restores focus")
             js("window.projectAdd=()=>document.querySelector('#sessions .heading .addChat');projectAdd()?.focus()")
             expect("projectAdd()?.getAttribute('aria-label').includes('练习') && (projectAdd().focus(),document.activeElement===projectAdd()) && !document.querySelector('#sessions .pinned .addChat')", "workspace add icon on keyboard focus")
             js("document.querySelector('#sessions .heading button').click()")
@@ -606,7 +641,7 @@ enum AIWorkspaceTest {
             js("document.querySelector('#messages .answer .link')?.dispatchEvent(new MouseEvent('click',{altKey:true}))")
             expect("document.querySelector('#previewBody h1')?.textContent==='Local note' && !document.querySelector('#previewBody script')", "safe Markdown")
             screenshot("-preview")
-            js("window.fontChat=current.id;window.priorAnswer=document.querySelector('#messages .answer');elById('prompt').value='font draft';elById('prompt').focus()")
+            js("elById('toggleSearch').click();window.fontChat=current.id;window.priorAnswer=document.querySelector('#messages .answer');elById('prompt').value='font draft';elById('prompt').focus()")
             SettingsStore.shared.mutate { $0.fontSize = 21.5; $0.uiFontSize = 16 }
             expect("fontOf('#prompt')===21.5 && fontOf('#messages article.assistant')===21.5 && fontOf('#messages article.user')===21.5 && fontOf('#previewBody')===21.5 && fontOf('#messages pre')>19 && fontOf('#sessions .row button')===19.25 && fontOf('#search')===18.75 && fontOf('#hubSettings')===18.75 && fontOf('.metrics b')===18.75 && fontOf('#sessions .heading')===17.75 && fontOf('#panelTabs button')===18.75", "live text, code, sidebar and preview sizes")
             screenshot("-fonts")
@@ -619,7 +654,7 @@ enum AIWorkspaceTest {
             js("zoomKey('0')")
             expect("fontOf('#prompt')===14 && fontOf('#newSession')===16 && fontOf('.metrics b')===15 && current.id===fontChat && elById('prompt').value==='font draft' && priorAnswer===document.querySelector('#messages .answer')", "Command-zero resets without losing draft or reloading the page")
             check(SettingsStore.shared.settings.fontSize == 14, "the app receives the font commands")
-            js("elById('prompt').value=''")
+            js("elById('toggleSearch').click();elById('prompt').value=''")
             SettingsStore.shared.mutate { $0.uiFontSize = 13 }
             expect("fontOf('#newSession')===13","restore control size")
             js("""
@@ -931,6 +966,7 @@ enum AIWorkspaceTest {
             js("window.q=id=>document.getElementById(id)")
             js("q('newSession').click();q('provider').value='codex';q('provider').dispatchEvent(new Event('change'));q('prompt').value='请问我两个问题';q('prompt').dispatchEvent(new Event('input'));q('send').click()")
             expect("current?.status==='waiting' && q('permission').querySelectorAll('fieldset').length===2 && q('permission').textContent.includes('Mint') && q('permission').querySelector('.submitAnswer').disabled","Codex questions with no implicit selection")
+            expect("getComputedStyle(q('modelChoice').querySelector('svg[data-harness=codex]')).fill==='rgb(0, 0, 0)'", "light Codex model trigger uses the black mark")
             js("window.askChat=current.id; q('newSession').click()")
             expect("!current && q('permission').hidden && q('sessions').querySelector('.needsAnswer')","other chats remain usable during a question")
             js("void openSession(askChat)")

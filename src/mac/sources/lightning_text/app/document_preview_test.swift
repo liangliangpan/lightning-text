@@ -236,11 +236,82 @@ enum DocumentPreviewTest {
                       window.tables=document.querySelectorAll('table')
                       window.expandTable=document.querySelector('.lt-table-expand')
                       window.hover=t=>t.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}))
+                      window.sendPointer=(el,type,x)=>el.dispatchEvent(new PointerEvent(type,
+                        {bubbles:true,pointerId:42,button:0,clientX:x}))
+                      window.dragColumn=(el,delta)=>{
+                        sendPointer(el,'pointerdown',300)
+                        sendPointer(el,'pointermove',300+delta)
+                        sendPointer(el,'pointerup',300+delta)
+                      }
                       tables[0].scrollIntoView()
                       hover(tables[0])
                       return tables.length===3 && expandTable.hidden
                     })()
                     """), "no table action without horizontal overflow")
+                check(rendered("""
+                    (() => {
+                      window.small=tables[0]
+                      window.smallWidth=(i=0,row=0)=>small.rows[row].cells[i].getBoundingClientRect().width
+                      window.inlineGrip=small.querySelector('.lt-column-grip')
+                      window.natural=[smallWidth(),smallWidth(1)]
+                      const r=small.rows[0].cells[0].getBoundingClientRect()
+                      return !small.querySelector('colgroup') && inlineGrip.offsetWidth>=8 &&
+                        [-3,0,3].every(dx=>document.elementFromPoint(r.right+dx,r.top+r.height/2)===inlineGrip) &&
+                        getComputedStyle(inlineGrip).cursor==='col-resize'
+                    })()
+                    """), "ordinary table separator is hit-testable without changing automatic layout")
+                check(rendered("(sendPointer(inlineGrip,'pointerdown',300),sendPointer(inlineGrip,'pointermove',440),true)") &&
+                      rendered("""
+                        Math.abs(smallWidth()-natural[0]-140)<2 && Math.abs(smallWidth(1)-natural[1])<2 &&
+                        Math.abs(smallWidth(0,1)-smallWidth())<1 && expandTable.hidden
+                        """), "drag an inline column independently and keep body cells aligned")
+                snapshot("-inline")
+                check(rendered("(sendPointer(inlineGrip,'pointermove',492),sendPointer(inlineGrip,'pointerup',498),hover(document.body),true)") &&
+                      rendered("Math.abs(smallWidth()-natural[0]-198)<2 && !small.querySelector('.lt-column-grip')"),
+                      "inline pointer-up commits the last movement and the width survives mouse exit")
+                check(rendered("""
+                    (() => {
+                      hover(small.rows[0].cells[0])
+                      inlineGrip=small.querySelector('.lt-column-grip')
+                      dragColumn(inlineGrip,-80)
+                      return true
+                    })()
+                    """) && rendered("Math.abs(smallWidth()-natural[0]-118)<2"), "drag left after revisiting the table")
+                check(rendered("(dragColumn(inlineGrip,1000),true)") &&
+                      rendered("""
+                        !expandTable.hidden && small.parentElement.scrollWidth>small.parentElement.clientWidth &&
+                        document.documentElement.scrollWidth===document.documentElement.clientWidth
+                        """), "widening an ordinary table creates table-local overflow and an expand button")
+                check(rendered("""
+                    (() => {
+                      small.parentElement.scrollLeft=95
+                      expandTable.click()
+                      return !!document.querySelector('.lt-table-scroll .lt-column-grip')
+                    })()
+                    """) && rendered("""
+                    (() => {
+                      document.querySelector('.lt-table-close')?.click()
+                      return small.parentElement.scrollLeft===95 && Math.abs(smallWidth()-natural[0]-1118)<2
+                    })()
+                    """), "expanding and restoring a resized inline table preserves widths and scroll")
+                check(rendered("""
+                    (() => {
+                      hover(small)
+                      inlineGrip=small.querySelector('.lt-column-grip')
+                      inlineGrip.dispatchEvent(new MouseEvent('dblclick'))
+                      return !small.querySelector('colgroup') && small.parentElement===document.body &&
+                        Math.abs(smallWidth()-natural[0])<1 && expandTable.hidden
+                    })()
+                    """), "reset the last inline width to restore responsive layout")
+                check(rendered("""
+                    (() => {
+                      sendPointer(inlineGrip,'pointerdown',300)
+                      sendPointer(inlineGrip,'pointermove',480)
+                      sendPointer(inlineGrip,'pointercancel',480)
+                      return Math.abs(smallWidth()-natural[0])<1 && !small.querySelector('colgroup') &&
+                        !document.body.classList.contains('lt-resizing')
+                    })()
+                    """), "cancel a first inline resize without leaving fixed columns")
                 check(rendered("""
                     (() => {
                       window.wideTable=tables[1]
@@ -251,6 +322,19 @@ enum DocumentPreviewTest {
                         b.right>=r.left && b.right<=r.left+12 && Math.abs(b.top-r.top)<10
                     })()
                     """), "floating action at the upper left of an overflowing table")
+                check(rendered("""
+                    (() => {
+                      wideTable.scrollLeft=84
+                      const col=wideTable.rows[0].cells[2], tail=wideTable.rows[0].cells[17]
+                      const w=col.offsetWidth, last=tail.offsetWidth
+                      const handle=col.querySelector('.lt-column-grip')
+                      dragColumn(handle,-40)
+                      const ok=Math.abs(col.offsetWidth-w+40)<2 && Math.abs(tail.offsetWidth-last)<2 &&
+                        wideTable.parentElement.scrollLeft===84 && !expandTable.hidden
+                      handle.dispatchEvent(new MouseEvent('dblclick'))
+                      return ok && wideTable.scrollLeft===84 && !wideTable.querySelector('colgroup')
+                    })()
+                    """), "resize an already scrolled inline table without losing offscreen column widths")
                 check(rendered("(hover(expandTable.querySelector('path')), !expandTable.hidden)"),
                       "the floating action remains visible while moving onto its icon")
                 snapshot("-hover")
@@ -294,19 +378,12 @@ enum DocumentPreviewTest {
                     (() => {
                       window.cellWidth=(i,row=0)=>wideTable.rows[row].cells[i].getBoundingClientRect().width
                       window.grip=wideTable.rows[0].cells[4].querySelector('.lt-column-grip')
-                      window.sendPointer=(el,type,x)=>el.dispatchEvent(new PointerEvent(type,
-                        {bubbles:true,pointerId:42,button:0,clientX:x}))
-                      window.dragColumn=(el,delta)=>{
-                        sendPointer(el,'pointerdown',300)
-                        sendPointer(el,'pointermove',300+delta)
-                        sendPointer(el,'pointerup',300+delta)
-                      }
                       window.beforeWidths=[cellWidth(4),cellWidth(5),rail.scrollWidth]
                       return grip.offsetWidth>=8 && getComputedStyle(grip).cursor==='col-resize' &&
                         wideTable.querySelectorAll('.lt-column-grip').length===18 &&
                         !tables[0].querySelector('.lt-column-grip')
                     })()
-                    """), "only expanded table headers have draggable edges")
+                    """), "expanded view has one handle per column and no stale inline controls")
                 check(rendered("(sendPointer(grip,'pointerdown',300),sendPointer(grip,'pointermove',396),true)") &&
                       rendered("""
                         Math.abs(cellWidth(4)-beforeWidths[0]-96)<2 && Math.abs(cellWidth(5)-beforeWidths[1])<2 &&

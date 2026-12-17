@@ -815,3 +815,11 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 - 在运行中的 DeepSeek Harness 任务里，智能体有权执行命令时可调用 `aihub ask '选择颜色？' 绿色 蓝色 --json`。省略选项可自由填写。该本地命令不授予委派权限，请勿用于凭据或工具授权。如果无法执行命令，仍可在对话里直接提问。
 - 过期、重复或类型不匹配的请求返回 `AI_PERMISSION_EXPIRED`。字段无效返回 `AI_INVALID_REQUEST`。回答超过 64 KiB 返回 `AI_LIMIT`。本地命令忙碌或未授权可返回 `AI_BUSY` 或 `AI_COLLAB_DENIED`。
 - 用户消息的 `sentAt` 为 Unix 时间戳（秒）。完成回复的 `done.timing` 可包含 `seq`、`sentAt` 和耗时 `elapsed`（秒）。查询历史和创建分支时保留这些可选值。中途追加指令沿用本轮计时。旧记录缺失的值不返回。
+
+### 11.10 AI Hub 1.10 按模型选择 Qoder 思考强度
+
+仅内置 AI Hub 使用此扩展。API 2 清单、公共 SDK 和插件权限保持不变。
+
+- 在模型菜单中选择 Qoder 的 **Ultimate**。若 `qoderModelFlag` 为真，页面可按需调用 `LT.ai.request('stats',{qoderModel:'ultimate'})`。模型必须在当前 Qoder 的 `models` 中，错误的模型名返回 `AI_INVALID_REQUEST`。返回的 `deferred` 为真表示本次未安排新的查询，例如已有查询在运行。
+- 收到 `state` 事件后重新读取 `providers`。默认模型为 `preferredModel`。按模型 ID 从 `modelEfforts` 读取思考强度，空数组表示该模型未提供档位。查询可能在 Qoder 留下空会话，过程中不发送聊天内容。
+- 支持 `--model` 的 Qoder CLI 仅为当前会话指定模型。更换模型时恢复原会话，发送前通过 ACP 设置所选强度。若 CLI 报告的档位不符，停止发送并提示刷新模型。
