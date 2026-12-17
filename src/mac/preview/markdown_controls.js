@@ -176,6 +176,27 @@
         }
     };
 
+    // In WebKit even a small horizontal delta can latch a whole gesture to
+    // a wide table. Handle both axes from the first event so changing from
+    // sideways to vertical still scrolls the page. Only the hovered, purely
+    // horizontal viewport needs a non-passive listener.
+    let wheelBox;
+    function scrollTable(event) {
+        if (!event.cancelable || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey ||
+            event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL) return;
+        const {deltaX, deltaY} = event;
+        if (!deltaX && !deltaY) return;
+        event.preventDefault();
+        if (Math.abs(deltaY) >= Math.abs(deltaX)) window.scrollBy(0, deltaY);
+        else event.currentTarget.scrollBy(deltaX, 0);
+    }
+    function watchWheel(box) {
+        if (box === wheelBox) return;
+        wheelBox?.removeEventListener("wheel", scrollTable);
+        wheelBox = box;
+        wheelBox?.addEventListener("wheel", scrollTable, {passive: false});
+    }
+
     // Delegate hover to the document. No table scan or layout measurements
     // on initial render, and no resize/scroll work when away from a table.
     function position() {
@@ -183,9 +204,11 @@
         const box = hovered?.box ?? hovered?.table;
         if (!box || box.scrollWidth <= box.clientWidth ||
             !["auto", "scroll"].includes(getComputedStyle(box).overflowX)) {
+            watchWheel(null);
             expand.hidden = true;
             return;
         }
+        watchWheel(box.scrollHeight <= box.clientHeight ? box : null);
         const rect = box.getBoundingClientRect();
         const top = Math.max(6, rect.top + 2);
         expand.hidden = rect.bottom < top + 32 || rect.top >= innerHeight;
