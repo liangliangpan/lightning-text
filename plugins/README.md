@@ -786,5 +786,6 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 
 - 打开 AI Hub，无需发送消息。页面先显示缓存选项，随后调用 `LT.ai.request('stats',{refresh:true,automatic:true})`。手动刷新时省略 `automatic`。普通 `stats` 只读状态。收到 `state` 事件后重新读取 `providers`。`discovering` 为真表示正在等待新列表。查询失败或返回空列表时保留缓存。部分 CLI 只返回 `currentModel`。
 - Codex 使用 `model/list`。其余已安装的 CLI 可能需要在空临时目录中[创建 ACP 会话](https://agentclientprotocol.com/protocol/session-setup)，可能在原生工具中留下空会话。查询时 AI Hub 不发送提示词、记忆、工具授权或登录请求，也不在本地数据库中创建对话。DSH 合并桌面版中受支持的自定义模型和 ACP 返回的模型。
-- Qoder 的 `checkingLogin` 表示正在检查登录状态。`signedIn` 未提供时表示状态未知。账号资料不会传给页面。登录成功后重新读取模型，认证失败时恢复连接按钮。
+- Qoder 和 Antigravity 的 `checkingLogin` 表示正在检查登录状态。`signedIn` 未提供时表示状态未知。账号资料不会传给页面。登录成功后重新读取模型，认证失败时恢复连接按钮。
+- 打开 AI Hub 并选择 Antigravity。授权、创建 ACP 会话、对话或额度查询成功后，`signedIn` 为真，连接按钮隐藏。收到 ACP 的 `Authentication required`（`-32000`）时恢复按钮。单纯的额度查询失败不会清除登录状态。重新启动后台服务后，通过已有的发现请求重新确认登录，无需保存凭证或额外的轮询。
 - [Antigravity CLI 1.5.22 及以上版本](https://antigravity.google/docs/cli/reference/) 支持 `agy usage --json`。额度窗口含 `label`、剩余百分比 `remaining` 及可选的重置时间 `reset`（Unix 秒）。版本不支持、数据无效或未提供剩余比例时不显示对应进度条。额度信息不写入数据库。

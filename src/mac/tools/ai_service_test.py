@@ -150,6 +150,8 @@ def fake_acp(agy=False):
         print(json.dumps(dict(logged_in=not (home/'fail').exists(), email="never-expose"), indent=2))
         return
     if agy and sys.argv[2:] == ['usage', '--json']:
+        if (home/'no-usage').exists():
+            sys.exit(1)
         groups = [dict(name="Gemini", buckets=[
             dict(id="gemini-5h", window="5h", remaining_fraction=0.375, reset_time="2099-03-03T01:00:00.567Z"),
             dict(id="gemini-weekly", remaining_fraction=0),
@@ -260,6 +262,9 @@ def fake_acp(agy=False):
             selected[name] = params[name + 'Id']
             result = {}
         elif method == 'session/prompt':
+            if agy and (home/'expired').exists():
+                emit(id=key, error=dict(code=-32000, message='Authentication required'))
+                continue
             assert params['sessionId'] == sid and selected['model'] == model
             prompt = check_prompt(params['prompt'])
             if prompt in ('full', 'revert'):
@@ -385,6 +390,43 @@ def install_acp(root):
         run = command.replace('--acp-fake', '--agy-fake') if name == 'agy' else command
         cli.write_text('#!/bin/sh\nexec ' + run + ' "$@"\n')
         cli.chmod(0o700)
+
+
+def check_antigravity_login(binary, root, path):
+    # Older CLIs can authenticate and chat without the usage subcommand.
+    def provider(client):
+        return next(p for p in client.call('stats')['providers'] if p['id']=='antigravity')
+
+    (root/'no-usage').touch()
+    try:
+        with Service(binary, root) as client:
+            assert 'signedIn' not in provider(client)
+            chat = client.call('create', provider='antigravity', model='large', cwd=path)['id']
+            client.call('send', id=chat, text='full')
+            assert client.event('done')['status']=='idle'
+            assert provider(client).get('signedIn') is True, 'successful Antigravity turn still requests sign-in'
+
+            (root/'expired').touch()
+            client.call('send', id=chat, text='full')
+            assert client.event('done')['status']=='error'
+            assert provider(client)['signedIn'] is False, 'authentication required must restore sign-in'
+            (root/'expired').unlink()
+            client.call('antigravityLogin')
+            assert client.event('antigravityLogin')['success']
+            assert provider(client)['signedIn'] is True
+            client.call('delete',id=chat)
+        with Service(binary, root) as client:
+            assert 'signedIn' not in provider(client)  # No saved credential or login flag.
+            client.call('stats', refresh=True, automatic=True)
+            for _ in range(100):
+                agy = provider(client)
+                if not agy['checkingLogin']:
+                    break
+                time.sleep(.05)
+            assert agy['signedIn'] and not agy['checkingLogin'] and not agy.get('quotas')
+    finally:
+        (root/'no-usage').unlink()
+        (root/'expired').unlink(missing_ok=True)
 
 
 def check_acp(binary, root, path):
@@ -770,6 +812,7 @@ def check_catalog(client, root):
         time.sleep(.05)
     assert info['codex']['quotas'][0]['remaining'] == 80 and info['codex']['models'] == ['small']
     assert info['qoder']['signedIn'] and info['qoder']['models'] == ['large']
+    assert info['antigravity']['signedIn'] is True and not info['antigravity']['checkingLogin']
     assert info['antigravity']['modelLabels']['large'] == 'Gemini demo'
     assert info['dsh']['models'] == ['small', 'large']
     windows = info['antigravity']['quotas']
@@ -918,6 +961,7 @@ def check(binary, root):
             time.sleep(.05)
         assert qoder.get('currentModel')=='auto' and qoder['models']==['large']
     (root/'empty').unlink()
+    check_antigravity_login(binary, root, path)
     check_acp(binary, root, path)
     check_memory(binary, root, path)
     check_desktop_models(binary, root, path)

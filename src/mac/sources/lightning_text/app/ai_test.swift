@@ -252,7 +252,9 @@ enum AIWorkspaceTest {
             try #"""
             #!/usr/bin/python3
             import sys, json, pathlib, time
+            signed = pathlib.Path(__file__).with_suffix('.signed')
             if sys.argv[1:] == ['usage','--json']:
+                if not signed.exists(): sys.exit(1)
                 print(json.dumps(dict(status="SUCCESS",command=dict(name="usage",data=dict(groups=[
                     dict(name="Gemini",buckets=[dict(id="gemini-5h",window="5h",remaining_fraction=.63,reset_time="2099-02-02T13:00:00Z")])])))))
                 sys.exit(0)
@@ -261,10 +263,13 @@ enum AIWorkspaceTest {
                 r=json.loads(line)
                 if r['method']=='initialize': result={'protocolVersion':1,'authMethods':[{'id':'oauth-personal'}]}
                 elif r['method']=='session/new':
+                    if not signed.exists():
+                        print(json.dumps(dict(id=r['id'],error=dict(code=-32000,message='Authentication required'))),flush=True)
+                        continue
                     result=dict(sessionId='test',models=dict(currentModelId='neon',availableModels=[dict(modelId='neon',name='Neon')]))
                 else:
                     assert r['method']=='authenticate' and r['params']=={'methodId':'oauth-personal'}
-                    pathlib.Path(__file__).with_suffix('.signed').touch()
+                    signed.touch()
                     time.sleep(0.4)
                     result={}
                 print(json.dumps(dict(jsonrpc='2.0',id=r['id'],result=result)),flush=True)
@@ -314,7 +319,7 @@ enum AIWorkspaceTest {
             check(fm.fileExists(atPath: memory.path), "private memory exists")
             try "secret-test-marker".write(to: memory, atomically: true, encoding: .utf8)
             js("window.elById = id => document.getElementById(id);window.fontOf = s=>parseFloat(getComputedStyle(document.querySelector(s)).fontSize)")
-            expect("providers.length===4 && providers.every(p=>p.models?.length && !p.discovering) && providers.find(p=>p.id==='antigravity').quotas?.[0]?.remaining===63 && !sessions.length", "load all four catalogs and quota without a prompt")
+            expect("providers.length===4 && providers.every(p=>!p.discovering && (p.id==='antigravity' ? p.signedIn===false && !p.checkingLogin : p.models?.length)) && !sessions.length", "discover signed-out Antigravity and other catalogs without a prompt")
             check(!fm.fileExists(atPath: home.appendingPathComponent("agy.signed").path) && !fm.fileExists(atPath: home.appendingPathComponent("requested-login").path), "discovery never signs in")
             expect("fontOf('#prompt')===17.5 && fontOf('#newSession')===16.75 && LT.ai.fonts.editor===17.5","initial editor and interface font sizes")
             SettingsStore.shared.mutate { $0.fontSize = 14; $0.uiFontSize = 13 }
@@ -325,11 +330,12 @@ enum AIWorkspaceTest {
             expect("elById('cwd').value.endsWith('练习')", "editor project still available")
             expect("elById('provider').querySelector('option[value=antigravity]') && elById('stats').innerText.includes('Antigravity')", "discover agy")
             js("elById('provider').value='antigravity';elById('provider').dispatchEvent(new Event('change'))")
-            expect("elById('model').querySelector('option[value=neon]') && document.querySelector('#stats [data-provider=antigravity] .quota').textContent.includes('63%')", "Antigravity models and remaining quota before first chat")
             expect("!elById('signIn').hidden && elById('signIn').innerText.includes('Antigravity')", "Antigravity sign-in button")
             js("elById('signIn').click()")
             check(wait { fm.fileExists(atPath: home.appendingPathComponent("agy.signed").path) }, "ACP Google sign-in")
-            expect("!elById('signIn').disabled && !elById('messages').children.length", "Antigravity sign-in without auto send")
+            expect("selectedProvider().signedIn===true && elById('signIn').hidden && !elById('signIn').disabled && !elById('messages').children.length", "hide Antigravity sign-in after authentication without sending")
+            expect("elById('model').querySelector('option[value=neon]') && document.querySelector('#stats [data-provider=antigravity] .quota')?.textContent.includes('63%')", "Antigravity models and remaining quota before first chat")
+            screenshot("-antigravity")
             let moved = home.appendingPathComponent("agy.hidden")
             try fm.moveItem(at: agy, to: moved)
             js("elById('refresh').click()")
@@ -347,6 +353,24 @@ enum AIWorkspaceTest {
                 js("elById('provider').value='\(harness)';elById('provider').dispatchEvent(new Event('change'))")
                 expect("selected.provider==='\(harness)' && modelOptions().mode==='full-access' && elById('mode').value==='full-access' && elById('mode').parentElement.classList.contains('elevated')", "default main mode for \(harness)")
             }
+            expect("selected.provider==='antigravity' && elById('signIn').hidden", "keep Antigravity sign-in hidden after switching providers")
+            expect("""
+                (() => {
+                  const p = selectedProvider(), {signedIn,checkingLogin} = p
+                  try {
+                    delete p.signedIn
+                    p.checkingLogin = true
+                    controls()
+                    if (!elById('signIn').hidden) return false
+                    p.checkingLogin = false
+                    controls()
+                    return !elById('signIn').hidden
+                  } finally {
+                    Object.assign(p,{signedIn,checkingLogin})
+                    controls()
+                  }
+                })()
+                """, "defer the login button during a check and allow sign-in if status remains unknown")
             js("elById('mode').value='';elById('mode').dispatchEvent(new Event('change'))")
             expect("selected.mode==='' && !elById('mode').parentElement.classList.contains('elevated')","explicit lower mode before first message")
             js("window.pickFull=()=>{elById('mode').value='full-access';elById('mode').dispatchEvent(new Event('change'))};pickFull()")

@@ -16,7 +16,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
 <!-- /online-only -->
 
-Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 32**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
+Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 33**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
 
 ## Try it on a real request
 
@@ -186,7 +186,7 @@ AI Hub checks for the CLI bundled with DeepSeek Harness in your user and system 
 
 The selector and usage panel show installed CLIs only. After installing a CLI, click **Refresh models and usage**. Antigravity quotas require [agy 1.5.22 or later](https://antigravity.google/docs/cli/reference/). If a CLI is removed, its chats remain available for reading and export.
 
-AI Hub looks for [Antigravity CLI](https://antigravity.google/docs/cli/acp/) on your PATH and in standard locations such as `~/.local/bin` and `~/.gemini/bin` first. It also checks desktop apps in `/Applications` and `~/Applications` for a bundled `agy`. An editor launcher alone does not enable Antigravity. AI Hub starts `agy acp` on demand and reuses the CLI’s sign-in. You can also click **Sign in to Antigravity** to continue with Google.
+AI Hub looks for [Antigravity CLI](https://antigravity.google/docs/cli/acp/) on your PATH and in standard locations such as `~/.local/bin` and `~/.gemini/bin` first. It also checks desktop apps in `/Applications` and `~/Applications` for a bundled `agy`. An editor launcher alone does not enable Antigravity. AI Hub starts `agy acp` on demand and reuses the CLI’s sign-in. If the CLI needs authentication, click **Sign in to Antigravity** to continue with Google. The button disappears when AI Hub confirms the connection.
 
 **New main chats start in Full Access.** Codex, DeepSeek Harness, Qoder and Antigravity can run commands, use the network and change files outside the working folder without individual approval. Use trusted folders and switch modes before sending if needed. Existing chat permissions are preserved. Branches and child agents have separate access settings. Qoder must report a compatible mode.
 

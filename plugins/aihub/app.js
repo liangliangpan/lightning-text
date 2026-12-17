@@ -538,7 +538,9 @@ function controls() {
   $('title').textContent = title
   $('title').title = title
   const login = $('signIn')
-  login.hidden = !loginAction(p) || !p.available || (p.id === 'qoder' && (p.signedIn || (p.signedIn == null && p.checkingLogin)))
+  // A restored chat can render before the initial discovery request starts.
+  const checkingLogin = p?.signedIn == null && ($('reconnect').disabled || p?.checkingLogin)
+  login.hidden = !loginAction(p) || !p.available || p.signedIn === true || !!checkingLogin
   login.disabled = lock || running || !!p?.signingIn
   login.textContent = p?.signingIn ? t('Signing in…','等待授权…') : t('Sign in to ','连接 ')+(p?.name || '')
   tip(login,p?.id === 'antigravity' ? t('Continue with Google in your browser','在浏览器中使用 Google 账号授权')
@@ -1594,7 +1596,7 @@ async function initialize() {
     resizePrompt()
     $('prompt').focus()
     // Show cached choices first. Replies arrive through ordinary state events.
-    void api('stats',{refresh:true,automatic:true}).then(() => refreshSoon()).catch(report)
+    void api('stats',{refresh:true,automatic:true}).catch(report).finally(() => refreshSoon())
   } catch (error) {
     $('startupError').firstElementChild.textContent = word(error.message || String(error))
     $('startupError').hidden = false

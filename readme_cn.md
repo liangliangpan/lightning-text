@@ -16,7 +16,7 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 ![LightningText 编辑 Swift 文件](screenshots/editor.png)
 <!-- /online-only -->
 
-按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 **1.0 构建号 32**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
+按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 **1.0 构建号 33**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
 
 ## 快速上手
 
@@ -240,7 +240,7 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 
 智能体选择器和用量区只显示已安装的 CLI。安装后点击「刷新模型和用量」即可重新检测。Antigravity 额度查询需要 [agy 1.5.22 或更高版本](https://antigravity.google/docs/cli/reference/)。卸载后，原会话仍可查看和导出。
 
-AI Hub 优先在 PATH 和 `~/.local/bin`、`~/.gemini/bin` 等常用位置查找 [Antigravity CLI](https://antigravity.google/docs/cli/acp/)，也会检查 `/Applications` 和 `~/Applications` 下的桌面应用是否内置 `agy`。只有编辑器启动器时不会显示 Antigravity。AI Hub 按需启动 `agy acp`，可复用 CLI 登录状态，也可点击「连接 Antigravity」使用 Google 账号授权。
+AI Hub 优先在 PATH 和 `~/.local/bin`、`~/.gemini/bin` 等常用位置查找 [Antigravity CLI](https://antigravity.google/docs/cli/acp/)，也会检查 `/Applications` 和 `~/Applications` 下的桌面应用是否内置 `agy`。只有编辑器启动器时不会显示 Antigravity。AI Hub 按需启动 `agy acp`，复用 CLI 登录状态。需要授权时，点击「连接 Antigravity」使用 Google 账号登录。确认连接后按钮自动隐藏。
 
 **新建主会话默认使用完全访问（Full Access）。** Codex、DeepSeek Harness、Qoder 和 Antigravity 可以无需逐次确认执行命令、联网和修改工作目录外的文件。仅在可信项目中使用，需要限制权限时请在发送前切换运行模式。已有会话保留原设置，分支和子智能体单独授权。Qoder 需要提供兼容的权限模式。
 

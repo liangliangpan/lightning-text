@@ -256,8 +256,13 @@ final class AIProviders {
         if harness == .qoder, let signed = result?["logged_in"] as? Bool {
             details[harness, default: [:]]["signedIn"] = signed
         } else if harness == .antigravity {
-            let quotas = result.flatMap(Self.agyQuotas) ?? []
-            details[harness, default: [:]]["quotas"] = quotas
+            // A successful usage query also confirms a connected account.
+            // A late response must not override an explicit ACP auth error.
+            if details[harness]?["signedIn"] as? Bool != false {
+                let quotas = result.flatMap(Self.agyQuotas)
+                if quotas != nil { details[harness, default: [:]]["signedIn"] = true }
+                details[harness, default: [:]]["quotas"] = quotas ?? []
+            }
         }
         emit("", ["type": "state"])
         pump()
@@ -350,7 +355,10 @@ final class AIProviders {
         guard googleLogin === client else { return }
         googleLogin = nil
         client.close()
-        if success { enqueue(.antigravity, interval: 0) }
+        if success {
+            details[.antigravity, default: [:]]["signedIn"] = true
+            enqueue(.antigravity, interval: 0)
+        }
         emit("", ["type": "antigravityLogin", "success": success])
     }
 
@@ -377,12 +385,16 @@ final class AIProviders {
             info["name"] = harness.name
             let available = harness.entry != nil
             info["available"] = available
-            info["discovering"] = probes[harness] != nil || pending.contains(.models(harness))
+            let discovering = probes[harness] != nil || pending.contains(.models(harness))
+            info["discovering"] = discovering
             if harness == .qoder {
                 info["signingIn"] = login != nil
                 info["checkingLogin"] = queries[harness] != nil || pending.contains(.qoderStatus)
             }
-            if harness == .antigravity { info["signingIn"] = googleLogin != nil }
+            if harness == .antigravity {
+                info["signingIn"] = googleLogin != nil
+                info["checkingLogin"] = discovering || queries[harness] != nil || pending.contains(.agyUsage)
+            }
             if !available { info["reason"] = harness.rawValue + " CLI not found" }
             var bytes: UInt64 = 0
             var cpu = 0.0
@@ -824,12 +836,19 @@ private final class HarnessClient {
         }
         guard let number = message["id"] as? Int, let method = requests.removeValue(forKey: number) else { return }
         let result = message["result"] as? Fields ?? [:]
-        if harness == .qoder, let error = message["error"] as? Fields {
+        if harness == .qoder || harness == .antigravity, let error = message["error"] as? Fields {
             let reason = string(error["message"]).lowercased()
-            if error["code"] as? Int == -32000 || reason.contains("unauthorized") || reason.contains("401")
-                || reason.contains("not logged in") || reason.contains("authentication required") {
+            let code = error["code"] as? Int
+            if code == -32000 || code == 401 || reason.contains("unauthorized")
+                || reason.contains("not logged in") || reason.contains("authentication required")
+                || (harness == .qoder && reason.contains("401")) {
                 owner.details[harness, default: [:]]["signedIn"] = false
+                if harness == .antigravity { owner.details[harness, default: [:]]["quotas"] = nil }
             }
+        } else if harness == .antigravity, method == "session/new", !string(result["sessionId"]).isEmpty {
+            // agy advertises authMethods even when signed in. Opening an ACP
+            // session checks cached credentials, including during discovery.
+            owner.details[harness, default: [:]]["signedIn"] = true
         }
         if discovering {
             if message["error"] != nil && (method == "initialize" || method == "session/new") { owner.discovered(self) }
@@ -1024,10 +1043,12 @@ private final class HarnessClient {
     private func finish(_ status: String, _ error: String? = nil) {
         guard busy else { return }
         busy = false
-        if harness == .qoder && status == "idle" && !cancelled {
+        if (harness == .qoder || harness == .antigravity) && status == "idle" && !cancelled {
             owner.details[harness, default: [:]]["signedIn"] = true
         }
-        if harness == .antigravity && prompting { owner.refreshUsage() }
+        if harness == .antigravity && prompting && owner.details[harness]?["signedIn"] as? Bool != false {
+            owner.refreshUsage()
+        }
         prompting = false
         var point = ["model":string(session["model"]), "effort":string(session["effort"]), "mode":string(session["mode"])]
         if !native.isEmpty { point["thread"] = native }
