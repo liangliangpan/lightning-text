@@ -107,7 +107,7 @@ final class AIWorkspace {
     private func request(_ action: String, _ options: Object, completion: @escaping (Object?, String?) -> Void) {
         let key = UUID().uuidString
         guard replies.count < 128, let data = try? JSONSerialization.data(withJSONObject:
-            ["action": action, "options": options, "request": key]), data.count <= 4 << 20 else {
+            ["action": action, "options": options, "request": key], options: .withoutEscapingSlashes), data.count <= 4 << 20 else {
             completion(nil, "REQUEST_TOO_LARGE")
             return
         }
@@ -216,7 +216,7 @@ final class AIWorkspace {
             document.selectSyntax(named: "Markdown")
             reply("{}", nil)
             host.addTab(document: document)
-        case "pickDirectory", "export":
+        case "pickDirectory", "pickAttachments", "export":
             panel(action, text, host, editor, result)
         case "preview", "openDocument", "context", "diff":
             let source = options["source"] as? String
@@ -337,16 +337,17 @@ final class AIWorkspace {
             let open = NSOpenPanel()
             open.canChooseDirectories = action == "pickDirectory"
             open.canChooseFiles = !open.canChooseDirectories
-            open.allowsMultipleSelection = false
+            open.allowsMultipleSelection = action == "pickAttachments"
             panel = open
         }
         panel.directoryURL = host.projectRoot ?? host.aiSource?.url?.deletingLastPathComponent()
-        let complete: (URL?) -> Void = { [weak editor] choice in
-            guard let url = choice else { result([:], nil); return }
+        let complete: ([URL]) -> Void = { [weak editor] urls in
+            guard let url = urls.first else { result([:], nil); return }
             guard let editor, editor.window != nil, PluginLibrary.shared.enabled(PluginLibrary.aiID)?.isAI == true
                 else { result(nil, "CANCELLED"); return }
             switch action {
             case "pickDirectory": self.request("addDirectory", ["path": url.path], completion: result)
+            case "pickAttachments": AIContext.attachments(urls, result: result)
             case "pick": AIContext.read(path: url.path, in: nil, result: result)
             default:
                 guard !host.tabs.contains(where: { $0.document.url?.standardizedFileURL == url.standardizedFileURL })
@@ -358,8 +359,11 @@ final class AIWorkspace {
             }
         }
         #if DEBUG || LIGHTNINGTEXT_TESTS
-        if let chooseForTest { complete(chooseForTest(action, panel)); return }
+        if let chooseForTest { complete([chooseForTest(action, panel)].compactMap { $0 }); return }
         #endif
-        panel.beginSheetModal(for: window) { complete($0 == .OK ? panel.url : nil) }
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK else { complete([]); return }
+            complete((panel as? NSOpenPanel)?.urls ?? [panel.url].compactMap { $0 })
+        }
     }
 }

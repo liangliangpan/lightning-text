@@ -50,10 +50,18 @@ private enum Harness: String, CaseIterable {
         }
     }()
 
-    private static func agyExecutable(_ path: String) -> URL? {
-        guard FileManager.default.isExecutableFile(atPath: path) else { return nil }
+    private static func regular(_ path: String) -> Bool {
         var info = stat()
-        guard stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        return stat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG &&
+            FileManager.default.isReadableFile(atPath: path)
+    }
+
+    private static func executable(_ path: String) -> Bool {
+        FileManager.default.isExecutableFile(atPath: path) && regular(path)
+    }
+
+    private static func agyExecutable(_ path: String) -> URL? {
+        guard executable(path) else { return nil }
         // Early Homebrew casks linked agy to the editor's file opener.
         // A standalone CLI may also be named antigravity outside the IDE.
         let url = URL(fileURLWithPath: path)
@@ -84,18 +92,32 @@ private enum Harness: String, CaseIterable {
             candidates += ["/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
                            "/Applications/Codex.app/Contents/Resources/codex"]
         case .dsh:
-            // Use the desktop runtime that owns the user's DSH profile before any PATH install.
-            let bundled = [Self.home + "/Applications", "/Applications"].map {
-                $0 + "/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"
+            // Prefer the product across both install roots before trying the
+            // next distribution. A GUI alone is not an ACP installation.
+            let roots = [Self.home + "/Applications/", "/Applications/"]
+            for name in ["DeepSeek Harness", "DSH Desktop"] {
+                for root in roots {
+                    let base = root + name + ".app/Contents/"
+                    let resources = base + "Resources/"
+                    let wrapper = resources + "runtime/cli/bin/dsh"
+                    if Self.executable(wrapper) { return (URL(fileURLWithPath: wrapper), arguments, false) }
+                    guard name == "DSH Desktop" else { continue }
+                    let helper = base + "Frameworks/DSH Desktop Helper.app/Contents/MacOS/DSH Desktop Helper"
+                    let binary = Self.executable(helper) ? helper : base + "MacOS/DSH Desktop"
+                    guard Self.executable(binary) else { continue }
+                    for folder in ["host", "app", "app.asar.unpacked", "app.asar"] {
+                        let package = resources + folder
+                        let script = package + "/node_modules/@deepseek-ai/dsh/lib/bin.js"
+                        if folder == "app.asar" ? DSHArchive.hasCLI(package) : Self.regular(script) {
+                            return (URL(fileURLWithPath: binary), [script] + arguments, true)
+                        }
+                    }
+                }
             }
-            candidates.insert(contentsOf: bundled, at: 0)
         case .qoder, .antigravity: break
         }
-        for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
-            var folder: ObjCBool = false
-            if FileManager.default.fileExists(atPath: path, isDirectory: &folder), !folder.boolValue {
-                return (URL(fileURLWithPath: path), arguments, false)
-            }
+        for path in candidates where Self.executable(path) {
+            return (URL(fileURLWithPath: path), arguments, false)
         }
         if self == .qoder {
             let root = "/Applications/Qoder.app/Contents/"
@@ -383,6 +405,7 @@ final class AIProviders {
             }
             info["id"] = harness.rawValue
             info["name"] = harness.name
+            if harness == .codex { info["images"] = true }
             let available = harness.entry != nil
             info["available"] = available
             let discovering = probes[harness] != nil || pending.contains(.models(harness))
@@ -454,6 +477,11 @@ final class AIProviders {
         client.begin(session, prompt)
     }
 
+    func prepareSteer(_ id: String, _ input: HubPrompt) throws -> () -> Void {
+        guard let client = clients[id] else { throw WorkspaceError.busy }
+        return try client.prepareSteer(input)
+    }
+
     func cancel(_ id: String) { clients[id]?.cancel() }
 
     func approve(_ id: String, requestId: String, optionId: String) throws {
@@ -498,7 +526,7 @@ private final class Transport {
         if harness == .antigravity && launchFull { arguments.append("--dangerously-skip-permissions") }
         // The bundled Qoder worker supports this flag alongside --acp. Never
         // include private memory contents in process arguments.
-        if launch.electron, let policy { arguments += ["--append-system-prompt", policy] }
+        if harness == .qoder, launch.electron, let policy { arguments += ["--append-system-prompt", policy] }
         if let desktop {
             let file = try desktop.writeOverlay()
             overlay = file
@@ -666,6 +694,12 @@ private final class HarnessClient {
     private var connected = false
     private var cancelled = false
     private var prompting = false
+    private var supportsSteering = false
+    private var supportsImages = false
+    private var additions = [HubPrompt]()
+    private var steeringRPC: Int?
+    private var continuing = false
+    private var deferredEnd: String?
     private(set) var busy = false
 
     // Codex
@@ -774,6 +808,11 @@ private final class HarnessClient {
         transport.write(["jsonrpc": "2.0", "id": rpcID, "result": result])
     }
 
+    private func recordImageCapability(_ caps: Fields?) {
+        supportsImages = (caps?["promptCapabilities"] as? Fields)?["image"] as? Bool == true
+        owner.details[harness, default: [:]]["images"] = supportsImages
+    }
+
     // No prompts, authentication, permissions, user directories or delegation
     // during discovery. Some ACP agents report models in a later update.
     private func discoverReply(_ method: String, _ result: Fields) {
@@ -785,6 +824,7 @@ private final class HarnessClient {
                 call("account/rateLimits/read")
             } else {
                 let caps = result["agentCapabilities"] as? Fields
+                recordImageCapability(caps)
                 supportsClose = (caps?["sessionCapabilities"] as? Fields)?["close"] is Fields
                 configure(result)
                 if choices["model"]?.isEmpty == false { owner.discovered(self) }
@@ -836,6 +876,22 @@ private final class HarnessClient {
         }
         guard let number = message["id"] as? Int, let method = requests.removeValue(forKey: number) else { return }
         let result = message["result"] as? Fields ?? [:]
+        if method == "turn/steer" || method == "_session/steering" {
+            guard busy, !cancelled, steeringRPC == number else { return }
+            steeringReply(result, message["error"] as? Fields)
+            return
+        }
+        if method == "session/prompt", continuing || cancelled {
+            // A cancelled ACP prompt may return an error instead of a stop
+            // reason. Authentication and other real failures must still surface.
+            let error = message["error"] as? Fields
+            let detail = string(error?["message"]).lowercased()
+            if cancelled || error == nil || error?["code"] as? Int == -32800 ||
+                detail.contains("cancel") || detail.contains("abort") || detail.contains("interrupt") {
+                settled("interrupted")
+                return
+            }
+        }
         if harness == .qoder || harness == .antigravity, let error = message["error"] as? Fields {
             let reason = string(error["message"]).lowercased()
             let code = error["code"] as? Int
@@ -916,7 +972,12 @@ private final class HarnessClient {
             } else {
                 let caps = result["agentCapabilities"] as? Fields ?? [:]
                 let sessions = caps["sessionCapabilities"] as? Fields
+                recordImageCapability(caps)
                 supportsClose = sessions?["close"] is Fields
+                let meta = result["_meta"] as? Fields
+                let steering = meta?["steering"] as? Fields
+                supportsSteering = steering?["supported"] as? Bool == true
+                owner.details[harness, default: [:]]["steering"] = supportsSteering
                 if sessions?["resume"] is Fields { resume = "session/resume" }
                 else if caps["loadSession"] as? Bool == true { resume = "session/load" }
                 var options: Fields = ["cwd": cwd, "mcpServers": []]
@@ -957,8 +1018,9 @@ private final class HarnessClient {
             turn = string((result["turn"] as? Fields)?["id"])
             if turn.isEmpty { abort("Missing turn ID") }
             else if cancelled { interrupt() }
+            else { steerNext() }
         case "session/prompt":
-            finish(string(result["stopReason"]) == "cancelled" ? "interrupted" : "idle")
+            settled(string(result["stopReason"]) == "cancelled" ? "interrupted" : "idle")
         default: break
         }
     }
@@ -1043,6 +1105,10 @@ private final class HarnessClient {
     private func finish(_ status: String, _ error: String? = nil) {
         guard busy else { return }
         busy = false
+        additions.removeAll()
+        continuing = false
+        deferredEnd = nil
+        steeringRPC = nil
         if (harness == .qoder || harness == .antigravity) && status == "idle" && !cancelled {
             owner.details[harness, default: [:]]["signedIn"] = true
         }
@@ -1104,7 +1170,8 @@ private final class HarnessClient {
         guard busy, !cancelled else { return }
         cancelled = true
         if !prompting { abort(""); return }
-        interrupt()
+        if !continuing && deferredEnd == nil { interrupt() }
+        if deferredEnd != nil { finish("interrupted"); return }
         for pending in permissions.values {
             if harness != .codex { reply(pending.rpcID, ["outcome": ["outcome": "cancelled"]]) }
             else if let rejection = pending.choices["decline"] { reply(pending.rpcID, rejection) }
@@ -1126,6 +1193,106 @@ private final class HarnessClient {
         }
         permissions.removeValue(forKey: requestID)
         reply(pending.rpcID, result)
+    }
+}
+
+// One outstanding steering request per native session. The workspace owns
+// the logical turn (including its permissions, delegation and unread state).
+private extension HarnessClient {
+    func prepareSteer(_ input: HubPrompt) throws -> () -> Void {
+        guard busy, !cancelled, permissions.isEmpty else { throw WorkspaceError.busy }
+        guard additions.count < 8,
+              additions.reduce(input.text.utf8.count, { $0 + $1.text.utf8.count }) <= 2 << 20,
+              additions.reduce(input.imageBytes, { $0 + $1.imageBytes }) <= 2 << 20
+        else { throw WorkspaceError.limit }
+        return {
+            var next = input
+            next.guidance = self.guide
+            self.additions.append(next)
+            self.steerNext()
+        }
+    }
+
+    // Inputs received during setup travel with the first request. Never
+    // cancel an agent that hasn't even received its original prompt.
+    func initialBlocks(_ first: HubPrompt) -> [[String: String]] {
+        if additions.isEmpty { return first.blocks(codex: harness == .codex, vision: supportsImages) }
+        defer { additions.removeAll() }
+        return ([first] + additions).flatMap { $0.blocks(codex: harness == .codex, vision: supportsImages) }
+    }
+
+    func steerNext() {
+        guard prompting, !cancelled, !continuing, steeringRPC == nil, let input = additions.first else { return }
+        if harness == .codex {
+            guard !turn.isEmpty else { return } // turn/start hasn't replied yet
+            call("turn/steer", ["threadId": native, "expectedTurnId": turn, "input": input.blocks(codex: true)])
+        } else if supportsSteering {
+            call("_session/steering", ["sessionId": native, "prompt": input.blocks(codex: false, vision: supportsImages),
+                                       "_meta": ["steering": ["idleBehavior": "promptRequired"]]])
+        } else {
+            interruptForInput()
+            return
+        }
+        steeringRPC = serial
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self, serial] in
+            guard let self, self.steeringRPC == serial, !self.cancelled else { return }
+            // Unknown delivery is not safe to retry automatically.
+            self.abort("The agent did not confirm the added message. Check the session before retrying.")
+        }
+    }
+
+    func steeringReply(_ result: Fields, _ error: Fields?) {
+        steeringRPC = nil
+        let injected = harness == .codex ? string(result["turnId"]) == turn : string(result["outcome"]) == "injected"
+        if error == nil && injected {
+            additions.removeFirst()
+        } else if error == nil && string(result["outcome"]) != "promptRequired" {
+            abort("The agent returned an unknown steering response. Check the session before retrying.")
+            return
+        } else if deferredEnd == nil {
+            // Explicit rejection, including older CLIs without turn/steer.
+            // Never run parallel prompts or switch to a different thread.
+            interruptForInput()
+            return
+        }
+        if let status = deferredEnd {
+            deferredEnd = nil
+            settled(status)
+        } else {
+            steerNext()
+        }
+    }
+
+    func interruptForInput() {
+        continuing = true
+        interrupt()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self, generation] in
+            guard let self, self.generation == generation, self.continuing else { return }
+            self.abort("The agent did not stop the previous response. The added message was not sent.")
+        }
+    }
+
+    func settled(_ status: String) {
+        if cancelled { finish("interrupted"); return }
+        // A final notification can race the response to turn/steer. Resolve
+        // delivery before deciding whether a follow-up is still necessary.
+        if steeringRPC != nil { deferredEnd = status; return }
+        guard !additions.isEmpty else { finish(status); return }
+        continuing = false
+        generation += 1
+        turn = ""
+        streamed.removeAll()
+        commentary.removeAll()
+        tools.removeAll()
+        lastProgress = ""
+        var next = additions.removeFirst()
+        next.guidance += "\nThe user added guidance during this task. Continue in this session, respecting the latest request. Check earlier progress before repeating any operations.\n"
+        prompt = next
+        if harness == .codex { startCodex() }
+        else {
+            call("session/prompt", ["sessionId": native, "prompt": initialBlocks(next)])
+            prompt = nil
+        }
     }
 }
 
@@ -1184,7 +1351,7 @@ private extension HarnessClient {
         guard let prompt = self.prompt else { return }
         let writable = string(session["mode"]) == "workspace-write"
         var params: Fields = [
-            "threadId": native, "input": prompt.blocks(codex: true),
+            "threadId": native, "input": initialBlocks(prompt),
             "sandboxPolicy": ["type": writable ? "workspaceWrite" : "readOnly", "networkAccess": false],
             "approvalPolicy": "on-request", "approvalsReviewer": "user"
         ]
@@ -1272,8 +1439,8 @@ private extension HarnessClient {
             }
         case "turn/completed":
             switch string(eventTurn?["status"]) {
-            case "completed": finish("idle")
-            case "interrupted": finish("interrupted")
+            case "completed": settled("idle")
+            case "interrupted": settled("interrupted")
             default:
                 let detail = (eventTurn?["error"] as? Fields)?["message"] as? String
                 finish("error", detail ?? "Codex turn failed")
@@ -1405,7 +1572,7 @@ private extension HarnessClient {
             if let value = values[key], !value.isEmpty && value.utf8.count <= 256 { session[key] = value }
         }
         prompting = true
-        call("session/prompt", ["sessionId": native, "prompt": prompt.blocks(codex: false)])
+        call("session/prompt", ["sessionId": native, "prompt": initialBlocks(prompt)])
         self.prompt = nil
     }
 
@@ -1461,7 +1628,7 @@ private extension HarnessClient {
                 transport.write(["jsonrpc": "2.0", "id": rpcID, "error": ["code": -32601, "message": "Unsupported request"]])
             }
         }
-        guard prompting, !cancelled, permissions.count < 16 else { reject(); return }
+        guard prompting, !cancelled, !continuing, permissions.count < 16 else { reject(); return }
         var text: [String] = [cwd]
         var responses: [String: Fields] = [:]
         var options: [[String: String]] = []

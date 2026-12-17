@@ -13,8 +13,20 @@ import threading
 import time
 
 
-def check_prompt(blocks):
-    context, user = blocks
+PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+
+
+def check_prompt(blocks, vision=False):
+    context, user, *images = blocks
+    if (Path(os.environ['HOME'])/'with-image').exists() and user['text'] in ('steer-hold', '追加', 'race'):
+        if vision == 'codex':
+            assert images == [dict(type='image',url='data:image/png;base64,' + PNG)]
+        elif vision:
+            assert images == [dict(type='image',mimeType='image/png',data=PNG)]
+        else:
+            assert not images
+    else:
+        assert not images
     assert context['type'] == user['type'] == 'text'
     assert 'AI Hub' in context['text'] and '/Agents.md' in context['text']
     if user['text'].startswith('check memory'):
@@ -50,6 +62,8 @@ def fake_codex():
         key = request['id']
         result = {}
         if method == 'initialize':
+            if (Path(os.environ['HOME']) / 'slow-start').exists():
+                time.sleep(.35)
             experimental = request['params'].get('capabilities', {}).get('experimentalApi', False)
         elif method == 'model/list':
             result = {'data': [dict(model='small', isDefault=True, defaultReasoningEffort='low',
@@ -85,7 +99,13 @@ def fake_codex():
             number += 1
             turn = str(number)
             emit(id=key, result={'turn': {'id': turn}})
-            prompt = check_prompt(request['params']['input'])
+            blocks = request['params']['input']
+            if (Path(os.environ['HOME']) / 'slow-start').exists():
+                assert [check_prompt(blocks[i:i+2]) for i in range(0,len(blocks),2)] == ['setup','supplement']
+                notify('item/agentMessage/delta',turnId=turn,itemId='a',delta='both received')
+                complete('completed')
+                continue
+            prompt = check_prompt(blocks,'codex')
             if prompt.startswith('branch-'):
                 prior = request['params']['input'][0]['text']
                 if prompt == 'branch-native':
@@ -95,6 +115,9 @@ def fake_codex():
                 if prompt == 'branch-fallback':
                     assert thread == 'portable-fork' and 'Earlier conversation' in prior
                     assert 'branch-marker' in prior and '你好' in prior and 'branch-later' not in prior
+            if prompt == 'steer-hold':
+                notify('item/agentMessage/delta', turnId=turn, itemId='s', delta='before')
+                continue
             if prompt == 'live steps':
                 def event(name, **params):
                     notify(name, turnId=turn, **params)
@@ -133,6 +156,24 @@ def fake_codex():
                 if len(chunk) == 1:
                     time.sleep(0.16)
             complete('completed')
+            continue
+        elif method == 'turn/steer':
+            params = request['params']
+            assert set(params) == {'threadId', 'expectedTurnId', 'input'}
+            assert params['threadId'] == thread and params['expectedTurnId'] == turn
+            extra = check_prompt(params['input'],'codex')
+            if extra == 'stop-while-steering':
+                continue  # only an explicit turn/interrupt can finish this turn
+            if extra == 'first':
+                time.sleep(.2)  # let the host submit another addition
+            if extra == 'race':
+                complete('completed')
+                emit(id=key,error=dict(code=-32600, message='no active turn'))
+                continue
+            emit(id=key,result=dict(turnId=turn))
+            if extra != 'first':
+                notify('item/agentMessage/delta', turnId=turn, itemId='s', delta='after ' + extra)
+                complete('completed')
             continue
         elif method == 'turn/interrupt':
             complete('interrupted')
@@ -220,7 +261,11 @@ def fake_acp(agy=False):
         if method == 'initialize':
             assert params['protocolVersion'] == 1
             caps = dict(sessionCapabilities=dict(resume={})) if modern else dict(loadSession=True)
+            vision = agy or not modern or (home/'native-steering').exists()
+            caps['promptCapabilities'] = dict(image=vision)
             result = dict(protocolVersion=1, agentCapabilities=caps)
+            if (home/'native-steering').exists():
+                result['_meta'] = dict(steering=dict(supported=True))
             if agy:
                 result['authMethods'] = [dict(id='oauth-personal', name='Continue with Google')]
         elif method == 'authenticate':
@@ -266,7 +311,7 @@ def fake_acp(agy=False):
                 emit(id=key, error=dict(code=-32000, message='Authentication required'))
                 continue
             assert params['sessionId'] == sid and selected['model'] == model
-            prompt = check_prompt(params['prompt'])
+            prompt = check_prompt(params['prompt'],vision)
             if prompt in ('full', 'revert'):
                 if agy:
                     assert launch_full == (prompt == 'full')
@@ -282,6 +327,16 @@ def fake_acp(agy=False):
                 assert '/memory/' in params['prompt'][0]['text']
             else:
                 assert selected['reasoning_effort'] == 'high' if modern else selected['mode'] == 'plan'
+            if prompt == 'steer-hold':
+                pending = key
+                chunk('before')
+                continue
+            if prompt == '追加':
+                assert not (home/'native-steering').exists()
+                assert 'Continue in this session' in params['prompt'][0]['text']
+                chunk('after ' + prompt)
+                emit(id=key, result=dict(stopReason='end_turn'))
+                continue
             if prompt.startswith('check memory branch'):
                 prior = params['prompt'][0]['text']
                 if prompt.endswith('once'):
@@ -305,9 +360,19 @@ def fake_acp(agy=False):
                     sessionId=sid, toolCall=dict(toolCallId='tool'),
                     options=[dict(optionId='reject', name='Reject', kind='reject_once')]))
                 continue
+        elif method == '_session/steering':
+            assert (home/'native-steering').exists() and params['sessionId']==sid
+            assert params['_meta']['steering']['idleBehavior']=='promptRequired'
+            emit(id=key, result=dict(outcome='injected'))
+            chunk('after ' + check_prompt(params['prompt'],vision))
+            emit(id=pending,result=dict(stopReason='end_turn'))
+            continue
         elif method == 'session/cancel':
             assert key is None and params['sessionId'] == sid
-            emit(id=pending, result=dict(stopReason='cancelled'))
+            if agy:
+                emit(id=pending,error=dict(code=-32800, message='Request cancelled'))
+            else:
+                emit(id=pending, result=dict(stopReason='cancelled'))
             continue
         elif key == 'access':
             outcome = request['result']['outcome']
@@ -390,6 +455,70 @@ def install_acp(root):
         run = command.replace('--acp-fake', '--agy-fake') if name == 'agy' else command
         cli.write_text('#!/bin/sh\nexec ' + run + ' "$@"\n')
         cli.chmod(0o700)
+
+
+def check_dsh_discovery(binary):
+    # Hide the machine's installations so fallback checks can never launch
+    # the user's own agent. All three executables here are local test doubles.
+    import struct
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        wrapper = root / 'helper'
+        policy = ('(version 1)(allow default)(deny file-read* (subpath "/Applications/DeepSeek Harness.app") '
+                  '(subpath "/Applications/DSH Desktop.app") (literal "/opt/homebrew/bin/dsh") '
+                  '(literal "/usr/local/bin/dsh"))')
+        wrapper.write_text('#!/bin/sh\nexec ' + shlex.join(['/usr/bin/sandbox-exec', '-p', policy,
+                                                           str(Path(binary).resolve())]) + ' "$@"\n')
+        wrapper.chmod(0o700)
+        primary = desktop_dsh(root)
+        fallback = root / 'dsh'
+        bundle = root / 'Applications/DSH Desktop.app/Contents'
+        helper = bundle / 'Frameworks/DSH Desktop Helper.app/Contents/MacOS/DSH Desktop Helper'
+        resources = bundle / 'Resources'
+        archive = resources / 'app.asar'
+        script = 'node_modules/@deepseek-ai/dsh/lib/bin.js'
+        entry = resources / 'host' / script
+        entry.parent.mkdir(parents=True)
+        marker = root / 'launched'
+
+        def fake(exe, label):
+            exe.parent.mkdir(parents=True, exist_ok=True)
+            command = [sys.executable, str(Path(__file__).resolve()), '--acp-fake']
+            exe.write_text('#!/bin/sh\necho "' + label + '|$ELECTRON_RUN_AS_NODE|$*" > "$HOME/launched"\n' +
+                           ('shift\n' if exe == helper else '') + 'exec ' + shlex.join(command) + ' "$@"\n')
+            exe.chmod(0o700)
+
+        def check(expected):
+            marker.unlink(missing_ok=True)
+            with Service(wrapper, root) as client:
+                providers = client.call('state')['providers']
+                assert any(p['id']=='dsh' for p in providers) == bool(expected)
+                if expected:
+                    cwd = client.call('addDirectory', path=str(root))['path']
+                    sid = client.call('create',provider='dsh',cwd=cwd,model='large',effort='high')['id']
+                    client.call('send',id=sid,text='check memory')
+                    assert client.event('done')['status']=='idle'
+                    assert marker.read_text().strip().replace('/private/var/', '/var/') == expected.replace('/private/var/', '/var/')
+
+        fake(primary,'primary')
+        fake(fallback,'global')
+        fake(helper,'electron')
+        entry.write_text('// offline fixture')
+        check('primary||acp')
+        primary.unlink()
+        check(f'electron|1|{entry} acp')
+        entry.unlink()
+        item = dict(size=1, offset='0')
+        for key in reversed(script.split('/')):
+            item = dict(files={key:item})
+        index = json.dumps(item).encode()
+        padded = index + bytes(-len(index)%4)
+        archive.write_bytes(struct.pack('<4I',4,len(padded)+8,len(padded)+4,len(index)) + padded + b'x')
+        check(f'electron|1|{archive}/{script} acp')
+        archive.write_bytes(b'not an ASAR')
+        check('global||acp')
+        fallback.unlink()
+        check(None)
 
 
 def check_antigravity_login(binary, root, path):
@@ -821,6 +950,68 @@ def check_catalog(client, root):
     assert not list(root.glob('lt-catalog-*'))
 
 
+def check_steering(binary, root, path):
+    with Service(binary, root, 'steer') as client:
+        call = client.call
+        cwd = call('addDirectory', path=path)['path']
+        sid = call('create', provider='codex',cwd=cwd)['id']
+        (root/'slow-start').touch()
+        call('send',id=sid,text='setup')
+        call('send',id=sid,text='supplement',steer=True)
+        assert client.event('done')['status']=='idle'
+        (root/'slow-start').unlink()
+        assert [m['text'] for m in call('history',id=sid)['messages']]==['setup','supplement','both received']
+        client.events.clear()
+        call('send',id=sid,text='steer-hold')
+        assert client.event('message')['message']['text']=='steer-hold'
+        assert client.event('message')['message']['text']=='before'
+        call('send',id=sid,text='stop-while-steering',steer=True)
+        call('cancel',id=sid)
+        assert client.event('done')['status']=='interrupted'
+        call('send',id=sid,text='new request',steer=True)
+        assert client.event('done')['status']=='idle'
+        assert call('history',id=sid)['messages'][-1]['text']=='你好'
+        call('delete',id=sid)
+
+    for provider in ('codex', 'dsh', 'qoder', 'antigravity', 'native', 'race'):
+        if provider == 'native':
+            (root/'native-steering').touch()
+        with Service(binary, root, 'steer') as client:
+            call = client.call
+            harness = dict(native='dsh',race='codex').get(provider,provider)
+            opts = {} if harness=='codex' else dict(model='large',mode='' if harness=='dsh' else 'plan',
+                                                     effort='' if harness=='qoder' else 'high')
+            cwd = call('addDirectory', path=path)['path']
+            sid = call('create', provider=harness, cwd=cwd, **opts)['id']
+            (root/'with-image').touch()
+            images = [dict(mimeType='image/png',data=PNG)]
+            call('send', id=sid, text='bad', images=[dict(mimeType='image/png',data='bad')], error='AI_INVALID_REQUEST')
+            call('send', id=sid, text='steer-hold', images=images)
+            assert client.event('message')['message']['text']=='steer-hold'
+            assert client.event('message')['message']['text']=='before'
+            call('send', id=sid, text='ignored', error='AI_BUSY')
+            call('send', id=sid, text='  ', steer=True, error='AI_INVALID_REQUEST')
+            call('send', id=sid, text='x'*524289, steer=True, error='AI_LIMIT')
+            if provider == 'codex':
+                call('send', id=sid, text='first', steer=True)
+            call('update',id=sid,draft='pending')
+            text = 'race' if provider=='race' else '追加'
+            call('send', id=sid, text=text, images=images, steer=True, mode='danger', model='wrong')
+            done = client.event('done')
+            history = call('history', id=sid)
+            rows = history['messages']
+            assert done['status']=='idle' and not history['session']['draft'], (provider,done,rows)
+            assert history['session']['model']!='wrong' and PNG not in json.dumps(history)
+            (root/'with-image').unlink()
+            assert [m['text'] for m in rows]==['steer-hold','before'] + (['first'] if provider=='codex' else []) + [
+                text,'你好' if provider=='race' else 'after 追加'], (provider, rows)
+            assert rows[-1]['forkable'] and not rows[1].get('forkable') and len(call('state')['sessions'])==1
+            assert not any(e['type']=='done' for e in client.events)
+            call('delete',id=sid)
+        if provider == 'native':
+            (root/'native-steering').unlink()
+
+
 def check(binary, root):
     # The helper looks up absolute PATH entries first. Keep both HOME and CWD isolated.
     install_acp(root)
@@ -889,6 +1080,7 @@ def check(binary, root):
         assert call('history', id=sid)['permission'] == permission
         call('delete', id=sid, error='AI_BUSY')
         call('send', id=sid, text='overlap', error='AI_BUSY')
+        call('send', id=sid, text='overlap', steer=True, error='AI_BUSY')
         call('approve', id=sid, requestId=permission['id'], optionId='invalid', error='AI_PERMISSION_EXPIRED')
         call('approve', id=sid, requestId=permission['id'], optionId='decline')
         second = client.event('permission')['permission']
@@ -950,6 +1142,8 @@ def check(binary, root):
         assert client.event('done')['unread'] > 0
     with Service(binary, root, 'aihub') as client:
         assert client.call('state')['sessions'][0]['unread'] > 0
+    check_dsh_discovery(binary)
+    check_steering(binary, root, path)
     check_branches(binary, root, path)
     (root/'empty').touch()
     with Service(binary, root) as client:
@@ -971,7 +1165,7 @@ def check(binary, root):
             assert set(json.loads(payload)) <= {'models', 'modes', 'efforts', 'modelEfforts', 'modelLabels'}
     database.close()
     subprocess.run([sys.executable, '-B', Path(__file__).with_name('ai_collaboration_test.py'), binary], check=True, timeout=75)
-    print('AI service passed: Codex, DSH, Qoder and Antigravity sign-in, ACP, shared memory, migration, SQLite, streams, approval, cancellation, recovery, pagination')
+    print('AI service passed: Codex, DSH, Qoder and Antigravity sign-in, steering, ACP, shared memory, migration, SQLite, streams, approval, cancellation, recovery, pagination')
 
 
 if __name__ == '__main__':

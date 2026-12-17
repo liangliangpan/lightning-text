@@ -312,7 +312,14 @@ final class AIWorkspace {
             try store.run("DELETE FROM sessions WHERE id=?", [id])
             providers.close(id)
             changed()
-        case "send": try start(options)
+        case "send":
+            let id = try string(options, "id")
+            if options["steer"] as? Bool == true, let turn = turns[id] {
+                try steer(id, turn, options)
+            } else {
+                // The original turn may have finished between keydown and delivery.
+                try start(options)
+            }
         case "cancel":
             let id = try string(options, "id")
             if let job = jobs.first(where:{ $0.id == id }) {
@@ -369,6 +376,7 @@ final class AIWorkspace {
         let typed = options["typed"] as? String
         if let typed, !text.hasPrefix(typed) { throw WorkspaceError.invalid }
         var prompt = try memory.prompt(text, referenceText: child == nil ? typed : "")
+        try prompt.attach(options["images"])
         var members = [Object]()
         if let child {
             prompt.guidance = try childPolicy(child.agent)
@@ -413,6 +421,35 @@ final class AIWorkspace {
         turns[id]?.requestSeq = seq
         turns[id]?.startingBranch = session["forkSeq"] != nil && session["nativeId"] == nil
         if child == nil { message(id, seq, "user", text) }
+        changed()
+    }
+
+    private func steer(_ id: String, _ turn: Turn, _ options: Object) throws {
+        guard !turn.cancelling, turn.permissions.isEmpty else { throw WorkspaceError.busy }
+        let session = try store.session(id)
+        guard session["parentId"] == nil else { throw WorkspaceError.forbidden }
+        let text = try content(options, "text")
+        let typed = options["typed"] as? String
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              typed.map({ text.hasPrefix($0) }) ?? true else { throw WorkspaceError.invalid }
+        var input = try memory.prompt(text, referenceText: typed)
+        try input.attach(options["images"])
+        let deliver = try providers.prepareSteer(id, input)
+        // Separate the two sides of a user message even if the CLI keeps
+        // streaming deltas for the very same item. Commit before posting RPC.
+        try flush(id, turn)
+        var seq = 0
+        try store.transaction {
+            seq = try store.append(id, "user", text)
+            try store.run("UPDATE sessions SET draft='',updated=? WHERE id=?", [Date().timeIntervalSince1970, id])
+        }
+        turn.requestSeq = seq
+        turn.role = ""
+        turn.seq = nil
+        turn.buffer = ""
+        turn.activity = nil
+        message(id, seq, "user", text)
+        deliver()
         changed()
     }
 

@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="style.css">
   <script defer src="markdown.js"></script>
   <script defer src="agents.js"></script>
+  <script defer src="picker.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body hidden>
@@ -60,15 +61,17 @@
         <div id="contexts"></div>
         <textarea id="prompt" rows="2" spellcheck="false"></textarea>
         <div id="controls">
+          <button id="attachFiles" data-icon="add" data-tip="attachFiles"></button>
           <button id="context" data-icon="at" data-tip="attach"></button>
-          <label class="option" data-icon="chip"><span></span><select id="provider"></select></label>
-          <label class="option" data-icon="folder"><span></span><select id="cwd"></select></label>
-          <label class="option"><span></span><select id="model"></select></label>
-          <label class="option"><span></span><select id="effort"></select></label>
-          <label class="option"><span></span><select id="mode"></select></label>
+          <div hidden><span></span><select hidden id="provider"></select></div>
+          <div class="option" id="modelChoice" role="button"><span></span><select hidden id="model"></select></div>
+          <div class="option" role="button" data-icon="folder"><span></span><select hidden id="cwd"></select></div>
+          <div class="option" role="button" data-icon="sliders"><span></span><select hidden id="effort"></select></div>
+          <div class="option" role="button" data-icon="shield"><span></span><select hidden id="mode"></select></div>
           <div class="actions">
             <div id="usage" tabindex="0"><div role="tooltip"></div></div>
-            <button id="send"></button>
+            <button id="stopTurn" data-icon="stop" data-tip="stop" hidden></button>
+            <button id="send" data-icon="up"></button>
           </div>
         </div>
       </div>
@@ -137,7 +140,12 @@
     </section>
     <p id="agentError" role="alert" hidden></p>
   </dialog>
+  <section id="picker" hidden>
+    <div id="pickerSearch"><input id="filterChoices" autocomplete="off" spellcheck="false"></div>
+    <div class="choices"><nav id="harnesses"></nav><div id="choiceList" role="listbox"></div></div>
+  </section>
   <div id="menu" role="menu" hidden></div>
+  <dialog id="photo"><img><button data-icon="close" data-tip="close"></button></dialog>
   <dialog id="dialog">
     <strong id="dialogTitle"></strong>
     <p id="question"></p>

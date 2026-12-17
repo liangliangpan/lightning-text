@@ -775,7 +775,7 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 - 向智能体提问两次，在第一条已完成回复下点击「从此处分支对话」。新会话只显示截至该回复的历史，点击分支来源可以返回。成功完成时，`done.forkableSeq` 标记可分支的最终回复，历史记录中对应消息含 `forkable`。调用 `fork` 并传入 `{id,seq,title}`，返回 `{id,resetAccess}`。无效的分支点返回 `AI_INVALID_REQUEST`。新会话的 `forkSource` 和 `forkSeq` 分别表示来源会话和分支内的本地分界序号。
 - 分支保留目录、分组、智能体、模型和思考强度，旧记录采用原会话最后保存的配置。完全访问权限和协作授权需重新确认。创建分支不发送请求。首次续聊时，Codex 优先使用经校验的原生分支，无法验证分界或使用其他智能体时，在新会话中将此前记录作为引用上下文提供。引用超过 16 MiB 时返回 `AI_BRANCH_TOO_LARGE`，本地历史仍可查看。
 - 拖动侧栏或预览面板的分隔线，松开后通过私有操作 `paneWidth` 保存 `{pane,width}`。仅接受 `sidebar` 或 `preview`，宽度为 0 到 65535 的整数，0 恢复默认值。非法参数返回 `AI_INVALID_REQUEST`。`recall.paneWidths` 返回保存的宽度，配置保存在本机应用偏好中。
-- 悬停智能体可查看 CPU 使用率、驻留内存和已上报的额度详情。进度条显示 `quotas[].remaining`，重置时间使用本地时间。DSH 优先使用用户或系统「应用程序」内 DeepSeek Harness 的 `Contents/Resources/runtime/cli/bin/dsh`，不可执行时回退到全局命令。
+- 悬停智能体可查看 CPU 使用率、驻留内存和已上报的额度详情。进度条显示 `quotas[].remaining`，重置时间使用本地时间。DSH 先在用户和系统「应用程序」中查找 DeepSeek Harness.app 的 `Contents/Resources/runtime/cli/bin/dsh`，再检查 DSH Desktop.app 中的启动脚本或 Electron 运行时和 `@deepseek-ai/dsh/lib/bin.js`，最后查找全局命令。都不可用时隐藏 DSH。
 - 点击回复中的本地文档链接时，私有 `openDocument` 接受 `{id,path,preferPanel}`。Markdown 默认在 LightningText 窗口中预览，按 Option 点击可在工作目录内使用右侧预览。HTML 交给系统默认浏览器。其他本地文件在目录内沿用 `preview`，目录外由原生窗口打开。独立打开仅返回 `{opened:true}`，不向页面返回文件内容。远程地址和无效目标返回 `PERMISSION_DENIED` 或 `READ_FAILED`，启动失败返回 `OPEN_FAILED`。原有读取、附加上下文与对比权限保持不变。
 - 从构建号 31 起，新建主会话预选 `defaultChatMode`。省略 `create.mode` 时使用 `full-access`，可无需逐次确认执行命令、联网和跨目录写入。明确传入空字符串可选用智能体默认模式。现有会话、分支和子任务均不自动提权。Qoder 未提供兼容模式时停止发送并显示原因。
 - 仅内置 AI Hub 的 `LT.ai.fonts` 提供只读的 `{editor,ui}`。界面字号或编辑器字号变化时，`LT.ai.on` 收到 `{type:"fonts",fonts}`。输入框中按 ⌘+、⌘− 或 ⌘0 可调用原生字号命令。私有 `adjustFont` 仅接受当前 AI Hub 的 `step` 参数 `larger`、`smaller` 或 `reset`，非法值返回 `AI_INVALID_REQUEST`。第三方插件权限不变。
@@ -789,3 +789,19 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 - Qoder 和 Antigravity 的 `checkingLogin` 表示正在检查登录状态。`signedIn` 未提供时表示状态未知。账号资料不会传给页面。登录成功后重新读取模型，认证失败时恢复连接按钮。
 - 打开 AI Hub 并选择 Antigravity。授权、创建 ACP 会话、对话或额度查询成功后，`signedIn` 为真，连接按钮隐藏。收到 ACP 的 `Authentication required`（`-32000`）时恢复按钮。单纯的额度查询失败不会清除登录状态。重新启动后台服务后，通过已有的发现请求重新确认登录，无需保存凭证或额外的轮询。
 - [Antigravity CLI 1.5.22 及以上版本](https://antigravity.google/docs/cli/reference/) 支持 `agy usage --json`。额度窗口含 `label`、剩余百分比 `remaining` 及可选的重置时间 `reset`（Unix 秒）。版本不支持、数据无效或未提供剩余比例时不显示对应进度条。额度信息不写入数据库。
+
+### 11.7 AI Hub 1.8 运行中追加指令
+
+仅内置 AI Hub 的私有通道支持此操作，公共 SDK 和插件权限保持不变。
+
+- 在主会话中发出一项任务，智能体工作时输入补充要求并按回车。例如先让它列出三种方案，再追加“只保留离线方案”。Shift + 回车换行，方形停止按钮保留未发送的草稿。等待授权时请先处理请求。
+- 页面调用 `LT.ai.request('send', {id, text, steer: true})`，可同普通消息传入 `typed` 标明附件前的手写内容。服务接受后将用户消息写入历史，返回成功表示本地已接收。后续事件继续使用原会话 ID，投递失败会显示错误。未传 `steer` 的重叠发送仍返回 `AI_BUSY`。
+- 初始化中的消息会随首条请求发出。Codex 使用 `turn/steer` 并核对轮次 ID。声明 `_meta.steering.supported` 的 ACP 智能体使用 `_session/steering`。普通 ACP 会先取消当前回复，收到结束确认后在同一原生会话继续，可能中断工具执行。若发送时本轮已经完成，则按普通消息处理。
+- 追加不会切换模型、工作目录、授权策略或协作范围。单条上限 512 KiB，每个会话最多待投递 8 条、合计 2 MiB，超过限制返回 `AI_LIMIT`。等待授权或正在停止时返回 `AI_BUSY`。子任务拒绝主会话追加操作，返回 `AI_COLLAB_DENIED`。
+
+### 11.8 AI Hub 1.8 模型菜单与附件
+
+- 新会话的模型菜单读取 `state.providers`，展示来源图标、名称和模型。搜索会覆盖所有可用来源，已绑定会话只显示原智能体的模型。界面更新不改变公共 SDK、清单或插件权限。
+- 点击输入栏的 **+**，在系统窗口中多选文件。仅内置 AI Hub 可调用 `LT.ai.request('pickAttachments')`。取消返回空对象。成功返回的 `files` 每项含 `name`、`kind`、`text`。小型 UTF-8 文件用 `text` 类别，超过 480 KiB 的文本和其他二进制文件用 `path` 类别。可解码的图片用 `image` 类别，包含本地路径及缩放后的 `mimeType` 和 Base64 `data`。大于 24 MiB 或 6400 万像素的图片只发送路径。
+- 普通发送和运行中追加的 `send` 都接受可选的 `images: [{mimeType, data}]`，支持 PNG 和 JPEG。Codex 接收图片数据 URL，ACP 仅在协商出 `promptCapabilities.image` 时收到图片块。图片路径随正文发送，历史、导出、重试和恢复的草稿只保留文字。可通过 `providers[].images` 查看协议能力，具体模型可能另有限制。
+- 每次最多选择 8 个文件，每条消息正文最多 512 KiB，图片编码合计最多 2 MiB。选择超限返回 `ATTACHMENT_LIMIT`，读取失败返回 `READ_FAILED`。无效图片参数或超限请求返回 `AI_INVALID_REQUEST`、`AI_LIMIT` 或 `REQUEST_TOO_LARGE`。

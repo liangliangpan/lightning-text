@@ -14,6 +14,8 @@ const words = {
   previewWidth:['Side panel width · Double-click to reset','右侧面板宽度 · 双击恢复默认'],
   resources:['Usage & quota','资源与额度'], refresh:['Refresh models and usage','刷新模型和用量'], export:['Export chat','导出会话'],
   preview:['File preview','文件预览'], older:['Load earlier messages','加载更早的消息'], latest:['Jump to latest','回到最新消息'],
+  attachFiles:['Attach images or files','添加图片或文件'],
+  ATTACHMENT_LIMIT:['Up to 8 files, 512 KB of text and 2 MB of encoded images. Try fewer files.','最多 8 个文件、512 KB 文本和 2 MB 编码图片，请减少附件。'],
   welcome:['What would you like to work on?','今天想做点什么？'], attach:['Add context','添加上下文'],
   back:['Previous file','上一个文件'], source:['View source','查看源码'], close:['Close','关闭'], cancel:['Cancel','取消'],
   provider:['Harness','智能体'], cwd:['Working directory','工作目录'], model:['Model','模型'], effort:['Reasoning','思考强度'],
@@ -49,6 +51,13 @@ const words = {
 }
 const word = key => Object.hasOwn(words, key) ? t(...words[key]) : key
 const paths = {
+  shield:'M12 3 4 6v6q0 6 8 10 8-4 8-10V6zM9 12l2 2 4-5',
+  bars:'M4 20v-4m5 4v-8m5 8V8m5 12V4',
+  image:'M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M15 8h.1',
+  codex:'M7 19a5 5 0 0 1-2-9 7 7 0 0 1 14 0 5 5 0 0 1-2 9H7zM8 10l3 3-3 3m5 0h3',
+  dsh:'M3 11c5-6 11-3 14 1 1-4 2-5 5-5-1 4-2 5-4 6-1 6-9 9-15-2zm0 0c4 1 5 6 12 6M10 11h.1',
+  qoder:'M20 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0zm-7 2 8 8h-5l-5-5',
+  antigravity:'M2 18C7 18 7 5 12 5s5 13 10 13M4 18c4-1 5-6 8-6s4 5 8 6',
   fork:'M6 8v8m0-8a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Zm0 8a2.5 2.5 0 1 0 0 5 2.5 2.5 0 1 0 0-5Zm0 0c0-6 12 0 12-8m0 0a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Z',
   settings:'M10 3h4l.6 2.6 2.4 1.3 2.6-.7 2 3.5-1.9 1.9v1.9l1.9 1.8-2 3.5-2.7-.7-2.3 1.3L14 22h-4l-.6-2.6-2.3-1.3-2.7.7-2-3.5 1.9-1.8v-1.9L2.4 9.7l2-3.5 2.6.7 2.4-1.3ZM15.5 12.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
   team:'M3 20v-2q0-5 6-5t6 5v2M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 4a3 3 0 0 1 0 6m1 3q5 0 5 6',
@@ -470,6 +479,8 @@ function choose(key, rows, disabled) {
   select.previousElementSibling.textContent = item[2] || item[1]
   const parent = select.parentElement
   parent.classList.toggle('locked',disabled)
+  parent.tabIndex = disabled ? -1 : 0
+  parent.setAttribute('aria-disabled',String(disabled))
   const title = key === 'cwd' && defaultDirectory && item[0] === defaultDirectory ? 'default · ~/Documents/aihub/' : item[1]
   parent.title = word(key)+' · '+title+(disabled && current && (key === 'provider'||key === 'cwd')
     ? t(' (locked for this chat)','（会话已绑定）') : '')
@@ -528,6 +539,7 @@ function controls() {
         t('No options reported. Check sign-in and refresh models and usage.','智能体未返回选项。请检查登录状态并刷新模型和用量。')
     }
   }
+  picker.sync(p,lock || running)
   const mode = $('mode').parentElement
   mode.classList.toggle('elevated',selected.mode === 'full-access')
   if (selected.mode === 'full-access') mode.title += t(
@@ -547,13 +559,19 @@ function controls() {
     : t('Authorize Qoder in your browser','在浏览器中授权 Qoder'))
   $('export').disabled = !current || lock
   $('prompt').disabled = lock
-  $('context').disabled = lock
+  $('contexts').inert = lock
+  $('context').disabled = $('attachFiles').disabled = lock
+  if (attachments.length) updateAttachmentLabels()
   $('newSession').disabled = $('compactNew').disabled = lock
   updateProgress()
-  $('send').classList.toggle('stop',running)
-  $('send').replaceChildren(icon(running ? 'stop':'up'))
-  tip($('send'),word(running ? 'stop':'send'))
-  $('hint').textContent = !p ? (current
+  $('stopTurn').hidden = !running
+  $('stopTurn').disabled = lock
+  tip($('send'),running ? t('Steer current task','追加指令') : word('send'))
+  const native = p?.id === 'codex' || p?.steering
+  $('hint').textContent = current?.status === 'waiting' ? t('Handle the approval before sending','请先处理授权请求，再发送消息')
+    : running ? native ? t('Enter to steer the current task','回车追加指令，继续当前任务')
+      : t('Enter to interrupt this response and continue in the same chat','回车追加指令，将中断本轮回复并在原会话继续')
+    : !p ? (current
     ? t('The original harness is missing. You can still read or export this chat.','原智能体未安装，仍可查看和导出此会话。')
     : t('Install a supported CLI, then refresh usage.','安装受支持的 CLI 后，请刷新用量。'))
     : !selected.cwd ? t('Choose a working directory to begin','请先选择工作目录')
@@ -564,8 +582,10 @@ function controls() {
   usage()
 }
 function canSend() {
-  $('send').disabled = submitting || loading || (!busy(current) &&
-    (!selectedProvider()?.available || selectedProvider()?.signingIn || !selected.cwd || (!attachments.length && !$('prompt').value.trim())))
+  const empty = !attachments.length && !$('prompt').value.trim()
+  $('send').hidden = busy(current) && empty
+  $('send').disabled = submitting || loading || empty || current?.status === 'waiting' ||
+    (!busy(current) && (!selectedProvider()?.available || selectedProvider()?.signingIn || !selected.cwd))
 }
 async function refresh() {
   if (!visible) return
@@ -892,6 +912,7 @@ function editedDraft() {
   draftTimer = setTimeout(save,500)
 }
 function reset(cwd = defaultDirectory,groupId = '') {
+  picker.close()
   ++generation
   clearTimeout(draftTimer)
   current = permission = activity = null
@@ -998,14 +1019,12 @@ async function reconcile() {
 }
 async function send(retry) {
   if (loading || submitting) return
-  if (busy(current)) {
-    if (retry) return
-    await api('cancel',{id:current.id})
-    return
-  }
+  const steer = busy(current)
+  if (steer && (retry || current.status === 'waiting')) return
   const text = retry || promptText()
-  if (!retry && crew.command(text)) return
-  if (!text.trim() || !selectedProvider()?.available || selectedProvider()?.signingIn || !selected.cwd) return
+  const images = retry ? [] : attachments.filter(a=>a.kind==='image').map(({data,mimeType})=>({data,mimeType}))
+  if (!steer && !retry && !attachments.length && crew.command(text)) return
+  if (!text.trim() || (!steer && (!selectedProvider()?.available || selectedProvider()?.signingIn || !selected.cwd))) return
   if (tooLarge(text)) throw Error('DRAFT_TOO_LARGE')
   submitting = true
   clearTimeout(draftTimer)
@@ -1023,7 +1042,8 @@ async function send(retry) {
     current.updated = Date.now()/1000
     current.status = 'running'
     controls()
-    await api('send',{id:current.id,text,typed:!retry && attachments.length ? $('prompt').value : undefined,...modelOptions()})
+    await api('send',{id:current.id,text,images:images.length ? images : undefined,typed:!retry && attachments.length ? $('prompt').value : undefined,
+      ...(steer ? {steer:true} : modelOptions())})
     if (!retry) {
       $('prompt').value = ''
       attachments = []
@@ -1034,7 +1054,8 @@ async function send(retry) {
     scrollLatest()
   } catch (error) {
     if (current) {
-      current.status = 'error'
+      if (!steer) current.status = 'error'
+      else save()
       attempt(reconcile)()
     }
     throw error
@@ -1046,6 +1067,30 @@ async function send(retry) {
     $('prompt').focus()
   }
 }
+async function pickFiles() {
+  const token = generation
+  const {files} = await api('pickAttachments')
+  if (generation !== token || !files?.length || submitting || loading) return
+  const items = attachments.concat(files)
+  if (items.filter(a=>a.kind).length>8 || items.reduce((sum,a)=>sum+(a.data?.length||0),0)>2097152)
+    throw Error('ATTACHMENT_LIMIT')
+  if (tooLarge([$('prompt').value,...items.map(a=>a.text)].join('\n\n'))) throw Error('DRAFT_TOO_LARGE')
+  attachments = items
+  renderContexts()
+  editedDraft()
+  $('prompt').focus()
+}
+function updateAttachmentLabels() {
+  const p = selectedProvider()
+  for (const tag of $('contexts').querySelectorAll('small')) {
+    const image = tag.dataset.kind==='image'
+    const label = !image || p?.images===false ? t('Path only','仅路径') :
+      p?.images ? t('Image','图片') : t('Image or path','图片或路径')
+    if (tag.textContent !== label) tag.textContent = label
+    tag.title = image ? t('Sends a local path and a preview if the harness accepts images.','发送本地路径，智能体支持图片时一并发送预览图。')
+      : t('Only the local path will be sent.','仅发送文件的本地路径。')
+  }
+}
 function renderContexts() {
   function changed() {
     renderContexts()
@@ -1054,17 +1099,38 @@ function renderContexts() {
   const list = $('contexts')
   list.replaceChildren(...attachments.map((a,i) => {
     const chip = el('div','chip')
-    const item = button('file',a.name,() => ask(a.name,a.text,value => {
+    const image = a.kind==='image'
+    const thumb = image && el('img')
+    const item = button(image ? '' : 'file',a.name,image ? () => {
+      const photo = $('photo'), img = photo.querySelector('img')
+      img.src = thumb.src
+      img.alt = a.name
+      photo.onclose = () => img.removeAttribute('src')
+      photo.showModal()
+      photo.querySelector('button').focus()
+    } : () => ask(a.name,a.text,value => {
       a.text = value
       changed()
     },'',true),true)
     tip(item,t('Review before sending','发送前检查')+' · '+a.name+'\n'+a.text.slice(0,400))
-    chip.append(item,button('close',t('Remove ','移除 ')+a.name,() => {
+    chip.append(item)
+    if (image) {
+      thumb.alt = ''
+      thumb.src = 'data:'+a.mimeType+';base64,'+a.data
+      item.prepend(thumb)
+    }
+    if (image || a.kind==='path') {
+      const tag = el('small')
+      tag.dataset.kind = a.kind
+      chip.append(tag)
+    }
+    chip.append(button('close',t('Remove ','移除 ')+a.name,() => {
       attachments.splice(i,1)
       changed()
     }))
     return chip
   }))
+  updateAttachmentLabels()
   if (attachments.length > 1) {
     const clear = button('',t('Clear all','全部清空'),() => {
       attachments = []
@@ -1475,7 +1541,12 @@ function bind() {
       notify(t('Complete sign-in in your browser.','请在浏览器中完成授权。'))
     } finally { await refresh() }
   })
+  $('stopTurn').onclick = attempt(async () => {
+    if (busy(current) && !loading && !submitting) await api('cancel',{id:current.id})
+  })
   $('send').onclick = attempt(() => send())
+  $('photo').onclick = () => $('photo').close()
+  $('attachFiles').onclick = attempt(pickFiles)
   $('context').onclick = () => contextMenu(null)
   $('prompt').oninput = e => {
     editedDraft()
@@ -1486,9 +1557,7 @@ function bind() {
     }
     else closeMenu()
   }
-  $('model').parentElement.onclick = () => {
-    if ($('model').disabled) notify($('model').parentElement.title)
-  }
+  picker.bind()
   for (const key of settings) $(key).onchange = attempt(async () => {
     if ($(key).disabled) { controls(); return }
     let value = $(key).value
@@ -1520,10 +1589,12 @@ function bind() {
   })
   document.addEventListener('pointerdown',e => {
     if (!e.target.closest('#menu')) closeMenu()
+    if (!e.target.closest('#picker,.option')) picker.close()
     if (narrow() && e.target.closest('main') && !e.target.closest('#toggleSidebar')) toggleSidebar(false)
   })
   document.addEventListener('keydown',e => {
     if (inComposition(e) || document.querySelector('dialog[open]')) return
+    if (picker.keydown(e)) return
     // AppKit handles menu equivalents first. WebKit may receive the keystroke
     // directly while editing a textarea, particularly the unshifted Command-=.
     if (!e.defaultPrevented && e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -1548,7 +1619,7 @@ function bind() {
       else if (narrow()) toggleSidebar(false)
     } else if (e.target === $('prompt') && e.key === 'Enter' && !e.shiftKey && !e.altKey) {
       e.preventDefault()
-      if (!busy(current)) $('send').click()
+      if (!e.repeat) $('send').click()
     } else if (e.metaKey && e.key === 'f') {
       e.preventDefault()
       toggleSidebar(true)
@@ -1559,6 +1630,7 @@ function bind() {
   window.addEventListener('resize',() => {
     hideMetricInfo()
     closeMenu()
+    picker.close()
     if (compact !== narrow()) {
       compact = narrow()
       toggleSidebar(!compact)

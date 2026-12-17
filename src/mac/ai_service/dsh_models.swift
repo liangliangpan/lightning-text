@@ -135,3 +135,55 @@ struct DSHModels {
         return path
     }
 }
+
+// Electron can open a JS file inside an ASAR as a script. FileManager cannot.
+// Check only the archive index, once per file revision on the helper's main queue.
+private struct DSHIndex: Decodable {
+    private enum Key: String, CodingKey {
+        case files, modules = "node_modules", scope = "@deepseek-ai", dsh, lib, bin = "bin.js", size, offset
+    }
+    let length: Int
+    let offset: String
+    init(from decoder: Decoder) throws {
+        var node = try decoder.container(keyedBy: Key.self)
+        for key in [Key.modules, .scope, .dsh, .lib, .bin] {
+            let children = try node.nestedContainer(keyedBy: Key.self, forKey: .files)
+            node = try children.nestedContainer(keyedBy: Key.self, forKey: key)
+        }
+        length = try node.decode(Int.self, forKey: .size)
+        offset = try node.decode(String.self, forKey: .offset)
+    }
+}
+
+enum DSHArchive {
+    private static var cache = [String: (revision: String, valid: Bool)]()
+
+    static func hasCLI(_ path: String) -> Bool {
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return false }
+        let revision = "\(info.st_dev):\(info.st_ino):\(info.st_size):\(info.st_ctimespec.tv_sec):\(info.st_ctimespec.tv_nsec)"
+        if let prior = cache[path], prior.revision == revision { return prior.valid }
+        let valid = (try? check(path, size: Int(info.st_size))) == true
+        cache[path] = (revision, valid)
+        return valid
+    }
+
+    private static func check(_ path: String, size: Int) throws -> Bool {
+        let fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW)
+        guard fd >= 0 else { return false }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        // Two little-endian Chromium pickles, followed by the UTF-8 index.
+        guard let prefix = try file.read(upToCount: 16), prefix.count == 16 else { return false }
+        func word(_ at: Int) -> Int {
+            prefix.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: at, as: UInt32.self))) }
+        }
+        let length = word(12), start = 8 + word(4)
+        guard word(0) == 4, word(8) + 4 == word(4), (1...32 << 20).contains(length),
+              start == 16 + ((length + 3) & ~3), start < size,
+              let bytes = try file.read(upToCount: length), bytes.count == length else { return false }
+        let bin = try JSONDecoder().decode(DSHIndex.self, from: bytes)
+        guard let offset = Int(bin.offset), offset >= 0, bin.length > 0 else { return false }
+        return offset <= size - start - bin.length
+    }
+}

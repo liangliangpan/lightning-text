@@ -28,7 +28,8 @@
         html.lt-table-open { overflow: hidden; }
         .markdown-body .lt-table-sheet {
             position: fixed; inset: 0; z-index: 2147483647;
-            display: flex; flex-direction: column; margin: 0; box-sizing: border-box;
+            display: grid; grid-template: 48px minmax(0, 1fr) auto / minmax(0, 1fr);
+            height: 100%; margin: 0; box-sizing: border-box; overflow: hidden;
             background: var(--bgColor-default); color: var(--fgColor-default);
         }
         .markdown-body .lt-table-bar {
@@ -40,18 +41,42 @@
         .markdown-body .lt-table-bar > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .markdown-body .lt-table-bar > .lt-table-close:enabled { position: static; margin-left: auto; flex: none; }
         .markdown-body .lt-table-scroll {
-            flex: 1; min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain;
+            min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain;
             outline: none;
         }
         .markdown-body .lt-table-scroll > table {
-            display: table; width: 100%; max-width: none; overflow: visible; margin: 0;
+            /* Embedded HTML tables may bring their own inline scroll rules. */
+            display: table !important; max-width: none !important; overflow: visible !important;
+            width: 100%; margin: 0;
         }
         .markdown-body .lt-table-scroll > table > thead > tr > th {
             position: sticky; top: 0; z-index: 1; background: var(--bgColor-muted);
             box-shadow: inset 0 -1px var(--borderColor-default);
         }
-        .lt-table-scroll::-webkit-scrollbar { width: 14px; height: 14px; background: var(--bgColor-muted); }
-        .lt-table-scroll::-webkit-scrollbar-thumb {
+        .lt-table-scroll.lt-sized > table {
+            width: var(--lt-table-width) !important; table-layout: fixed; overflow-wrap: anywhere;
+        }
+        .lt-column-grip {
+            position: absolute; inset-block: 0; inset-inline-end: -1px; width: 11px;
+            cursor: col-resize; touch-action: none; -webkit-user-select: none;
+        }
+        .lt-column-grip::after {
+            content: ""; position: absolute; inset-block: 25%; inset-inline-end: 2px;
+            width: 2px; border-radius: 2px;
+        }
+        th:hover > .lt-column-grip::after { background: var(--borderColor-default); }
+        .lt-column-grip:is(:hover, :focus-visible, .lt-dragging)::after {
+            inset-block: 0; background: var(--fgColor-accent);
+        }
+        .lt-table-scroll:has(.lt-dragging) { cursor: col-resize; -webkit-user-select: none; }
+        .lt-table-rail {
+            max-width: 100%; height: 14px; overflow-x: scroll;
+            overflow-y: hidden; overscroll-behavior: contain;
+        }
+        .lt-table-rail > div { height: 1px; }
+        .lt-table-scroll::-webkit-scrollbar { width: 14px; height: 0; background: var(--bgColor-muted); }
+        .lt-table-rail::-webkit-scrollbar { height: 14px; background: var(--bgColor-muted); }
+        .lt-table-scroll::-webkit-scrollbar-thumb, .lt-table-rail::-webkit-scrollbar-thumb {
             border: 3px solid transparent; border-radius: 8px; background: var(--fgColor-muted); background-clip: padding-box;
         }
         .lt-table-scroll::-webkit-scrollbar-corner { background: var(--bgColor-muted); }
@@ -77,6 +102,7 @@
         el.firstChild.firstChild.setAttribute("d", collapse ? "M17 3l-6 6m0-5v5h5M3 17l6-6m-5 0h5v5"
                                                            : "M11 9l6-6m-5 0h5v5M9 11l-6 6m0-5v5h5");
     }
+    let hovered, active, frame;
     const width = button("lt-width", actions);
     const expand = button("lt-table-expand", actions);
     expand.hidden = true;
@@ -93,7 +119,28 @@
     const scroller = document.createElement("div");
     scroller.className = "lt-table-scroll";
     scroller.tabIndex = 0;
-    sheet.append(bar, scroller);
+    // A native scrollbar in its own bottom row. The main viewport still
+    // handles horizontal trackpad gestures, keyboard and selection scrolling.
+    const rail = document.createElement("div");
+    rail.className = "lt-table-rail";
+    rail.hidden = true;
+    const trackWidth = rail.appendChild(document.createElement("div"));
+    sheet.append(bar, scroller, rail);
+    function sizeRail() {
+        const width = scroller.clientWidth, content = scroller.scrollWidth;
+        rail.hidden = content <= width;
+        if (rail.hidden) return;
+        rail.style.width = width + "px";
+        trackWidth.style.width = content + "px";
+        rail.scrollLeft = scroller.scrollLeft;
+    }
+    const sizes = new ResizeObserver(sizeRail);
+    scroller.onscroll = () => {
+        if (!rail.hidden && rail.scrollLeft !== scroller.scrollLeft) rail.scrollLeft = scroller.scrollLeft;
+    };
+    rail.onscroll = () => {
+        if (!rail.hidden && scroller.scrollLeft !== rail.scrollLeft) scroller.scrollLeft = rail.scrollLeft;
+    };
     globalThis.setControlLabels = labels => {
         const wide = root.classList.contains("lt-wide");
         label(width, labels[wide ? 1 : 0], wide);
@@ -102,6 +149,7 @@
         caption.textContent = labels[4];
         sheet.setAttribute("aria-label", labels[4]);
         controlLabels = labels;
+        for (const grip of active?.grips ?? []) grip.title = labels[5];
     };
     globalThis.setControlLabels(controlLabels);
     width.onclick = () => {
@@ -111,13 +159,16 @@
         root.classList.toggle("lt-wide");
         globalThis.setControlLabels(controlLabels);
         if (line) scrollBy(0, line.getBoundingClientRect().top - top);
-        refresh();
+        // An explicit width change can remove overflow immediately. WebKit
+        // suspends animation frames when the window is completely covered.
+        if (hovered) {
+            if (frame) cancelAnimationFrame(frame);
+            position();
+        }
     };
-
 
     // Delegate hover to the document. No table scan or layout measurements
     // on initial render, and no resize/scroll work when away from a table.
-    let hovered, active, frame;
     function position() {
         frame = 0;
         if (!hovered || hovered.scrollWidth <= hovered.clientWidth ||
@@ -150,10 +201,121 @@
     window.addEventListener("scroll", event => { if (event.target !== hovered) refresh(); }, true);
     window.addEventListener("resize", refresh);
 
+    // Cache only numbers against the original DOM node. Live updates discard
+    // old tables, and inline Markdown always uses its automatic column widths.
+    const widths = new WeakMap();
+    let drag;
+    function fixColumns() {
+        const {table, cells} = active;
+        let saved = widths.get(table);
+        if (!saved) {
+            const initial = cells.map(cell => cell.getBoundingClientRect().width);
+            saved = {initial, current: initial.slice(), total: table.getBoundingClientRect().width};
+            widths.set(table, saved);
+        }
+        const group = document.createElement("colgroup");
+        for (const width of saved.current) {
+            group.appendChild(document.createElement("col")).style.width = width + "px";
+        }
+        active.group = group;
+        table.insertBefore(group, table.caption?.nextSibling ?? table.firstChild);
+        scroller.classList.add("lt-sized");
+        scroller.style.setProperty("--lt-table-width", saved.total + "px");
+        return saved;
+    }
+    function resizeColumn(index, width) {
+        const saved = active.group ? widths.get(active.table) : fixColumns();
+        const minimum = Math.min(64, saved.initial[index]);
+        const next = Math.max(minimum, width ?? saved.initial[index]);
+        if (next === saved.current[index]) return;
+        saved.total += next - saved.current[index];
+        saved.current[index] = next;
+        active.group.children[index].style.width = next + "px";
+        scroller.style.setProperty("--lt-table-width", saved.total + "px");
+        active.grips[index].setAttribute("aria-valuenow", Math.round(next));
+    }
+    function endDrag() {
+        if (!drag) return;
+        cancelAnimationFrame(drag.frame);
+        drag.grip.classList.remove("lt-dragging");
+        drag = null;
+    }
+    function attachGrips(table) {
+        const row = table.tHead?.rows[0];
+        if (!row || table.querySelector(":scope > colgroup")) return;
+        const cells = Array.from(row.cells);
+        // GFM has one header per column. Preserve complex embedded HTML.
+        if (cells.some(cell => cell.colSpan !== 1 || cell.rowSpan !== 1)) return;
+        active.cells = cells;
+        const direction = getComputedStyle(table).direction === "rtl" ? -1 : 1;
+        active.grips = cells.map((cell, index) => {
+            const grip = document.createElement("span");
+            grip.className = "lt-column-grip";
+            grip.title = controlLabels[5];
+            grip.tabIndex = 0;
+            grip.setAttribute("role", "separator");
+            grip.setAttribute("aria-orientation", "vertical");
+            grip.setAttribute("aria-label", cell.textContent || String(index + 1));
+            grip.onfocus = () => grip.setAttribute("aria-valuenow", Math.round(cell.getBoundingClientRect().width));
+            grip.onpointerdown = event => {
+                if (event.button !== 0 || drag) return;
+                event.preventDefault();
+                if (event.isTrusted) grip.setPointerCapture(event.pointerId);
+                drag = {grip, id: event.pointerId, start: event.clientX, width: cell.getBoundingClientRect().width};
+                grip.classList.add("lt-dragging");
+            };
+            // Apply the first movement synchronously for immediate feedback,
+            // then coalesce continuous movement. Pointer-up commits the final
+            // position even if WebKit suspends frames during a window change.
+            function apply() {
+                drag.frame = 0;
+                resizeColumn(index, drag.width + direction * (drag.x - drag.start));
+            }
+            grip.onpointermove = event => {
+                if (drag?.grip !== grip || drag.id !== event.pointerId) return;
+                const first = drag.x === undefined;
+                drag.x = event.clientX;
+                if (first) apply();
+                else if (!drag.frame) drag.frame = requestAnimationFrame(apply);
+            };
+            grip.onpointerup = event => {
+                if (drag?.grip !== grip || drag.id !== event.pointerId) return;
+                cancelAnimationFrame(drag.frame);
+                drag.x = event.clientX;
+                if (drag.x !== drag.start || active.group) apply();
+                endDrag();
+            };
+            grip.onpointercancel = event => {
+                if (drag?.grip !== grip || drag.id !== event.pointerId) return;
+                if (active.group) resizeColumn(index, drag.width);
+                endDrag();
+            };
+            grip.onlostpointercapture = endDrag;
+            grip.ondblclick = () => { if (active.group) resizeColumn(index); };
+            grip.onkeydown = event => {
+                if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+                event.preventDefault();
+                const step = (event.key === "ArrowRight" ? 1 : -1) * (event.shiftKey ? 1 : 8);
+                resizeColumn(index, cell.getBoundingClientRect().width + direction * step);
+            };
+            return cell.appendChild(grip);
+        });
+        if (widths.has(table)) fixColumns();
+    }
+    window.addEventListener("blur", endDrag);
     function restore() {
         if (!active) return;
         const {table, spacer, left, x, y} = active;
+        endDrag();
+        sizes.disconnect();
+        for (const grip of active.grips ?? []) grip.remove();
+        if (active.group) {
+            active.group.remove();
+            scroller.classList.remove("lt-sized");
+            scroller.style.removeProperty("--lt-table-width");
+        }
         active = null;
+        rail.hidden = true;
         sheet.remove();
         root.classList.remove("lt-table-open");
         spacer.replaceWith(table);
@@ -178,8 +340,11 @@
             event.preventDefault();
             dismiss();
         } else if (event.key === "Tab") {
-            event.preventDefault();
-            (document.activeElement === close ? scroller : close).focus({preventScroll: true});
+            const last = active.grips?.at(-1) ?? scroller;
+            if (document.activeElement === (event.shiftKey ? close : last)) {
+                event.preventDefault();
+                (event.shiftKey ? last : close).focus();
+            }
         }
     });
     close.onclick = dismiss;
@@ -200,7 +365,11 @@
         window.webkit.messageHandlers.previewTable.postMessage(true);
         // The overlay also works when the system blocks element fullscreen.
         if (event.isTrusted && document.fullscreenEnabled) sheet.requestFullscreen().catch(() => {});
+        attachGrips(table);
         scroller.focus({preventScroll: true});
         scroller.scrollTo(active.left, 0);
+        sizes.observe(scroller);
+        sizes.observe(table);
+        sizeRail();
     };
 })();

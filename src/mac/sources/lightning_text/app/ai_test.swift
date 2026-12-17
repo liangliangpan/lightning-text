@@ -111,10 +111,13 @@ enum AIWorkspaceTest {
             resumed=False
             for line in sys.stdin:
                 r=json.loads(line)
+                if r.get('method')=='session/cancel':
+                    print(json.dumps(dict(id=held,result=dict(stopReason='cancelled'))),flush=True)
+                    continue
                 if 'id' not in r: continue
                 m=r.get('method')
                 answer={}
-                if m=='initialize': answer={'protocolVersion':1,'agentCapabilities':{'sessionCapabilities':{'resume':{}}}}
+                if m=='initialize': answer={'protocolVersion':1,'agentCapabilities':{'sessionCapabilities':{'resume':{}},'promptCapabilities':{'image':True}}}
                 if m in ('session/new','session/resume'):
                     resumed=m=='session/resume'
                     if resumed: assert r['params']['sessionId']=='demo'
@@ -123,7 +126,12 @@ enum AIWorkspaceTest {
                       dict(id='model',category='model',currentValue=models[0],options=[dict(value=x,name=x) for x in models]),
                       dict(id='effort',category='thought_level',currentValue='low',options=[dict(value=x,name=x) for x in ('low','high')])])
                 if m=='session/prompt':
-                    context, user = r['params']['prompt']
+                    context, user, *images = r['params']['prompt']
+                    if '[Local image]' in user['text']:
+                        assert len(images)==1 and images[0]['type']=='image' and images[0]['mimeType']=='image/png'
+                        assert images[0]['data'].startswith('iVBOR') and 'Local note' in user['text']
+                    else:
+                        assert not images
                     import time, os, pathlib
                     if user['text']=='temporary-lead':
                         import subprocess
@@ -202,6 +210,8 @@ enum AIWorkspaceTest {
                         print(json.dumps(dict(method='session/update',params=dict(sessionId='demo',update=update))),flush=True)
                         print(json.dumps(dict(id=r['id'],result=answer)),flush=True)
                         continue
+                    elif user['text']=='追加指令':
+                        assert r['params']['sessionId']=='demo' and 'Continue in this session' in context['text']
                     elif user['text']=='group message':
                         assert pathlib.Path.cwd().name=='notes 练习'
                     elif user['text'].startswith('hold-'):
@@ -224,6 +234,9 @@ enum AIWorkspaceTest {
                         partial={'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'In progress '}}
                         if user['text']=='hold-reconnect': partial['content']['text']='progress '
                         print(json.dumps(dict(method='session/update',params=dict(sessionId='demo',update=partial))),flush=True)
+                        if user['text'].startswith('hold-steer'):
+                            held=r['id']
+                            continue
                         until = time.monotonic()+20
                         while not key.exists() and time.monotonic()<until: time.sleep(.03)
                     else:
@@ -326,6 +339,16 @@ enum AIWorkspaceTest {
             expect("fontOf('#prompt')===14 && fontOf('#newSession')===13", "live font settings before first turn")
             expect("elById('prompt').value.includes('selected text') && !elById('prompt').value.includes('suffix') && !elById('provider').disabled", "draft without sending")
             expect("elById('cwd').value.endsWith('/Documents/aihub') && elById('cwd').options[0].text==='default' && elById('cwd').previousElementSibling.textContent==='default' && elById('cwd').lastElementChild.value==='+'", "default directory and add directory")
+            js("elById('modelChoice').click()")
+            expect("!elById('picker').hidden && document.querySelectorAll('#harnesses button').length===4 && document.querySelectorAll('#choiceList button').length>1 && [...document.querySelectorAll('#controls select')].every(o=>!o.offsetWidth)", "combined model picker with four harnesses and no native popups")
+            js("document.querySelector('#harnesses [data-provider=qoder]').click()")
+            expect("[...elById('choiceList').children].every(b=>b.querySelector('svg[data-harness=qoder]') && b.textContent.startsWith('(Qoder) '))", "each model row includes its harness icon and prefix")
+            screenshot("-picker")
+            js("elById('filterChoices').value='q-two';elById('filterChoices').dispatchEvent(new Event('input'));elById('filterChoices').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))")
+            expect("elById('picker').hidden && selected.provider==='qoder' && selected.model==='q-two' && document.querySelector('#modelChoice>svg[data-harness=qoder]') && document.querySelector('#modelChoice>span').textContent.includes('(Qoder)')", "select harness and model together by keyboard")
+            js("elById('cwd').parentElement.click()")
+            expect("!elById('picker').hidden && elById('harnesses').hidden && document.querySelector('#choiceList button[aria-selected=true] svg')", "custom folder list shows selected entry")
+            js("picker.close()")
             js("window.projectPath=Array.from(elById('cwd').options).find(o=>o.value.endsWith('练习')).value;elById('cwd').value=window.projectPath;elById('cwd').dispatchEvent(new Event('change'))")
             expect("elById('cwd').value.endsWith('练习')", "editor project still available")
             expect("elById('provider').querySelector('option[value=antigravity]') && elById('stats').innerText.includes('Antigravity')", "discover agy")
@@ -423,9 +446,17 @@ enum AIWorkspaceTest {
                   }
                 })()
                 """, "empty harness list and disabled send")
+            let picture = home.appendingPathComponent("tiny.png")
+            try Data(base64Encoded:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")?.write(to: picture)
+            let binary = home.appendingPathComponent("bytes.bin")
+            try Data([0,255,0]).write(to: binary)
+            var chosen = [binary, picture, md, picture, md]
             AIWorkspace.shared.chooseForTest = { action, panel in
                 if action == "export" { return export }
                 guard let open = panel as? NSOpenPanel else { return nil }
+                if action == "pickAttachments" {
+                    return open.canChooseFiles && open.allowsMultipleSelection && !chosen.isEmpty ? chosen.removeFirst() : nil
+                }
                 if action == "pick" { return open.canChooseFiles && !open.canChooseDirectories ? md : nil }
                 return open.canChooseDirectories && !open.canChooseFiles ? other : nil
             }
@@ -440,12 +471,28 @@ enum AIWorkspaceTest {
             expect("window.picked?.includes('Local note')", "native context file picker")
             js("elById('provider').value='qoder';elById('provider').dispatchEvent(new Event('change'))")
             expect("elById('model').querySelector('option[value=q-two]') && !elById('signIn').hidden && !elById('signIn').disabled", "Qoder models before first chat and manual sign-in")
+            js("elById('attachFiles').click()")
+            expect("attachments[0]?.kind==='path' && document.querySelector('#contexts small').textContent==='Path only'","binary attachment is visibly path-only")
+            js("document.querySelector('#contexts .chip button:last-child').click();elById('attachFiles').click()")
+            expect("attachments.length===1 && document.querySelector('#contexts img')?.naturalWidth===1 && !promptText().includes('iVBOR')", "image thumbnail and text-only draft")
+            js("document.querySelector('#contexts img').click()")
+            expect("elById('photo').open && document.querySelector('#photo img').naturalWidth===1", "preview the selected image")
+            js("document.querySelector('#photo button').click();elById('attachFiles').click()")
+            expect("attachments.length===2 && promptText().includes('Local note') && !elById('photo').open && !elById('messages').children.length", "mixed attachments do not auto-send")
+            expect("elById('notice').hidden || elById('notice').getBoundingClientRect().bottom<elById('controls').getBoundingClientRect().top", "notices leave the composer accessible")
+            screenshot("-attachments")
+            js("document.querySelector('#contexts .clear').click()")
+            expect("!attachments.length && !elById('contexts').children.length && !promptText().includes('Local note')", "remove all before sending")
             screenshot("-start")
             js("elById('signIn').click()")
             check(wait { fm.fileExists(atPath: home.appendingPathComponent("requested-login").path) }, "Qoder login command")
             expect("elById('signIn').hidden && !elById('signIn').disabled && !elById('provider').disabled && !elById('messages').children.length", "no automatic send")
             js("elById('provider').value='dsh';elById('provider').dispatchEvent(new Event('change'))")
             expect("!elById('send').disabled && elById('provider').value==='dsh'", "choose provider")
+            js("elById('attachFiles').click()")
+            expect("attachments.length===1 && document.querySelector('#contexts small').textContent==='Image'", "native image capability after discovery")
+            js("elById('attachFiles').click()")
+            expect("attachments.length===2 && attachments[1].kind==='text'", "text and image ready for first turn")
             js("elById('send').click()")
             expect("current?.mode==='full-access'","first chat carries full access to the helper")
             expect("document.querySelector('#sessions .row .spinner') && !elById('newSession').disabled", "running session spinner")
@@ -459,6 +506,10 @@ enum AIWorkspaceTest {
             expect("!current && elById('cwd').value===projectPath && !elById('cwd').disabled && document.activeElement===elById('prompt') && document.querySelector('#sessions .heading button').getAttribute('aria-expanded')==='true' && sessions.length===1","workspace shortcut opens a draft in that folder without sending")
             js("document.querySelector('#sessions .row button').click()")
             expect("document.querySelector('#messages .link') && elById('provider').disabled && elById('cwd').disabled", "stream and lock")
+            expect("!attachments.length && elById('messages').textContent.includes('tiny.png') && !elById('messages').textContent.includes('iVBOR')","history keeps image reference without payload")
+            js("elById('modelChoice').click()")
+            expect("!elById('picker').hidden && elById('harnesses').hidden && document.querySelectorAll('#choiceList button').length>1 && [...elById('choiceList').children].every(b=>b.querySelector('svg[data-harness=dsh]'))", "bound chat only offers models from the original harness")
+            js("picker.close()")
             expect("!document.querySelector('#sessions .row .unread')", "opening completed session marks it read")
             expect("!document.body.innerText.includes('secret-test-marker') && !!document.querySelector('.remember')", "offer memory without exposing context")
             for save in [false, true] {
@@ -823,6 +874,24 @@ enum AIWorkspaceTest {
             expect("document.querySelectorAll('.jobCard .jobRow.idle').length===5 && !document.querySelector('.spinner')","reattached child completes once")
             js("document.querySelector('#sidebar>.splitter').dispatchEvent(new KeyboardEvent('keydown',{key:'Home'}))")
             expect("document.getElementById('sidebar').offsetWidth===202", "keyboard resizes sidebar")
+            js("window.q=id=>document.getElementById(id)")
+            _ = beginHold("hold-steer")
+            expect("busy(current) && !q('stopTurn').hidden && q('send').hidden", "a running session keeps its stop action")
+            js("""
+                window.steeredID=current.id
+                window.pressEnter=(opts={})=>q('prompt').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true,...opts}))
+                q('prompt').value='追加指令'; q('prompt').dispatchEvent(new Event('input'))
+                pressEnter({shiftKey:true}); pressEnter({isComposing:true})
+            """)
+            expect("busy(current) && q('prompt').value==='追加指令' && !q('stopTurn').hidden && !q('send').hidden && !q('send').disabled",
+                   "keep Shift+Enter and composing text separate from steering")
+            js("pressEnter()")
+            expect("current?.id===steeredID && current.status==='idle' && !q('prompt').value && q('stopTurn').hidden && document.querySelectorAll('#messages article.user').length===2 && q('messages').textContent.includes('In progress') && q('messages').textContent.includes('追加指令') && q('messages').querySelector('.fork')",
+                   "Enter steers a live session without replacing partial output")
+            _ = beginHold("hold-steer-stop")
+            js("q('prompt').value='unsent'; q('prompt').dispatchEvent(new Event('input')); q('stopTurn').click()")
+            expect("current.status==='interrupted' && q('prompt').value==='unsent' && document.querySelectorAll('#messages article.user').length===1",
+                   "explicit stop keeps the unsent draft")
             let agent = beginHold("hold-reconnect")
             js("void change(current,{pinned:true})")
             expect("document.querySelectorAll('#sessions .active .spinner').length===2 && document.querySelector('#sessions .pinned .active')?.dataset.id===current.id", "pin running chat without removing its workspace row")

@@ -16,7 +16,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
 <!-- /online-only -->
 
-Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 34**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
+Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 35**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
 
 ## Try it on a real request
 
@@ -137,7 +137,7 @@ Click a diagnostic such as `Sources/Store.swift:42:7` to jump to the source. Dra
 
 To edit two files side by side, right-click the second tab and choose **Open on Right**. **View → Split Editor** (⌘\) opens a live preview for Markdown, HTML and SVG. Drag the divider to change the widths or double-click it to return to equal panes. Drag the preview divider all the way left to hide the source and back to reveal it. Press ⌘\ again to merge.
 
-In Markdown preview, the top-right button switches between reading width and full width when space permits. Hover over a horizontally scrollable table and click its top-left button to expand it. The header stays in view and any horizontal scrollbar sits at the bottom. Click the top-right button or press **Esc** to return to your place.
+In Markdown preview, the top-right button switches between reading width and full width when space permits. Hover over a horizontally scrollable table and click its top-left button to expand it. The header stays in view and the horizontal scrollbar stays at the bottom of the window whenever columns overflow. Drag the right edge of a column header to resize it or double-click that edge to reset it. Column widths are local to the current preview. Click the top-right button or press **Esc** to return to your place.
 
 In **Search**, use the chevron to reveal replacement and the filter button for scope, include/exclude patterns and **Include large files**. Unopened files over 16 MiB are skipped by default. Click the skipped count for paths and reasons. For large UTF-8 files, a single-line literal search scans fixed-size blocks, even without line breaks. Regex, multiline queries and some encodings may need the whole file. Allow that explicitly for one search from the skipped list. Double-click a match to jump to its source. Results stop at 10,000. Truncated sets and sets containing large on-disk matches are read-only.
 
@@ -170,10 +170,12 @@ See the [full comparison](report/sublime_text_comparison.en.md) for ranges, key-
 
 ## AI Hub
 
+While an agent is working, type an update and press **Enter** to steer it. **Shift + Enter** inserts a line break. The square button stops the task and keeps your draft. Codex and ACP agents with native steering accept updates within the current turn. Other ACP agents stop the current response and continue in the same session, which can interrupt a running tool. Resolve pending approvals before sending an update.
+
 Click the sparkle on the tab bar. **AI Hub** starts enabled and pinned. You can disable it in **Settings → Plug-ins**. Saved plug-in choices take precedence. The tool starts only when opened. It uses your local Codex, DeepSeek Harness, Qoder or Antigravity CLI, including supported desktop app installations. Each CLI needs its own sign-in or API configuration. Only use trusted directories and review tool permissions.
 
-1. Choose a harness and a working folder below the composer. New chats start in **default** (`~/Documents/aihub/`). AI Hub creates it on first use. Existing chats keep their working folders. **Add directory…** remembers a folder for future chats. Both choices lock after the first message. Model and reasoning choices follow the CLI's reported capabilities. Opening AI Hub loads cached models, then checks each installed CLI in the background. DSH combines its official catalog with supported custom models from DSH Desktop. Explicit ACP settings take precedence.
-2. Right-click text and choose **Send to AI**, or type **@** to attach context. Review the draft before sending. Click a local Markdown link in a reply to open a separate preview window. Option-click a Markdown file in the working folder to preview it in the right panel. Local HTML links use the default browser. Other files outside the working folder open in a LightningText window. Compare suggestions in the native diff window or open them in a new tab.
+1. Use the model picker below the composer to choose a harness and model together. Each entry shows an icon, the harness in parentheses and the model name. Type to search across harnesses. Choose a working folder next to the model. New chats start in **default** (`~/Documents/aihub/`). AI Hub creates it on first use. Existing chats keep their working folders. **Add directory…** remembers a folder for future chats. The harness and folder lock after the first message. You can still switch models within that harness. Model and reasoning choices follow the CLI's reported capabilities. Opening AI Hub loads cached models, then checks each installed CLI in the background. DSH combines its official catalog with supported custom models from DSH Desktop. Explicit ACP settings take precedence.
+2. Click **+** to attach images and files. Review or remove them before sending. Small text files include their contents. Images include a local path and, when supported, a scaled preview. **Path only** means the agent needs local read access. Reopened drafts and retries keep paths without image bytes. Right-click text and choose **Send to AI**, or type **@** to attach context. Review the draft before sending. Click a local Markdown link in a reply to open a separate preview window. Option-click a Markdown file in the working folder to preview it in the right panel. Local HTML links use the default browser. Other files outside the working folder open in a LightningText window. Compare suggestions in the native diff window or open them in a new tab.
 3. Hover over a chat title and click the pin to pin or unpin it. The chat menu also offers grouping, renaming and export. Pinned chats stay at the top and in their original workspace or group. Both entries open the same chat and share its unread status. The ring shows context usage when available. The resource panel covers CLI processes launched by AI Hub and shows quotas only when reported. History and working directories are stored locally in an unencrypted SQLite database under `~/.lightning-text/aihub/`. Deleting a local conversation keeps its original CLI session.
 
 4. A spinner beside the chat title indicates work in progress. A dot marks an unread result. Open the chat to clear it.
@@ -184,7 +186,7 @@ Hover over a workspace heading and click **+** to start a chat in that folder. A
 
 Hover over a harness in **Usage & quota** to see CPU usage, resident memory and quota details. Bars show the remaining allowance. The tooltip shows both used and remaining percentages, with local reset times when reported.
 
-AI Hub checks for the CLI bundled with DeepSeek Harness in your user and system Applications folders before looking for a global `dsh` executable.
+AI Hub checks both Applications folders for **DeepSeek Harness.app** first, then **DSH Desktop.app**, then a global `dsh` executable. DSH stays hidden when no usable CLI is found.
 
 The selector and usage panel show installed CLIs only. After installing a CLI, click **Refresh models and usage**. Antigravity quotas require [agy 1.5.22 or later](https://antigravity.google/docs/cli/reference/). If a CLI is removed, its chats remain available for reading and export.
 

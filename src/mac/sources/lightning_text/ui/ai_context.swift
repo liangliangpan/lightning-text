@@ -1,4 +1,6 @@
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 
 enum AIContext {
     typealias Result = ([String: Any]?, String?) -> Void
@@ -48,6 +50,74 @@ enum AIContext {
                 DispatchQueue.main.async { result(nil, code) }
             }
         }
+    }
+
+    // Only URLs returned by the native multi-file panel enter this path.
+    // Keep image data out of SQLite and bound decoding work before opening it.
+    static func attachments(_ urls: [URL], result: @escaping Result) {
+        guard urls.count <= 8 else { result(nil, "ATTACHMENT_LIMIT"); return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                var files = [[String: String]](), images = 0, text = 0
+                for url in urls {
+                    let item = try autoreleasepool { try attachment(url) }
+                    images += item["data"]?.utf8.count ?? 0
+                    text += item["text"]?.utf8.count ?? 0
+                    guard images <= 2 << 20 else { throw PluginFileError.tooLarge }
+                    guard text <= 512 << 10 else { throw PluginFileError.tooLarge }
+                    files.append(item)
+                }
+                DispatchQueue.main.async { result(["files": files], nil) }
+            } catch {
+                let code = error as? PluginFileError == .tooLarge ? "ATTACHMENT_LIMIT" : "READ_FAILED"
+                DispatchQueue.main.async { result(nil, code) }
+            }
+        }
+    }
+
+    private static func attachment(_ url: URL) throws -> [String: String] {
+        let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw PluginFileError.unavailable }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw PluginFileError.notFile }
+        let name = url.lastPathComponent
+        let type = UTType(filenameExtension: url.pathExtension)
+        let picture = type?.conforms(to: .image) == true && type?.conforms(to: .svg) != true
+        let maxBytes = picture ? 24 << 20 : limit
+        let reference = ["name": name, "kind": "path", "text": "[Local file] " + url.path]
+        guard info.st_size <= maxBytes else { return reference }
+        let bytes = try file.read(upToCount: maxBytes + 1) ?? Data()
+        guard bytes.count == info.st_size else { throw PluginFileError.unavailable }
+        if picture, let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let width = props[kCGImagePropertyPixelWidth] as? Int, let height = props[kCGImagePropertyPixelHeight] as? Int,
+           width > 0, height > 0, width <= 64_000_000 / height {
+            var encoded: Data?, mime = "image/png"
+            for edge in [1800, 1200, 800] {
+                let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: edge]
+                guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { break }
+                let rep = NSBitmapImageRep(cgImage: image)
+                if edge == 1800, let png = rep.representation(using: .png, properties: [:]), png.count <= 384 << 10 {
+                    encoded = png
+                    break
+                }
+                if let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.84]),
+                   jpeg.count <= 768 << 10 {
+                    encoded = jpeg
+                    mime = "image/jpeg"
+                    break
+                }
+            }
+            guard let encoded else { return reference }
+            return ["name": name, "kind": "image", "text": "[Local image] " + url.path,
+                    "mimeType": mime, "data": encoded.base64EncodedString()]
+        }
+        guard bytes.count <= limit, let content = String(data: bytes, encoding: .utf8),
+              !Document.hasBinaryControls(content) else { return reference }
+        return ["name": name, "kind": "text", "text": "[File] \(name)\n\(content)"]
     }
 
     static func git(_ base: URL, result: @escaping Result) {

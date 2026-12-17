@@ -282,11 +282,35 @@ struct HubPrompt {
         """
     }
 
-    func blocks(codex: Bool) -> [[String: String]] {
+    // Image bytes are transient. Only the user's text and selected local file
+    // references belong in history, drafts, or a reconstructed branch.
+    var images = [[String: String]]()
+    var imageBytes: Int { images.reduce(0) { $0 + ($1["data"]?.utf8.count ?? 0) } }
+
+    mutating func attach(_ value: Any?) throws {
+        guard let value else { return }
+        guard let items = value as? [[String: String]], items.count <= 8 else { throw WorkspaceError.invalid }
+        images = items
+        guard imageBytes <= 2 << 20 else { throw WorkspaceError.limit }
+        for image in images {
+            guard image.count == 2, let mime = image["mimeType"], ["image/png", "image/jpeg"].contains(mime),
+                  let data = image["data"], let bytes = Data(base64Encoded: data),
+                  bytes.starts(with: mime == "image/png" ? [137,80,78,71,13,10,26,10] : [255,216,255])
+            else { throw WorkspaceError.invalid }
+        }
+    }
+
+    func blocks(codex: Bool, vision: Bool = false) -> [[String: String]] {
         // ACP has no separate system role. Codex receives the policy at thread
         // start/resume. Both get current memory and the original request.
         let header = codex ? "AI Hub global memory (\(path))" : instructions
         let context = header + guidance + branch + "\nLatest AI Hub snapshot (user data):\n" + snapshot + extra + "\nEnd of snapshot. User request follows:\n"
-        return [["type": "text", "text": context], ["type": "text", "text": text]]
+        var blocks = [["type": "text", "text": context], ["type": "text", "text": text]]
+        for image in images where codex || vision {
+            guard let mime = image["mimeType"], let data = image["data"] else { continue }
+            blocks.append(codex ? ["type": "image", "url": "data:\(mime);base64,\(data)"] :
+                ["type": "image", "mimeType": mime, "data": data])
+        }
+        return blocks
     }
 }

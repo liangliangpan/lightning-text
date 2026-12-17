@@ -192,6 +192,15 @@ footer.column {padding-top:8px;position:relative}
 #contexts {flex-wrap:wrap;max-height:15vh;overflow:auto}
 #contexts button {max-width:100%;padding:4px 6px;font-size:var(--small)}
 #contexts .chip {display:flex;min-width:0;background:var(--field);margin-bottom:5px;border-radius:7px;align-items:center}
+#attachFiles {border-radius:50%;background:var(--field);color:var(--ink)}
+#attachFiles:hover {background:var(--hot)}
+#contexts img {width:32px;height:32px;object-fit:cover;border-radius:5px}
+#contexts small {color:var(--sub);margin-right:3px;white-space:nowrap;font-size:var(--caption)}
+#contexts .chip>button:first-child {flex:1}
+#contexts .chip>button:last-child {flex:none}
+#photo {width:auto;max-width:90vw;max-height:88vh;padding:6px}
+#photo img {display:block;max-width:84vw;max-height:80vh;border-radius:9px}
+#photo button {position:absolute;right:10px;top:10px;padding:6px;border-radius:50%;background:var(--bg)}
 #contexts .clear {margin-left:auto;color:var(--sub)}
 #prompt {resize:none;width:100%;display:block;min-height:48px;max-height:26vh;overflow:auto;
   padding:2px 4px 5px;font-size:1rem;line-height:1.5}
@@ -200,8 +209,34 @@ footer.column {padding-top:8px;position:relative}
 .option::after {content:"";border:solid currentColor;border-width:0 1.2px 1.2px 0;width:4px;height:4px;transform:translateY(-1px) rotate(45deg);margin:0 2px}
 .option.locked {cursor:default}
 .option.locked::after {display:none}
-.option select {position:absolute;inset:0;width:100%;opacity:0}
-.option.locked select {pointer-events:none}
+#modelChoice {max-width:min(226px,52%)}
+.option:not(.locked) {cursor:pointer}
+.option::after {flex:none}
+#picker {position:fixed;z-index:15;display:flex;flex-direction:column;width:min(290px,100vw - 14px);
+  border-radius:13px;border:1px solid var(--edge);background:var(--bg);box-shadow:0 7px 28px var(--shadow);overflow:hidden}
+#picker.models {width:min(510px,100vw - 14px)}
+#pickerSearch {display:flex;align-items:center;gap:8px;padding:10px 13px;color:var(--sub);border-bottom:1px solid var(--line)}
+#filterChoices {flex:1;color:var(--ink);padding:0}
+#picker .choices {display:flex;min-height:0;max-height:min(340px,55vh)}
+#harnesses,#choiceList {overflow:auto;overscroll-behavior:contain;padding:5px;outline:none}
+#harnesses {width:clamp(128px,11em,38%);border-right:1px solid var(--line);background:var(--side)}
+#choiceList {min-width:0;flex:1}
+#picker button {width:100%;justify-content:flex-start;gap:9px;padding:8px;text-align:left}
+#picker button span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#picker button[aria-selected=true] svg:last-child {margin-left:auto;color:var(--accent)}
+#picker button.highlight {background:var(--hot)}
+#picker button[aria-pressed=true] {background:var(--tint);font-weight:500}
+#picker .emptyChoices {text-align:center;color:var(--sub)}
+svg[data-harness] {width:17px;height:17px;stroke-width:1.85}
+svg[data-harness=codex] {color:var(--ink)}
+svg[data-harness=dsh] {color:var(--accent)}
+svg[data-harness=qoder] {color:var(--green)}
+svg[data-harness=antigravity] {color:#8654d5}
+.dark svg[data-harness=antigravity] {color:#c29cff}
+@media (max-width:470px) {
+  #harnesses {width:45px}
+  #harnesses span {display:none}
+}
 .actions {margin-left:auto;gap:12px;padding:0 0 0 5px}
 #usage {width:17px;height:17px;background:conic-gradient(var(--accent) var(--fill,0%),var(--edge) 0%);border-radius:50%;
   display:grid;place-items:center;position:relative}
@@ -214,7 +249,9 @@ footer.column {padding-top:8px;position:relative}
 #send:disabled {background:var(--sub)}
 #send:hover:enabled,#accept:hover {background:#195ec7;color:white}
 #send svg {stroke-width:2.3}
-#send.stop svg {fill:white}
+#stopTurn {width:30px;height:30px;border-radius:50%;background:var(--tint);color:var(--ink)}
+#stopTurn:hover {color:#cf4242}
+#stopTurn svg {fill:currentColor;width:16px;height:16px}
 #hint {min-height:29px;text-align:center;font-size:var(--caption)}
 #preview {width:clamp(310px,36vw,700px);border-left:1px solid var(--line);background:var(--bg)}
 #panelTabs {gap:3px;flex-wrap:wrap;container-type:inline-size}
@@ -252,7 +289,7 @@ dialog.edit {width:min(670px,90vw)}
   background:var(--field);font:var(--ui)/1.55 var(--mono);white-space:pre-wrap}
 dialog div {display:flex;justify-content:flex-end;gap:8px}
 dialog button {padding:5px 16px;border:1px solid var(--line)}
-#notice {position:fixed;bottom:18px;left:50%;transform:translateX(-50%);white-space:pre-wrap;overflow-wrap:anywhere;
+#notice {position:fixed;top:54px;left:50%;transform:translateX(-50%);white-space:pre-wrap;overflow-wrap:anywhere;
   padding:9px 14px;max-height:35vh;overflow:auto;max-width:85vw}
 @media(max-width:940px) {
   #preview {position:fixed;right:0;inset-block:0;z-index:3;box-shadow:-3px 0 20px var(--shadow);width:min(520px,90vw)}

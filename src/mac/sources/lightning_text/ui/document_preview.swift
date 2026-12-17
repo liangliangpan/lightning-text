@@ -105,7 +105,8 @@ final class DocumentPreview {
 
     private static var controlLabels: [String] {
         [T("Use Full Width", "使用全宽"), T("Restore Reading Width", "恢复阅读宽度"),
-         T("View Table Full Screen", "全屏查看表格"), T("Restore Table", "收起表格"), T("Table", "表格")]
+         T("View Table Full Screen", "全屏查看表格"), T("Restore Table", "收起表格"), T("Table", "表格"),
+         T("Drag to resize column, double-click to reset", "拖动调整列宽，双击恢复默认宽度")]
     }
 
     func updateLanguage() {

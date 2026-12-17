@@ -260,6 +260,7 @@ enum DocumentPreviewTest {
                       if (!expandTable.hidden) return false
                       wideTable.scrollLeft=84
                       window.tableY=scrollY
+                      window.originalTable=wideTable.outerHTML
                       hover(wideTable)
                       expandTable.click()
                       return true
@@ -268,10 +269,14 @@ enum DocumentPreviewTest {
                 check(rendered("""
                     (() => {
                       window.panel=document.querySelector('.lt-table-scroll')
-                      const box=panel.getBoundingClientRect()
+                      window.rail=document.querySelector('.lt-table-rail')
+                      window.pinned=()=>!rail.hidden && rail.offsetHeight>=12 &&
+                        Math.abs(rail.getBoundingClientRect().bottom-innerHeight)<2 &&
+                        Math.abs(panel.getBoundingClientRect().bottom-rail.getBoundingClientRect().top)<2 &&
+                        rail.scrollWidth-rail.clientWidth===panel.scrollWidth-panel.clientWidth
                       return toggle.offsetWidth===0 && panel.firstChild===wideTable &&
                         panel.scrollWidth>panel.clientWidth && panel.scrollHeight>panel.clientHeight &&
-                        Math.abs(box.bottom-innerHeight)<2 && panel.scrollLeft===84
+                        pinned() && panel.scrollLeft===84 && rail.scrollLeft===84
                     })()
                     """), "same table fills the pane with the horizontal scrollbar at the bottom")
                 check(rendered("""
@@ -281,7 +286,80 @@ enum DocumentPreviewTest {
                         Math.abs(wideTable.querySelector('th').getBoundingClientRect().top-panel.getBoundingClientRect().top)<2
                     })()
                     """), "scroll both axes with a sticky table header")
+                check(rendered("pinned() && rail.scrollLeft===289"), "horizontal gestures update the fixed scrollbar")
+                check(rendered("(rail.scrollLeft=390, true)") && rendered("panel.scrollLeft===390 && panel.scrollTop===480"),
+                      "drag the bottom scrollbar while halfway down without changing rows")
                 snapshot("-table")
+                check(rendered("""
+                    (() => {
+                      window.cellWidth=(i,row=0)=>wideTable.rows[row].cells[i].getBoundingClientRect().width
+                      window.grip=wideTable.rows[0].cells[4].querySelector('.lt-column-grip')
+                      window.sendPointer=(el,type,x)=>el.dispatchEvent(new PointerEvent(type,
+                        {bubbles:true,pointerId:42,button:0,clientX:x}))
+                      window.dragColumn=(el,delta)=>{
+                        sendPointer(el,'pointerdown',300)
+                        sendPointer(el,'pointermove',300+delta)
+                        sendPointer(el,'pointerup',300+delta)
+                      }
+                      window.beforeWidths=[cellWidth(4),cellWidth(5),rail.scrollWidth]
+                      return grip.offsetWidth>=8 && getComputedStyle(grip).cursor==='col-resize' &&
+                        wideTable.querySelectorAll('.lt-column-grip').length===18 &&
+                        !tables[0].querySelector('.lt-column-grip')
+                    })()
+                    """), "only expanded table headers have draggable edges")
+                check(rendered("(sendPointer(grip,'pointerdown',300),sendPointer(grip,'pointermove',396),true)") &&
+                      rendered("""
+                        Math.abs(cellWidth(4)-beforeWidths[0]-96)<2 && Math.abs(cellWidth(5)-beforeWidths[1])<2 &&
+                        Math.abs(cellWidth(4,48)-cellWidth(4))<1 && Math.abs(rail.scrollWidth-beforeWidths[2]-96)<2 &&
+                        panel.scrollLeft===390 && panel.scrollTop===480 && pinned()
+                        """), "live drag changes one column and the scrollbar extent without moving the viewport")
+                snapshot("-drag")
+                check(rendered("(sendPointer(grip,'pointerup',396),dragColumn(grip,-900),true)") &&
+                      rendered("cellWidth(4)>=63 && cellWidth(4)<=65 && !grip.classList.contains('lt-dragging') && pinned()"),
+                      "clamp narrow columns and release the drag")
+                check(rendered("(grip.dispatchEvent(new MouseEvent('dblclick')),true)") &&
+                      rendered("Math.abs(cellWidth(4)-beforeWidths[0])<2 && pinned()"),
+                      "double click restores the original column width")
+                check(rendered("(grip.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'})),true)") &&
+                      rendered("Math.abs(cellWidth(4)-beforeWidths[0]-8)<2 && pinned()"), "keyboard resizing")
+                check(rendered("(sendPointer(grip,'pointerdown',300),sendPointer(grip,'pointermove',360),sendPointer(grip,'pointercancel',360),true)") &&
+                      rendered("Math.abs(cellWidth(4)-beforeWidths[0]-8)<2 && !grip.classList.contains('lt-dragging')"),
+                      "cancelling a drag clears a pending frame")
+                check(rendered("""
+                    (() => {
+                      document.querySelector('.lt-table-close')?.click()
+                      return wideTable.outerHTML===originalTable && getComputedStyle(wideTable).display==='block'
+                    })()
+                    """), "restore the original inline layout when leaving a resized table")
+                check(rendered("(hover(wideTable),expandTable.click(),true)") &&
+                      rendered("Math.abs(cellWidth(4)-beforeWidths[0]-8)<2 && pinned()"),
+                      "preserve resized columns on reopening this table")
+                check(rendered("(panel.scrollTo(390,480),true)") && rendered("rail.scrollLeft===390"), "resume scrolling")
+                check(rendered("(panel.scrollTop=panel.scrollHeight,true)") && rendered("pinned() && panel.scrollTop>480"),
+                      "horizontal scrollbar stays put on the last row")
+                resize(960)
+                check(rendered("innerWidth===960 && pinned() && rail.scrollLeft===390"),
+                      "update scrollbar extent when the viewport width changes")
+                resize(1210)
+                check(rendered("innerWidth===1210 && pinned()"), "recompute scrollbar extent on restore")
+                // Markdown can contain a raw HTML table with inline overflow
+                // rules. Its own horizontal scroller must not follow the rows.
+                check(rendered("""
+                    (() => {
+                      document.querySelector('.lt-table-close')?.click()
+                      wideTable.style.cssText="display:block;max-width:100%;overflow:auto"
+                      wideTable.scrollLeft=84
+                      hover(wideTable)
+                      expandTable.click()
+                      return true
+                    })()
+                    """), "expand an embedded HTML table with a scrolling style")
+                snapshot("-nested")
+                check(rendered("""
+                    panel.scrollHeight>panel.clientHeight && panel.scrollWidth>panel.clientWidth &&
+                    wideTable.scrollWidth<=wideTable.clientWidth+1 && panel.scrollTop===0 && pinned()
+                    """), "horizontal overflow belongs to the viewport even for a styled Markdown table")
+                _ = rendered("(wideTable.removeAttribute('style'),true)")
                 check(rendered("""
                     (() => {
                       document.querySelector('.lt-table-close')?.click()
@@ -297,10 +375,15 @@ enum DocumentPreviewTest {
                         if (expandTable.hidden) return false
                         expandTable.click()
                       }
-                      return panel.firstChild===tables[2] && panel.scrollWidth===panel.clientWidth && panel.scrollTop===0
+                      return panel.firstChild===tables[2] && panel.scrollWidth===panel.clientWidth && panel.scrollTop===0 && rail.hidden
                     })()
                     """), "a short table that fits after expansion needs no horizontal scrollbar")
                 snapshot("-short")
+                check(rendered("(window.shortGrip=tables[2].querySelector('.lt-column-grip'),dragColumn(shortGrip,150),true)") &&
+                      rendered("pinned() && panel.scrollWidth>panel.clientWidth && panel.scrollHeight===panel.clientHeight"),
+                      "widening a column reveals a bottom scrollbar on a short table")
+                check(rendered("(shortGrip.dispatchEvent(new MouseEvent('dblclick')),true)") &&
+                      rendered("rail.hidden && panel.scrollWidth===panel.clientWidth"), "hide the scrollbar when columns fit again")
                 if let window = controller.window,
                    let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                        windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
