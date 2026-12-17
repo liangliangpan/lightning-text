@@ -29,14 +29,20 @@ struct DSHModels {
             return String(bytes: bytes, encoding: .utf8)
         }
         guard let text = profile("desktop") else { return nil }
-        if let acp = profile("acp"), acp.contains("llm-pi-ai") || acp.contains("agent-default-model") { return nil }
-        let result = Self(text)
+        // An explicit ACP default takes precedence, without hiding unrelated
+        // desktop providers. Leave conflicting routes to the native profile.
+        let acp = profile("acp") ?? ""
+        var result = Self(text, excluding: Set(Self(acp).routes.keys))
+        if acp.contains("agent-default-model") {
+            result.preferred = nil
+            result.reasoning = nil
+        }
         return result.models.isEmpty ? nil : result
     }
 
     // Deliberately a subset of the Desktop-generated block format. Rebuild
     // the payload from known fields rather than copying arbitrary YAML.
-    private init(_ text: String) {
+    private init(_ text: String, excluding: Set<String> = []) {
         var section = "", provider = "", field = ""
         var preferredRoute = "", preferredModel = "", preferredEffort = ""
         var route = Object(), entries = [Object](), model = Object()
@@ -47,7 +53,7 @@ struct DSHModels {
         func finishRoute() {
             finishModel()
             defer { entries = []; route = [:]; provider = "" }
-            guard !provider.isEmpty, !entries.isEmpty, route["api"] != nil,
+            guard !provider.isEmpty, !excluding.contains(provider), !entries.isEmpty, route["api"] != nil,
                   let env = route["apiKeyEnv"] as? String, !env.isEmpty,
                   env.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }),
                   let endpoint = route["baseURL"] as? String, let url = URL(string: endpoint),

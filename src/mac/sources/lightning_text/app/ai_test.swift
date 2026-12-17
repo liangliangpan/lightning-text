@@ -118,8 +118,9 @@ enum AIWorkspaceTest {
                 if m in ('session/new','session/resume'):
                     resumed=m=='session/resume'
                     if resumed: assert r['params']['sessionId']=='demo'
+                    models=('q-one','q-two') if '--acp' in sys.argv else ('alpha','beta')
                     answer=dict(sessionId='demo',configOptions=[
-                      dict(id='model',category='model',currentValue='alpha',options=[dict(value=x,name=x) for x in ('alpha','beta')]),
+                      dict(id='model',category='model',currentValue=models[0],options=[dict(value=x,name=x) for x in models]),
                       dict(id='effort',category='thought_level',currentValue='low',options=[dict(value=x,name=x) for x in ('low','high')])])
                 if m=='session/prompt':
                     context, user = r['params']['prompt']
@@ -237,6 +238,11 @@ enum AIWorkspaceTest {
             let qoder = home.appendingPathComponent("qodercli")
             try #"""
             #!/bin/sh
+            if [ "$1" = --acp ]; then exec "$(dirname "$0")/dsh" "$@"; fi
+            if [ "$1" = status ]; then
+                if test -e "$(dirname "$0")/requested-login"; then echo '{"logged_in":true}'; else echo '{"logged_in":false}'; fi
+                exit 0
+            fi
             test "$1" = login || exit 1
             touch "$(dirname "$0")/requested-login"
             sleep 0.5
@@ -246,10 +252,16 @@ enum AIWorkspaceTest {
             try #"""
             #!/usr/bin/python3
             import sys, json, pathlib, time
+            if sys.argv[1:] == ['usage','--json']:
+                print(json.dumps(dict(status="SUCCESS",command=dict(name="usage",data=dict(groups=[
+                    dict(name="Gemini",buckets=[dict(id="gemini-5h",window="5h",remaining_fraction=.63,reset_time="2099-02-02T13:00:00Z")])])))))
+                sys.exit(0)
             assert sys.argv[1:] == ['acp']
             for line in sys.stdin:
                 r=json.loads(line)
                 if r['method']=='initialize': result={'protocolVersion':1,'authMethods':[{'id':'oauth-personal'}]}
+                elif r['method']=='session/new':
+                    result=dict(sessionId='test',models=dict(currentModelId='neon',availableModels=[dict(modelId='neon',name='Neon')]))
                 else:
                     assert r['method']=='authenticate' and r['params']=={'methodId':'oauth-personal'}
                     pathlib.Path(__file__).with_suffix('.signed').touch()
@@ -259,7 +271,15 @@ enum AIWorkspaceTest {
             """#.write(to: agy, atomically: true, encoding: .utf8)
             try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: agy.path)
             let codex = home.appendingPathComponent("codex")
-            try "#!/bin/sh\nexit 0\n".write(to: codex, atomically: true, encoding: .utf8)
+            try #"""
+            #!/usr/bin/python3
+            import json, sys
+            for line in sys.stdin:
+                r=json.loads(line)
+                if 'id' not in r: continue
+                result=dict(data=[dict(model='test-codex')]) if r['method']=='model/list' else {}
+                print(json.dumps(dict(id=r['id'],result=result)),flush=True)
+            """#.write(to: codex, atomically: true, encoding: .utf8)
             try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: codex.path)
             setenv("DSH_HOME", home.path + "/.dsh", 1)
             setenv("PATH", home.path + ":/usr/bin:/bin", 1)
@@ -294,7 +314,9 @@ enum AIWorkspaceTest {
             check(fm.fileExists(atPath: memory.path), "private memory exists")
             try "secret-test-marker".write(to: memory, atomically: true, encoding: .utf8)
             js("window.elById = id => document.getElementById(id);window.fontOf = s=>parseFloat(getComputedStyle(document.querySelector(s)).fontSize)")
-            expect("fontOf('#prompt')===17.5 && fontOf('#newSession')===15 && LT.ai.fonts.editor===17.5","initial editor and interface font sizes")
+            expect("providers.length===4 && providers.every(p=>p.models?.length && !p.discovering) && providers.find(p=>p.id==='antigravity').quotas?.[0]?.remaining===63 && !sessions.length", "load all four catalogs and quota without a prompt")
+            check(!fm.fileExists(atPath: home.appendingPathComponent("agy.signed").path) && !fm.fileExists(atPath: home.appendingPathComponent("requested-login").path), "discovery never signs in")
+            expect("fontOf('#prompt')===17.5 && fontOf('#newSession')===16.75 && LT.ai.fonts.editor===17.5","initial editor and interface font sizes")
             SettingsStore.shared.mutate { $0.fontSize = 14; $0.uiFontSize = 13 }
             expect("fontOf('#prompt')===14 && fontOf('#newSession')===13", "live font settings before first turn")
             expect("elById('prompt').value.includes('selected text') && !elById('prompt').value.includes('suffix') && !elById('provider').disabled", "draft without sending")
@@ -303,6 +325,7 @@ enum AIWorkspaceTest {
             expect("elById('cwd').value.endsWith('练习')", "editor project still available")
             expect("elById('provider').querySelector('option[value=antigravity]') && elById('stats').innerText.includes('Antigravity')", "discover agy")
             js("elById('provider').value='antigravity';elById('provider').dispatchEvent(new Event('change'))")
+            expect("elById('model').querySelector('option[value=neon]') && document.querySelector('#stats [data-provider=antigravity] .quota').textContent.includes('63%')", "Antigravity models and remaining quota before first chat")
             expect("!elById('signIn').hidden && elById('signIn').innerText.includes('Antigravity')", "Antigravity sign-in button")
             js("elById('signIn').click()")
             check(wait { fm.fileExists(atPath: home.appendingPathComponent("agy.signed").path) }, "ACP Google sign-in")
@@ -392,11 +415,11 @@ enum AIWorkspaceTest {
             js("LT.ai.request('context',{source:'pick'}).then(r=>window.picked=r.text);void 0")
             expect("window.picked?.includes('Local note')", "native context file picker")
             js("elById('provider').value='qoder';elById('provider').dispatchEvent(new Event('change'))")
-            expect("!elById('signIn').hidden && !elById('signIn').disabled", "manual Qoder sign-in")
+            expect("elById('model').querySelector('option[value=q-two]') && !elById('signIn').hidden && !elById('signIn').disabled", "Qoder models before first chat and manual sign-in")
             screenshot("-start")
             js("elById('signIn').click()")
             check(wait { fm.fileExists(atPath: home.appendingPathComponent("requested-login").path) }, "Qoder login command")
-            expect("!elById('signIn').disabled && !elById('provider').disabled && !elById('messages').children.length", "no automatic send")
+            expect("elById('signIn').hidden && !elById('signIn').disabled && !elById('provider').disabled && !elById('messages').children.length", "no automatic send")
             js("elById('provider').value='dsh';elById('provider').dispatchEvent(new Event('change'))")
             expect("!elById('send').disabled && elById('provider').value==='dsh'", "choose provider")
             js("elById('send').click()")
@@ -463,16 +486,16 @@ enum AIWorkspaceTest {
             screenshot("-preview")
             js("window.fontChat=current.id;window.priorAnswer=document.querySelector('#messages .answer');elById('prompt').value='font draft';elById('prompt').focus()")
             SettingsStore.shared.mutate { $0.fontSize = 21.5; $0.uiFontSize = 16 }
-            expect("fontOf('#prompt')===21.5 && fontOf('#messages article.assistant')===21.5 && fontOf('#messages article.user')===21.5 && fontOf('#previewBody')===21.5 && fontOf('#messages pre')>19 && fontOf('#sessions .row button')>15", "live text, code, sidebar and preview sizes")
+            expect("fontOf('#prompt')===21.5 && fontOf('#messages article.assistant')===21.5 && fontOf('#messages article.user')===21.5 && fontOf('#previewBody')===21.5 && fontOf('#messages pre')>19 && fontOf('#sessions .row button')===19.25 && fontOf('#search')===18.75 && fontOf('#hubSettings')===18.75 && fontOf('.metrics b')===18.75 && fontOf('#sessions .heading')===17.75 && fontOf('#panelTabs button')===18.75", "live text, code, sidebar and preview sizes")
             screenshot("-fonts")
             js("window.zoomKey=k=>elById('prompt').dispatchEvent(new KeyboardEvent('keydown',{key:k,metaKey:true,bubbles:true,cancelable:true}));zoomKey('+')")
-            expect("fontOf('#prompt')===22.5 && LT.ai.fonts.editor===22.5", "Command-plus in composer updates global font once")
+            expect("fontOf('#prompt')===22.5 && LT.ai.fonts.editor===22.5 && fontOf('#sessions .row button')===19.75 && fontOf('#search')===19.25 && fontOf('.quota')===18.25", "Command-plus in composer updates global font once")
             js("zoomKey('-')")
-            expect("fontOf('#prompt')===21.5", "Command-minus in composer")
+            expect("fontOf('#prompt')===21.5 && fontOf('#hubSettings')===18.75 && fontOf('#newSession')===19.75", "Command-minus in composer")
             js("zoomKey('=')")
             expect("fontOf('#prompt')===22.5", "unshifted Command-equals in composer")
             js("zoomKey('0')")
-            expect("fontOf('#prompt')===14 && current.id===fontChat && elById('prompt').value==='font draft' && priorAnswer===document.querySelector('#messages .answer')", "Command-zero resets without losing draft or reloading the page")
+            expect("fontOf('#prompt')===14 && fontOf('#newSession')===16 && fontOf('.metrics b')===15 && current.id===fontChat && elById('prompt').value==='font draft' && priorAnswer===document.querySelector('#messages .answer')", "Command-zero resets without losing draft or reloading the page")
             check(SettingsStore.shared.settings.fontSize == 14, "the app receives the font commands")
             js("elById('prompt').value=''")
             SettingsStore.shared.mutate { $0.uiFontSize = 13 }
@@ -565,9 +588,26 @@ enum AIWorkspaceTest {
             expect("document.querySelector('#sessions .heading button')?.getAttribute('aria-expanded')==='false' && document.querySelector('#sessions .pinned .row')?.offsetHeight>0","pinned chat stays visible when its group collapses")
             js("document.querySelector('#sessions .heading button').click()")
             expect("Array.from(document.querySelectorAll('#sessions .active')).filter(r=>r.dataset.id===current.id && r.innerText.includes('Pinned note')).length===2", "pinned chat remains selected in the expanded custom group")
-            check(controller.pasteboard.string(forType: .string) == "selected text", "copy")
             check(controller.diffWindows.count == 1, "native comparison")
             controller.diffWindows.values.first?.close()
+            controller.window?.makeKeyAndOrderFront(nil)
+            js("""
+              window.pinRow=(selector='#sessions .active')=>{
+                const row=document.querySelector(selector)
+                if (!row) return
+                row.dispatchEvent(new MouseEvent('mouseenter'))
+                return row.querySelector('.pinChat')
+              }
+            """)
+            expect("pinRow()?.offsetWidth>=22 && getComputedStyle(pinRow()).opacity==='1' && pinRow().getAttribute('aria-label')==='Unpin'", "reveal quick pin on hover")
+            screenshot("-pin")
+            js("pinRow().parentElement.dispatchEvent(new MouseEvent('mouseleave'))")
+            expect("!document.querySelector('#sessions .active .pinChat')", "hide quick action on exit")
+            js("window.pinID=current.id;pinRow().click()")
+            expect("!document.querySelector('#sessions .pinned') && current.id===pinID && pinRow()?.getAttribute('aria-pressed')==='false'", "unpin without navigating")
+            js("pinRow().click()")
+            expect("['.pinned .active','#sessions > .active'].every(s=>pinRow(s)?.getAttribute('aria-pressed')==='true') && current.id===pinID", "pin from group and sync both copies")
+            check(controller.pasteboard.string(forType: .string) == "selected text", "copy")
             SettingsStore.shared.mutate { $0.language = "zh-Hans"; $0.colorScheme = "Light" }
             expect("document.documentElement.lang==='zh-Hans' && !LT.theme.dark", "live language and theme")
             expect("document.querySelector('#sessions .pinned')?.getAttribute('aria-label')==='置顶' && !elById('sessions').innerText.includes('置顶') && !elById('sessions').innerText.includes('Pinned\\n')","accessible pinned label stays visually hidden after locale change")
@@ -855,6 +895,13 @@ enum AIWorkspaceTest {
             expect("window.latestChats && recentToggle()?.getAttribute('aria-expanded')==='false' && recentIDs().length===0 && !document.querySelector('.recent .addChat') && !document.querySelector('#sessions .recent ~ .heading .addChat')", "recent follows workspaces and starts collapsed")
             js("recentToggle().click()")
             expect("recentToggle().getAttribute('aria-expanded')==='true' && recentIDs().join()===latestChats.join()", "seven latest chats, newest first, excluding archived and without duplicate pins")
+            js("""
+                window.beforePin=current?.id
+                const recentRow=document.querySelector('.recent .row')
+                recentRow.dispatchEvent(new MouseEvent('mouseenter'))
+                recentRow.querySelector('.pinChat').click()
+            """)
+            expect("Array.from(document.querySelectorAll('.pinned .row')).some(r=>r.dataset.id===latestChats[0]) && current?.id===beforePin", "pin from Recent does not switch chats")
             js("document.querySelector('.recent .row button').click()")
             expect("current?.id===latestChats[0] && !loading && document.querySelector('.recent .active')?.dataset.id===current.id", "open existing chat from recent")
             js("recentToggle().click()")

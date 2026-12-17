@@ -118,6 +118,10 @@ final class AIWorkspace {
             return provider.merging(prior) { live, _ in live }
         }.map { (item: Object) -> Object in
             var result = item
+            if item["id"] as? String == "dsh" { providers.includeDesktop(in: &result) }
+            if (item["models"] as? [String] ?? []).isEmpty, let current = item["currentModel"] as? String {
+                result["models"] = [current]
+            }
             // Keep child policy tied to advertised capabilities. Main chats
             // also support launch-time policies before the first ACP handshake.
             result["fullAccessMode"] = fullAccessMode(item)
@@ -198,7 +202,7 @@ final class AIWorkspace {
         case "qoderLogin": try providers.signIn()
         case "antigravityLogin": try providers.signInAntigravity()
         case "stats":
-            if options["refresh"] as? Bool == true { providers.refresh() }
+            if options["refresh"] as? Bool == true { providers.refresh(automatic: options["automatic"] as? Bool == true) }
             return ["providers": providerList()]
         case "addDirectory": return ["path": try addDirectory(string(options, "path", max: 1024))]
         case "directory":

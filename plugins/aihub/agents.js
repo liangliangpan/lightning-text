@@ -40,6 +40,7 @@ const crew = (() => {
     const body = $('settingsContent')
     const bar = el('section','agentBar')
     bar.append(el('strong','',name))
+    body.redraw = null
     body.replaceChildren(bar)
     body.scrollTop = 0
     return {body,bar}
@@ -98,19 +99,18 @@ const crew = (() => {
     if (a.provider && !choices.some(([id]) => id === a.provider)) choices.push([a.provider,a.provider+t(' (missing)','（未安装）')])
     options(harness,choices,a.provider || selected.provider)
     const picker = (node,list,labels,val) => options(node,[['',t('Default','默认')],...[...new Set([...(list||[]),val].filter(Boolean))].map(v=>[v,labels?.[v] || v])],val)
-    const update = (keep,levelsOnly=false) => {
+    const update = (keep,levelsOnly=false,selectedModel=a.model,selectedEffort=a.effort) => {
       const p = providers.find(p => p.id === harness.value)
-      if (!levelsOnly) picker(model,p?.models,p?.modelLabels,keep && a.model)
-      picker(effort,p?.modelEfforts?.[model.value || p?.preferredModel] || p?.efforts,null,keep && a.effort)
+      if (!levelsOnly) picker(model,p?.models,p?.modelLabels,keep && selectedModel)
+      picker(effort,p?.modelEfforts?.[model.value || p?.preferredModel] || p?.efforts,null,keep && selectedEffort)
     }
     update(true)
+    body.redraw = () => update(true,false,model.value,effort.value)
     harness.onchange = () => update(false)
     model.onchange = () => update(false,true)
     bar.append(act(t('Refresh models','刷新模型'),async () => {
       await refreshStats(true)
-      update(false)
     }))
-    body.append(el('small','note',t('Some models appear after the first conversation.','部分模型在首次会话后可选。')))
     const prompt = field(body,t('Prompt · optional','Prompt · 可选'),'agentPrompt',a.prompt,'textarea')
     const access = field(body,t('Workspace permissions','工作区权限'),'agentAccess','','select')
     options(access,[['read-only',t('Read only','只读')],['workspace-write',t('Allow edits · harness permissions apply','允许修改 · 遵循 Harness 权限')]],a.access)
@@ -338,7 +338,7 @@ const crew = (() => {
           }
           box.append(row)
         }
-        if (!p.models?.length && !p.gone) box.append(el('small','note',t('More models may appear after the first chat.','首次会话后可能会显示更多模型。')))
+        if (!p.models?.length && !p.gone) box.append(el('small','note',p.discovering ? t('Loading models…','正在加载模型…') : t('No models reported. Check sign-in and refresh.','未返回模型。请检查登录状态并刷新。')))
         tree.append(box)
       }
       if (tree.children.length) tree.prepend(el('strong','',t('Temporary agents','临时智能体')))

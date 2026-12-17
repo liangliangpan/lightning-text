@@ -1,5 +1,5 @@
 :root {
-  font-size:14px; --ui:13px; --small:calc(var(--ui) - 1px); --caption:calc(var(--ui) - 2px);
+  font-size:14px; --ui:13px; --small:max(10px,var(--ui) - 1px); --caption:max(9px,var(--ui) - 2px);
   color-scheme:light;
   --bg:#fff; --side:#f6f7f9; --field:#f3f5f7; --line:#e3e6ea; --edge:#d6dae1;
   --ink:#212935; --sub:#687483; --hot:#eaedf1; --accent:#2369da; --tint:#e4eeff;
@@ -51,7 +51,7 @@ body:has(.splitter.dragging) * {cursor:col-resize!important;user-select:none!imp
 #startupError button {color:var(--ink);flex:none;border:1px solid var(--edge)}
 #sidebar[hidden]+main #compactNew {display:flex}
 .search {margin:3px 12px 10px;padding:4px 8px;border-radius:7px;color:var(--sub);background:var(--hot)}
-.search input {flex:1;color:var(--ink);font-size:var(--small)}
+.search input {flex:1;text-overflow:ellipsis;color:var(--ink);font-size:var(--small)}
 .search:focus-within {box-shadow:0 0 0 1px var(--accent)}
 #sessions,#feed,#previewBody {overflow:auto;flex:1;overscroll-behavior:contain}
 #sessions {padding:0 8px 15px}
@@ -67,6 +67,9 @@ body:has(.splitter.dragging) * {cursor:col-resize!important;user-select:none!imp
 .row:hover .menu,.heading:hover .menu,.row:focus-within .menu,.heading:focus-within .menu,
 article:hover .tools,.tools:focus-within {opacity:1}
 .row .menu {padding:5px}
+.row .pinChat {width:24px;padding:5px;flex:none;color:var(--sub)}
+.row .pinChat:is(:hover,[aria-pressed=true]) {color:var(--accent)}
+.pinChat[aria-pressed=true] svg {fill:currentColor}
 .heading .addChat {color:var(--sub);padding:5px}
 .heading .addChat:is(:hover,:focus-visible) {color:var(--accent);background:var(--tint)}
 .dot,#progress i {flex:none;display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent)}
@@ -85,7 +88,7 @@ article:hover .tools,.tools:focus-within {opacity:1}
 .metricGroup:hover,.metricGroup:focus-visible {background:var(--hot);box-shadow:0 0 0 4px var(--hot)}
 .metricGroup:focus-visible {outline:2px solid var(--accent)}
 #metricInfo {position:fixed;pointer-events:none;width:min(266px,100vw - 16px);padding:12px 14px;
-  font-size:var(--small);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+  font-size:var(--small);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;max-height:calc(100vh - 16px);overflow:auto}
 #metricInfo strong {display:block;margin-bottom:6px}
 #metricInfo div {display:flex;justify-content:space-between;gap:8px;margin-top:3px}
 #metricInfo span,#metricInfo small {color:var(--sub)}
@@ -98,6 +101,13 @@ article:hover .tools,.tools:focus-within {opacity:1}
 .metrics .dot {background:var(--sub);width:6px;height:6px}
 .metrics.ready .dot {background:var(--green)}
 .quota {font-size:var(--caption);display:flex;align-items:center;gap:6px;color:var(--sub);padding-left:13px}
+.quota span:first-child {max-width:60%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.quota span:last-child {flex:none}
+.largeUI .metrics {display:grid;grid-template-columns:6px 1fr auto;line-height:1.35;gap:1px 7px}
+.largeUI .metrics b {grid-column:2 / -1}
+.largeUI .metrics span:first-of-type {grid-column:2}
+.largeUI #metricInfo {width:min(380px,100vw - 16px)}
+.largeUI #hubSettings :is(span,small),.largeUI #newSession span {overflow:hidden;text-overflow:ellipsis}
 .track {flex:1;min-width:20px;background:var(--line);height:4px;border-radius:2px;overflow:hidden}
 .track div {background:var(--accent);height:100%}
 .column {margin:0 auto;width:100%;max-width:880px;padding:0 clamp(12px,3vw,38px)}
@@ -207,10 +217,14 @@ footer.column {padding-top:8px;position:relative}
 #send.stop svg {fill:white}
 #hint {min-height:29px;text-align:center;font-size:var(--caption)}
 #preview {width:clamp(310px,36vw,700px);border-left:1px solid var(--line);background:var(--bg)}
-#panelTabs {gap:3px;flex-wrap:wrap}
+#panelTabs {gap:3px;flex-wrap:wrap;container-type:inline-size}
 #panelTabs button {font-size:var(--small);font-weight:500;white-space:nowrap;padding:6px 8px}
 #panelTabs button[aria-pressed=true] {background:var(--tint)}
 #closePreview {margin-left:auto}
+@container (max-width:21em) {
+  #panelTabs button {padding-inline:5px}
+  #panelTabs button[data-label] svg {display:none}
+}
 #memoryTree {background:var(--side);border-bottom:1px solid var(--line);max-height:38%;overflow:auto;padding:6px 11px 10px}
 #memoryTree .heading {justify-content:space-between;margin:0 5px 3px;position:sticky;top:-6px;background:var(--side)}
 #memoryList button {width:100%;font-size:calc(var(--ui) - .5px);justify-content:flex-start;padding:5px 8px;gap:7px}
@@ -235,7 +249,7 @@ dialog::backdrop {background:#14171b40}
 dialog input {margin:15px 0;width:100%;padding:6px 8px;border:1px solid var(--accent);border-radius:7px}
 dialog.edit {width:min(670px,90vw)}
 #inspection {width:100%;height:50vh;margin:13px 0;padding:10px 12px;border-radius:9px;resize:none;
-  background:var(--field);font:13px/1.55 var(--mono);white-space:pre-wrap}
+  background:var(--field);font:var(--ui)/1.55 var(--mono);white-space:pre-wrap}
 dialog div {display:flex;justify-content:flex-end;gap:8px}
 dialog button {padding:5px 16px;border:1px solid var(--line)}
 #notice {position:fixed;bottom:18px;left:50%;transform:translateX(-50%);white-space:pre-wrap;overflow-wrap:anywhere;
@@ -267,7 +281,7 @@ dialog button {padding:5px 16px;border:1px solid var(--line)}
 #settingsContent {flex:1;min-width:0;overflow:auto;padding:16px 20px}
 #agentSettings input,#agentSettings textarea,#agentSettings select {background:var(--field);color:var(--ink);border:1px solid var(--edge);font:inherit;
   border-radius:7px;min-width:0;margin:5px 0;padding:7px 9px;display:block;width:100%;user-select:text}
-#agentSettings textarea {resize:vertical;min-height:69px;font:12px/1.45 var(--mono)}
+#agentSettings textarea {resize:vertical;min-height:69px;font:var(--small)/1.45 var(--mono)}
 #agentSettings input[type=checkbox] {width:auto;display:inline-block;accent-color:var(--accent);margin:0 6px}
 .agentBar,.agentRecord,.agentButtons,.agentFields {display:flex;align-items:center;gap:6px}
 .agentBar {justify-content:space-between;margin-bottom:14px}
@@ -332,7 +346,7 @@ dialog button {padding:5px 16px;border:1px solid var(--line)}
   max-height:min(625px,87vh);margin:0;padding:15px;gap:9px}
 #teamDialog.picking::backdrop {background:#11182714}
 #teamDialog.picking p {margin:0;line-height:1.4}
-#teamTitle {font-size:14px}
+#teamTitle {font-size:calc(var(--ui) + 1px)}
 #teamSearch {margin:0 0 5px;background:var(--field);border:1px solid var(--edge)}
 #teamSearch:focus {border-color:var(--accent)}
 .teamActions,#teamScope,.tempRow,.tempRow label {display:flex;align-items:center;gap:7px}
@@ -362,7 +376,7 @@ dialog button {padding:5px 16px;border:1px solid var(--line)}
 #teamDialog .danger,#teamDialog #teamAlert {color:var(--red)}
 #teamAlert {max-height:9vh;overflow:auto;overflow-wrap:anywhere}
 .jobRow small {display:block;color:var(--sub);font-weight:400;font-size:var(--caption)}
-.childId {font:11px var(--mono);user-select:text;-webkit-user-select:text;overflow-wrap:anywhere}
+.childId {font:var(--caption) var(--mono);user-select:text;-webkit-user-select:text;overflow-wrap:anywhere}
 @media(max-height:480px) {
   #teamDialog.picking[open] {bottom:5px;max-height:97vh;overflow:auto}
   #teamDialog.picking #teamScroll {min-height:120px}

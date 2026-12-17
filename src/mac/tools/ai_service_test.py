@@ -145,6 +145,20 @@ def fake_codex():
 
 
 def fake_acp(agy=False):
+    home = Path(os.environ["HOME"])
+    if sys.argv[2:] == ['status', '-o', 'json']:
+        print(json.dumps(dict(logged_in=not (home/'fail').exists(), email="never-expose"), indent=2))
+        return
+    if agy and sys.argv[2:] == ['usage', '--json']:
+        groups = [dict(name="Gemini", buckets=[
+            dict(id="gemini-5h", window="5h", remaining_fraction=0.375, reset_time="2099-03-03T01:00:00.567Z"),
+            dict(id="gemini-weekly", remaining_fraction=0),
+            dict(id="old", remaining_fraction=1, reset_time="2020-01-01T00:00:00Z"),
+            dict(id="unknown"), dict(id="disabled", remaining_fraction=1, disabled=True),
+            dict(id="invalid", remaining_fraction=True)]),
+            dict(name="other", buckets=[dict(id="other-weekly", remaining_fraction=1)])]
+        print(json.dumps(dict(status="SUCCESS", command=dict(name="usage", data=dict(groups=groups)))))
+        return
     if sys.argv[2:] == ['login']:
         time.sleep(0.4)
         print('device code must stay private')
@@ -218,6 +232,17 @@ def fake_acp(agy=False):
             assert Path(params['cwd']).samefile(Path.cwd()) and params['mcpServers'] == []
             resumed = method != 'session/new'
             result = config()
+            if Path.cwd().name.startswith('lt-catalog-'):
+                assert 'AIHUB_GRANT' not in os.environ and not resumed
+                with (home/'catalog').open('a') as log:
+                    print('agy' if agy else 'dsh' if modern else 'qoder', file=log)
+                if not modern and (home/'empty').exists():
+                    result = dict(models=dict(currentModelId='auto', availableModels=[]))
+                if agy:
+                    emit(id=key, result=dict(sessionId=sid))
+                    time.sleep(.1)
+                    update('config_option_update', **result)
+                    continue
             if resumed:
                 assert method == ('session/resume' if modern else 'session/load') and params['sessionId'].startswith('native-')
                 sid = params['sessionId']
@@ -353,13 +378,16 @@ def desktop_dsh(root):
     return cli
 
 
-def check_acp(binary, root, path):
+def install_acp(root):
     command = shlex.join([sys.executable, str(Path(__file__).resolve()), '--acp-fake'])
     for name in ('dsh', 'qodercli', 'agy'):
         cli = desktop_dsh(root) if name == 'dsh' else root / name
         run = command.replace('--acp-fake', '--agy-fake') if name == 'agy' else command
         cli.write_text('#!/bin/sh\nexec ' + run + ' "$@"\n')
         cli.chmod(0o700)
+
+
+def check_acp(binary, root, path):
     with Service(binary, root) as client:
         check_bundled_agy(client, root)
         for fail in (False, True):
@@ -385,6 +413,15 @@ def check_acp(binary, root, path):
             call('send',id=auto['id'],text='full')
             assert client.event('done')['status']=='idle',call('history',id=auto['id'])['messages'][-1]
             assert call('history',id=auto['id'])['messages'][-1]['text']=='verified full'
+            if provider == 'qoder':
+                assert next(p for p in call('stats')['providers'] if p['id']=='qoder')['signedIn']
+            elif provider == 'antigravity':
+                for _ in range(80):
+                    agy = next(p for p in call('stats')['providers'] if p['id']=='antigravity')
+                    if agy.get('quotas'):
+                        break
+                    time.sleep(.05)
+                assert agy['quotas'][0]['remaining'] == 37.5
             call('delete',id=auto['id'])
             settings.setdefault('mode','')
             sid = call('create', provider=provider, cwd=path, model='large', **settings)['id']
@@ -554,7 +591,15 @@ def check_desktop_models(binary, root, path):
     acp.write_text('- id: agent-default-model\n')
     with Service(binary, root) as client:
         info = next(x for x in client.call('state')['providers'] if x['id'] == 'dsh')
-        assert 'preferredModel' not in info
+        assert 'preferredModel' not in info and info['models'].count('["demo","demo-flash"]') == 1
+        client.call('stats', refresh=True)
+        for _ in range(100):
+            info = next(x for x in client.call('stats')['providers'] if x['id'] == 'dsh')
+            if not info.get('discovering'):
+                break
+            time.sleep(.05)
+        assert info['models'] == ['small','["demo","demo-flash"]']
+        assert info['modelLabels'][info['models'][1]] == 'Test · Flash'
 
 
 class Service:
@@ -712,8 +757,30 @@ def check_branches(binary, root, path):
     print('Branch boundaries, settings, verified native fork, legacy history and portable fallback passed')
 
 
+def check_catalog(client, root):
+    for _ in range(3):
+        client.call('stats', refresh=True, automatic=True)
+    for _ in range(100):
+        discovery = client.call('state')
+        info = {p['id']: p for p in discovery['providers']}
+        assert not discovery['sessions'] and 'never-expose' not in str(info)
+        if (not any(p.get('discovering') for p in info.values())
+                and info['antigravity'].get('quotas') and info['qoder'].get('signedIn')):
+            break
+        time.sleep(.05)
+    assert info['codex']['quotas'][0]['remaining'] == 80 and info['codex']['models'] == ['small']
+    assert info['qoder']['signedIn'] and info['qoder']['models'] == ['large']
+    assert info['antigravity']['modelLabels']['large'] == 'Gemini demo'
+    assert info['dsh']['models'] == ['small', 'large']
+    windows = info['antigravity']['quotas']
+    assert [q['remaining'] for q in windows] == [37.5, 0, 100] and windows[0]['reset'] > 4000000000
+    assert sorted((root/'catalog').read_text().splitlines()) == ['agy','dsh','qoder']
+    assert not list(root.glob('lt-catalog-*'))
+
+
 def check(binary, root):
     # The helper looks up absolute PATH entries first. Keep both HOME and CWD isolated.
+    install_acp(root)
     cli = root / 'codex'
     command = shlex.join([sys.executable, str(Path(__file__).resolve()), '--fake'])
     cli.write_text('#!/bin/sh\nexec ' + command + ' "$@"\n')
@@ -731,15 +798,7 @@ def check(binary, root):
         assert call('state')['sessions'] == []
         assert db.parent.stat().st_mode & 0o777 == 0o700 and db.stat().st_mode & 0o777 == 0o600
         assert all(p['memory'] == 0 for p in call('stats')['providers'])
-        call('stats', refresh=True)
-        for _ in range(4):
-            client.event('state')
-            discovery = call('state')
-            codex = next(p for p in discovery['providers'] if p['id'] == 'codex')
-            if codex.get('quotas') and codex.get('models'):
-                break
-        assert codex['quotas'][0]['remaining'] == 80 and codex['models'] == ['small']
-        assert not discovery['sessions']
+        check_catalog(client, root)
         call('create', provider='codex', cwd=str(project), error='AI_DIRECTORY_REQUIRED')
         path = call('addDirectory', path=str(project))['path']
         assert call('directory', cwd=path)['path'] == path
@@ -849,6 +908,16 @@ def check(binary, root):
     with Service(binary, root, 'aihub') as client:
         assert client.call('state')['sessions'][0]['unread'] > 0
     check_branches(binary, root, path)
+    (root/'empty').touch()
+    with Service(binary, root) as client:
+        client.call('stats', refresh=True)
+        for _ in range(100):
+            qoder = next(p for p in client.call('stats')['providers'] if p['id']=='qoder')
+            if not qoder.get('discovering'):
+                break
+            time.sleep(.05)
+        assert qoder.get('currentModel')=='auto' and qoder['models']==['large']
+    (root/'empty').unlink()
     check_acp(binary, root, path)
     check_memory(binary, root, path)
     check_desktop_models(binary, root, path)

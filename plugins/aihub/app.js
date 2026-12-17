@@ -12,7 +12,7 @@ const words = {
   start:['New chat','新建对话'], newGroup:['New group','新建分组'], conversations:['Conversations','会话列表'],
   sidebarWidth:['Conversation list width · Double-click to reset','会话栏宽度 · 双击恢复默认'],
   previewWidth:['Side panel width · Double-click to reset','右侧面板宽度 · 双击恢复默认'],
-  resources:['Usage & quota','资源与额度'], refresh:['Refresh usage','刷新用量'], export:['Export chat','导出会话'],
+  resources:['Usage & quota','资源与额度'], refresh:['Refresh models and usage','刷新模型和用量'], export:['Export chat','导出会话'],
   preview:['File preview','文件预览'], older:['Load earlier messages','加载更早的消息'], latest:['Jump to latest','回到最新消息'],
   welcome:['What would you like to work on?','今天想做点什么？'], attach:['Add context','添加上下文'],
   back:['Previous file','上一个文件'], source:['View source','查看源码'], close:['Close','关闭'], cancel:['Cancel','取消'],
@@ -318,6 +318,22 @@ function renderSessions() {
         e.preventDefault()
         sessionMenu(s,{left:e.clientX,top:e.clientY,bottom:e.clientY})
       }
+      // Build the shortcut only for the row under the pointer or keyboard
+      // focus. A long chat list can have several copies of the same session.
+      let pin
+      row.onmouseenter = row.onfocusin = () => {
+        if (pin) return
+        pin = button('pin',s.pinned ? t('Unpin','取消置顶') : t('Pin','置顶'),() => change(s,{pinned:!s.pinned}))
+        pin.className = 'pinChat'
+        pin.setAttribute('aria-pressed',String(!!s.pinned))
+        more.before(pin)
+      }
+      row.onmouseleave = row.onfocusout = e => {
+        if (e.type === 'mouseleave' ? row.contains(document.activeElement) :
+            row.matches(':hover') || row.contains(e.relatedTarget)) return
+        pin?.remove()
+        pin = null
+      }
       row.append(open,more)
       rows.append(row)
     }
@@ -351,7 +367,9 @@ function showMetricInfo(group,p,cpu,memory) {
         info.append(el('small','',t('Resets ','重置时间 ')+when+t(' (local)','（本地）')))
       }
     }
-  } else info.append(el('small','quotaTitle',t('No quota data reported','未提供额度数据')))
+  } else info.append(el('small','quotaTitle',p.id === 'antigravity'
+    ? t('Quota unavailable. Sign in with agy 1.5.22 or later and refresh.','额度不可用。请使用 agy 1.5.22 或更高版本登录后刷新。')
+    : t('No quota data reported','未提供额度数据')))
   if (p.reason) info.append(el('small','',p.reason))
   info.hidden = false
   const box = group.getBoundingClientRect(), w = info.offsetWidth, h = info.offsetHeight
@@ -394,7 +412,9 @@ function renderStats() {
       const fill = el('div')
       fill.style.width = Math.max(0,Math.min(100,item.remaining))+'%'
       track.append(fill)
-      line.append(el('span','',item.label),track,el('span','',Math.round(item.remaining)+'%'))
+      const label = el('span','',item.label)
+      label.title = item.label
+      line.append(label,track,el('span','',Math.round(item.remaining)+'%'))
       group.append(line)
     }
     group.onmouseenter = group.onfocus = () => showMetricInfo(group,p,cpu,memory)
@@ -412,6 +432,7 @@ async function refreshStats(manual = false) {
     const result = await api('stats',manual ? {refresh:true} : {})
     providers = result.providers
     $('teamDialog').redraw?.()
+    $('settingsContent').redraw?.()
     if (manual) await crew.load()
     renderStats()
     controls()
@@ -503,8 +524,8 @@ function controls() {
     const label = key === 'mode' ? t('Harness default','智能体默认模式') : t('Default ','默认')+word(key)+(preferred ? ' · '+preferred : '')
     choose(key,[['',label,preferred || word(key)],...rows],lock || running || !opts?.length)
     if (!opts?.length) {
-      $(key).parentElement.title = t('Options are reported by the harness after the first message.','首次发送后，智能体会返回可用选项。') +
-        (p?.id === 'codex' ? t(' Refresh usage for Codex models.','刷新用量也可获取 Codex 模型。') : '')
+      $(key).parentElement.title = p?.discovering ? t('Loading options…','正在加载选项…') :
+        t('No options reported. Check sign-in and refresh models and usage.','智能体未返回选项。请检查登录状态并刷新模型和用量。')
     }
   }
   const mode = $('mode').parentElement
@@ -517,7 +538,7 @@ function controls() {
   $('title').textContent = title
   $('title').title = title
   const login = $('signIn')
-  login.hidden = !loginAction(p) || !p.available
+  login.hidden = !loginAction(p) || !p.available || (p.id === 'qoder' && (p.signedIn || (p.signedIn == null && p.checkingLogin)))
   login.disabled = lock || running || !!p?.signingIn
   login.textContent = p?.signingIn ? t('Signing in…','等待授权…') : t('Sign in to ','连接 ')+(p?.name || '')
   tip(login,p?.id === 'antigravity' ? t('Continue with Google in your browser','在浏览器中使用 Google 账号授权')
@@ -553,6 +574,7 @@ async function refresh() {
   defaultDirectory = state.defaultDirectory || ''
   if (!current && selected.groupId && !groups.some(g=>g.id===selected.groupId)) selected.groupId = ''
   $('teamDialog').redraw?.()
+  $('settingsContent').redraw?.()
   if (!selected.cwd) selected.cwd = defaultDirectory || state.project || directories[0] || ''
   const session = current && sessions.find(s => s.id === current.id)
   if (session) {
@@ -832,7 +854,12 @@ function applyFonts(fonts) {
   const follow = bottom()
   const root = document.documentElement.style
   root.fontSize = fonts.editor+'px'
-  root.setProperty('--ui',fonts.ui+'px')
+  // The interface preference is the base at the editor's reset size.
+  // Smaller zoom steps keep controls usable in narrow side panels.
+  const ui = Math.min(24,Math.max(10,fonts.ui + (fonts.editor - 14)/2))
+  root.setProperty('--ui',ui+'px')
+  document.documentElement.classList.toggle('largeUI',ui > 16)
+  hideMetricInfo()
   resizePrompt()
   if (follow) scrollLatest()
 }
@@ -1566,6 +1593,8 @@ async function initialize() {
     await compose()
     resizePrompt()
     $('prompt').focus()
+    // Show cached choices first. Replies arrive through ordinary state events.
+    void api('stats',{refresh:true,automatic:true}).then(() => refreshSoon()).catch(report)
   } catch (error) {
     $('startupError').firstElementChild.textContent = word(error.message || String(error))
     $('startupError').hidden = false

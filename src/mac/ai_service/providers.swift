@@ -14,8 +14,7 @@ private func unrestricted(_ session: Fields) -> Bool {
     return elevatedModes.contains(string(session["mode"]))
 }
 
-// Discovery is deliberately passive. Never run a login shell, scan a project for
-// executables or start a CLI to populate the sidebar.
+// Resolving an installation is passive. Only AI Hub explicitly requests a catalog refresh.
 private enum Harness: String, CaseIterable {
     case codex, dsh, qoder, antigravity
 
@@ -116,7 +115,20 @@ final class AIProviders {
     private var login: Process?
     private var googleLogin: HarnessClient?
     var signingIn: Bool { login != nil || googleLogin != nil }
-    private var refreshed: TimeInterval = -.infinity
+    private enum Lookup: Hashable {
+        case models(Harness), qoderStatus, agyUsage
+        var harness: Harness {
+            switch self {
+            case .models(let harness): return harness
+            case .qoderStatus: return .qoder
+            case .agyUsage: return .antigravity
+            }
+        }
+    }
+    private var refreshed = [Lookup: TimeInterval]()
+    private var pending = [Lookup]()
+    private var probes = [Harness: HarnessClient]()
+    private var queries = [Harness: Process]()
     fileprivate lazy var desktop = DSHModels.load()
     fileprivate var details: [Harness: [String: Any]] = [.codex: ["modes": ["read-only", "workspace-write"]]]
 
@@ -135,21 +147,150 @@ final class AIProviders {
         return clients.first { $0.value.busy && $0.value.grant == grant }?.key
     }
 
-    // The user explicitly requested discovery. ACP requires creating an
-    // on-disk conversation to list models, so only Codex is queried here.
-    func refresh() {
-        let now = ProcessInfo.processInfo.systemUptime
-        guard now - refreshed >= 15, clients[""] == nil, Harness.codex.entry != nil else { return }
-        refreshed = now
-        do {
-            let probe = try HarnessClient(owner: self, id: "", harness: .codex, cwd: "/", native: "")
-            clients[""] = probe
-            probe.discover()
-        } catch {
-            details[.codex, default: [:]]["reason"] = error.localizedDescription
-            emit("", ["type": "state"])
+    // Only an opened Hub or a manual refresh starts work. Repeated page loads
+    // share a single in-flight request and normal state reads never start CLIs.
+    func refresh(automatic: Bool = false) {
+        for harness in Harness.allCases where harness.entry != nil {
+            enqueue(harness, interval: automatic ? 60 : 2)
         }
     }
+
+    private func enqueue(_ harness: Harness, interval: TimeInterval) {
+        if harness == .qoder && login != nil || harness == .antigravity && googleLogin != nil { return }
+        if harness == .dsh && probes[harness] == nil { desktop = DSHModels.load() }
+        if !clients.values.contains(where: { $0.harness == harness && $0.busy }) {
+            schedule(.models(harness), interval)
+        }
+        if harness == .antigravity { schedule(.agyUsage, interval) }
+        if harness == .qoder { schedule(.qoderStatus, interval) }
+    }
+
+    private func schedule(_ job: Lookup, _ interval: TimeInterval) {
+        let h = job.harness
+        guard !pending.contains(job),
+              job == .models(h) ? probes[h] == nil : queries[h] == nil,
+              ProcessInfo.processInfo.systemUptime - (refreshed[job] ?? -.infinity) >= interval else { return }
+        // Start catalogs before slower account queries on a cold Hub.
+        if case .models = job, let firstQuery = pending.firstIndex(where: { $0 != .models($0.harness) }) {
+            pending.insert(job, at: firstQuery)
+        } else { pending.append(job) }
+        DispatchQueue.main.async { [weak self] in self?.pump() }
+    }
+
+    private func pump() {
+        while probes.count + queries.count < 2 && !pending.isEmpty {
+            let job = pending.removeFirst()
+            let h = job.harness
+            refreshed[job] = ProcessInfo.processInfo.systemUptime
+            do {
+                switch job {
+                case .models:
+                    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lt-catalog-" + UUID().uuidString)
+                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+                    do {
+                        let probe = try HarnessClient(owner: self, id: "", harness: h, cwd: dir.path, native: "")
+                        probes[h] = probe
+                        probe.discover()
+                    } catch {
+                        try? FileManager.default.removeItem(at: dir)
+                        throw error
+                    }
+                case .qoderStatus, .agyUsage: try query(h)
+                }
+            } catch { emit("", ["type": "state"]) }
+        }
+    }
+
+    fileprivate func discovered(_ client: HarnessClient) {
+        guard probes[client.harness] === client else { return }
+        probes[client.harness] = nil
+        client.close()
+        emit("", ["type": "state"])
+        pump()
+    }
+
+    private func preempt(_ harness: Harness) {
+        pending.removeAll { $0.harness == harness }
+        probes.removeValue(forKey: harness)?.close()
+        if let child = queries.removeValue(forKey: harness) { Transport.stop(child, graceful: false) }
+        pump()
+    }
+
+    // Account queries return a single JSON object (possibly pretty printed).
+    // Keep stdout local. Only a sign-in flag or quota windows cross the bridge.
+    private func query(_ harness: Harness) throws {
+        guard let launch = harness.entry else { throw WorkspaceError.unavailable }
+        let child = Process(), output = Pipe()
+        child.executableURL = launch.url
+        child.arguments = Array(launch.args.dropLast()) + (harness == .qoder ? ["status", "-o", "json"] : ["usage", "--json"])
+        child.currentDirectoryURL = URL(fileURLWithPath: "/")
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = Harness.paths.joined(separator: ":")
+        env["AIHUB_GRANT"] = nil
+        env["AIHUB_HOME"] = nil
+        if launch.electron { env["ELECTRON_RUN_AS_NODE"] = "1" }
+        child.environment = env
+        child.standardInput = FileHandle.nullDevice
+        child.standardOutput = output
+        child.standardError = FileHandle.nullDevice
+        try child.run()
+        queries[harness] = child
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let pipe = output.fileHandleForReading
+            let data = try? pipe.read(upToCount: 256 * 1024)
+            try? pipe.close()
+            let result = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? Fields }
+            DispatchQueue.main.async { [weak self] in
+                self?.queried(harness, child, result)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self, weak child] in
+            if let child { self?.queried(harness, child, nil) }
+        }
+    }
+
+    private func queried(_ harness: Harness, _ child: Process, _ result: Fields?) {
+        guard queries[harness] === child else { return }
+        queries[harness] = nil
+        Transport.stop(child, graceful: true)
+        if harness == .qoder, let signed = result?["logged_in"] as? Bool {
+            details[harness, default: [:]]["signedIn"] = signed
+        } else if harness == .antigravity {
+            let quotas = result.flatMap(Self.agyQuotas) ?? []
+            details[harness, default: [:]]["quotas"] = quotas
+        }
+        emit("", ["type": "state"])
+        pump()
+    }
+
+    private static func agyQuotas(_ result: Fields) -> [Fields]? {
+        guard result["status"] as? String == "SUCCESS", let command = result["command"] as? Fields,
+              command["name"] as? String == "usage", let data = command["data"] as? Fields,
+              let groups = data["groups"] as? [Fields] else { return nil }
+        let iso = ISO8601DateFormatter(), fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var quotas = [Fields]()
+        for group in groups {
+            for bucket in group["buckets"] as? [Fields] ?? [] {
+                guard bucket["disabled"] as? Bool != true, let fraction = bucket["remaining_fraction"] as? NSNumber,
+                      CFGetTypeID(fraction) != CFBooleanGetTypeID(), (0...1).contains(fraction.doubleValue) else { continue }
+                let id = string(bucket["id"])
+                let window = string(bucket["window"])
+                let name = string(group["name"])
+                let label = window.isEmpty || name.isEmpty ? id : name + " · " + window
+                guard !label.isEmpty else { continue }
+                var entry: Fields = ["label": String(label.prefix(96)), "remaining": fraction.doubleValue * 100]
+                if let raw = bucket["reset_time"] as? String, !raw.isEmpty {
+                    guard let date = iso.date(from: raw) ?? fractional.date(from: raw) else { continue }
+                    if date.timeIntervalSince1970 > 0 { entry["reset"] = Int(date.timeIntervalSince1970) }
+                }
+                quotas.append(entry)
+            }
+        }
+        return quotas
+    }
+
+    fileprivate func refreshUsage() { schedule(.agyUsage, 0) }
 
     // Let the same Qoder CLI that owns ACP open its browser flow. Authorization
     // URLs, device codes and tokens never cross the plug-in bridge.
@@ -157,6 +298,7 @@ final class AIProviders {
         guard login == nil, !clients.values.contains(where: { $0.harness == .qoder && $0.busy })
         else { throw WorkspaceError.busy }
         guard let launch = Harness.qoder.entry else { throw WorkspaceError.unavailable }
+        preempt(.qoder)
         let child = Process()
         child.executableURL = launch.url
         child.arguments = Array(launch.args.dropLast()) + ["login"]
@@ -172,6 +314,10 @@ final class AIProviders {
             DispatchQueue.main.async {
                 guard let self, self.login === process else { return }
                 self.login = nil
+                if process.terminationStatus == 0 {
+                    self.details[.qoder, default: [:]]["signedIn"] = true
+                    self.enqueue(.qoder, interval: 0)
+                }
                 self.emit("", ["type": "qoderLogin", "success": process.terminationStatus == 0])
             }
         }
@@ -190,6 +336,7 @@ final class AIProviders {
         guard googleLogin == nil, !clients.values.contains(where: { $0.harness == .antigravity && $0.busy })
         else { throw WorkspaceError.busy }
         guard Harness.antigravity.entry != nil else { throw WorkspaceError.unavailable }
+        preempt(.antigravity)
         let client = try HarnessClient(owner: self, id: "", harness: .antigravity, cwd: "/", native: "")
         googleLogin = client
         client.authenticate()
@@ -203,7 +350,20 @@ final class AIProviders {
         guard googleLogin === client else { return }
         googleLogin = nil
         client.close()
+        if success { enqueue(.antigravity, interval: 0) }
         emit("", ["type": "antigravityLogin", "success": success])
+    }
+
+    func includeDesktop(in info: inout Object) {
+        guard let desktop else { return }
+        let live = info["models"] as? [String] ?? []
+        let known = Set(live)
+        info["models"] = live + desktop.models.filter { !known.contains($0) }
+        let labels = info["modelLabels"] as? [String: String] ?? [:]
+        info["modelLabels"] = labels.merging(desktop.labels) { _, custom in custom }
+        info["modelEfforts"] = desktop.efforts
+        info["preferredModel"] = desktop.preferred
+        info["preferredEffort"] = desktop.reasoning
     }
 
     func list() -> [[String: Any]] {
@@ -217,20 +377,19 @@ final class AIProviders {
             info["name"] = harness.name
             let available = harness.entry != nil
             info["available"] = available
-            if harness == .qoder { info["signingIn"] = login != nil }
-            if harness == .antigravity { info["signingIn"] = googleLogin != nil }
-            if available, harness == .dsh, let desktop {
-                if info["models"] == nil {
-                    info["models"] = desktop.models
-                    info["modelLabels"] = desktop.labels
-                }
-                info["modelEfforts"] = desktop.efforts
-                info["preferredModel"] = desktop.preferred
-                info["preferredEffort"] = desktop.reasoning
+            info["discovering"] = probes[harness] != nil || pending.contains(.models(harness))
+            if harness == .qoder {
+                info["signingIn"] = login != nil
+                info["checkingLogin"] = queries[harness] != nil || pending.contains(.qoderStatus)
             }
+            if harness == .antigravity { info["signingIn"] = googleLogin != nil }
             if !available { info["reason"] = harness.rawValue + " CLI not found" }
             var bytes: UInt64 = 0
             var cpu = 0.0
+            if let sample = probes[harness]?.transport.sample() {
+                bytes += sample.memory
+                cpu += sample.cpu
+            }
             for client in clients.values where client.harness == harness {
                 if let sample = client.transport.sample() {
                     bytes += sample.memory
@@ -253,6 +412,7 @@ final class AIProviders {
             throw WorkspaceError.busy
         }
         guard harness.entry != nil || clients[id] != nil else { throw WorkspaceError.unavailable }
+        preempt(harness)
         let collaborating = string(session["collaboration"])
         let launchFull = (harness == .dsh || harness == .antigravity) && unrestricted(session)
         if let live = clients[id], live.launchFull != launchFull {
@@ -291,6 +451,8 @@ final class AIProviders {
 
     func close(_ id: String) { clients.removeValue(forKey: id)?.close() }
     func shutdown() {
+        pending.removeAll()
+        for harness in Harness.allCases { preempt(harness) }
         for id in Array(clients.keys) { close(id) }
         if let login { Transport.stop(login, graceful: false); self.login = nil }
         googleLogin?.close()
@@ -481,6 +643,7 @@ private final class HarnessClient {
     private var native: String
     private var resume = ""
     private var supportsClose = false
+    private var discovering = false
     private var serial = 0
     private var requests: [Int: String] = [:]
     private var permissions: [String: (rpcID: Any, choices: [String: Fields])] = [:]
@@ -562,10 +725,11 @@ private final class HarnessClient {
     }
 
     func discover() {
+        discovering = true
         busy = true
         initialize()
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
-            self?.abort("Codex discovery timed out")
+            self?.abort("Model discovery timed out")
         }
     }
 
@@ -598,9 +762,54 @@ private final class HarnessClient {
         transport.write(["jsonrpc": "2.0", "id": rpcID, "result": result])
     }
 
+    // No prompts, authentication, permissions, user directories or delegation
+    // during discovery. Some ACP agents report models in a later update.
+    private func discoverReply(_ method: String, _ result: Fields) {
+        if method == "initialize" {
+            transport.removeOverlay()
+            if harness == .codex {
+                call("initialized", notify: true)
+                call("model/list")
+                call("account/rateLimits/read")
+            } else {
+                let caps = result["agentCapabilities"] as? Fields
+                supportsClose = (caps?["sessionCapabilities"] as? Fields)?["close"] is Fields
+                configure(result)
+                if choices["model"]?.isEmpty == false { owner.discovered(self) }
+                else { call("session/new", ["cwd": cwd, "mcpServers": []]) }
+            }
+        } else if method == "session/new" {
+            native = string(result["sessionId"])
+            connected = !native.isEmpty
+            configure(result)
+            if choices["model"]?.isEmpty == false { owner.discovered(self) }
+            else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                    guard let self else { return }
+                    self.owner.discovered(self)
+                }
+            }
+        } else {
+            if method == "model/list" { models(result) }
+            if method == "account/rateLimits/read" { quota(result) }
+            if requests.isEmpty { owner.discovered(self) }
+        }
+    }
+
     private func receive(_ message: Fields) {
+        if discovering && !busy { return }
         if let method = message["method"] as? String {
             let params = message["params"] as? Fields ?? [:]
+            if discovering {
+                if let rpcID = message["id"] {
+                    transport.write(["jsonrpc":"2.0", "id":rpcID, "error":["code":-32601, "message":"Unsupported in discovery"]])
+                } else if method == "session/update", connected, string(params["sessionId"]) == native,
+                          let update = params["update"] as? Fields, string(update["sessionUpdate"]) == "config_option_update" {
+                    configure(update)
+                    if choices["model"]?.isEmpty == false { owner.discovered(self) }
+                }
+                return
+            }
             if let rpcID = message["id"] {
                 if harness == .codex, method == "item/tool/call", string(params["tool"]) == "aihub" {
                     handleDelegation(params, rpcID)
@@ -615,13 +824,21 @@ private final class HarnessClient {
         }
         guard let number = message["id"] as? Int, let method = requests.removeValue(forKey: number) else { return }
         let result = message["result"] as? Fields ?? [:]
+        if harness == .qoder, let error = message["error"] as? Fields {
+            let reason = string(error["message"]).lowercased()
+            if error["code"] as? Int == -32000 || reason.contains("unauthorized") || reason.contains("401")
+                || reason.contains("not logged in") || reason.contains("authentication required") {
+                owner.details[harness, default: [:]]["signedIn"] = false
+            }
+        }
+        if discovering {
+            if message["error"] != nil && (method == "initialize" || method == "session/new") { owner.discovered(self) }
+            else { discoverReply(method, result) }
+            return
+        }
         // Optional discovery must never block the user's first turn.
         if method == "model/list" || method == "account/rateLimits/read" {
             if method == "model/list" { models(result) } else { quota(result) }
-            if id.isEmpty && requests.isEmpty {
-                owner.close(id)
-                emit(["type": "state"])
-            }
             return
         }
         if method == "turn/interrupt" || !busy { return }
@@ -665,7 +882,6 @@ private final class HarnessClient {
                 call("initialized", notify: true)
                 call("model/list")
                 call("account/rateLimits/read")
-                if id.isEmpty { return }
                 resume = "thread/resume"
                 var options = threadOptions()
                 if let source = session["sourceNative"], let boundary = session["sourceTurn"], native.isEmpty {
@@ -808,6 +1024,10 @@ private final class HarnessClient {
     private func finish(_ status: String, _ error: String? = nil) {
         guard busy else { return }
         busy = false
+        if harness == .qoder && status == "idle" && !cancelled {
+            owner.details[harness, default: [:]]["signedIn"] = true
+        }
+        if harness == .antigravity && prompting { owner.refreshUsage() }
         prompting = false
         var point = ["model":string(session["model"]), "effort":string(session["effort"]), "mode":string(session["mode"])]
         if !native.isEmpty { point["thread"] = native }
@@ -837,21 +1057,23 @@ private final class HarnessClient {
     }
 
     private func abort(_ reason: String) {
+        if discovering { owner.discovered(self); return }
         if harness == .antigravity, id.isEmpty {
             owner.endSignIn(self, success: false)
             return
         }
         owner.close(id)
-        if id.isEmpty {
-            owner.details[harness, default: [:]]["reason"] = reason
-            emit(["type": "state"])
-        } else if busy { finish("error", reason) }
+        if busy { finish("error", reason) }
         else { emit(["type": "state"]) }
     }
 
     func close() {
         // Finish an idle ACP session on the serial writer before sending EOF.
         // This releases the process's handle without deleting native history.
+        if discovering {
+            busy = false
+            try? FileManager.default.removeItem(atPath: cwd)
+        }
         let graceful = !busy && connected && supportsClose
         if graceful { call("session/close", ["sessionId": native]) }
         transport.stop(graceful: graceful)
@@ -901,6 +1123,7 @@ private extension HarnessClient {
             let levels = model["supportedReasoningEfforts"] as? [Fields] ?? []
             efforts[key] = levels.compactMap { $0["reasoningEffort"] as? String }
         }
+        guard !models.isEmpty else { return }
         owner.details[harness, default: [:]]["models"] = models
         owner.details[harness, default: [:]]["modelEfforts"] = efforts
         owner.details[harness, default: [:]]["efforts"] = efforts[defaultModel] ?? efforts[catalogDefault] ?? efforts[models.first ?? ""]
@@ -1086,8 +1309,18 @@ private extension HarnessClient {
                         }
                     }
                 }
+                if key == "model", options.isEmpty, choices[key]?.isEmpty == false { continue }
                 set(key, item["currentValue"], options.compactMap { $0["value"] as? String }, optionID)
             }
+        }
+        // A signed-in Qoder account can advertise only the current "auto"
+        // model. Preserve any complete catalog from an earlier request.
+        if choices["model"]?.contains(where: { !$0.isEmpty }) != true, discovering || harness == .qoder {
+            if let current = values["model"], !current.isEmpty {
+                owner.details[harness, default: [:]]["currentModel"] = current
+            }
+            if let modes = choices["mode"], !modes.isEmpty { owner.details[harness, default: [:]]["modes"] = modes }
+            return
         }
         for (key, field) in [("mode", "modes"), ("model", "models"), ("effort", "efforts")] {
             owner.details[harness, default: [:]][field] = choices[key]?.filter { !$0.isEmpty }

@@ -728,7 +728,7 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 
 目录为 `plugins/aihub`，名称和标签标题均为 AI Hub。沿用原 ID 以保留启用和固定状态。首次启动助手时，如果目标数据库不存在，将从同级 `ai/workspace.sqlite3` 导入一致快照，保留旧库。以下操作仅适用于已启用且随应用签名的内置工具，第三方插件权限不变。
 
-- `state` 和 `stats` 的 `providers` 仅列出可在本机找到的 CLI。`antigravity` 优先从 PATH 中的绝对路径和 `~/.local/bin`、`~/.gemini/bin` 等位置查找 `agy`，再检查 `~/Applications` 和 `/Applications` 下 Antigravity、Antigravity IDE 和 Gemini 应用包内的 `agy`，跳过指向旧版编辑器启动器的链接。检测时不会启动或安装 CLI，仅在连接时运行 [`agy acp`](https://antigravity.google/docs/cli/acp/)。卸载后仍可读历史，`history` 可能不含 `provider` 字段。对此智能体调用 `create` 返回 `AI_PROVIDER_UNAVAILABLE`。
+- `state` 和 `stats` 的 `providers` 仅列出可在本机找到的 CLI。`antigravity` 优先从 PATH 中的绝对路径和 `~/.local/bin`、`~/.gemini/bin` 等位置查找 `agy`，再检查 `~/Applications` 和 `/Applications` 下 Antigravity、Antigravity IDE 和 Gemini 应用包内的 `agy`，跳过指向旧版编辑器启动器的链接。检查可执行文件路径时不会启动或安装 CLI。需要连接时运行 [`agy acp`](https://antigravity.google/docs/cli/acp/)。卸载后仍可读历史，`history` 可能不含 `provider` 字段。对此智能体调用 `create` 返回 `AI_PROVIDER_UNAVAILABLE`。
 - 用户点击「连接 Antigravity」后，`antigravityLogin` 在独立 ACP 连接上检查 `authMethods`，仅在支持时使用 `authenticate` 的 `oauth-personal`。不传入聊天内容、工作目录或记忆。页面读取 `providers[].signingIn` 并接收 `{type:"antigravityLogin",success:true|false}`。重复请求或正在执行该智能体的任务时返回 `AI_BUSY`。授权失败或超时不会自动重发消息。已有 CLI 凭据可直接复用。模型、思考强度和模式按会话返回的配置提供。第三方 SDK 和权限保持不变。
 - 用户点击「连接 Qoder」后，`qoderLogin` 由本机 Qoder CLI 打开浏览器。状态在 `providers[].signingIn` 中，结束事件为 `{type:"qoderLogin",success:true|false}`。重复请求返回 `AI_BUSY`，找不到 CLI 返回 `AI_PROVIDER_UNAVAILABLE`。授权不授予模型额度，页面不接收登录凭证。
 - `memoryTree` 返回配置根目录、直接子文档名和被引用的文件名（`root`、`children`、`linked`）。`readMemory` 与 `openMemory` 用 `key` 指定 `Agents.md` 或 `memory/writing.md`，分别读取 UTF-8 正文和在编辑器中打开。只接受本用户的单链接普通文件，拒绝符号链接、子路径穿越和远程地址。索引和单篇文档各限 64 KiB。
@@ -779,3 +779,12 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 - 点击回复中的本地文档链接时，私有 `openDocument` 接受 `{id,path,preferPanel}`。Markdown 默认在 LightningText 窗口中预览，按 Option 点击可在工作目录内使用右侧预览。HTML 交给系统默认浏览器。其他本地文件在目录内沿用 `preview`，目录外由原生窗口打开。独立打开仅返回 `{opened:true}`，不向页面返回文件内容。远程地址和无效目标返回 `PERMISSION_DENIED` 或 `READ_FAILED`，启动失败返回 `OPEN_FAILED`。原有读取、附加上下文与对比权限保持不变。
 - 从构建号 31 起，新建主会话预选 `defaultChatMode`。省略 `create.mode` 时使用 `full-access`，可无需逐次确认执行命令、联网和跨目录写入。明确传入空字符串可选用智能体默认模式。现有会话、分支和子任务均不自动提权。Qoder 未提供兼容模式时停止发送并显示原因。
 - 仅内置 AI Hub 的 `LT.ai.fonts` 提供只读的 `{editor,ui}`。界面字号或编辑器字号变化时，`LT.ai.on` 收到 `{type:"fonts",fonts}`。输入框中按 ⌘+、⌘− 或 ⌘0 可调用原生字号命令。私有 `adjustFont` 仅接受当前 AI Hub 的 `step` 参数 `larger`、`smaller` 或 `reset`，非法值返回 `AI_INVALID_REQUEST`。第三方插件权限不变。
+
+### 11.6 AI Hub 1.7 模型发现与账号状态
+
+以下私有操作仅供内置 AI Hub 使用。清单、公共 SDK 和第三方插件权限保持不变。
+
+- 打开 AI Hub，无需发送消息。页面先显示缓存选项，随后调用 `LT.ai.request('stats',{refresh:true,automatic:true})`。手动刷新时省略 `automatic`。普通 `stats` 只读状态。收到 `state` 事件后重新读取 `providers`。`discovering` 为真表示正在等待新列表。查询失败或返回空列表时保留缓存。部分 CLI 只返回 `currentModel`。
+- Codex 使用 `model/list`。其余已安装的 CLI 可能需要在空临时目录中[创建 ACP 会话](https://agentclientprotocol.com/protocol/session-setup)，可能在原生工具中留下空会话。查询时 AI Hub 不发送提示词、记忆、工具授权或登录请求，也不在本地数据库中创建对话。DSH 合并桌面版中受支持的自定义模型和 ACP 返回的模型。
+- Qoder 的 `checkingLogin` 表示正在检查登录状态。`signedIn` 未提供时表示状态未知。账号资料不会传给页面。登录成功后重新读取模型，认证失败时恢复连接按钮。
+- [Antigravity CLI 1.5.22 及以上版本](https://antigravity.google/docs/cli/reference/) 支持 `agy usage --json`。额度窗口含 `label`、剩余百分比 `remaining` 及可选的重置时间 `reset`（Unix 秒）。版本不支持、数据无效或未提供剩余比例时不显示对应进度条。额度信息不写入数据库。
