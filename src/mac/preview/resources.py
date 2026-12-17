@@ -11,6 +11,7 @@ for source, name in [
     (vendor / "marked/marked.umd.js", "markdown.js"),
     (vendor / "github_markdown_css/github-markdown.css", "markdown.css"),
     (vendor / "dompurify/purify.min.js", "purify.js"),
+    (root / "markdown_controls.js", "markdown_controls.js"),
     (root / "render.js", "render.js"),
 ]:
     (dest / (name + ".gz")).write_bytes(gzip.compress(source.read_bytes(), mtime=0))

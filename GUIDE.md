@@ -790,6 +790,18 @@ restarts. Switching away releases the preview view. Returning to the tab
 renders its current contents again. Plain text tabs have no preview mode.
 No preview files are written to the document folder.
 
+When a Markdown pane has more than 980 CSS pixels of available width, use
+the top-right button to switch between centered and full-width text. The
+choice lasts for the lifetime of the preview, including live edits.
+In a full preview the hidden editor waits until you return to source
+before recalculating line wraps for the new window width.
+
+Hover over a table that scrolls horizontally and click the top-left button
+to view it full screen. If system full screen is unavailable, the table
+fills the preview pane. The header stays visible and wide tables scroll
+horizontally using the bar at the bottom. Press **Esc** or click the
+top-right button to restore the page and the table's scroll position.
+
 Links to headings scroll within the page. Web links open in your default
 browser. Local files open in LightningText, with linked Markdown, HTML and SVG
 documents shown in preview. **Help → LightningText README** opens the bundled guide.
@@ -1123,7 +1135,11 @@ The web view is released on close. The WebContent and Networking processes
 exited in this run, while the system retained a GPU helper. Process caching,
 window size and the document affect these numbers. Run `--previewtest
 --profile-preview` on the packaged executable to pause at each stage for
-sampling.
+sampling. For a repeatable window resize test, set `LT_PREVIEW_RESIZE_FILE`
+to an absolute Markdown path and run `--previewtest` in a test build with
+an isolated profile. Set `LT_PREVIEW_WRAP=1` to enable line wrapping. The
+reported timings measure synchronous window work, excluding asynchronous
+WebKit rendering.
 
 ### Earlier editing benchmarks
 

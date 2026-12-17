@@ -16,7 +16,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
 <!-- /online-only -->
 
-Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 33**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
+Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 34**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
 
 ## Try it on a real request
 
@@ -136,6 +136,8 @@ Click a diagnostic such as `Sources/Store.swift:42:7` to jump to the source. Dra
 | Resume work | Quit with tabs open to restore drafts, selections and previews. Use named workspaces to switch projects |
 
 To edit two files side by side, right-click the second tab and choose **Open on Right**. **View → Split Editor** (⌘\) opens a live preview for Markdown, HTML and SVG. Drag the divider to change the widths or double-click it to return to equal panes. Drag the preview divider all the way left to hide the source and back to reveal it. Press ⌘\ again to merge.
+
+In Markdown preview, the top-right button switches between reading width and full width when space permits. Hover over a horizontally scrollable table and click its top-left button to expand it. The header stays in view and any horizontal scrollbar sits at the bottom. Click the top-right button or press **Esc** to return to your place.
 
 In **Search**, use the chevron to reveal replacement and the filter button for scope, include/exclude patterns and **Include large files**. Unopened files over 16 MiB are skipped by default. Click the skipped count for paths and reasons. For large UTF-8 files, a single-line literal search scans fixed-size blocks, even without line breaks. Regex, multiline queries and some encodings may need the whole file. Allow that explicitly for one search from the skipped list. Double-click a match to jump to its source. Results stop at 10,000. Truncated sets and sets containing large on-disk matches are read-only.
 

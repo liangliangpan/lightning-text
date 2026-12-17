@@ -16,7 +16,7 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 ![LightningText 编辑 Swift 文件](screenshots/editor.png)
 <!-- /online-only -->
 
-按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 **1.0 构建号 33**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
+按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 **1.0 构建号 34**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
 
 ## 快速上手
 
@@ -201,6 +201,8 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 选择「LightningText → 主题」可快速切换内置或自定义主题。在「LightningText → 默认以预览模式打开」中分别勾选 Markdown、HTML 和 SVG。默认均关闭，旧版已开启预览时会继承为三项全开。已有标签和恢复的会话保留原来的模式。
 
 每个标签独立记住编辑、全页预览或实时分栏状态，切换标签和重启应用后都会恢复。实时预览还会记住分隔线位置和源码是否折叠。切到其他标签时会释放预览视图，返回时按当前内容重新渲染。普通纯文本标签没有预览模式。
+
+**Markdown 阅读宽度与表格**　当预览区宽于正文时，点击右上角按钮可切换全宽和阅读宽度。将鼠标移到可横向滚动的表格上，点击左上角按钮即可全屏查看。表头固定在顶部，表格仍超宽时可用底部滚动条查看其他列。点击右上角收起按钮或按 Esc 回到原处。
 
 **链接**　页内锚点可跳到对应标题。网页链接由默认浏览器打开，本地文件在 LightningText 打开，Markdown、HTML 和 SVG 会直接进入预览。选择「帮助 → LightningText 使用说明」，点击顶部的「简体中文」即可离线阅读中文版。中英文性能报告均保留离线图表。界面截图仅在 [GitHub 图库](https://github.com/liangliangpan/lightning-text/tree/main/screenshots)中提供。点击「关于 LightningText」底部的链接可打开项目主页。
 

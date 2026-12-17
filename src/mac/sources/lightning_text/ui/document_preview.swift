@@ -103,11 +103,21 @@ final class DocumentPreview {
         return options
     }
 
+    private static var controlLabels: [String] {
+        [T("Use Full Width", "使用全宽"), T("Restore Reading Width", "恢复阅读宽度"),
+         T("View Table Full Screen", "全屏查看表格"), T("Restore Table", "收起表格"), T("Table", "表格")]
+    }
+
+    func updateLanguage() {
+        _ = view.perform(NSSelectorFromString("updateControlLabels:"), with: Self.controlLabels)
+    }
+
     init(document: Document, target: MainWindowController, onEscape: @escaping () -> Void) throws {
         self.document = document
         url = document.url
         var options = try Self.options(for: document)
         options["previewTarget"] = target
+        if options["markdown"] as? Bool == true { options["controlLabels"] = Self.controlLabels }
         let selector = NSSelectorFromString("previewWithOptions:")
         guard let path = Bundle.main.builtInPlugInsURL?.appendingPathComponent("DocumentPreview.bundle"),
               let factory = Bundle(url: path)?.principalClass as? NSObject.Type,
@@ -118,8 +128,11 @@ final class DocumentPreview {
             ])
         }
         view = result
+        // WebKit moves its view to a separate window for element fullscreen.
+        view.appearance = SettingsStore.shared.settings.windowAppearance
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard event.keyCode == 53, let self, event.window === view.window, hasFocus else { return event }
+            if view.perform(NSSelectorFromString("dismissTable")) != nil { return nil }
             onEscape()
             return nil
         }

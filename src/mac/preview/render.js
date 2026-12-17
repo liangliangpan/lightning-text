@@ -61,18 +61,12 @@ for (const link of clean.querySelectorAll("a[href], area[href]")) {
 for (const control of clean.querySelectorAll("input,button,textarea,select")) control.disabled = true;
 
 const body = clean.querySelector("body");
+if (markdown) globalThis.resetPreviewTable();
 const offset = window.scrollY, leftOffset = window.scrollX;
 for (const node of document.head.querySelectorAll("style,link")) {
     if (node !== globalThis.markdownStyle) node.remove();
 }
 if (markdown) {
-    if (!globalThis.markdownStyle) {
-        const style = document.createElement("style");
-        globalThis.markdownStyle = style;
-        style.textContent = stylesheet + '\n' +
-            'body.markdown-body { margin: 0 auto; max-width: 980px; padding: clamp(16px, 5vw, 48px); box-sizing: border-box; }';
-        document.head.append(style);
-    }
     body.className = "markdown-body";
     for (const box of body.querySelectorAll('li > input[type="checkbox"]:first-child')) {
         box.parentElement.classList.add("task-list-item");
@@ -93,4 +87,5 @@ if (markdown) {
 }
 for (const node of clean.querySelectorAll("head style, head link")) document.head.append(node);
 document.body.replaceWith(body);
+if (markdown) body.append(globalThis.previewControls);
 if (offset || leftOffset) window.scrollTo(leftOffset, offset);

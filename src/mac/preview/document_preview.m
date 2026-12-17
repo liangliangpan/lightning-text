@@ -6,13 +6,19 @@
 
 // Keep the handler independent of the web view. WKWebViewConfiguration
 // retains its handlers for the lifetime of the configuration.
-@interface LTPreviewFiles : NSObject <WKURLSchemeHandler>
+@interface LTPreviewFiles : NSObject <WKURLSchemeHandler, WKScriptMessageHandler>
+@property(nonatomic) BOOL tableOpen;
 @property(nonatomic, copy) NSURL *documentURL;
 @property(atomic, copy) NSDictionary<NSString *, NSData *> *images;
 @property(nonatomic, strong) NSMutableSet<id<WKURLSchemeTask>> *pending;
 @end
 
 @implementation LTPreviewFiles
+
+- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
+    if (message.frameInfo.isMainFrame && [message.body isKindOfClass:NSNumber.class])
+        self.tableOpen = [message.body boolValue];
+}
 
 - (NSData *)readResource:(NSString *)path {
     NSData *draft = self.images[path];
@@ -85,6 +91,7 @@
 @property(nonatomic, copy) NSString *source;
 @property(nonatomic, copy) NSString *errorMessage;
 @property(nonatomic) BOOL markdown;
+@property(nonatomic, copy) NSArray<NSString *> *controlLabels;
 @property(nonatomic) BOOL ready;
 @property(nonatomic) BOOL installed;
 @property(nonatomic) BOOL rendering;
@@ -115,12 +122,18 @@
     config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
     config.defaultWebpagePreferences.allowsContentJavaScript = NO;
     config.preferences.javaScriptCanOpenWindowsAutomatically = NO;
+    if ([options[@"markdown"] boolValue]) {
+        config.preferences.elementFullscreenEnabled = YES;
+        [config.userContentController addScriptMessageHandler:files contentWorld:WKContentWorld.defaultClientWorld
+                                                       name:@"previewTable"];
+    }
     [config setURLSchemeHandler:files forURLScheme:@"lightning-preview"];
     LTDocumentPreview *view = [[self alloc] initWithFrame:NSZeroRect configuration:config];
     view.navigationDelegate = view;
     view.files = files;
     view.source = options[@"source"];
     view.markdown = [options[@"markdown"] boolValue];
+    view.controlLabels = options[@"controlLabels"];
     view.previewTarget = options[@"previewTarget"];
     view.errorMessage = options[@"error"];
     [view loadRequest:[NSURLRequest requestWithURL:files.documentURL]];
@@ -185,6 +198,24 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
     [self renderLatest];
 }
 
+// The host intercepts Escape before WebKit. Consume it only when a table
+// is open, leaving ordinary preview dismissal synchronous.
+- (NSNumber *)dismissTable {
+    if (!self.files.tableOpen) return nil;
+    [self callAsyncJavaScript:@"globalThis.closePreviewTable()" arguments:@{} inFrame:nil
+               inContentWorld:WKContentWorld.defaultClientWorld completionHandler:nil];
+    return @YES;
+}
+
+- (void)updateControlLabels:(NSArray<NSString *> *)labels {
+    if (!self.markdown) return;
+    self.controlLabels = labels;
+    if (self.installed || self.rendering) {
+        [self callAsyncJavaScript:@"globalThis.setControlLabels?.(labels)" arguments:@{@"labels": labels}
+                         inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:nil];
+    }
+}
+
 - (void)updatePreview:(NSDictionary *)options {
     if (!options) { [self showError]; return; }
     self.files.images = options[@"images"];
@@ -204,11 +235,13 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
         NSString *purify = svg ? @"" : [self resource:@"purify.js"];
         NSString *render = [self resource:@"render.js"];
         NSString *css = self.markdown ? [self resource:@"markdown.css"] : @"";
-        if (!marked || !purify || !render || !css) { [self showError]; return; }
+        NSString *controls = self.markdown ? [self resource:@"markdown_controls.js"] : @"";
+        if (!marked || !purify || !render || !css || !controls) { [self showError]; return; }
         arguments[@"stylesheet"] = self.markdown ? css : NSNull.null;
+        if (self.markdown) arguments[@"controlLabels"] = self.controlLabels;
         arguments[@"svg"] = @(svg);
         if (svg) arguments[@"imageError"] = self.errorMessage;
-        script = [@[marked, purify, @"globalThis.renderPreview = (source) => {\n", render,
+        script = [@[marked, purify, controls, @"globalThis.renderPreview = (source) => {\n", render,
                     @"}", script] componentsJoinedByString:@"\n;\n"];
     }
     self.rendering = YES;

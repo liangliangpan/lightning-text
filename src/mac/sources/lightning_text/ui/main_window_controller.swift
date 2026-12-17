@@ -447,9 +447,11 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         updateGitSidebar(refresh: reopening)
         window?.backgroundColor = Theme.shared.color("background")
         window?.appearance = settings.windowAppearance
+        (preview ?? split?.live)?.view.appearance = settings.windowAppearance
         editorArea.layer?.backgroundColor = Theme.shared.color("background").cgColor
         if interfaceLanguage != settings.language {
             interfaceLanguage = settings.language
+            (preview ?? split?.live)?.updateLanguage()
             NSApp.mainMenu = MainMenu.build(appName: "LightningText")
             ((NSApp.mainWindow?.windowController as? MainWindowController) ?? self).bindRecentMenu()
             if let overlayPanel { rebuildOverlayItems(query: overlayPanel.field.stringValue) }
@@ -564,7 +566,6 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         let panelHeight = panelVisible ? (findPanel?.preferredHeight(for: editorArea.bounds.size) ?? 0) : 0
         let editorHeight = max(0, editorArea.bounds.height - panelHeight)
         let body = NSRect(x: 0, y: 0, width: editorArea.bounds.width, height: editorHeight)
-        preview?.view.frame = body
         func place(_ tab: EditorTab, in frame: NSRect) {
             if let web = tab.webEditor { web.frame = frame; return }
             tab.surface.frame = NSRect(x: frame.minX, y: editorTopInset, width: frame.width,
@@ -572,7 +573,11 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
             tab.hexEditor?.updateSize()
             tab.richEditor?.fitImages()
         }
-        if let split {
+        if let preview {
+            // Resizing the hidden source would rewrap every line (or refit
+            // image attachments) for every tick of the window drag.
+            if preview.view.frame != body { preview.view.frame = body }
+        } else if let split {
             let ratio = split.live == nil ? splitRatio : previewSplitRatio
             let (active, other) = split.frames(in: body, ratio: ratio)
             // Keep the hidden editor's scroll position and avoid reflowing it at zero width.
@@ -1319,9 +1324,10 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         }
         guard preview != nil else { return }
         activeTab.previewMode = nil
+        preview = nil
+        layoutPanes()
         activeTab.surface.isHidden = false
         window?.makeFirstResponder(activeTab.focus)
-        preview = nil
         scheduleRecovery()
         tabBar.setPreview(available: DocumentPreview.available(for: activeDocument), active: false)
     }
@@ -3832,7 +3838,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
 
     func windowDidResize(_ notification: Notification) {
         layoutChrome()
-        activeEditor.needsDisplay = true
+        if preview == nil && collapsedPreview == nil { activeEditor.needsDisplay = true }
     }
 }
 

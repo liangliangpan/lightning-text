@@ -52,6 +52,18 @@ enum DocumentPreviewTest {
             }
             return false
         }
+        func snapshot(_ suffix: String) {
+            guard let prefix = ProcessInfo.processInfo.environment["LT_MD_PREVIEW"], let view = controller.preview?.view else { return }
+            var done = false
+            let block: @convention(block) (NSImage?, NSError?) -> Void = { image, _ in
+                defer { done = true }
+                guard let data = image?.tiffRepresentation, let bytes = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) else { return }
+                try? bytes.write(to: URL(fileURLWithPath: prefix+suffix+".png"))
+            }
+            _ = view.perform(NSSelectorFromString("takeSnapshotWithConfiguration:completionHandler:"), with: nil, with: block)
+            let limit = Date().addingTimeInterval(4)
+            while !done && Date() < limit { spin(0.01) }
+        }
         func followLink(_ selector: String, until condition: () -> Bool) -> Bool {
             let link = "document.querySelector('\(selector)')"
             guard rendered("!!\(link)") else { return false }
@@ -60,6 +72,47 @@ enum DocumentPreviewTest {
             let deadline = Date().addingTimeInterval(5)
             while !condition() && Date() < deadline { spin(0.025) }
             return condition()
+        }
+        // Optional local profiling path. Exercise the actual window and
+        // preview with the same drag and input in both builds.
+        if let path = ProcessInfo.processInfo.environment["LT_PREVIEW_RESIZE_FILE"],
+           let window = controller.window {
+            if ProcessInfo.processInfo.environment["LT_PREVIEW_WRAP"] == "1" {
+                SettingsStore.shared.mutate { $0.wordWrap = true }
+            }
+            controller.open(urls: [URL(fileURLWithPath: path)])
+            if controller.preview == nil { click() }
+            guard let view = controller.preview?.view,
+                  rendered("document.body.classList.contains('markdown-body')") else { return 1 }
+            spin(0.5)
+            let start = ProcessInfo.processInfo.systemUptime
+            for (lo, hi) in [(620, 980), (1000, 1360)] {
+                window.setContentSize(NSSize(width: lo, height: 580))
+                spin(0.2)
+                var latencies = [Double]()
+                let now = { ProcessInfo.processInfo.systemUptime }
+                let begin = now()
+                view.viewWillStartLiveResize()
+                for i in 0..<90 {
+                    let tick = now()
+                    let x = i < 45 ? lo + (i+1)*8 : hi - (i-44)*8
+                    autoreleasepool {
+                        window.setContentSize(NSSize(width: x, height: 580))
+                        window.displayIfNeeded()
+                    }
+                    latencies.append((now() - tick) * 1000)
+                    spin(0.008)
+                }
+                view.viewDidEndLiveResize()
+                let elapsed = now() - begin
+                latencies.sort()
+                print(String(format: "resize %d–%d rich=%d median=%.2f p95=%.2f max=%.2f total=%.2fs",
+                             lo, hi, controller.activeRich == nil ? 0 : 1, latencies[45], latencies[85], latencies[89], elapsed))
+                fflush(stdout)
+                guard rendered("innerWidth === \(Int(view.bounds.width))") else { return 1 }
+            }
+            print("elapsed \(ProcessInfo.processInfo.systemUptime - start)")
+            return 0
         }
         do {
             let sample = GapBuffer(string: "# 初始 😀 ###\n~~~txt\n# ignored\n~~~\n## Middle\n    # code\nTitle\n===\n\nLast\n---\n## Middle\n#tag")
@@ -77,7 +130,15 @@ enum DocumentPreviewTest {
             let html = folder.appendingPathComponent("index.html")
             let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
             try png.write(to: folder.appendingPathComponent("例 图.png"))
-            let original = "|A|B|\n|---|---|\n|1|2|\n\n![ok](例%20图.png)\n\n" + String(repeating: "line\n\n", count: 120)
+            func table(_ columns: Int, rows: Int) -> String {
+                let headers = (1...columns).map { "Benchmark\($0)" }.joined(separator: "|")
+                let data = (1...rows).map { row in
+                    (1...columns).map { col in "\(row * 100 + col) ms" }.joined(separator: "|")
+                }.joined(separator: "\n")
+                return "|\(headers)|\n" + String(repeating: "|---:", count: columns) + "|\n\(data)\n\n"
+            }
+            let original = "|A|B|\n|---|---|\n|1|2|\n\n![ok](例%20图.png)\n\n" + String(repeating: "Markdown preview can keep a comfortable reading width or use the full pane. A wide table and long paragraphs should stay easy to read.\n\n", count: 120)
+                + table(18, rows: 64) + table(8, rows: 1)
             try original.write(to: md, atomically: true, encoding: .utf8)
             check(bar.previewButton == nil, "plain text has no eye")
             controller.open(urls: [md])
@@ -108,11 +169,156 @@ enum DocumentPreviewTest {
                 click()
                 webView = controller.preview?.view
                 check(editor.isHidden && webView?.window === controller.window, "preview replaces editor")
-                check(rendered("document.querySelector('h1')?.textContent === '未保存 😀' && document.querySelectorAll('td').length === 2 && document.images[0]?.naturalWidth === 1 && document.body.classList.contains('markdown-body')"), "live Markdown, table, local image and CSS")
+                check(rendered("document.querySelector('h1')?.textContent === '未保存 😀' && document.querySelector('table')?.querySelectorAll('td').length === 2 && document.images[0]?.naturalWidth === 1 && document.body.classList.contains('markdown-body')"), "live Markdown, table, local image and CSS")
                 openOutline()
                 if let first = controller.overlayItems.first { controller.overlayDidChoose(first, index: 0) }
                 check(controller.preview?.view === webView && document.selections.primary.start == selection.primary.start, "outline keeps full preview and source selection")
                 stage("active")
+                let sourceSize = editor.frame.size
+                func resize(_ width: CGFloat) {
+                    controller.window?.setContentSize(NSSize(width: width, height: 540))
+                    controller.layoutChrome()
+                }
+                // A non-overlay vertical scrollbar occupies space outside
+                // the CSS viewport. Measure it rather than assuming its width.
+                var gutter: CGFloat?
+                let measure: @convention(block) (AnyObject?, NSError?) -> Void = { value, _ in
+                    gutter = (value as? NSNumber).map { CGFloat($0.doubleValue) }
+                }
+                _ = webView?.perform(NSSelectorFromString("evaluateJavaScript:completionHandler:"),
+                                     with: "innerWidth-document.documentElement.clientWidth", with: measure)
+                let limit = Date().addingTimeInterval(2)
+                while gutter == nil && Date() < limit { spin(0.01) }
+                resize(980 + (gutter ?? 0))
+                check(rendered("document.documentElement.clientWidth===980 && document.querySelector('.lt-width')?.offsetWidth===0"), "no control when there are no margins")
+                resize(981 + (gutter ?? 0))
+                check(rendered("document.documentElement.clientWidth===981 && document.querySelector('.lt-width')?.offsetWidth===32"), "show width control as soon as space is available")
+                resize(1210)
+                check(rendered("""
+                    innerWidth===1210 && document.body.offsetWidth===980 && (() => {
+                      window.toggle=document.querySelector('.lt-width')
+                      window.firstHeading=document.querySelector('h1')
+                      window.iconPath=toggle.querySelector('path').getAttribute('d')
+                      return getComputedStyle(toggle).position==='fixed' && toggle.title==='Use Full Width'
+                    })()
+                    """), "centered default with accessible expand control")
+                snapshot("-reading")
+                check(rendered("""
+                    (() => {
+                      window.targetLine=document.querySelectorAll('p')[42]
+                      targetLine.scrollIntoView()
+                      return scrollY>0 && toggle.getBoundingClientRect().top===12
+                    })()
+                    """), "width control stays in view while scrolled")
+                check(rendered("""
+                    (() => {
+                      if (document.body.offsetWidth===980) toggle.click()
+                      return document.body.offsetWidth===document.documentElement.clientWidth &&
+                        firstHeading===document.querySelector('h1') && toggle.title==='Restore Reading Width' &&
+                        toggle.querySelector('path').getAttribute('d')!==iconPath &&
+                        Math.abs(targetLine.getBoundingClientRect().top)<90
+                    })()
+                    """), "expand without parsing again or losing reading position")
+                snapshot("-wide")
+                resize(820)
+                check(rendered("innerWidth===820 && toggle.offsetWidth===0 && document.body.offsetWidth<=820"), "narrow full-width mode has no redundant action")
+                resize(1210)
+                check(rendered("innerWidth===1210 && toggle.offsetWidth>0 && document.body.offsetWidth>980"), "remember the current view width choice")
+                check(rendered("""
+                    (() => {
+                      if (document.body.offsetWidth>980) toggle.click()
+                      return document.body.offsetWidth===980 && toggle.title==='Use Full Width' &&
+                        Math.abs(targetLine.getBoundingClientRect().top)<90
+                    })()
+                    """), "restore reading width with the same button")
+                check(rendered("""
+                    (() => {
+                      window.tables=document.querySelectorAll('table')
+                      window.expandTable=document.querySelector('.lt-table-expand')
+                      window.hover=t=>t.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}))
+                      tables[0].scrollIntoView()
+                      hover(tables[0])
+                      return tables.length===3 && expandTable.hidden
+                    })()
+                    """), "no table action without horizontal overflow")
+                check(rendered("""
+                    (() => {
+                      window.wideTable=tables[1]
+                      wideTable.scrollIntoView()
+                      hover(wideTable.rows[1].cells[2])
+                      const r=wideTable.getBoundingClientRect(), b=expandTable.getBoundingClientRect()
+                      return wideTable.scrollWidth>wideTable.clientWidth && b.width===32 &&
+                        b.right>=r.left && b.right<=r.left+12 && Math.abs(b.top-r.top)<10
+                    })()
+                    """), "floating action at the upper left of an overflowing table")
+                check(rendered("(hover(expandTable.querySelector('path')), !expandTable.hidden)"),
+                      "the floating action remains visible while moving onto its icon")
+                snapshot("-hover")
+                check(rendered("""
+                    (() => {
+                      hover(document.body)
+                      if (!expandTable.hidden) return false
+                      wideTable.scrollLeft=84
+                      window.tableY=scrollY
+                      hover(wideTable)
+                      expandTable.click()
+                      return true
+                    })()
+                    """), "leaving the table hides the action")
+                check(rendered("""
+                    (() => {
+                      window.panel=document.querySelector('.lt-table-scroll')
+                      const box=panel.getBoundingClientRect()
+                      return toggle.offsetWidth===0 && panel.firstChild===wideTable &&
+                        panel.scrollWidth>panel.clientWidth && panel.scrollHeight>panel.clientHeight &&
+                        Math.abs(box.bottom-innerHeight)<2 && panel.scrollLeft===84
+                    })()
+                    """), "same table fills the pane with the horizontal scrollbar at the bottom")
+                check(rendered("""
+                    (() => {
+                      panel.scrollTo(289,480)
+                      return panel.scrollLeft===289 && panel.scrollTop===480 &&
+                        Math.abs(wideTable.querySelector('th').getBoundingClientRect().top-panel.getBoundingClientRect().top)<2
+                    })()
+                    """), "scroll both axes with a sticky table header")
+                snapshot("-table")
+                check(rendered("""
+                    (() => {
+                      document.querySelector('.lt-table-close')?.click()
+                      return !document.querySelector('.lt-table-sheet') && toggle.offsetWidth>0 &&
+                        document.querySelectorAll('table')[1]===wideTable && wideTable.scrollLeft===84 && Math.abs(scrollY-tableY)<2
+                    })()
+                    """), "restore the document and inline table scroll offsets")
+                check(rendered("""
+                    (() => {
+                      if (!document.querySelector('.lt-table-sheet')) {
+                        tables[2].scrollIntoView()
+                        hover(tables[2])
+                        if (expandTable.hidden) return false
+                        expandTable.click()
+                      }
+                      return panel.firstChild===tables[2] && panel.scrollWidth===panel.clientWidth && panel.scrollTop===0
+                    })()
+                    """), "a short table that fits after expansion needs no horizontal scrollbar")
+                snapshot("-short")
+                if let window = controller.window,
+                   let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                       windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                       isARepeat: false, keyCode: 53) {
+                    window.makeFirstResponder(webView)
+                    app.sendEvent(escape)
+                }
+                check(controller.preview != nil && rendered("!document.querySelector('.lt-table-sheet')"),
+                      "Escape closes just the table")
+                check(rendered("(hover(tables[2]),!expandTable.hidden)"), "reopen action after Escape")
+                check(rendered("(toggle.click(),true)") && rendered("expandTable.hidden && tables[2].scrollWidth===tables[2].clientWidth"),
+                      "hide table action when the wider layout removes overflow")
+                check(rendered("(toggle.click(),hover(tables[2]),!expandTable.hidden)"),
+                      "restore table action when returning to reading width")
+                resize(790)
+                controller.layoutChrome()
+                check(editor.frame.size == sourceSize && webView?.frame.width == 790 &&
+                      controller.preview?.view === webView, "resize full preview without reflowing the hidden editor")
                 if CommandLine.arguments.contains("--profile-preview") {
                     controller.toggleSplit(nil)
                     stage("split")
@@ -126,6 +332,8 @@ enum DocumentPreviewTest {
             }
             spin(0.2)
             check(controller.preview == nil && webView == nil, "release on return")
+            check(editor.frame.width == controller.editorAreaFrameForPreview.width &&
+                  editor.frame.maxY == controller.editorAreaFrameForPreview.height, "restore source at the final window size")
             check(!editor.isHidden && controller.window?.firstResponder === editor && scroll > 0 && editor.scrollY == scroll &&
                 selection.items == document.selections.items, "restore selection, scroll and focus")
             stage("closed")
@@ -195,6 +403,7 @@ enum DocumentPreviewTest {
             controller.activeEditorForPreview.afterEdit()
             click()
             check(rendered("document.querySelector('p')?.textContent === '测试' && getComputedStyle(document.querySelector('p')).color === 'rgb(11, 22, 33)' && getComputedStyle(document.querySelector('p')).fontSize === '19px'"), "HTML with local and embedded CSS")
+            check(rendered("!document.querySelector('.lt-width')"), "HTML has no Markdown width control")
             check(rendered("document.images.length === 5 && Array.from(document.images).every(i => i.naturalWidth === 1)"),
                   "HTML loads parent, absolute, file URL, symlink and HTTP images")
             check(rendered("getComputedStyle(document.querySelector('p')).letterSpacing === '3px' && Array.from(document.fonts).some(f => f.status === 'loaded')"),
@@ -230,6 +439,7 @@ enum DocumentPreviewTest {
             check(rendered("matchMedia('(prefers-color-scheme: dark)').matches && document.body.classList.contains('markdown-body')"),
                   "dark editor theme")
             SettingsStore.shared.mutate { $0.language = "zh-Hans"; $0.colorScheme = "Light" }
+            check(rendered("document.querySelector('.lt-width')?.title==='使用全宽'"), "localize the current width control")
             check(button.toolTip == "返回编辑" && button.title.isEmpty &&
                   rendered("matchMedia('(prefers-color-scheme: light)').matches"), "live language and light theme")
             if let window = controller.window,
@@ -260,7 +470,10 @@ enum DocumentPreviewTest {
             autoreleasepool {
                 click()
                 liveView = controller.preview?.view
+                check(rendered("innerWidth>980 && (document.body.offsetWidth>980 || (document.querySelector('.lt-width').click(), document.body.offsetWidth>980))"), "expand before live preview")
+                snapshot("-light")
                 bar.splitButton.performClick(nil)
+                check(rendered("innerWidth<980 && document.querySelector('.lt-width')?.offsetWidth===0"), "threshold uses the pane width in a split")
                 check(controller.preview == nil && controller.split?.live?.view === liveView &&
                       !sourceEditor.isHidden && sourceEditor.frame.maxX < (liveView?.frame.minX ?? 0) &&
                       controller.window?.firstResponder === sourceEditor, "turn full preview into a split")
@@ -339,6 +552,7 @@ enum DocumentPreviewTest {
                 check(rendered("document.querySelector('li.task-list-item input')?.checked && getComputedStyle(document.querySelector('li')).listStyleType === 'none'"), "task list has one checkbox marker")
                 click()
                 check(controller.split == nil && controller.preview?.view === liveView, "eye expands the same preview")
+                check(rendered("document.querySelectorAll('.lt-width').length===1 && document.body.offsetWidth>980 && document.querySelector('.lt-width').title==='恢复阅读宽度'"), "retain width across edits and reuse a single control")
                 bar.splitButton.performClick(nil)
                 board.clearContents()
                 board.setData(png, forType: .png)
