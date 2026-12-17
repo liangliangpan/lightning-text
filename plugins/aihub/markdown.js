@@ -16,7 +16,50 @@ function localPath(raw, base = '') {
   return path
 }
 
-function markdown(text, {open, actions, base, memoryAction}) {
+// Web destinations are never decoded as file paths. Keep the query and
+// fragment intact and let WebKit canonicalize international URLs.
+function webAddress(raw) {
+  const value = raw.trim().replace(/^<(.+)>$/, '$1')
+  if (!/^https?:\/\/[^/?#]/i.test(value) || /[\s\\\x00-\x1f\x7f]/.test(value)) return
+  try {
+    const url = new URL(value)
+    if (url.hostname && !url.username && !url.password && url.href.length <= 8192) return url.href
+  } catch { /* leave malformed links as text */ }
+}
+
+function webAnchor(link, url, openWeb) {
+  link.href = link.title = url
+  link.rel = 'noopener noreferrer'
+  link.onclick = event => {
+    event.preventDefault()
+    openWeb(url)
+  }
+  return link
+}
+
+// Only reconsider the pending text when a new chunk can close a link.
+// Leave code and unusually large streams to the complete Markdown parser.
+function appendStream(answer, text, offset, openWeb) {
+  const tail = answer.lastChild || answer.appendChild(document.createTextNode(''))
+  const delta = text.slice(offset)
+  tail.appendData(delta)
+  if (!delta.includes(')') || text.length > 65536 || text.includes('`') || text.includes('~~~')) return
+  const pending = text.slice(text.length-tail.length)
+  if (!pending.includes('](')) return
+  const links = /!?\[([^\]\n]{1,256})\]\((<?https?:\/\/[^\s()]{1,2048})\)/gi
+  let at = 0
+  for (const m of pending.matchAll(links)) {
+    if (m[0][0] === '!' || m.index+m[0].length <= pending.length-delta.length) continue
+    const url = webAddress(m[2])
+    if (!url) continue
+    if (at === 0) tail.remove()
+    answer.append(pending.slice(at,m.index),webAnchor(el('a','link',m[1]),url,openWeb))
+    at = m.index+m[0].length
+  }
+  if (at) answer.append(document.createTextNode(pending.slice(at)))
+}
+
+function markdown(text, {open, openWeb, actions, base, memoryAction}) {
   const fragment = document.createDocumentFragment()
   const lines = text.split('\n')
   // Bound DOM growth on very large files and untrusted, dense Markdown.
@@ -31,15 +74,37 @@ function markdown(text, {open, actions, base, memoryAction}) {
   function inline(parent, line) {
     const parts = /(!?\[([^\]\n]{1,256})\]\(([^)\n]{1,2048})\)|`([^`\n]+)`|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|\*([^*\n]+)\*|(?:^|\s)(?:\/|\.{1,2}\/|~\/)[^\s<>()\[\]`，。]*[\w-]\.[a-z0-9]{1,12}(?::\d+){0,2})/gi
     let at = 0
-    for (const m of line.matchAll(parts)) {
+    let m
+    while ((m = parts.exec(line))) {
+      // Preserve balanced parentheses in URLs such as wiki/API_(software).
+      if (m[3]?.includes('(')) {
+        const start = parts.lastIndex - m[3].length - 1
+        let depth = 1, end = start
+        for (; end < line.length && end-start <= 2048; end++) {
+          if (line[end] === '(') depth++
+          if (line[end] === ')' && --depth === 0) break
+        }
+        if (depth) continue
+        m[3] = line.slice(start,end)
+        parts.lastIndex = end+1
+        m[0] = line.slice(m.index,parts.lastIndex)
+      }
       if (at < m.index) parent.append(line.slice(at, m.index))
       at = m.index + m[0].length
-      if (m[5]) parent.append(node('strong', m[5]))
-      else if (m[6]) parent.append(node('del', m[6]))
-      else if (m[7]) parent.append(node('em', m[7]))
-      else {
+      if (m[5] || m[6] || m[7]) {
+        const value = m[5] || m[6] || m[7]
+        const formatted = node(m[5] ? 'strong' : m[6] ? 'del' : 'em')
+        if (value.includes('](')) inline(formatted,value)
+        else formatted.textContent = value
+        parent.append(formatted)
+      } else {
         if (/^\s/.test(m[0])) parent.append(m[0][0])
         const body = m[4] || m[2] || m[0].trim()
+        const url = openWeb && m[3] && !m[0].startsWith('!') && webAddress(m[3])
+        if (url) {
+          parent.append(webAnchor(node('a',body,'link'),url,openWeb))
+          continue
+        }
         const path = m[4] && !/^(?:\/|\.{1,2}\/|~\/|file:)|^[^\s]+?\.\w{1,12}(?::\d+){0,2}$/i.test(body)
           ? undefined : localPath(m[3] || body, base)
         const el = node(m[4] ? 'code' : 'span', !path && m[3] ? m[0] : body)
