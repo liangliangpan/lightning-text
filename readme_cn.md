@@ -16,7 +16,7 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 ![LightningText 编辑 Swift 文件](screenshots/editor.png)
 <!-- /online-only -->
 
-按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 **1.0 构建号 29**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
+按 ⌘O 打开项目，按 ⌃⌘S 显示侧边栏，即可切换「文件」「搜索」和「Git」。本文介绍 **1.0 构建号 30**。已安装的版本可在「关于 LightningText」中核对。[1.0 发布页](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) 提供当前安装包对应的源码链接。
 
 ## 快速上手
 
@@ -226,7 +226,7 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 
 1. 在输入框下选择智能体和工作目录。「新增目录…」会记住选择，下次可直接使用。首条消息发送后，这两项会锁定。模型和思考强度由 CLI 提供。点击资源区刷新可读取 Codex 模型，如果 DSH 的 ACP 配置没有指定模型，AI Hub 会识别桌面版设置的自定义模型和默认选项。其他可用模型在建立会话后更新。
 2. 右键选择「发送到 AI」，或输入 **@** 附加上下文。核对草稿后再发送。点击回复中的本地 Markdown 链接可在右侧预览，面板可折叠。可用原生差异窗口比较建议，或把内容放到新标签页。
-3. 支持置顶、分组、改名、搜索和导出对话。圆环展示可用的上下文统计，资源区只统计AI Hub 启动的 CLI 进程，额度以各 CLI 实际提供的数据为准。历史和目录保存在 `~/.lightning-text/aihub/` 下的未加密 SQLite 数据库中。删除本地会话会保留 CLI 原始记录。
+3. 支持置顶、分组、改名、搜索和导出对话。置顶会话在列表顶部直接显示，始终展开。圆环展示可用的上下文统计，资源区只统计AI Hub 启动的 CLI 进程，额度以各 CLI 实际提供的数据为准。历史和目录保存在 `~/.lightning-text/aihub/` 下的未加密 SQLite 数据库中。删除本地会话会保留 CLI 原始记录。
 
 4. 会话名前的旋转图标表示正在执行，圆点表示有未读结果，打开会话即可清除。
 5. 选择 Qoder，点击顶部「连接 Qoder」，在 CLI 打开的浏览器页面中完成授权。模型权限取决于账号。授权后不会自动重发消息。

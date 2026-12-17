@@ -219,7 +219,7 @@ function renderSessions() {
     if (!sections.has(key)) sections.set(key,{title,symbol,group,items:[]})
     return sections.get(key)
   }
-  section('pinned',t('Pinned','置顶'),'pin')
+  section('pinned',t('Pinned','置顶'))
   for (const g of groups) section('g'+g.id,g.name,'folder',g)
   for (const s of sessions) {
     if (s.archived) continue
@@ -231,30 +231,39 @@ function renderSessions() {
   const body = document.createDocumentFragment()
   for (const [key,part] of sections) {
     const {group,items,title,symbol} = part
-    const head = el('div','heading')
-    const toggle = button('next',title,() => {
-      if (collapsed.has(key)) collapsed.delete(key)
-      else collapsed.add(key)
-      renderSessions()
-    })
-    if (key.startsWith('/')) toggle.title = key
-    toggle.setAttribute('aria-expanded',String(!collapsed.has(key)))
-    toggle.append(icon(symbol),el('span','',title))
-    head.append(toggle)
-    if (group) {
-      const actions = button('menu',word('rename'),() => menu(actions,[
-        ['edit',word('rename'),() => editGroup(group)],
-        ['del',word('del'),() => ask(word('del'),'',async () => {
-          await api('deleteGroup',{id:group.id})
-          refreshSoon()
-        },t('Remove this group and keep its chats?','移除此分组并保留会话？'))]
-      ]))
-      actions.className = 'menu'
-      head.append(actions)
+    let rows = body
+    if (key === 'pinned') {
+      if (!items.length) continue
+      rows = el('div','pinned')
+      rows.setAttribute('role','group')
+      rows.setAttribute('aria-label',title)
+      body.append(rows)
+    } else {
+      const head = el('div','heading')
+      const toggle = button('next',title,() => {
+        if (collapsed.has(key)) collapsed.delete(key)
+        else collapsed.add(key)
+        renderSessions()
+      })
+      if (key.startsWith('/')) toggle.title = key
+      toggle.setAttribute('aria-expanded',String(!collapsed.has(key)))
+      toggle.append(icon(symbol),el('span','',title))
+      head.append(toggle)
+      if (group) {
+        const actions = button('menu',word('rename'),() => menu(actions,[
+          ['edit',word('rename'),() => editGroup(group)],
+          ['del',word('del'),() => ask(word('del'),'',async () => {
+            await api('deleteGroup',{id:group.id})
+            refreshSoon()
+          },t('Remove this group and keep its chats?','移除此分组并保留会话？'))]
+        ]))
+        actions.className = 'menu'
+        head.append(actions)
+      }
+      body.append(head)
+      if (collapsed.has(key)) continue
+      if (!items.length) body.append(el('div','note',t('No conversations','暂无会话')))
     }
-    body.append(head)
-    if (collapsed.has(key)) continue
-    if (!items.length) body.append(el('div','note',t('No conversations','暂无会话')))
     for (const s of items) {
       const row = el('div','row'+(s.id === current?.id?' active':''))
       row.dataset.id = s.id
@@ -277,7 +286,7 @@ function renderSessions() {
         sessionMenu(s,{left:e.clientX,top:e.clientY,bottom:e.clientY})
       }
       row.append(open,more)
-      body.append(row)
+      rows.append(row)
     }
   }
   if (!sessions.length && $('search').value) body.append(el('div','note',t('No matches','无匹配结果')))

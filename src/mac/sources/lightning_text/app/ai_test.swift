@@ -318,6 +318,7 @@ enum AIWorkspaceTest {
             expect("modelOptions().mode==='full-access' && elById('mode').parentElement.classList.contains('elevated')","full access visibly selected")
             js("window.sampleDraft=elById('prompt').value;newSession();elById('prompt').value=window.sampleDraft;resizePrompt()")
             expect("!modelOptions().mode && !elById('mode').value","new chat never inherits full access")
+            expect("!elById('sessions').children.length","empty pinned area has no header or placeholder")
             // Exercise an empty machine even when the test Mac has system-wide installations.
             expect("""
                 (() => {
@@ -417,11 +418,16 @@ enum AIWorkspaceTest {
             })().catch(e=>window.testDone=String(e))
             """)
             expect("window.testDone==='4yes' && elById('sessions').innerText.includes('Pinned note')", "root containment, grouping and pinning")
+            expect("document.querySelector('#sessions > .pinned:first-child > .row')?.innerText.includes('Pinned note') && !document.querySelector('#sessions .pinned :is(.heading,[aria-expanded])')", "pinned chats come first without a toggle")
+            js("document.querySelector('#sessions .heading button').click()")
+            expect("document.querySelector('#sessions .heading button')?.getAttribute('aria-expanded')==='false' && document.querySelector('#sessions .pinned .row')?.offsetHeight>0","pinned chat stays visible when its group collapses")
+            js("document.querySelector('#sessions .heading button').click()")
             check(controller.pasteboard.string(forType: .string) == "selected text", "copy")
             check(controller.diffWindows.count == 1, "native comparison")
             controller.diffWindows.values.first?.close()
             SettingsStore.shared.mutate { $0.language = "zh-Hans"; $0.colorScheme = "Light" }
             expect("document.documentElement.lang==='zh-Hans' && !LT.theme.dark", "live language and theme")
+            expect("document.querySelector('#sessions .pinned')?.getAttribute('aria-label')==='置顶' && !elById('sessions').innerText.includes('置顶') && !elById('sessions').innerText.includes('Pinned\\n')","accessible pinned label stays visually hidden after locale change")
             screenshot("-light")
             js("elById('prompt').value='草稿';elById('prompt').dispatchEvent(new Event('input'))")
             let tabCount = controller.tabs.count
