@@ -20,7 +20,9 @@ use tokio_tungstenite::{
 use uuid::Uuid;
 
 const ADDRESS: &str = "AI_HOST_ADDRESS";
-const AUTH: &str = "AI_HOST_AUTH";
+pub(super) const AUTH: &str = "AI_HOST_AUTH";
+pub(super) const REQUIRED: &str = "AI_HOST_PASSWORD_REQUIRED";
+const UPGRADE_REJECTED: &str = "AI_HOST_UPGRADE_REJECTED";
 const SECURITY: &str = "AI_HOST_SECURITY";
 const PROTOCOL: &str = "AI_HOST_PROTOCOL";
 const OFFLINE: &str = "AI_HOST_OFFLINE";
@@ -235,7 +237,8 @@ async fn next(socket: &mut Socket) -> Res<Message> {
             Some(Ok(Message::Close(Some(f)))) => {
                 let code: u16 = f.code.into();
                 return Err(match (code, f.reason.as_str()) {
-                    (_, "Password required" | "Incorrect password") => AUTH,
+                    (_, "Password required") => REQUIRED,
+                    (_, "Incorrect password") => AUTH,
                     (4002 | 4003, _) => SECURITY,
                     _ => OFFLINE,
                 }
@@ -283,7 +286,8 @@ async fn open(address: &str, password: &str) -> Res<(Transport, V)> {
     let (mut socket, _) = connect_async_with_config(endpoint.url.as_str(), Some(config), true)
         .await
         .map_err(|err| match err {
-            Error::Http(r) if matches!(r.status().as_u16(), 401 | 403) => AUTH,
+            // No Paseo password is sent until the WebSocket and secure channel are ready.
+            Error::Http(r) if matches!(r.status().as_u16(), 401 | 403) => UPGRADE_REJECTED,
             Error::Tls(_) => SECURITY,
             _ => OFFLINE,
         })?;
@@ -296,7 +300,7 @@ async fn open(address: &str, password: &str) -> Res<(Transport, V)> {
     let mut transport = Transport { socket, channel };
     let mut hello = json!({"type":"hello","protocolVersion":1,"clientType":"cli",
         "clientId":Uuid::new_v4().to_string(),
-        "clientInfo":{"name":"LightningText AI Hub","platform":"macos"},
+        "clientInfo":{"name":"LightningText AI Hub","appKind":"LightningText","platform":"macos"},
         "capabilities":{"hello_rejection":true,"evolvable_hello_rejection":true,
             "all_providers":true,"project_updates":true,"agent_active_turn_behaviors":true,
             "reasoning_merge_enum":true}});
@@ -370,7 +374,8 @@ impl Transport {
             match frame["type"].as_str() {
                 Some("hello.rejected") => {
                     return Err(match frame["reason"].as_str() {
-                        Some("password_required" | "incorrect_password") => AUTH,
+                        Some("password_required") => REQUIRED,
+                        Some("incorrect_password") => AUTH,
                         _ => PROTOCOL,
                     }
                     .into())
@@ -503,6 +508,35 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn upgrade_denied_before_password() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = format!("ws://{}", listener.local_addr().unwrap());
+        let server = async {
+            for status in [401, 403] {
+                let mut stream = listener.accept().await.unwrap().0;
+                let mut request = String::new();
+                while !request.ends_with("\r\n\r\n") {
+                    request.push(stream.read_u8().await.unwrap() as char);
+                    assert!(request.len() < 4096);
+                }
+                assert!(!request.contains("sample-secret"));
+                let response = format!("HTTP/1.1 {status} Denied\r\nContent-Length: 0\r\n\r\n");
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+        };
+        let client = async {
+            for _ in 0..2 {
+                assert_eq!(
+                    connect(&addr, "sample-secret").await.err().unwrap(),
+                    UPGRADE_REJECTED
+                );
+            }
+        };
+        tokio::join!(server, client);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn direct_auth_and_session() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = format!("ws://{}", listener.local_addr().unwrap());
@@ -542,8 +576,8 @@ mod tests {
             }
         };
         let client = async {
-            for password in ["", "wrong"] {
-                assert_eq!(connect(&addr, password).await.err().unwrap(), AUTH);
+            for (password, error) in [("", REQUIRED), ("wrong", AUTH)] {
+                assert_eq!(connect(&addr, password).await.err().unwrap(), error);
             }
             let (mut transport, info) = connect(&addr, "valid").await.unwrap();
             assert_eq!(info["serverId"], "local");

@@ -180,7 +180,7 @@ When a supported agent asks a structured question, choose an option or enter you
 
 While an agent is working, type an update and press **Enter** to steer it. **Shift + Enter** inserts a line break. The square button stops the task and keeps your draft. Codex and ACP agents with native steering accept updates within the current turn. Other ACP agents stop the current response and continue in the same session, which can interrupt a running tool. Resolve pending approvals before sending an update.
 
-Click the sparkle on the tab bar. **AI Hub** starts enabled and pinned. You can disable it in **Settings → Plug-ins**. Saved plug-in choices take precedence. By default, the service starts when you open AI Hub. It uses your local Codex, DeepSeek Harness, Qoder or Antigravity CLI, including supported desktop app installations. Each CLI needs its own sign-in or API configuration. Only use trusted directories and review tool permissions.
+Click the sparkle on the tab bar. **AI Hub** starts enabled and pinned. You can disable it in **Settings → Plug-ins**. Saved plug-in choices take precedence. By default, the service starts when you open AI Hub. It uses your local Codex, DeepSeek Harness, DSH Desktop, Qoder or Antigravity CLI, including supported desktop app installations. Each CLI needs its own sign-in or API configuration. Only use trusted directories and review tool permissions.
 
 1. Use the model picker below the composer to choose a harness and model together. Each entry shows an icon, the harness in parentheses and the model name. Type to search across harnesses. Choose a working folder next to the model. New chats start in **default** (`~/Documents/aihub/`). AI Hub creates it on first use. Existing chats keep their working folders. **Add directory…** remembers a folder for future chats. The harness and folder lock after the first message. You can still switch models within that harness. Model and reasoning choices follow the CLI's reported capabilities. Opening AI Hub loads cached models, then checks each installed CLI in the background. DSH combines its official catalog with supported custom models from DSH Desktop. Explicit ACP settings take precedence.
 2. Click **+** to attach images and files. Review or remove them before sending. Small text files include their contents. Images include a local path and, when supported, a scaled preview. **Path only** means the agent needs local read access. Reopened drafts and retries keep paths without image bytes. Right-click text and choose **Send to AI**, or type **@** to attach context. Review the draft before sending. Click a web link in a reply to open it in your default browser. Hover over the title to see the destination. Click a local Markdown link in a reply to open a separate preview window. Option-click a Markdown file in the working folder to preview it in the right panel. Local HTML links use the default browser. Other files outside the working folder open in a LightningText window. Compare suggestions in the native diff window. **Open in a new tab** below a completed reply opens a Markdown preview. Press Esc to edit the source. The same button on a code block opens its text directly for editing.
@@ -196,13 +196,13 @@ Hover over a workspace heading and click **+** to start a chat in that folder. A
 
 In **Usage & quota**, each harness shows remaining percentages and progress bars next to its name. Hover or focus the row to see CPU usage, resident memory, used and remaining percentages, and local reset times when reported.
 
-AI Hub checks both Applications folders for **DeepSeek Harness.app** first, then **DSH Desktop.app**, then a global `dsh` executable. DSH stays hidden when no usable CLI is found.
+**DeepSeek Harness** and [**DSH Desktop**](https://github.com/dataelement/dsh-desktop) share a whale icon and have separate entries in the model picker. DeepSeek Harness uses the CLI bundled in DeepSeek Harness.app or a global `dsh`. DSH Desktop uses its own packaged runtime and model settings in `~/Library/Application Support/dsh-desktop/harness/`. Unavailable harnesses stay hidden. Configure each account in its own app. Defaults, sessions and credentials stay separate.
 
 The selector and usage panel show installed CLIs only. After installing a CLI, click **Refresh models and usage**. Antigravity quotas require [agy 1.5.22 or later](https://antigravity.google/docs/cli/reference/). If a CLI is removed, its chats remain available for reading and export.
 
 AI Hub looks for [Antigravity CLI](https://antigravity.google/docs/cli/acp/) on your PATH and in standard locations such as `~/.local/bin` and `~/.gemini/bin` first. It also checks desktop apps in `/Applications` and `~/Applications` for a bundled `agy`. An editor launcher alone does not enable Antigravity. AI Hub starts `agy acp` on demand and reuses the CLI’s sign-in. If the CLI needs authentication, click **Sign in to Antigravity** to continue with Google. The button disappears when AI Hub confirms the connection.
 
-**New main chats start in Full Access.** Codex, DeepSeek Harness, Qoder and Antigravity can run commands, use the network and change files outside the working folder without individual approval. Use trusted folders and switch modes before sending if needed. Existing chat permissions are preserved. Branches and child agents have separate access settings. Qoder must report a compatible mode.
+**New main chats start in Full Access.** Codex, DeepSeek Harness, DSH Desktop, Qoder and Antigravity can run commands, use the network and change files outside the working folder without individual approval. Use trusted folders and switch modes before sending if needed. Existing chat permissions are preserved. Branches and child agents have separate access settings. Qoder must report a compatible mode.
 
 Chat text, the composer and preview track the editor font size. Use **⌘+**, **⌘−** or **⌘0** to enlarge, reduce or reset it. The sidebar and controls use the interface font size as a base and scale with editor zoom.
 
@@ -237,7 +237,7 @@ Open **Context & compaction** under a specific local model. AI Hub uses controls
 | Harness | Settings for new chats |
 | --- | --- |
 | Codex | Context window and auto-compaction threshold in tokens |
-| DeepSeek Harness | Context window for official, account and imported Desktop models, automatic compaction on or off, threshold from 17% to 99% |
+| DeepSeek Harness / DSH Desktop | Context window for official, account and imported Desktop models, automatic compaction on or off, threshold from 17% to 99% |
 | Qoder | 200K, 400K or 1M tokens where supported by the model and plan |
 | Antigravity | Auto-compaction threshold such as `80%`, `400000`, `800K` or `0.5M` with agy 1.5.32 or later |
 
@@ -260,6 +260,10 @@ Choose **Agent** below the composer or click **+** next to a role under **Settin
 ### Pair a phone (experimental)
 
 Open **AI Hub → Settings → Phone pairing** and click **Start sharing**. Add a server in Paseo, scan the QR code and enter the password shown separately on the Mac. Paseo and the desktop use the same AI Hub project registry, including the default folder. On the phone, `~` represents your Mac home directory. Add existing folders, create new ones or start multiple workspaces per project. Removing a project archives its chats and keeps its files. Terminal, file and Git services are unavailable.
+
+To pair another Mac, choose **Copy pairing link** on the QR screen and paste it into **Hosts → +** on that Mac. Then choose **Show password → Copy password** and paste it into the password field. Keep the clipboard private. To correct a saved password, choose **Update connection** on the host row and re-enter both values. **Reconnect** retries the saved credentials.
+
+After authentication, **Phone pairing** lists each active connection with its device, app, authentication method, access level and connection time. Device names, system versions and app details come from the client. Older clients may report only their type. The local server determines access. Disconnecting removes the row.
 
 Sharing starts off. New phone chats default to Full Access. Uncheck **Allow Full Access** to disable it and hide elevated and team chats. The connection uses the [Paseo relay](https://paseo.sh/terms). Anyone with both codes can run agents. Agent tools can access other files under their own permissions.
 

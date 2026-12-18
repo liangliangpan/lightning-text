@@ -202,7 +202,7 @@ async fn supervise(id: String, address: String, password: String) {
         let retry = matches!(error.as_str(), OFFLINE | "AI_HOST_TIMEOUT");
         update(&id, |link| {
             link.disconnect();
-            link.status = if error == "AI_HOST_AUTH" {
+            link.status = if matches!(error.as_str(), transport::AUTH | transport::REQUIRED) {
                 "auth"
             } else {
                 "offline"

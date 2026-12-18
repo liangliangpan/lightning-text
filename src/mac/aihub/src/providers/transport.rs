@@ -94,41 +94,42 @@ impl Harness {
                 })
                 .map(direct);
         }
-        if self == Dsh {
-            for product in ["DeepSeek Harness", "DSH Desktop"] {
-                for root in &roots {
-                    let base = root.join(format!("{product}.app/Contents"));
-                    let resources = base.join("Resources");
-                    let wrapper = resources.join("runtime/cli/bin/dsh");
-                    if regular(&wrapper, true) {
-                        return Some(direct(wrapper));
-                    }
-                    if product != "DSH Desktop" {
-                        continue;
-                    }
-                    let helper = base.join(
-                        "Frameworks/DSH Desktop Helper.app/Contents/MacOS/DSH Desktop Helper",
-                    );
-                    let exe = if regular(&helper, true) {
-                        helper
+        if self.is_dsh() {
+            let product = self.name();
+            for root in &roots {
+                let base = root.join(format!("{product}.app/Contents"));
+                let resources = base.join("Resources");
+                let wrapper = resources.join("runtime/cli/bin/dsh");
+                if regular(&wrapper, true) {
+                    return Some(direct(wrapper));
+                }
+                if self != DshDesktop {
+                    continue;
+                }
+                let helper = base
+                    .join("Frameworks/DSH Desktop Helper.app/Contents/MacOS/DSH Desktop Helper");
+                let exe = if regular(&helper, true) {
+                    helper
+                } else {
+                    base.join("MacOS/DSH Desktop")
+                };
+                if !regular(&exe, true) {
+                    continue;
+                }
+                for folder in ["host", "app", "app.asar.unpacked", "app.asar"] {
+                    let package = resources.join(folder);
+                    let script = package.join("node_modules/@deepseek-ai/dsh/lib/bin.js");
+                    if if folder == "app.asar" {
+                        desktop::archive_cli(&package)
                     } else {
-                        base.join("MacOS/DSH Desktop")
-                    };
-                    if !regular(&exe, true) {
-                        continue;
-                    }
-                    for folder in ["host", "app", "app.asar.unpacked", "app.asar"] {
-                        let package = resources.join(folder);
-                        let script = package.join("node_modules/@deepseek-ai/dsh/lib/bin.js");
-                        if if folder == "app.asar" {
-                            desktop::archive_cli(&package)
-                        } else {
-                            regular(&script, false)
-                        } {
-                            return Some(electron(exe, script));
-                        }
+                        regular(&script, false)
+                    } {
+                        return Some(electron(exe, script));
                     }
                 }
+            }
+            if self == DshDesktop {
+                return None; // Never treat an unrelated PATH program as this desktop app.
             }
         }
         let mut candidates = vec![];
@@ -224,7 +225,18 @@ impl Transport {
         desktop: Option<&Desktop>,
     ) -> Res<Self> {
         let h = launch.h;
-        let entry = h.entry().ok_or(UNAVAILABLE)?;
+        // Old releases could run a dsh session via Desktop's bundled CLI.
+        // Resume those with the original .dsh profile if no upstream CLI exists.
+        let entry = h
+            .entry()
+            .or_else(|| {
+                if h == Dsh && !s(&session["nativeId"]).is_empty() {
+                    DshDesktop.entry()
+                } else {
+                    None
+                }
+            })
+            .ok_or(UNAVAILABLE)?;
         let mut cmd = entry.command(
             Path::new(&launch.cwd),
             session["childAccess"] == "read-only",
@@ -252,23 +264,28 @@ impl Transport {
                 cmd.env("AGY_CLI_AUTO_COMPACT_OVERRIDE", at);
             }
         }
-        if h == Dsh {
+        if h.is_dsh() {
+            cmd.env("DSH_HOME", desktop::profile_home(h));
             if launch.full {
                 cmd.env("DSH_PERMISSION_MODE", "danger-full-access");
             } else {
                 cmd.env_remove("DSH_PERMISSION_MODE");
             }
         }
-        let overlay = if h == Dsh {
-            desktop::overlay(desktop, cfg)?
+        let exe = std::env::current_exe().map_err(|_| UNAVAILABLE)?;
+        let dir = exe.parent().ok_or(UNAVAILABLE)?;
+        let overlay = if h.is_dsh() {
+            let events = (h == DshDesktop && entry.electron && launch.input_grant.is_some())
+                .then(|| dir.parent().map(|p| p.join("Resources/dsh-events.cjs")))
+                .flatten()
+                .filter(|p| regular(p, false));
+            desktop::overlay(desktop, cfg, events.as_deref())?
         } else {
             None
         };
         if let Some(layer) = &overlay {
             cmd.arg("--patch").arg(&layer.0);
         }
-        let exe = std::env::current_exe().map_err(|_| UNAVAILABLE)?;
-        let dir = exe.parent().ok_or(UNAVAILABLE)?;
         if h == Codex && !s(&session["nativeId"]).is_empty() && !launch.collab.is_empty() {
             // Only validated collaboration tags and the CLI path belong in argv, never the token.
             let path = json!(dir.join("aihub").to_string_lossy());

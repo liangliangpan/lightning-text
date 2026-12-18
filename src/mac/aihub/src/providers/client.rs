@@ -23,11 +23,11 @@ impl Client {
             collab,
             overrides: session["overrides"].clone(),
             grant,
-            input_grant: (h == Dsh && !id.is_empty()).then(uuid),
-            full: matches!(h, Agy | Dsh) && unrestricted(session),
+            input_grant: (h.is_dsh() && !id.is_empty()).then(uuid),
+            full: (h == Agy || h.is_dsh()) && unrestricted(session),
             tracking: WeakClient::default(),
         };
-        let desktop = if h == Dsh { owner.desktop() } else { None };
+        let desktop = if h.is_dsh() { owner.desktop(h) } else { None };
         let io = Transport::open(owner, &launch, session, policy, desktop.as_deref())?;
         let tracker = launch.tracking.clone();
         let client = Rc::new(RefCell::new(Self {
@@ -138,6 +138,22 @@ impl Client {
         self.call("model/list", json!({}));
         self.call("account/rateLimits/read", json!({}));
     }
+    fn open_acp_session(&mut self, method: &'static str, opts: V) {
+        // Desktop 0.15 may answer initialize before its first-run provider
+        // activation settles. That initial catalog never receives a correction.
+        // Defer only this new connection, never a turn on an attached session.
+        if self.h == DshDesktop && self.desktop.is_some() {
+            self.launch
+                .tracking
+                .timer(Duration::from_millis(120), move |c| {
+                    if c.busy && !c.cancelled {
+                        c.call(method, opts)
+                    }
+                });
+        } else {
+            self.call(method, opts);
+        }
+    }
     fn discover_reply(&mut self, method: &str, r: &V) {
         match method {
             "initialize" => {
@@ -149,7 +165,7 @@ impl Client {
                 self.capabilities(&r["agentCapabilities"]);
                 self.configure(r);
                 if !self.has_models() || self.h != Qoder && !self.launch.model.is_empty() {
-                    self.call(
+                    self.open_acp_session(
                         "session/new",
                         json!({"cwd":self.launch.cwd,"mcpServers":[]}),
                     );
@@ -368,7 +384,7 @@ impl Client {
                         }
                         opts["sessionId"] = json!(self.native);
                     }
-                    self.call(
+                    self.open_acp_session(
                         if self.native.is_empty() {
                             "session/new"
                         } else {

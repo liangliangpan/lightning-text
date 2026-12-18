@@ -97,7 +97,9 @@ The local SQLite registry keys desktop preferences by host. A revision check pro
 
 ACP follows [session config options](https://agentclientprotocol.com/protocol/v1/session-config-options). Check advertised choices and switches against the refreshed options before sending. Codex uses thread-local [configuration](https://developers.openai.com/codex/config-reference/). No harness configuration file is modified.
 
-Standalone settings are validated at save and resume. For DeepSeek Harness, combine model metadata and [compaction](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/compaction/compaction-basic/README.md) into a private, temporary `--patch` file. Preserve the shared catalog when the API-key adapter receives a chat-specific model array. The account adapter supports modelOverrides. Only Desktop models imported by the helper can be rewritten in custom routes. With an explicit window, bound output and headroom together to preserve the requested input share or at least half the window when no ratio is specified. [Qoder](https://docs.qoder.com/zh/cli/model) receives `--context-window`. [Antigravity](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.32) receives `AGY_CLI_AUTO_COMPACT_OVERRIDE`. Keep these process settings out of ACP set_config_option requests, probes and account commands.
+Standalone settings are validated at save and resume. For both DSH providers, combine model metadata and [compaction](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/compaction/compaction-basic/README.md) into a private, temporary `--patch` file. Preserve the shared catalog when the API-key adapter receives a chat-specific model array. The account adapter supports modelOverrides. Only Desktop models imported by the helper can be rewritten in custom routes. With an explicit window, bound output and headroom together to preserve the requested input share or at least half the window when no ratio is specified. [Qoder](https://docs.qoder.com/zh/cli/model) receives `--context-window`. [Antigravity](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.32) receives `AGY_CLI_AUTO_COMPACT_OVERRIDE`. Keep these process settings out of ACP set_config_option requests, probes and account commands.
+
+The `dsh-desktop` provider launches the installed Dataelem app's own CLI with its private Electron profile. A separate cache reads the same profile for model discovery. Desktop 0.15 can reply to ACP initialization before registering its custom providers. AI Hub briefly defers the first session request for that connection. The packaged Electron CLI also omits compaction notifications, so the per-process overlay loads `dsh-events.cjs` for active chats. It forwards only the session ID, compaction ID and phase. It never changes the installed DSH bundles or profile.
 
 Compaction status is transient. The [Codex app-server](https://developers.openai.com/codex/app-server/) reports the contextCompaction item lifecycle. ACP can send compaction_update and compaction_summary_chunk when the client advertises session.compaction. AI Hub tracks active IDs per turn, omits internal summaries and forwards Paseo loading/completed status without consuming a message cursor. History requests include live state so an editor can reattach.
 
@@ -114,7 +116,7 @@ python3 src/mac/tools/regression.py
 
 The optional client interoperability test needs Node 24 and the Paseo SDK
 only on the developer machine. It uses a loopback relay, temporary profile
-and local fixtures for all four harnesses. Package installation is the only network step.
+and local fixtures for all five harnesses. Package installation is the only network step.
 
 ```sh
 (

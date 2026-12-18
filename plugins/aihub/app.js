@@ -390,7 +390,8 @@ function bindPinMoves() {
 }
 // Session rows, pickers, quota, schedules and settings all reuse the same paths.
 const harnessGlyphs=new Map()
-function harnessIcon(id,session=false) {
+function harnessIcon(provider,session=false) {
+  const id=provider==='dsh-desktop' ? 'dsh' : provider
   if (!['codex','dsh','qoder','antigravity'].includes(id)) {
     const fallback=session ? el('i','harnessInitial',Array.from(id||'?')[0].toUpperCase()) : icon('chip')
     fallback.dataset.harness=id
@@ -403,10 +404,11 @@ function harnessIcon(id,session=false) {
     const use=document.createElementNS(glyph.namespaceURI,'use')
     use.setAttribute('href','#'+path.id)
     glyph.append(use)
-    glyph.dataset.harness=id
     harnessGlyphs.set(id,glyph)
   }
-  return harnessGlyphs.get(id).cloneNode(true)
+  const result=harnessGlyphs.get(id).cloneNode(true)
+  result.dataset.harness=provider
+  return result
 }
 function sessionIcon(s) {
   if (!s.teamed && !s.jobs) return harnessIcon(s.provider,true)

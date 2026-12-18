@@ -722,7 +722,7 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 - 工作目录可选 default、当前项目和用户通过 `pickDirectory` 选择的目录。侧栏预览接口 `preview` 按会话目录读取不超过 1 MiB 的 UTF-8 文本，拒绝越界、符号链接和远程 URL。Markdown 转为页面节点，原始 HTML 按文本显示。用户还可以主动选择文件、附加编辑器内容或 Git 差异，在发送前查看和编辑。对比和新建标签都不改写源文档。
 - 内置 AI Hub 在完整回复下方调用 `LT.ai.request("insert", {text: "# Hello", preview: true})`，新建未保存的 Markdown 标签页并进入预览。按 Esc 可编辑原文。代码块沿用省略 `preview` 的调用方式，直接进入编辑模式。文本超过 2 MiB 时返回 `REQUEST_TOO_LARGE`。该选项无需新增权限。
 - AI Hub 与 Markdown 预览共用随应用签名的离线 Mermaid 13。用 `mermaid` 围栏包裹 `graph LR; A-->B`，或在 `svg` 围栏中放入 `<svg width="20" height="20"><circle cx="10" cy="10" r="8"/></svg>`。也支持直接嵌入 SVG 和仅包含 SVG 的 XML、HTML 或无语言代码块。流式回复在段落完成后渲染。图形以图片显示，Mermaid 限 50,000 个 UTF-16 单元，输入 SVG 限 1,048,576 个单元。超限或语法错误时保留源码。渲染接口仅供内置页面使用，不增加公共 API 或第三方权限。
-- 工作目录约束用于 AI Hub 的预览和会话选择。外部 CLI 按自身配置执行，可能联网和访问文件。只在可信目录使用，逐项检查代理提出的授权。Codex 使用 app-server，DeepSeek Harness、Qoder 和 Antigravity 使用 ACP。登录与额度由各 CLI 管理。
+- 工作目录约束用于 AI Hub 的预览和会话选择。外部 CLI 按自身配置执行，可能联网和访问文件。只在可信目录使用，逐项检查代理提出的授权。Codex 使用 app-server，DeepSeek Harness、DSH Desktop、Qoder 和 Antigravity 使用 ACP。登录与额度由各 CLI 管理。
 - 历史、会话标识、工作目录、分组、已建会话草稿和模型选项存入 `~/.lightning-text/aihub/workspace.sqlite3`。本地数据库未加密。删除会话仅清理本地副本。单条发送与草稿上限 512 KiB，默认每页 60 条，最多同时处理 8 个请求回合。
 - 失败时请求会拒绝并返回错误，例如 `AI_DIRECTORY_REQUIRED`（目录无效）、`AI_PROVIDER_UNAVAILABLE`（CLI 不可用）、`AI_BUSY`（忙）、`AI_PERMISSION_EXPIRED`（审批失效）、`AI_LIMIT`（超限）或 `AI_STORAGE_ERROR`（本地存储错误）。停用插件会断开当前客户端，未完成的请求可收到 `SERVICE_CLOSED`。
 
@@ -778,7 +778,8 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 - 分支保留目录、分组、智能体、模型和思考强度，旧记录采用原会话最后保存的配置。完全访问权限和协作授权需重新确认。创建分支不发送请求。首次续聊时，Codex 优先使用经校验的原生分支，无法验证分界或使用其他智能体时，在新会话中将此前记录作为引用上下文提供。引用超过 16 MiB 时返回 `AI_BRANCH_TOO_LARGE`，本地历史仍可查看。
 - 点击「资源与额度」标题或箭头可切换紧凑视图。内置 AI Hub 通过 `LT.ai.request('usageCollapsed',{collapsed:true})` 保存本机布局，`recall` 返回 `usageCollapsed`。默认展开。无效参数返回 `AI_INVALID_REQUEST`。折叠时显示最少的有效剩余额度，缺失时显示短横线。
 - 拖动侧栏或预览面板的分隔线，松开后通过私有操作 `paneWidth` 保存 `{pane,width}`。仅接受 `sidebar` 或 `preview`，宽度为 0 到 65535 的整数，0 恢复默认值。非法参数返回 `AI_INVALID_REQUEST`。`recall.paneWidths` 返回保存的宽度，配置保存在本机应用偏好中。
-- 悬停智能体可查看 CPU 使用率、驻留内存和已上报的额度详情。进度条显示 `quotas[].remaining`，重置时间使用本地时间。DSH 先在用户和系统「应用程序」中查找 DeepSeek Harness.app 的 `Contents/Resources/runtime/cli/bin/dsh`，再检查 DSH Desktop.app 中的启动脚本或 Electron 运行时和 `@deepseek-ai/dsh/lib/bin.js`，最后查找全局命令。都不可用时隐藏 DSH。
+- 悬停智能体可查看 CPU 使用率、驻留内存和已上报的额度详情。进度条显示 `quotas[].remaining`，重置时间使用本地时间。
+- `dsh` 依次查找用户和系统应用目录下 DeepSeek Harness.app 的内置命令及全局 `dsh`。`dsh-desktop` 单独检测 DSH Desktop.app 内置命令或带有 `@deepseek-ai/dsh/lib/bin.js` 的 Electron 运行时，使用该产品的 `~/Library/Application Support/dsh-desktop/harness/`。两者独立保存模型默认值，共用 DSH 的启动参数、提问和压缩事件。可在 `create` 中使用 `{provider:"dsh-desktop",cwd:directory}`，其中 `directory` 为已登记目录。未安装时不列出，创建会话返回 `AI_PROVIDER_UNAVAILABLE`。
 - 点击回复中的本地文档链接时，私有 `openDocument` 接受 `{id,path,preferPanel}`。Markdown 默认在 LightningText 窗口中预览，按 Option 点击可在工作目录内使用右侧预览。HTML 交给系统默认浏览器。其他本地文件在目录内沿用 `preview`，目录外由原生窗口打开。独立打开仅返回 `{opened:true}`，不向页面返回文件内容。远程地址和无效目标返回 `PERMISSION_DENIED` 或 `READ_FAILED`，启动失败返回 `OPEN_FAILED`。原有读取、附加上下文与对比权限保持不变。
 - 从构建号 31 起，新建主会话预选 `defaultChatMode`。省略 `create.mode` 时使用 `full-access`，可无需逐次确认执行命令、联网和跨目录写入。明确传入空字符串可选用智能体默认模式。现有会话、分支和子任务均不自动提权。Qoder 未提供兼容模式时停止发送并显示原因。
 - 仅内置 AI Hub 的 `LT.ai.fonts` 提供只读的 `{editor,ui}`。界面字号或编辑器字号变化时，`LT.ai.on` 收到 `{type:"fonts",fonts}`。输入框中按 ⌘+、⌘− 或 ⌘0 可调用原生字号命令。私有 `adjustFont` 仅接受当前 AI Hub 的 `step` 参数 `larger`、`smaller` 或 `reset`，非法值返回 `AI_INVALID_REQUEST`。第三方插件权限不变。
@@ -815,7 +816,7 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 
 - 对话或子任务中的 `permission` 事件和历史查询结果可包含 `permission.kind === 'question'`。以 Codex 的 Green 选项为例，可调用 `LT.ai.request('answer',{id, requestId:permission.id, decision:'accept', values:[['Green','']]})`。每题依次传入选项标签和补充说明。自定义回答时将标签留空，填写说明。没有 RPC 编号的后续问题通过原会话的新消息或追加指令回答。
 - ACP 和 MCP 表单按字段顺序传入字符串数组，选填项可传空数组。服务端校验并转换布尔值、数字和数组。Antigravity 的交互选择使用原选项 ID。传入 `cancel` 跳过问题，表单还可用 `decline` 拒绝。工具授权仍走 `approve`。不支持 URL 表单。问题已处理、取消或服务退出后，请求失效。
-- 在运行中的 DeepSeek Harness 任务里，智能体有权执行命令时可调用 `aihub ask '选择颜色？' 绿色 蓝色 --json`。省略选项可自由填写。该本地命令不授予委派权限，请勿用于凭据或工具授权。如果无法执行命令，仍可在对话里直接提问。
+- 在运行中的 DeepSeek Harness 或 DSH Desktop 任务里，智能体有权执行命令时可调用 `aihub ask '选择颜色？' 绿色 蓝色 --json`。省略选项可自由填写。该本地命令不授予委派权限，请勿用于凭据或工具授权。如果无法执行命令，仍可在对话里直接提问。
 - 过期、重复或类型不匹配的请求返回 `AI_PERMISSION_EXPIRED`。字段无效返回 `AI_INVALID_REQUEST`。回答超过 64 KiB 返回 `AI_LIMIT`。本地命令忙碌或未授权可返回 `AI_BUSY` 或 `AI_COLLAB_DENIED`。
 - 用户消息的 `sentAt` 为 Unix 时间戳（秒）。完成回复的 `done.timing` 可包含 `seq`、`sentAt` 和耗时 `elapsed`（秒）。查询历史和创建分支时保留这些可选值。中途追加指令沿用本轮计时。旧记录缺失的值不返回。
 
@@ -841,6 +842,7 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 - 独立发送 `{keepAlive:true}` 可让服务随应用启动并在应用退出后继续运行。默认关闭。防睡眠策略不会自行启动服务。后台常驻关闭时，最后一个客户端断开、手机共享停止且任务结束后，服务自动退出。
 - 返回 `{keepAlive,sleepMode,acOnly,sleepStatus}`，变更事件另带 `type:'serviceSettings'`。`sleepStatus` 为 `idle`、`active`、`battery` 或 `error`。仅 `active` 表示服务已请求阻止空闲睡眠，屏幕仍可关闭或锁定。策略值无效或同一请求混合修改常驻和电源策略时返回 `AI_INVALID_REQUEST`，写入失败可返回 `AI_STORAGE_ERROR`。旧服务未提供 `sleepMode` 时页面禁用该选项。
 - 本机「后台服务 → Paseo Server」通过 `LT.ai.request('remoteStatus',{publicOnly:true})` 读取状态。响应不含配对码、链接或密码。`autoResume` 表示是否随应用或 AI Hub 重启恢复，`restoring` 表示正在读取凭据。收到 `remote` 事件时重新读取。服务启动后不会因手机空闲而停止。
+- `remoteStatus` 新增 `devices` 数组，与 `connections` 对应，每条已认证连接一行。服务端提供 `authMethod`（`password`）、`access`（`restricted` 或 `full-access`）和 `connectedAt`（Unix 秒）。可选的 `name`、`platform`、`deviceModel`、`osName`、`osVersion`、`clientType`、`appKind`、`appVersion`、`browserName` 是客户端自报文本，仅用于显示。收到 `remote` 事件时重新请求公开状态。旧后台可能只返回数量。设备列表仅存内存，无需新权限。
 - 首次启动需在「手机配对」确认权限。`remoteStart` 使用 `{scope:'allProjects',fullAccess:false,remember:true}` 可记住受限配对。页面默认勾选记住配对，临时配对不跨进程保存。`remoteStop` 立即断开手机、取消恢复并禁用自动启动，保留配对和常驻偏好。
 - 停止后，若 `savedFullAccess` 是布尔值，可用 `{scope:'allProjects',resumeSaved:true,fullAccess:savedFullAccess,publicOnly:true}` 调用 `remoteStart` 复用原权限。权限不符返回 `AI_INVALID_REQUEST`，凭据缺失或损坏返回 `AI_PAIRING_MISSING` 或 `AI_PAIRING_INVALID`。并发修改可能返回 `AI_BUSY`。旧版无此字段时，请通过「手机配对」启动。`remoteForget` 仍需在停止后按对应权限单独确认。
 
@@ -856,7 +858,7 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 - 会话行和任务菜单根据会话自己的 `provider` 显示图标。`teamed` 非零或有活动子任务时显示团队图标。AI Hub 通过 Paseo 快照的可选 `labels["lightningtext.team"]` 传递字符串 `"true"`，不需要传递团队配置。未提供该标记的服务器沿用 Harness 图标。
 - 例如使用 `hostAdd` 和 `{name:'Demo',address:'ws://127.0.0.1:6767'}` 登记本机上的 Paseo 服务，按需传入 `password`。支持受保护的 v2 配对链接、二维码文字、WSS 及回环 WS。连接信息保存在用户私有文件中，未加密，列表和事件不含地址和密码。最多登记 16 个远端。`hostEdit` 另传 `id` 并重新输入连接信息。`hostRename` 接受 `{id,name}`。`hostReconnect`、`hostDelete`、`hostSwitch` 接受 `{id}`。只能选择已连接项，移除前须先切换到其他项。
 - 切换后给 `state`、`history`、`create`、`send`、`agentList` 等操作传入 `_host:active`。远端会话事件带相同字段。旧请求省略该字段时仍使用本机。远端新增项目用 `addDirectory` 和 `{_host:active,path:'/srv/project'}`，本机仍使用 `pickDirectory`。远端配置、历史和记忆由目标服务管理。远端无法访问本机文件接口。
-- 连接信息错误可能返回 `AI_HOST_ADDRESS`、`AI_HOST_AUTH`、`AI_HOST_SECURITY` 或 `AI_HOST_PROTOCOL`。重名或重复地址返回 `AI_HOST_DUPLICATE`，无效名称返回 `AI_HOST_NAME`。其他错误包括 `AI_HOST_ACTIVE`、`AI_HOST_OFFLINE`、`AI_HOST_TIMEOUT`、`AI_HOST_CHANGED`、`AI_HOST_PROFILE_CHANGED`、`AI_HOST_UNSUPPORTED`、`AI_LIMIT` 和 `AI_STORAGE_ERROR`。掉线时暂停发送，不自动重发。
+- 配对密码缺失返回 `AI_HOST_PASSWORD_REQUIRED`，密码不匹配返回 `AI_HOST_AUTH`。发送密码前 WebSocket 握手被拒绝（HTTP 401/403）返回 `AI_HOST_UPGRADE_REJECTED`。其他连接错误包括 `AI_HOST_ADDRESS`、`AI_HOST_SECURITY` 和 `AI_HOST_PROTOCOL`。重名或重复地址返回 `AI_HOST_DUPLICATE`，无效名称返回 `AI_HOST_NAME`。其他错误包括 `AI_HOST_ACTIVE`、`AI_HOST_OFFLINE`、`AI_HOST_TIMEOUT`、`AI_HOST_CHANGED`、`AI_HOST_PROFILE_CHANGED`、`AI_HOST_UNSUPPORTED`、`AI_LIMIT` 和 `AI_STORAGE_ERROR`。掉线时暂停发送，不自动重发。
 
 ### 11.14 AI Hub 定时任务
 

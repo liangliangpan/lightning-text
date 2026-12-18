@@ -943,12 +943,14 @@ impl<'a> Session<'a> {
             .filter(|v| !v.is_empty())
             .or_else(|| modes.first().map(|v| text(&v["id"])))
             .unwrap_or("");
+        // Both DSH clients can offer model and effort without a mode selector.
+        // An empty mode requests the ordinary policy of the installed client.
+        let ordinary_dsh = matches!(p["id"].as_str(), Some("dsh" | "dsh-desktop"))
+            && array(&p["modes"]).is_empty();
         if !self.allow_mode(mode)
             || !(modes.iter().any(|v| v["id"] == mode)
                 || mode == "read-only" && p["id"] == "codex"
-                // DSH can expose model and effort selectors without any ACP
-                // mode selector. An empty mode requests its ordinary policy.
-                || mode.is_empty() && (self.s.full || p["id"] == "dsh" && array(&p["modes"]).is_empty()))
+                || mode.is_empty() && (self.s.full || ordinary_dsh))
         {
             return Err(DENY.into());
         }

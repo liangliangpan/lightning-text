@@ -9,7 +9,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const USAGE: &str = r#"aihub ask QUESTION [CHOICE ...] [--json] (active DeepSeek Harness only)
+const USAGE: &str = r#"aihub ask QUESTION [CHOICE ...] [--json] (active DeepSeek Harness or DSH Desktop only)
 aihub agents | tasks | status ID | wait ID | result ID | cancel ID
 aihub run NAME QUERY [--async] [--timeout SECONDS] [--cwd DIR]
 aihub run --temp t1 QUERY [--title TITLE]

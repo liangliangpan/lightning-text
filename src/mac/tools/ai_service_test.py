@@ -249,6 +249,8 @@ def fake_acp(agy=False):
     if sys.argv[2:] == ['status', '-o', 'json']:
         print(json.dumps(dict(logged_in=not (home/'fail').exists(), email="never-expose"), indent=2))
         return
+    if os.getenv('TEST_DESKTOP'):
+        assert Path(os.environ['DSH_HOME']) == home/'Library/Application Support/dsh-desktop/harness'
     if agy and sys.argv[2:] == ['usage', '--json']:
         if (home/'no-usage').exists():
             sys.exit(1)
@@ -277,9 +279,17 @@ def fake_acp(agy=False):
         path = Path(sys.argv[4])
         assert path.stat().st_mode & 0o777 == 0o600
         layers = json.loads(path.read_text())
-    if capture and overlay:
+    if overlay and os.getenv('ELECTRON_RUN_AS_NODE'):
+        hook, = layers.pop()['insert']
+        assert hook['id']=='lightningtext-acp-events'
+        assert Path(hook['name']).name=='dsh-events.cjs' and Path(hook['name']).is_file()
+        assert os.getenv('AIHUB_INPUT')
+        assert Path(os.environ['DSH_HOME']) == home/'Library/Application Support/dsh-desktop/harness'
+        assert not layers
+        model = 'large'
+    elif capture and overlay:
         model = '["deepseek-official","deepseek-flash"]'
-    if overlay and not capture:
+    elif overlay:
         layer, = layers
         assert layer['id'] == 'llm-pi-ai'
         route = layer['config']['providers']['demo']
@@ -357,7 +367,7 @@ def fake_acp(agy=False):
             if Path.cwd().name.startswith('lt-catalog-'):
                 assert 'AIHUB_GRANT' not in os.environ and not resumed
                 with (home/'catalog').open('a') as log:
-                    print('agy' if agy else 'dsh' if modern else 'qoder', file=log)
+                    print('dsh-desktop' if os.getenv('TEST_DESKTOP') else 'agy' if agy else 'dsh' if modern else 'qoder', file=log)
                 if not modern and (home/'empty').exists():
                     result = dict(models=dict(currentModelId='auto', availableModels=[]))
                 if agy:
@@ -578,6 +588,11 @@ def install_acp(root):
         cli.write_text('#!/bin/sh\nexec ' + run + ' "$@"\n')
         cli.chmod(0o700)
 
+    desktop = root / 'Applications/DSH Desktop.app/Contents/Resources/runtime/cli/bin/dsh'
+    desktop.parent.mkdir(parents=True, exist_ok=True)
+    desktop.write_text('#!/bin/sh\nexport TEST_DESKTOP=1\nexec ' + command + ' "$@"\n')
+    desktop.chmod(0o700)
+
 
 def check_dsh_discovery(binary):
     # Hide the machine's installations so fallback checks can never launch
@@ -610,25 +625,30 @@ def check_dsh_discovery(binary):
                            ('shift\n' if exe == helper else '') + 'exec ' + shlex.join(command) + ' "$@"\n')
             exe.chmod(0o700)
 
-        def check(expected):
+        def check(expected, provider='dsh'):
             marker.unlink(missing_ok=True)
             with Service(wrapper, root) as client:
                 providers = client.call('state')['providers']
-                assert any(p['id']=='dsh' for p in providers) == bool(expected)
+                assert any(p['id']==provider for p in providers) == bool(expected)
                 if expected:
                     cwd = client.call('addDirectory', path=str(root))['path']
-                    sid = client.call('create',provider='dsh',cwd=cwd,model='large',effort='high')['id']
+                    sid = client.call('create',provider=provider,cwd=cwd,model='large',effort='high')['id']
                     client.call('send',id=sid,text='check memory')
                     assert client.event('done')['status']=='idle'
-                    assert marker.read_text().strip().replace('/private/var/', '/var/') == expected.replace('/private/var/', '/var/')
+                    actual=marker.read_text().strip().replace('/private/var/', '/var/')
+                    if provider=='dsh-desktop':
+                        actual, _, overlay=actual.partition(' --patch ')
+                        assert overlay and not Path(overlay).exists()
+                    assert actual == expected.replace('/private/var/', '/var/')
 
         fake(primary,'primary')
         fake(fallback,'global')
         fake(helper,'electron')
         entry.write_text('// offline fixture')
         check('primary||acp')
+        check(f'electron|1|{entry} acp', 'dsh-desktop')
         primary.unlink()
-        check(f'electron|1|{entry} acp')
+        check('global||acp')
         entry.unlink()
         item = dict(size=1, offset='0')
         for key in reversed(script.split('/')):
@@ -636,8 +656,9 @@ def check_dsh_discovery(binary):
         index = json.dumps(item).encode()
         padded = index + bytes(-len(index)%4)
         archive.write_bytes(struct.pack('<4I',4,len(padded)+8,len(padded)+4,len(index)) + padded + b'x')
-        check(f'electron|1|{archive}/{script} acp')
+        check(f'electron|1|{archive}/{script} acp', 'dsh-desktop')
         archive.write_bytes(b'not an ASAR')
+        check(None, 'dsh-desktop')
         check('global||acp')
         fallback.unlink()
         check(None)
@@ -695,8 +716,8 @@ def check_acp(binary, root, path):
             assert next(p for p in client.call('stats')['providers'] if p['id'] == 'qoder')['signingIn']
             assert client.event('qoderLogin') == dict(type='qoderLogin', success=not fail)
             assert client.call('state')['sessions'] == []
-    for provider in ('dsh', 'qoder', 'antigravity'):
-        settings = dict(effort='high') if provider == 'dsh' else dict(mode='plan')
+    for provider in ('dsh', 'dsh-desktop', 'qoder', 'antigravity'):
+        settings = dict(effort='high') if provider in ('dsh','dsh-desktop') else dict(mode='plan')
         if provider == 'antigravity':
             settings['effort'] = 'high'
         with Service(binary, root) as client:
@@ -750,7 +771,7 @@ def check_acp(binary, root, path):
             assert client.call('history', id=sid)['session']['unread'] == 0
             cached = client.call('history', id=sid)['provider']
             assert 'large' in cached['models'] and cached['memory'] == 0
-            assert 'high' in cached['efforts'] if provider == 'dsh' else 'plan' in cached['modes']
+            assert 'high' in cached['efforts'] if provider in ('dsh','dsh-desktop') else 'plan' in cached['modes']
             client.call('send', id=sid, text='resume')
             assert client.event('done')['status'] == 'idle'
             page = client.call('history', id=sid)
@@ -869,9 +890,17 @@ def check_desktop_models(binary, root, path):
   config:
     general: ignored
 """)
+    dataelem = root / 'Library/Application Support/dsh-desktop/harness/profiles/desktop/cordis.patch.yml'
+    dataelem.parent.mkdir(parents=True)
+    dataelem.write_text(desktop.read_text().replace('demo','second').replace('Test','Separate'))
     with Service(binary, root) as client:
-        info = next(x for x in client.call('state')['providers'] if x['id'] == 'dsh')
+        catalog = {x['id']: x for x in client.call('state')['providers']}
+        info, other = catalog['dsh'], catalog['dsh-desktop']
         assert info['modelLabels'][info['preferredModel']] == 'Test · Flash'
+        assert other['modelLabels'][other['preferredModel']] == 'Separate · Flash'
+        assert other['windowModels']==['["second","second-flash"]']
+        assert 'excluded' not in str(catalog)
+        assert info['preferredModel'] not in other['models'] and other['preferredModel'] not in info['models']
         sid = client.call('create', provider='dsh', cwd=path)['id']
         client.call('send', id=sid, text='ask')
         permission = client.event('permission')['permission']
@@ -879,6 +908,7 @@ def check_desktop_models(binary, root, path):
         client.call('approve', id=sid, requestId=permission['id'], optionId='reject')
         assert client.event('done')['status'] == 'idle'
         client.call('delete', id=sid)
+    dataelem.unlink()
     acp = root / '.dsh/profiles/acp/cordis.patch.yml'
     acp.parent.mkdir(parents=True)
     acp.write_text('- id: agent-default-model\n')
@@ -1073,7 +1103,7 @@ def check_catalog(client, root):
     assert info['dsh']['models'] == ['small', 'large']
     windows = info['antigravity']['quotas']
     assert [q['remaining'] for q in windows] == [37.5, 0, 100] and windows[0]['reset'] > 4000000000
-    assert sorted((root/'catalog').read_text().splitlines()) == ['agy','dsh','qoder']
+    assert sorted((root/'catalog').read_text().splitlines()) == ['agy','dsh','dsh-desktop','qoder']
     assert not list(root.glob('lt-catalog-*'))
 
 
@@ -1200,7 +1230,7 @@ def check_questions(binary, root, path):
         done()
         history=call('history',id=sid)
         assert history['session']['draft']=='not sent' and history['messages'][-2]['text']=='Color?\nBlue'
-        for provider in ('qoder','antigravity','dsh'):
+        for provider in ('qoder','antigravity','dsh','dsh-desktop'):
             sid = call('create',provider=provider,cwd=cwd,model='large',mode='full-access')['id']
             q=ask('ask-form')
             assert q['form'] and [a['id'] for a in q['fields']]==['q0','q1','q2','q3','q4','q5']
@@ -1246,13 +1276,13 @@ def check_steering(binary, root, path):
         assert call('history',id=sid)['messages'][-1]['text']=='你好'
         call('delete',id=sid)
 
-    for provider in ('codex', 'dsh', 'qoder', 'antigravity', 'native', 'race'):
+    for provider in ('codex', 'dsh', 'dsh-desktop', 'qoder', 'antigravity', 'native', 'race'):
         if provider == 'native':
             (root/'native-steering').touch()
         with Service(binary, root, 'steer') as client:
             call = client.call
             harness = dict(native='dsh',race='codex').get(provider,provider)
-            opts = {} if harness=='codex' else dict(model='large',mode='' if harness=='dsh' else 'plan',
+            opts = {} if harness=='codex' else dict(model='large',mode='' if harness in ('dsh','dsh-desktop') else 'plan',
                                                      effort='' if harness=='qoder' else 'high')
             cwd = call('addDirectory', path=path)['path']
             sid = call('create', provider=harness, cwd=cwd, **opts)['id']
@@ -1295,6 +1325,7 @@ def check_model_defaults(binary):
         (root/'model-controls').touch()
         items = dict(dsh=dict(hidden=True, model='large', byModel=dict(large=dict(effort='high',context='64k',compact=False))),
                      codex=dict(hidden=False,model='configured',byModel=dict(configured=dict(context=65536,compact=48000))))
+        items = {'dsh-desktop':dict(items['dsh'],hidden=False), **items}
         def turn(client,sid):
             client.call('send',id=sid,text='revert')
             assert client.event('done')['status']=='idle',client.call('history',id=sid)['messages'][-1]
@@ -1359,6 +1390,7 @@ def check_startup_defaults(binary):
         model = '["deepseek-official","deepseek-flash"]'
         for provider, name, options in (
                 ('dsh', model, dict(autoCompact=True, compactPercent=77, windowTokens=400000)),
+                ('dsh-desktop', model, dict(autoCompact=False,windowTokens=128000)),
                 ('qoder', 'large', dict(windowTokens=400000)),
                 ('antigravity', 'large', dict(compactAt='0.5M'))):
             items[provider] = dict(model=name, hidden=False, byModel={name: options})
@@ -1369,7 +1401,11 @@ def check_startup_defaults(binary):
             assert launch['resumed']==resumed
             assert launch['threshold']==('0.5M' if provider=='antigravity' and not defaults else None)
             assert ('--context-window' in launch['args'])==(provider=='qoder' and not defaults)
-            if provider=='dsh' and not defaults:
+            if provider=='dsh-desktop' and not defaults:
+                model_layer, compact = launch['layers']
+                assert model_layer['config']['models'][0]['contextWindow']==128000
+                assert compact['config']['auto'] is False and 'thresholdRatio' not in compact['config']
+            elif provider=='dsh' and not defaults:
                 model_layer, compact = launch['layers']
                 assert model_layer['id']=='llm-deepseek'
                 entry, = model_layer['config']['models']
@@ -1395,7 +1431,7 @@ def check_startup_defaults(binary):
             client.call('harnessSettings',_host='local',revision=1,items={})
             for p,sid in chats.items():
                 turn(client,p,sid,resumed=True)
-                if p=='dsh':
+                if p in ('dsh','dsh-desktop'):
                     turn(client,p,sid,resumed=True,defaults=True,model='large')
                     turn(client,p,sid,resumed=True,model=model)
                 new=client.call('create',_host='local',cwd=cwd,provider=p,model='large')['id']
@@ -1562,7 +1598,7 @@ def check(binary, root):
             assert set(json.loads(payload)) <= {'models', 'modes', 'efforts', 'modelEfforts', 'modelLabels'}
     database.close()
     subprocess.run([sys.executable, '-B', Path(__file__).with_name('ai_collaboration_test.py'), binary], check=True, timeout=75)
-    print('AI service passed: Codex, DSH, Qoder and Antigravity sign-in, steering, ACP, shared memory, migration, SQLite, streams, approval, cancellation, recovery, pagination')
+    print('AI service passed: Codex, DSH, DSH Desktop, Qoder and Antigravity sign-in, steering, ACP, shared memory, migration, SQLite, streams, approval, cancellation, recovery, pagination')
 
 
 if __name__ == '__main__':

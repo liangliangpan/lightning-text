@@ -259,7 +259,9 @@ impl Client {
             if self.h == Qoder && key == "effort" {
                 continue;
             }
-            if key == "model" && self.h == Dsh && self.launch.overrides["windowTokens"].is_number()
+            if key == "model"
+                && self.h.is_dsh()
+                && self.launch.overrides["windowTokens"].is_number()
             {
                 continue; // A per-chat patch may narrow the API-key catalog.
             }
@@ -269,7 +271,7 @@ impl Client {
                 m.remove(name);
             }
         }
-        if !(self.h == Dsh && self.launch.overrides["windowTokens"].is_number())
+        if !(self.h.is_dsh() && self.launch.overrides["windowTokens"].is_number())
             && labels.as_object().is_some_and(|m| !m.is_empty())
         {
             info["modelLabels"] = labels;
