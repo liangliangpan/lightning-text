@@ -202,6 +202,19 @@ impl Client {
         self.discovered();
     }
     fn discovered(&mut self) {
+        let ok = if self.h == Codex {
+            self.info.borrow()["catalogAt"].is_number()
+        } else {
+            self.has_models()
+        };
+        self.end_discovery(if ok { "ready" } else { "empty" })
+    }
+    fn end_discovery(&mut self, status: &str) {
+        {
+            let mut info = self.info.borrow_mut();
+            info["probeStatus"] = status.into();
+            info["checkedAt"] = crate::workspace::now().into();
+        }
         self.busy = false;
         self.close();
         if let Some(inner) = self.owner.upgrade() {
@@ -259,6 +272,17 @@ impl Client {
         let method = method.as_str();
         let r = &msg["result"];
         let err = msg.get("error").filter(|e| !e.is_null());
+        if method == "initialize" && err.is_none() {
+            let mut info = self.info.borrow_mut();
+            if let Some(v) = transport::version_number(s(&r["agentInfo"]["version"]))
+                .or_else(|| transport::version_number(s(&r["userAgent"])))
+            {
+                info["version"] = v.into();
+            }
+            if self.h != Codex {
+                info["steering"] = json!(r["_meta"]["steering"]["supported"] == true);
+            }
+        }
         if matches!(method, "turn/steer" | "_session/steering") {
             if self.busy && !self.cancelled && self.steering == Some(number) {
                 self.steer_reply(r, err.is_some())
@@ -305,8 +329,8 @@ impl Client {
             }
         }
         if self.discovering {
-            if err.is_some() && matches!(method, "initialize" | "session/new") {
-                self.discovered()
+            if err.is_some() && matches!(method, "initialize" | "session/new" | "model/list") {
+                self.end_discovery("protocol")
             } else {
                 self.discover_reply(method, r)
             }
@@ -586,7 +610,11 @@ impl Client {
             return;
         }
         if self.discovering {
-            return self.discovered();
+            return self.end_discovery(if reason.contains("timed out") {
+                "timeout"
+            } else {
+                "disconnected"
+            });
         }
         if self.h == Agy && self.id.is_empty() {
             return self.login_complete(false);

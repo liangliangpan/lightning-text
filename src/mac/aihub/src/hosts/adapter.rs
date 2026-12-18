@@ -52,6 +52,7 @@ pub(crate) struct Adapter {
 #[derive(Default)]
 struct Cache {
     ready: bool,
+    subscribed: bool,
     // Directory records only, no transcript or provider persistence handles.
     sessions: HashMap<String, V>,
     drafts: HashMap<String, String>,
@@ -136,9 +137,15 @@ impl Cache {
         }
         let status = if pending.iter().any(timeline::blocking) {
             "waiting"
+        } else if let Some(s @ ("interrupted" | "queued")) =
+            a["labels"]["lightningtext.status"].as_str()
+        {
+            s
         } else {
             match text(&a["status"]) {
-                "running" | "starting" | "waiting" | "queued" => "running",
+                "running" | "starting" | "waiting" => "running",
+                "queued" => "queued",
+                "interrupted" | "cancelled" => "interrupted",
                 "error" | "failed" => "error",
                 _ => "idle",
             }
@@ -278,6 +285,20 @@ impl Adapter {
         self.cache.borrow_mut().providers = providers(&reply["entries"]);
         Ok(())
     }
+    async fn subscribe_agents(&self) -> Res<()> {
+        if !self.cache.borrow().subscribed {
+            self.directory(true).await?;
+            self.cache.borrow_mut().subscribed = true;
+        }
+        Ok(())
+    }
+    pub(super) async fn activity(&self) -> Res<V> {
+        let _guard = self.init.lock().await;
+        self.subscribe_agents().await?;
+        Ok(crate::workspace::task_sessions(
+            self.cache.borrow().sessions.values(),
+        ))
+    }
     async fn load(&self) -> Res<()> {
         let _guard = self.init.lock().await;
         if self.cache.borrow().ready {
@@ -286,7 +307,7 @@ impl Adapter {
         // Run independent directory reads together. Keep subscriptions on this
         // connection so searches and ordinary UI refreshes are entirely local.
         tokio::try_join!(
-            self.directory(true),
+            self.subscribe_agents(),
             self.directory(false),
             self.projects(),
             self.load_providers()
@@ -383,8 +404,41 @@ impl Adapter {
         let mut c = self.cache.borrow_mut();
         match kind {
             "agent_update" if p["kind"] == "remove" => c.remove(id),
-            "agent_update" => c.snapshot(&p["agent"]),
-            "agent_status" => c.snapshot(&p["info"]),
+            "agent_update" | "agent_status" => {
+                let agent = if kind == "agent_update" {
+                    &p["agent"]
+                } else {
+                    &p["info"]
+                };
+                let id = text(&agent["id"]);
+                let alert = |s: &V| {
+                    if s["archived"] == true {
+                        return "";
+                    }
+                    if s["asking"] == true {
+                        return "question";
+                    }
+                    if s["status"] == "waiting" {
+                        return "approval";
+                    }
+                    if s["unread"].as_u64().unwrap_or(0) > 0 {
+                        return match text(&s["status"]) {
+                            "idle" => "finished",
+                            "error" => "failed",
+                            _ => "",
+                        };
+                    }
+                    ""
+                };
+                let previous = c.sessions.get(id).map(alert);
+                c.snapshot(agent);
+                if let Some(next) = c.sessions.get(id).map(alert) {
+                    if !next.is_empty() && previous.is_some_and(|v| v != next) {
+                        self.client
+                            .emit(json!({"type":"taskAlert","kind":next,"id":id}));
+                    }
+                }
+            }
             "agent_deleted" => c.remove(id),
             "agent_archived" => {
                 if let Some(row) = c.sessions.get_mut(id) {

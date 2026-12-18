@@ -47,7 +47,10 @@ impl Client {
         let current = HOSTS.with(|m| {
             let slot = m.borrow();
             let Some(h) = slot.as_ref() else { return false };
-            h.config["active"] == self.0.id
+            // Inactive hosts may invalidate the task overview, never forward chat content.
+            (event["type"] == "state"
+                || event["type"] == "taskAlert"
+                || h.config["active"] == self.0.id)
                 && h.links
                     .get(&self.0.id)
                     .and_then(|l| l.client.as_ref())
@@ -355,6 +358,25 @@ pub fn manage(action: &str, o: &V) -> Res<V> {
         }
         guard.as_mut().unwrap().manage(action, o)
     })
+}
+
+/// Read-only aggregate projection. Never bypass destination() for workspace actions.
+pub async fn activity(id: &str) -> Res<V> {
+    if id == LOCAL {
+        return crate::with_hub(|ws| ws.activity());
+    }
+    let adapter = HOSTS
+        .with(|slot| {
+            slot.borrow()
+                .as_ref()?
+                .links
+                .get(id)
+                .filter(|l| l.status == "connected")?
+                .adapter
+                .clone()
+        })
+        .ok_or(OFFLINE)?;
+    adapter.activity().await
 }
 
 pub fn destination(opts: &V) -> Res<Option<Rc<Adapter>>> {

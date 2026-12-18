@@ -217,7 +217,9 @@ const harnessPrefs = (() => {
     toggle.onchange=()=>{pref.hidden=!toggle.checked}
     const show=el('label','',toggleLabel)
     show.append(toggle)
-    header.append(harnessIcon(p.id),el('strong','',p.name),show)
+    const health=button('bars',t('Diagnostics','诊断')+' · '+p.name,()=>diagnose(p.id))
+    health.className='diagnose'
+    header.append(harnessIcon(p.id),el('strong','',p.name),health,show)
     const fields=el('section','harnessFields')
     const model=field(fields,'model',t('Default model','默认模型'))
     const effort=field(fields,'effort',t('Reasoning effort','思考强度'))
@@ -248,6 +250,7 @@ const harnessPrefs = (() => {
   }
   function render(force=false) {
     if (!draft || !dialog().open || saving) return
+    $('diagnostics')?.update()
     const signature=JSON.stringify([LT.locale,providers.map(p=>[p.id,p.name,p.models,p.modelLabels,p.modelEfforts,p.efforts,p.modelControls,p.windowModels,p.preferredModel,p.discovering])])
     if (!force && shape===signature) return
     shape=signature
@@ -383,5 +386,84 @@ const harnessPrefs = (() => {
       $('harnessList').replaceChildren()
     }
   }
-  return {bind,language,render,receive,displayed,reset,preferred,apply,pick,fresh}
+  return {bind,language,render,receive,displayed,reset,preferred,apply,pick,fresh,
+    defaults(p) {
+      const model=preferred(p), effort=own(prefs(p)?.byModel,model)?.effort
+      return {model,effort:effort && levels(p,model).includes(effort) ? effort : ''}
+    }}
 })()
+
+// The health view reads the last handshake. Only Test starts a fresh probe.
+// It never dispatches a prompt or stores the diagnostic output in a chat.
+async function diagnose(id) {
+  const remote=isRemoteHost(), epoch=hostEpoch
+  const sheet=el('dialog','reviewSheet'), fields=el('dl'), bar=el('footer')
+  sheet.id='diagnostics'
+  const head=el('strong'), note=el('p')
+  const close=button(null,t('Done','完成'),()=>sheet.close(),true)
+  const test=button('refresh',remote?t('Refresh host','刷新主机'):t('Test connection','测试连接'),()=>load(true),true)
+  test.className='primary'
+  bar.append(close,test)
+  sheet.append(head,fields,note,bar)
+  document.body.append(sheet)
+  sheet.onclose=()=>sheet.remove()
+  sheet.showModal()
+  let details={}, checking=false, error=''
+  function line(k,v) { fields.append(el('dt','',k),el('dd','',String(v))) }
+  const when=stamp=>stamp ? new Date(stamp*1000).toLocaleString() : '—'
+  const unknown=t('Not reported','未报告')
+  sheet.update=()=>{
+    const p=providers.find(p=>p.id===id)
+    fields.replaceChildren()
+    head.textContent=(p?.name||id)+' · '+t('Diagnostics','诊断')
+    sheet.setAttribute('aria-label',head.textContent)
+    if (!p) { note.textContent=word('AI_PROVIDER_UNAVAILABLE');test.disabled=true;return }
+    const d=details.provider
+    const info=d && (d.checkedAt||0)>(p.checkedAt||0) ? {...p,...d} : p
+    const auth=info.signedIn
+    const status={ready:t('Connected','连接成功'),launch:t('Launch failed','启动失败'),timeout:t('Timed out','连接超时'),
+      empty:t('No models returned','没有返回模型'),disconnected:t('CLI disconnected','CLI 已断开'),
+      protocol:t('Handshake or model request failed','握手或模型请求失败')}
+    const waiting=checking || info.discovering || info.checkingLogin
+    test.disabled=waiting
+    line(t('Host','主机'),hosts.name(hosts.current()))
+    if (!remote) {
+      line(t('Source','来源'),details.path ? (details.bundled?t('Desktop app','桌面应用'):t('Standalone CLI','独立 CLI')) : '—')
+      line('CLI',details.path||'—')
+      line(t('Version','版本'),details.provider?.version||p.version||unknown)
+      line(t('Connection','连接'),waiting?t('Checking…','检测中…'):status[info.probeStatus]||unknown)
+      line(t('Last check','最近检测'),when(info.checkedAt))
+      line(t('Authentication','授权'),auth===true?t('Signed in','已登录'):auth===false?t('Sign-in required','需要登录'):unknown)
+    }
+    const m=prefsModel(p), opts=p.modelControls?.[m]
+    line(t('Models','模型'),(p.models?.length||0)+' · '+(p.modelLabels?.[m]||m||t('Harness default','跟随 Harness')))
+    line('Full Access',p.fullAccessMode||unknown)
+    line('Steer',remote?unknown:id==='codex'||p.steering?t('Native','原生追加'):p.steering===false?t('Stop and continue','中断后续聊'):unknown)
+    const dsh=id==='dsh'||id==='dsh-desktop'
+    if (!remote) {
+      line(t('Context override','上下文配置'),opts?.context?'ACP':id==='codex'?'Codex':id==='qoder'?'--context-window':
+        dsh && p.windowModels?.includes(m)?'--patch':unknown)
+      line(t('Compaction','自动压缩'),opts?.compact?'ACP':dsh?'--patch':id==='codex'?'Codex':id==='antigravity'?'AGY_CLI_AUTO_COMPACT_OVERRIDE':unknown)
+      const quotas=activeQuotas(info)
+      line(t('Quota remaining','剩余额度'),quotas.map(q=>q.label+' '+Math.round(q.remaining)+'%').join(' · ')||unknown)
+      if (info.quotaAt) line(t('Quota updated','额度更新'),when(info.quotaAt))
+    }
+    note.textContent=error || (remote?t('Capabilities reported by this host.','仅显示远端主机公布的能力。'):
+      auth===false?t('Sign in with the harness, then test again.','请先登录对应 Harness，再测试连接。'):
+      info.probeStatus && info.probeStatus!=='ready' && !waiting ? t('Check the CLI path and sign-in. Cached models may still appear.',
+      '请检查 CLI 路径和登录状态。列表中可能仍有缓存模型。'):
+      t('Test checks the CLI and model catalog without sending a prompt. Configuration methods do not confirm the effective token limit.',
+        '测试仅检测 CLI 和模型目录，不发送消息。配置方式不代表模型实际可用窗口。'))
+  }
+  function prefsModel(p) {return harnessPrefs.preferred(p)||p.preferredModel||p.currentModel||''}
+  async function load(run) {
+    checking=true;error='';sheet.update()
+    try {
+      if (!remote && !continuity) throw Error('AI_RESTART_REQUIRED')
+      if (!remote) details=await api('stats',{diagnose:id,test:run})
+      if (run && sheet.open && epoch===hostEpoch) await refreshStats(remote)
+    } catch(e) {error=word(e.message)}
+    finally {checking=false;if (sheet.open && epoch===hostEpoch) sheet.update()}
+  }
+  await load(false)
+}

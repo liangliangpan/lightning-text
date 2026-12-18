@@ -12,6 +12,7 @@
   <script defer src="harnesses.js"></script>
   <script defer src="picker.js"></script>
   <script defer src="questions.js"></script>
+  <script defer src="continuity.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body hidden>
@@ -27,6 +28,7 @@
       <button data-bucket="waiting"><span></span><b>0</b></button>
       <button data-bucket="running"><span></span><b>0</b></button>
       <button data-bucket="review"><span></span><b>0</b></button>
+      <button data-bucket="blocked" hidden><span></span><em></em></button>
       <div id="taskMenu" role="menu" hidden></div>
     </section>
     <label id="searchBox" class="search" data-icon="search" hidden><input id="search" type="search" autocomplete="off"></label>
@@ -86,6 +88,7 @@
     </section>
     <footer class="column">
       <button id="latest" data-icon="down" data-tip="latest" hidden></button>
+      <section id="recovery" hidden></section>
       <div id="permission" hidden></div>
       <div id="composer">
         <div id="contexts"></div>

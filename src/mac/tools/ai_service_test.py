@@ -163,6 +163,8 @@ def fake_codex():
                 if prompt=='ask-mixed':
                     emit(id='approval',method='item/commandExecution/requestApproval',params=dict(**item,command='echo mixed'))
                 continue
+            if prompt=='portable-recovery':
+                assert not resumed and 'reviewed notes' in blocks[0]['text']
             if prompt.startswith('branch-'):
                 prior = request['params']['input'][0]['text']
                 if prompt == 'branch-native':
@@ -459,6 +461,13 @@ def fake_acp(agy=False):
                 else:
                     assert selected['mode'] == ('yolo' if prompt == 'full' else 'plan')
                 chunk('verified ' + prompt)
+                emit(id=key, result=dict(stopReason='end_turn'))
+                continue
+            if prompt=='transfer':
+                prior = params['prompt'][0]['text']
+                assert 'edited shared text' in prior and 'branch-marker' not in prior
+                assert os.getenv('DSH_PERMISSION_MODE')=='danger-full-access'
+                chunk('handoff received')
                 emit(id=key, result=dict(stopReason='end_turn'))
                 continue
             if agy:
@@ -1073,6 +1082,35 @@ def check_branches(binary, root, path):
         source = call('create',provider='codex',cwd=folder,groupId=group,title='Origin')['id']
         call('send', id=source, text='branch-marker',mode='full-access')
         first = client.event('done')['forkableSeq']
+        detached=call('create',provider='codex',cwd=folder,title='Portable')['id']
+        call('send',id=detached,text='approve')
+        client.event('permission')
+        call('cancel',id=detached)
+        assert client.event('done')['status']=='interrupted'
+        through=call('history',id=detached)['messages'][-1]['seq']
+        call('send',id=detached,text='portable-recovery',recovery={'through':through,'context':'reviewed notes'})
+        assert client.event('done')['status']=='idle'
+        assert call('history',id=detached)['messages'][-1]['text']=='你好'
+        call('delete',id=detached)
+        full = call('fork',id=source,seq=first,title='Full')['id']
+        assert call('history',id=full)['session']['mode']=='full-access'
+        call('delete',id=full)
+        call('stats',diagnose='missing',test=True,error='AI_PROVIDER_UNAVAILABLE')
+        for name in ['codex','dsh','dsh-desktop','qoder','antigravity']:
+            report=call('stats',diagnose=name)
+            assert report['provider']['id']==name and report['path'].startswith(str(root))
+            assert report['bundled']==(name in ['dsh','dsh-desktop'])
+            assert 'DEMO_KEY' not in str(report) and 'password' not in str(report)
+        call('fork',id=source,seq=first,title='Bad',provider='missing',handoff='test',error='AI_PROVIDER_UNAVAILABLE')
+        call('fork',id=source,seq=first,title='Empty',provider='dsh',handoff=' ',error='AI_INVALID_REQUEST')
+        other = call('fork',id=source,seq=first,title='Next',provider='dsh',model='large',effort='high',handoff='edited shared text')['id']
+        hand = call('history',id=other)
+        assert hand['session']['mode']=='full-access' and hand['session']['provider']=='dsh'
+        assert hand['session']['cwd']==folder and hand['session']['groupId']==group
+        assert [m['text'] for m in hand['messages']]==['edited shared text'] and 'branch-marker' not in str(hand)
+        call('send',id=other,text='transfer')
+        assert client.event('done')['status']=='idle',call('history',id=other)['messages'][-1]
+        call('delete',id=other)
         call('send', id=source, text='branch-later',mode='workspace-write')
         later = client.event('done')['forkableSeq']
         call('update',id=source,draft='unsent',pinned=True,archived=True)
@@ -1087,10 +1125,10 @@ def check_branches(binary, root, path):
         before = call('history',id=source)
         result = call('fork',id=source,seq=first,title='Branch')
         branch = result['id']
-        assert branch != source and result['resetAccess']
+        assert branch != source
         page = call('history',id=branch)
         s = page['session']
-        assert not s['mode'] and not s['draft'] and not s['pinned'] and not s['archived'] and not s['team']
+        assert s['mode']=='workspace-write' and not s['draft'] and not s['pinned'] and not s['archived'] and not s['team']
         assert s['groupId']==group and s['cwd']==folder and s['forkSource']==source and s['status']=='idle'
         assert s['model']=='configured' and s['effort']=='high' and s['provider']=='codex'
         assert [m['text'] for m in page['messages']] == ['branch-marker','你好']
@@ -1598,10 +1636,19 @@ def check(binary, root):
         assert 'quotas' not in codex and codex['memory'] == 0
         assert 'permission' not in call('history', id=sid)
         call('deleteGroup', id=group)
-        call('send', id=sid, text='Resume')
+        through=call('history',id=sid)['messages'][-1]['seq']
+        brief=call('history',id=sid,brief=True)
+        assert brief['native'] and brief['status']=='interrupted' and brief['messages'][-1]['seq']==through
+        assert 'nativeId' not in brief and not any(m['seq']>=through for m in call('history',id=sid,brief=True,before=through)['messages'])
+        assert state['sessions'][0]['unread']==through
+        call('update',id=sid,draft='preserved draft')
+        call('send',id=sid,text='Outdated',recovery={'through':through-1},error='AI_RECOVERY_STALE')
+        call('send', id=sid, text='Resume',recovery={'through':through})
         assert client.event('done')['status'] == 'idle'
         page = call('history', id=sid, limit=1)
         assert page['more'] and page['messages'][0]['text'] == '续好'
+        assert page['session']['draft']=='preserved draft'
+        call('send',id=sid,text='Stale',recovery={'through':through},error='AI_RECOVERY_STALE')
         assert 'groupId' not in page['session']
         call('send', id=sid, text='large')
         assert client.event('done')['status'] == 'idle'

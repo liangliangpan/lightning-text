@@ -313,6 +313,9 @@ impl<'a> Session<'a> {
         if !text(&row["team"]).is_empty() {
             snapshot["labels"] = json!({"lightningtext.team":"true"});
         }
+        if matches!(text(&row["status"]), "queued" | "interrupted") {
+            snapshot["labels"]["lightningtext.status"] = row["status"].clone();
+        }
         if let Some(tokens) = usage(row) {
             snapshot["lastUsage"] = tokens;
         }

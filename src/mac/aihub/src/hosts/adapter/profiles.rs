@@ -136,6 +136,11 @@ impl Adapter {
         }
         let cwd = required(&o["cwd"])?;
         let provider = required(&o["provider"])?;
+        let draft = if o.get("draft").is_none() {
+            String::new()
+        } else {
+            crate::workspace::content(&o, "draft")?
+        };
         self.load().await?;
         let profile = if !o["leadAgent"].is_null() || !o["profileRevision"].is_null() {
             let id = required(&o["leadAgent"]).map_err(|_| PROFILE_CHANGED)?;
@@ -203,6 +208,9 @@ impl Adapter {
         {
             let mut c = self.cache.borrow_mut();
             c.snapshot(agent);
+            if !draft.is_empty() {
+                c.drafts.insert(id.to_owned(), draft);
+            }
             if let Some(s) = c.sessions.get_mut(id) {
                 s["profileName"] = text(&profile["name"]).into();
             }

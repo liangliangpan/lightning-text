@@ -44,7 +44,7 @@ pub struct AgentTask {
     pub parent: String,
     agent: V,
     text: Rc<str>,
-    started: bool,
+    pub(crate) started: bool,
     reason: Option<String>,
     folder: String,
     waiters: HashMap<String, Waiter>,

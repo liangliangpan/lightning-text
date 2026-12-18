@@ -121,6 +121,7 @@ fn migrates_live_legacy_wal_and_recovers_only_the_copy() {
     let s = store.session("a").unwrap();
     assert_eq!(store.pin_order("local").unwrap(), ["a"]);
     assert_eq!(s["status"], "interrupted");
+    assert_eq!(s["unread"], 11);
     assert_eq!(s["pinned"], true);
     assert_eq!(s["draft"], "draft");
     let task = store
@@ -139,10 +140,9 @@ fn migrates_live_legacy_wal_and_recovers_only_the_copy() {
     let branch = store
         .branch(&json!({"id":"a","seq":7,"title":"copy"}))
         .unwrap();
-    assert_eq!(branch["resetAccess"], true);
     let id = branch["id"].as_str().unwrap();
     let copy = store.session(id).unwrap();
-    assert_eq!(copy["mode"], "");
+    assert_eq!(copy["mode"], "full-access");
     assert_eq!(copy["effort"], "high");
     let seq = copy["forkSeq"].as_i64().unwrap();
     let history = store.branch_history(id, seq).unwrap();

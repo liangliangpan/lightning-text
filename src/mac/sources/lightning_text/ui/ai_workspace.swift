@@ -178,9 +178,22 @@ final class AIWorkspace {
             }
             let type = event["type"] as? String
             let loginFinished = type.map { logins.remove($0) != nil } ?? false
+            if let kind = AINotifications.kind(event), AINotifications.enabled,
+               let id = event["id"] as? String {
+                let source = event["_host"] as? String ?? "local"
+                if !pages.allObjects.contains(where: { $0.isViewingAI(source, id) }) {
+                    AINotifications.shared.deliver(kind, host: source, id: id)
+                }
+            }
+            if type == "taskAlert" { return }
             broadcast(event)
             if type == "done" || loginFinished { releaseIfUnused() }
         }
+    }
+
+    func openNotice(_ source: String, _ id: String) {
+        guard let editor = pages.allObjects.first(where: { $0.window?.isKeyWindow == true }) ?? pages.allObjects.first else { return }
+        editor.focusAI(source, id)
     }
 
     private func broadcast(_ event: Object) {
@@ -225,7 +238,7 @@ final class AIWorkspace {
             }
         }
         switch action {
-        case "movePin", "harnessSettings", "schedule", "hostList", "hostAdd", "hostEdit", "hostRename", "hostReconnect", "hostDelete", "hostSwitch", "addDirectory",
+        case "movePin", "harnessSettings", "schedule", "hostList", "hostTasks", "hostAdd", "hostEdit", "hostRename", "hostReconnect", "hostDelete", "hostSwitch", "addDirectory",
              "agentList", "agentSave", "agentDelete", "agentLimits", "team", "agentRun", "taskList", "promoteTask",
              "workspaceArchives", "restoreWorkspace", "deleteWorkspace",
              "serviceSettings", "remoteStart", "remoteStatus", "remoteStop", "remoteForget",

@@ -4,11 +4,11 @@ const $ = id => document.getElementById(id)
 // Capture the visible host at dispatch. Discard late replies, including a
 // previous connection to the same server, before they can modify the page.
 let pageHost = 'local', hostEpoch = 0, hostOnline = false, initialized = false
-let profileSupport = true
+let profileSupport = true, continuity = false
 const isRemoteHost = () => pageHost !== 'local'
 const hostDrafts = new Map()
 async function api(action, options = {}) {
-  const global = action.startsWith('host') || ['paneWidth','usageCollapsed','adjustFont','recall'].includes(action)
+  const global = action.startsWith('host') || ['paneWidth','usageCollapsed','taskScope','taskNotifications','adjustFont','recall'].includes(action)
   const epoch = hostEpoch
   if (!global) options = {...options,_host:pageHost}
   for (const key in options) if (options[key] === undefined) delete options[key]
@@ -29,6 +29,11 @@ const words = {
   AI_HOST_PROTOCOL:['Cannot load this Paseo host. Check the server version.','无法载入此 Host，请检查 Paseo 服务端版本。'],
   AI_HOST_TIMEOUT:['The Host did not respond in time.','Host 响应超时。'],
   fork:['Branch chat from here','从此处分支对话'],
+  AI_NOTIFICATIONS_DENIED:['Allow notifications for LightningText in System Settings.','请在系统设置中允许 LightningText 发送通知。'],
+  AI_RESTART_REQUIRED:['Restart the older AI Hub service to use this feature.','请先重启旧版 AI Hub 后台服务。'],
+  AI_MODE_UNAVAILABLE:['This host has no matching restricted access mode.','此主机未提供匹配的受限权限模式。'],
+  AI_RECOVERY_STALE:['Task changed. Check its latest state before continuing.','任务已变化，请查看最新状态后再继续。'],
+  AI_FULL_ACCESS_UNAVAILABLE:['This harness does not advertise Full Access.','当前 Harness 未报告完全访问能力。'],
   AI_BRANCH_TOO_LARGE:['Branch history exceeds the transfer limit. Nothing was sent.','分支历史超过传输上限，未发送消息。'],
   start:['New chat','新对话'], newGroup:['New group','新建分组'], search:['Search conversations','搜索会话'],
   conversations:['Conversations','会话列表'],
@@ -62,7 +67,7 @@ const words = {
   remember:['Save to global memory','记入全局记忆'],
   MEMORY_CONFLICT:['Save your memory edits first.','请先保存尚未完成的记忆编辑。'],
   AI_MEMORY_ERROR:['Check memory files. Use regular UTF-8 files up to 64 KiB.','请检查记忆文件，需为不超过 64 KiB 的 UTF-8 普通文件。'],
-  AI_RESUME_UNAVAILABLE:['This child session cannot resume.','该子会话无法继续。'],
+  AI_RESUME_UNAVAILABLE:['Cannot resume this session. Use a history summary instead.','无法续接此会话，请使用历史摘要继续。'],
   AI_COLLAB_DENIED:['Delegation is not allowed for this session.','该会话未授权此协作任务。'],
   AI_AGENT_EXISTS:['Choose a different agent name.','智能体名称已存在，请更换名称。'],
   AI_ARCHIVE_STALE:['The workspace archive has changed. Reopen the list and try again.','工作区归档已变更，请重新打开列表后重试。'],
@@ -423,7 +428,7 @@ const taskSummary = (() => {
   const root=$('taskSummary'), menu=$('taskMenu')
   const tabs=[...root.querySelectorAll('[data-bucket]')]
   let active, unfiltered, buckets, signature
-  const labels=()=>[t('Waiting','待回答'),t('Running','运行中'),t('Review','待查看')]
+  const labels=()=>[t('Waiting','待回答'),t('Running','运行中'),t('Review','待查看'),t('Approval / queued','待授权 / 排队')]
   function close(focus=false) {
     if (!active) return
     active.setAttribute('aria-expanded','false')
@@ -433,11 +438,14 @@ const taskSummary = (() => {
     menu.hidden=true
     menu.replaceChildren()
   }
-  async function activate(id) {
-    if (!active || loading || submitting || !hostOnline) return
-    const row=buckets[active.dataset.bucket].find(s=>s.id===id)
+  const sources=taskSources(render)
+  async function activate(id,host) {
+    if (!active || loading || submitting) return
+    const row=buckets[active.dataset.bucket].find(s=>s.id===id && (s.host||pageHost)===host)
     if (!row) return
     close()
+    if (host!==pageHost) return sources.activate(host,id)
+    if (!hostOnline) return
     const epoch=hostEpoch
     if ($('search').value) {
       toggleSearch(false)
@@ -448,32 +456,38 @@ const taskSummary = (() => {
     collapsed.delete(row.groupId?'g'+row.groupId:row.cwd)
     await openSession(id)
     if (epoch!==hostEpoch || current?.id!==id) return
+    if (row.childRequest && !isRemoteHost()) crew.showTask(row.childRequest)
     renderSessions()
     $('sessions').querySelector('.row.active')?.scrollIntoView({block:'nearest'})
   }
   function draw() {
     const rows=buckets[active.dataset.bucket]
     const label=active.querySelector('span').textContent
-    const next=JSON.stringify([label,current?.id,rows.map(s=>[s.id,s.title,s.provider,s.cwd,s.groupId,s.status,s.teamed,s.jobs])])
+    const next=JSON.stringify([label,current?.id,sources.key(),rows.map(s=>[s.host,s.id,s.title,s.provider,s.cwd,s.groupId,s.status,s.teamed,s.jobs,s.queuedOnly,s.childRequest])])
     if (signature===next) return
     signature=next
-    const focused=menu.contains(document.activeElement), id=document.activeElement?.dataset.id
+    const focused=menu.contains(document.activeElement), id=document.activeElement?.dataset.key
     const scroll=menu.scrollTop
     const body=document.createDocumentFragment()
     body.append(el('strong','',label+' · '+rows.length))
+    sources.scopeControl(body)
     if (!rows.length) body.append(el('p','',t('No tasks here','暂无任务')))
     const workspace=new Map(groups.map(g=>[g.id,g.name]))
     for (const s of rows) {
       const title=s.title||s.provider
-      const item=button('',title,()=>activate(s.id))
+      const host=s.host||pageHost, origin=hosts.online().find(h=>h.id===host)
+      const item=button('',title,()=>activate(s.id,host))
+      item.dataset.host=host
+      item.dataset.key=JSON.stringify([host,s.id])
       item.dataset.id=s.id
       item.setAttribute('role','menuitem')
-      item.setAttribute('aria-current',String(s.id===current?.id))
+      item.setAttribute('aria-current',String(host===pageHost && s.id===current?.id))
       item.tabIndex=-1
       const glyph=sessionIcon(s)
       const text=el('span')
-      const detail=[workspace.get(s.groupId)||folderLabel(s.cwd||''),providers.find(p=>p.id===s.provider)?.name||s.provider,
-        s.status==='waiting' && !s.asking ? t('Approval','待授权') : ''].filter(Boolean).join(' · ')
+      const detail=[sources.multiple() && origin && hosts.name(origin),taskLabel(s),
+        (host===pageHost && workspace.get(s.groupId))||folderLabel(s.cwd||''),providers.find(p=>p.id===s.provider)?.name||s.provider
+      ].filter(Boolean).join(' · ')
       text.append(el('b','',title),el('small','',detail))
       tip(item,title+' · '+detail)
       item.append(glyph,text)
@@ -482,22 +496,29 @@ const taskSummary = (() => {
     menu.setAttribute('aria-label',label)
     menu.replaceChildren(body)
     menu.scrollTop=scroll
-    if (focused) ([...menu.querySelectorAll('button')].find(b=>b.dataset.id===id)||menu.querySelector('button')||active).focus({preventScroll:true})
+    if (focused) ([...menu.querySelectorAll('button')].find(b=>b.dataset.key===id)||menu.querySelector('button')||active).focus({preventScroll:true})
   }
   function render() {
-    buckets={waiting:[],running:[],review:[]}
-    for (const s of unfiltered||sessions) {
+    buckets={waiting:[],running:[],review:[],blocked:[]}
+    for (const s of sources.rows(unfiltered||sessions)) {
       if (s.archived) continue
       if (s.asking) buckets.waiting.push(s)
-      else if (busy(s) || s.status==='queued' || s.jobs) buckets.running.push(s)
+      else if (s.status==='waiting' || queuedTask(s) || s.childRequest) buckets.blocked.push(s)
+      else if (busy(s) || s.jobs) buckets.running.push(s)
       else if (s.unread) buckets.review.push(s)
     }
     const names=labels()
     tabs.forEach((b,i)=>{
       const rows=buckets[b.dataset.bucket]
-      if (unfiltered) rows.sort((a,b)=>b.updated-a.updated)
-      const count=String(rows.length)
-      const label=b.querySelector('span'), number=b.querySelector('b')
+      if (unfiltered || sources.multiple()) rows.sort((a,b)=>b.updated-a.updated)
+      if (b.dataset.bucket==='blocked') {
+        b.hidden=!rows.length
+        if (b.hidden && b===active) close()
+        const queued=rows.filter(queuedTask).length
+        names[i]=[rows.length>queued && t('Approval ','待授权 ')+(rows.length-queued),queued && t('Queued ','排队中 ')+queued].filter(Boolean).join(' · ')
+      }
+      const count=b.dataset.bucket==='blocked' ? '›' : String(rows.length)
+      const label=b.querySelector('span'), number=b.querySelector('b,em')
       if (label.textContent!==names[i]) label.textContent=names[i]
       if (number.textContent!==count) number.textContent=count
     })
@@ -535,7 +556,7 @@ const taskSummary = (() => {
     document.addEventListener('pointerdown',e=>{ if (!root.contains(e.target)) close() })
     window.addEventListener('blur',()=>close())
   }
-  return {bind,render,close,source:rows=>{unfiltered=rows}}
+  return {bind,render,close,sources,source:rows=>{unfiltered=rows}}
 })()
 function renderSessions() {
   taskSummary.render()
@@ -640,9 +661,14 @@ function renderSessions() {
         open.prepend(mark)
         open.title = t('Question','待回答')+' · '+open.title
         open.setAttribute('aria-label',t('Question','待回答')+' · '+s.title)
+      } else if (['waiting','queued','interrupted','error'].includes(s.status) || s.childRequest || s.queuedOnly) {
+        const mark=el('i','stateMark '+s.status,queuedTask(s) ? '…' : s.status==='error' ? '!' : 'Ⅱ')
+        mark.setAttribute('aria-hidden','true')
+        open.prepend(mark)
+        open.title=taskLabel(s)+' · '+open.title
+        open.setAttribute('aria-label',taskLabel(s)+' · '+s.title)
       } else if (busy(s) || s.jobs || s.unread) {
-        const status = busy(s) || s.jobs ? s.status === 'waiting' ? t('Waiting for approval','等待授权') : t('Working','运行中')
-          : s.status === 'error' ? t('Unread error','未读错误') : t('Unread reply','未读回复')
+        const status = busy(s) || s.jobs ? t('Working','运行中') : t('Unread reply','未读回复')
         const mark = el('i',(busy(s) || s.jobs ? 'spinner ' : 'dot unread ')+s.status)
         mark.setAttribute('aria-hidden','true')
         open.prepend(mark)
@@ -967,6 +993,7 @@ function controls() {
   if (attachments.length) updateAttachmentLabels()
   $('newSession').disabled = $('compactNew').disabled = lock
   updateProgress()
+  renderRecovery()
   $('stopTurn').hidden = !running
   $('stopTurn').disabled = lock
   tip($('send'),running ? t('Steer current task','追加指令') : word('send'))
@@ -980,7 +1007,7 @@ function controls() {
     : providers.length && !choices.length ? t('Show a harness in Harness preferences to start a chat.','请在「Harness 设置」中显示至少一个 Harness 后再开始对话。')
     : t('Install a supported CLI, then refresh usage.','安装受支持的 CLI 后，请刷新用量。'))
     : !selected.cwd ? t('Choose a working directory to begin','请先选择工作目录')
-      : current?.status === 'interrupted' ? t('Interrupted · Send again to continue','已中断，可重新发送')
+      : current?.status === 'interrupted' ? t('Interrupted · Review progress before continuing','已中断，请核对进度后继续')
         : t('Enter to send · Shift + Enter for a new line','回车发送 · Shift + 回车换行')
   crew.renderTeam()
   canSend()
@@ -1001,6 +1028,7 @@ async function refresh() {
   harnessPrefs.receive(state.harnessSettings)
   ;({groups,sessions,providers,directories} = state)
   taskSummary.source(state.taskSessions)
+  continuity = !isRemoteHost() && state.continuity===true
   profileSupport = !isRemoteHost() || !!state.agentProfiles
   defaultDirectory = state.defaultDirectory || ''
   if (!current && isRemoteHost() && selected.cwd && !directories.includes(selected.cwd)) selected.cwd = defaultDirectory
@@ -1082,7 +1110,7 @@ function steps(m, prior) {
   if (plan) title += ' '+lines.filter(s=>s.startsWith('✓')).length+'/'+lines.length
   if (failed) title += t(' · Failed',' · 有失败')
   const detail = plan ? lines.find(s=>s.startsWith('›'))?.slice(2) || last.slice(2) : summary ? last : toolLabel(last)
-  head.append(icon(plan ? 'check' : summary ? 'star' : 'code'),el('strong',failed ? 'error' : '',title),
+  head.append(icon(plan ? 'check' : summary ? 'star' : 'code'),el('strong','',title),
     el('span','',detail),icon('next'))
   box.append(head,el('div','plain',plan || summary ? m.text : lines.map(toolLabel).join('\n')))
   box.open = prior?.querySelector('details')?.open ?? false
@@ -1124,33 +1152,54 @@ function messageNode(m,streaming,prior) {
     if (Number.isFinite(m.sentAt)) meta.append(messageTime(m.sentAt))
     meta.append(...actions(m.text,'user'))
     node.append(el('div','userBubble',m.text),meta)
+  } else if (m.role==='handoff') {
+    const box=el('details')
+    node.classList.add('steps')
+    box.append(el('summary','',t('Shared context','交接内容')),el('div','plain',m.text))
+    node.append(box)
+    branchMarker(node)
   } else if (['tool','summary','plan'].includes(m.role)) {
     node.classList.add('steps')
     node.append(steps(m,prior))
   } else node.textContent = m.text
   return node
 }
-async function forkChat(seq) {
-  if (loading || submitting || !current || !messages.get(seq)?.forkable) return
-  const id = current.id
+async function forkChat(seq,transfer={}) {
+  if (loading || submitting || !current || !messages.has(seq) || (!isRemoteHost() && !messages.get(seq).forkable)) return
+  const id = current.id, epoch=hostEpoch
+  if (!isRemoteHost() && !continuity) throw Error('AI_RESTART_REQUIRED')
+  const sourceMode=current.mode ?? selected.mode
+  const full=fullAccess(selectedProvider(),sourceMode)
   const prefix = t('Branch · ','分支 · ')
   const title = prefix + Array.from(current.title.replace(/^(Branch|分支) · /,'')).slice(0,90).join('')
   loading = true
   controls()
   let result
   try {
-    result = await api('fork',{id,seq,title})
+    if (isRemoteHost()) {
+      const target=transferTargets().find(p=>p.id===transfer.provider)
+      if (!target || !transfer.handoff) throw Error('AI_PROVIDER_UNAVAILABLE')
+      if (full && !target.fullAccessMode) throw Error('AI_FULL_ACCESS_UNAVAILABLE')
+      const mode=full ? target.fullAccessMode :
+        target.modes?.find(m=>m===sourceMode && !fullAccess(target,m)) || target.modes?.find(m=>m==='read-only') || ''
+      if (!full && !mode && target.fullAccessMode) throw Error('AI_MODE_UNAVAILABLE')
+      const draft=t('Previous conversation (quoted context only)','历史对话（仅作为引用）')+'\n'+transfer.handoff+'\n\n'+t('Next request','接下来的要求')+'\n'
+      result=await api('create',{provider:target.id,cwd:current.cwd,groupId:current.groupId||'',mode,title,draft,
+        model:transfer.model,effort:transfer.effort})
+      if (full && !fullAccess(target,result.mode)) throw Error('AI_FULL_ACCESS_UNAVAILABLE')
+    } else result = await api('fork',{id,seq,title,...transfer})
     collapsed.delete(current.groupId ? 'g'+current.groupId : current.cwd)
     $('search').value = ''
   } finally {
-    loading = false
-    controls()
+    if (epoch===hostEpoch) {
+      loading = false
+      controls()
+    }
   }
   await openSession(result.id)
   refreshSoon(0)
   if (current?.id !== result.id) return
   $('prompt').focus()
-  if (result.resetAccess) notify(t('Full Access is off in this branch.','分支未继承完全访问权限。'))
 }
 function branchMarker(node) {
   const marker = el('div','branchOrigin')
@@ -1166,6 +1215,7 @@ function branchMarker(node) {
 }
 function decorate() {
   const nodes = $('messages')
+  const remoteFork=isRemoteHost() && !busy(current) && transferTargets().length>0
   nodes.querySelectorAll('article>.tools .retry').forEach(node => node.remove())
   let lastPrompt
   for (const {role,text,node,streaming,forkable,seq,sentAt,elapsed} of messages.values()) {
@@ -1177,8 +1227,11 @@ function decorate() {
       tools.append(...actions(text,'reply'))
       node.append(tools)
     }
-    if (!isRemoteHost() && forkable && !tools.querySelector('.fork')) {
-      const fork = button('fork',word('fork'),() => forkChat(seq))
+    const canFork=isRemoteHost() ? remoteFork &&
+      (Number.isFinite(elapsed) || node.nextElementSibling?.classList.contains('user') || !node.nextElementSibling) : forkable
+    if (!canFork) tools.querySelector('.fork')?.remove()
+    if (canFork && !tools.querySelector('.fork')) {
+      const fork = button('fork',word('fork'),() => branchOptions(fork,seq))
       fork.className = 'fork'
       tools.classList.add('replyActions')
       tools.insertBefore(fork,tools.querySelector('.replyMeta'))
@@ -1193,6 +1246,7 @@ function decorate() {
     const last = nodes.lastElementChild
     let tools = last.querySelector(':scope > .tools')
     if (!tools) last.append(tools = el('div','tools'))
+    if (continuity && ['interrupted','error'].includes(current.status)) return
     const retry = button('refresh',word('retry'),() => send(lastPrompt))
     retry.className = 'retry'
     tools.insertBefore(retry,tools.querySelector('.replyMeta'))
@@ -1483,7 +1537,7 @@ async function reconcile() {
   if (follow) scrollLatest()
   viewed()
 }
-async function send(retry) {
+async function send(retry,recovery) {
   if (loading || submitting || !hostOnline) return
   if (!current && crew.staleLead()) return notify(word('AI_HOST_PROFILE_CHANGED'))
   const epoch = hostEpoch
@@ -1510,7 +1564,7 @@ async function send(retry) {
     current.updated = Date.now()/1000
     current.status = 'running'
     controls()
-    await api('send',{id:current.id,text,images:images.length ? images : undefined,typed:!retry && attachments.length ? $('prompt').value : undefined,
+    await api('send',{id:current.id,text,recovery,images:images.length ? images : undefined,typed:!retry && attachments.length ? $('prompt').value : undefined,
       ...(steer ? {steer:true} : modelOptions())})
     if (!retry) {
       $('prompt').value = ''
@@ -1924,8 +1978,19 @@ async function eventReceived(event) {
     return hostError(Error('SERVICE_CLOSED'))
   }
   if (event.type === 'hosts') return hosts.event(event)
+  if (event.type==='openTask') {
+    if (!hosts.online().some(h=>h.id===event.source)) return notify(word('AI_HOST_OFFLINE'))
+    if (event.source!==pageHost) return taskSummary.sources.activate(event.source,event.id)
+    schedules.close()
+    if ($('search').value) { $('search').value='';await refresh() }
+    if (event.source===pageHost) await openSession(event.id)
+    return
+  }
   if (event.type === 'fonts') return applyFonts(event.fonts)
-  if (event.type !== 'visibility' && (event._host || 'local') !== pageHost) return
+  if (event.type !== 'visibility' && (event._host || 'local') !== pageHost) {
+    if (visible && event.type==='state') taskSummary.sources.invalidate(event._host||'local')
+    return
+  }
   if (event.type === 'qoderLogin' || event.type === 'antigravityLogin') {
     const name = event.type === 'qoderLogin' ? 'Qoder' : 'Antigravity'
     notify(event.success ? t('Signed in to '+name+'. Model access depends on your account.',name+' 已授权，可用模型取决于账号权限。')
@@ -1947,6 +2012,7 @@ async function eventReceived(event) {
       save()
     } else {
       const prior = hostEpoch
+      taskSummary.sources.sync(true)
       await hosts.refresh()
       if (prior !== hostEpoch) return
       if (!initialized || !hostOnline || !$('startupError').hidden) return initialize()
@@ -2230,7 +2296,8 @@ async function initialize() {
   $('reconnect').disabled = true
   try {
     await hosts.refresh()
-    const {paneWidths:sizes,usageCollapsed,lastChats={},...restore} = await api('recall')
+    const {paneWidths:sizes,usageCollapsed,onlyCurrentHost,taskNotifications,lastChats={},...restore} = await api('recall')
+    taskSummary.sources.scope(onlyCurrentHost)
     monitorCollapsed=usageCollapsed===true
     paneWidths = sizes || {}
     layoutPanes()
@@ -2249,7 +2316,7 @@ async function initialize() {
 }
 function hostsChanged(rows) {
   for (const id of hostDrafts.keys()) if (!rows.some(h=>h.id===id)) hostDrafts.delete(id)
-  if (initialized) void applyHost().catch(report)
+  if (initialized) { void applyHost().catch(report);taskSummary.sources.sync() }
 }
 async function applyHost(force = false) {
   const online = !!hosts.current()?.connected
@@ -2282,6 +2349,8 @@ async function applyHost(force = false) {
   sessions = []; groups = []; providers = []; directories = []
   taskSummary.close()
   taskSummary.source(null)
+  const target=taskSummary.sources.destination(pageHost)
+  taskSummary.sources.sync(true)
   collapsed.clear()
   collapsed.add('archived')
   collapsed.add('recent')
@@ -2296,7 +2365,7 @@ async function applyHost(force = false) {
     hostError(Error('AI_HOST_OFFLINE'))
     return
   }
-  const restore = hostDrafts.get(pageHost) || {}
+  const restore = (target && target!==hostDrafts.get(pageHost)?.id ? {id:target} : hostDrafts.get(pageHost)) || {}
   try {
     if (!visible) { hostOnline = false; return }
     if (restore.provider) {
@@ -2330,6 +2399,7 @@ async function applyHost(force = false) {
       if (live) await openSession(live.id)
     }
     if (epoch !== hostEpoch) return
+    if (target && current?.childRequest && !isRemoteHost()) crew.showTask(current.childRequest)
     if (restore.attachments && (!restore.id || current?.id===restore.id)) {
       attachments = restore.attachments
       renderContexts()

@@ -520,6 +520,12 @@ enum AIWorkspaceTest {
             expect("hField('dsh','context') && hField('dsh','compact') && !hField('qoder','compact')", "only advertise known model controls")
             js("hPick(hField('dsh','context'),'128k');hPick(hField('dsh','compact'),'false');hField('dsh','context').closest('details').open=true")
             screenshot("-harnesses")
+            js("document.querySelector('#harnessList [data-provider=codex] .diagnose').click()")
+            expect("elById('diagnostics')?.open && elById('diagnostics').textContent.includes('/codex') && elById('diagnostics').textContent.includes('Steer') && !elById('diagnostics').querySelector('.primary').disabled","on-demand local diagnostics report the CLI and handshake capabilities")
+            js("elById('diagnostics').querySelector('.primary').click()")
+            expect("!elById('diagnostics').querySelector('.primary').disabled && elById('diagnostics').textContent.includes('Connected')","fresh model probe succeeds without a prompt")
+            js("elById('diagnostics').close()")
+            expect("!hToggle('qoder').checked && hField('dsh','context').value==='128k'","diagnostics preserve unsaved defaults")
             js("hPick(hField('dsh','model'),'beta');hPick(hField('dsh','effort'),'high');hPick(hField('codex','model'),'test-codex')")
             expect("hField('codex','context')?.type==='number' && hField('codex','compact')?.type==='number'", "Codex token limits")
             js("hPick(hField('codex','context'),'64000');hPick(hField('codex','compact'),'80000');elById('harnessSave').click()")
@@ -662,6 +668,7 @@ enum AIWorkspaceTest {
                 window.switchHost=id=>{elById('activeHost').click();document.querySelector('#hostChoices [data-id="'+id+'"]').click()}
                 api=async (action,o={})=>{
                   if(action==='hostList') return mockHosts
+                  if(action==='hostTasks') return {sessions:o.id==='studio' ? [{...remoteChat(),title:'Other machine',status:'running'}] : []}
                   if(action==='hostSwitch') {
                     if(window.failSwitch) throw Error('AI_HOST_OFFLINE')
                     mockHosts.active=o.id
@@ -768,6 +775,46 @@ enum AIWorkspaceTest {
             expect("pageHost==='office' && !loading && $('messages').innerText.includes('office answer')","rapid switch returns to office")
             js("releaseHistory()")
             expect("current?.title==='office conversation' && $('messages').innerText.includes('office answer')","ignore obsolete remote history")
+            js("document.querySelector('[data-bucket=running]').click()")
+            expect("document.querySelector('#taskMenu [data-host=studio]')?.innerText.includes('Studio Mac') && !document.querySelector('#taskMenu [data-host=disabled]')","online host summary keeps colliding ids separate")
+            js("document.querySelector('.taskScope').click()")
+            expect("!document.querySelector('#taskMenu [data-host=studio]')","scope to this host only")
+            js("document.querySelector('.taskScope').click()")
+            expect("!!document.querySelector('#taskMenu [data-host=studio]')","restore all hosts")
+            js("document.querySelector('#taskMenu [data-host=studio]').click()")
+            expect("pageHost==='studio' && !loading && current?.id==='same' && $('messages').innerText.includes('studio answer')","jump to the session on its own host")
+            js("switchHost('office')")
+            expect("pageHost==='office' && !loading && $('prompt').value==='office only'","task jump preserves draft")
+            js("""
+                window.baseRemoteAPI=api
+                const target={id:'dsh',name:'DSH',available:true,models:['remote'],fullAccessMode:'yolo',modes:['yolo']}
+                const allowSource=p=>Object.assign(p,{fullAccessMode:'full-access',modes:['review','full-access']})
+                api=async(action,o={})=>{
+                  if(action==='state'){
+                    const data=await baseRemoteAPI(action,o)
+                    allowSource(data.providers[0])
+                    data.providers.push(target)
+                    data.sessions[0].mode='full-access'
+                    if(window.createdBranch) data.sessions.push({...remoteChat(),...createdBranch,id:'transfer'})
+                    return data
+                  }
+                  if(action==='create'){window.createdBranch=o;return {id:'transfer',mode:o.mode}}
+                  if(action==='history' && o.id==='transfer') return {session:{...remoteChat(),...createdBranch,id:'transfer'},messages:[]}
+                  return baseRemoteAPI(action,o)
+                }
+                providers.push(target)
+                allowSource(selectedProvider())
+                current.mode=selected.mode='full-access'
+                decorate()
+                document.querySelector('#messages .fork').click()
+                """)
+            expect("!!document.querySelector('#menu [data-harness=dsh]')","remote handoff offers target host harnesses")
+            js("document.querySelector('#menu [data-harness=dsh]').closest('button').click()")
+            expect("document.querySelector('.reviewSheet textarea')?.value.includes('office answer')","remote history preview uses only projected messages")
+            js("document.querySelector('.reviewSheet .primary').click()")
+            expect("!loading && current?.id==='transfer' && createdBranch.mode==='yolo' && createdBranch.cwd==='/remote' && $('prompt').value.includes('office answer') && !messages.size","remote transfer uses the native Full Access id and editable unsent context")
+            js("api=baseRemoteAPI;void openSession('same')")
+            expect("current?.id==='same' && !loading","return from remote transfer")
             js("window.deleted=true;switchHost('studio')")
             expect("pageHost==='studio' && !loading && !current && !$('messages').childElementCount && !$('prompt').value","missing chat clears the old transcript and draft")
             js("window.deleted=false;switchHost('office')")
@@ -1417,7 +1464,11 @@ enum AIWorkspaceTest {
             js("""
               sessions[1].status='waiting';sessions[2].asking=true;renderSessions()
             """)
-            expect("document.querySelector('[data-bucket=waiting] b').innerText==='2' && elById('taskMenu').querySelectorAll('button').length===1 && elById('taskMenu').innerText.includes('待授权')","live menu distinguishes questions from approvals")
+            expect("document.querySelector('[data-bucket=waiting] b').innerText==='2' && document.querySelector('[data-bucket=running] b').innerText==='0' && document.querySelector('[data-bucket=blocked]').innerText.includes('待授权')","live menu distinguishes questions from approvals")
+            js("sessions[3].status='queued';sessions[5].status='interrupted';sessions[6].status='error';renderSessions();document.querySelector('[data-bucket=blocked]').click()")
+            expect("elById('taskMenu').innerText.includes('待授权') && elById('taskMenu').innerText.includes('排队中') && document.querySelector('[data-bucket=running] b').innerText==='0'","queued and approval tasks have distinct labels outside running")
+            js("document.querySelector('[data-bucket=review]').click()")
+            expect("elById('taskMenu').innerText.includes('已中断') && elById('taskMenu').innerText.includes('失败')","interruption and failure labels distinguish unread outcomes")
             js("""
               taskSummary.close();({sessions,groups,directories,defaultDirectory}=originalSidebar)
               paneWidths.sidebar=originalSidebar.width;layoutPanes();renderSessions()
@@ -1779,6 +1830,12 @@ enum AIWorkspaceTest {
             js("q('prompt').value='unsent'; q('prompt').dispatchEvent(new Event('input')); q('stopTurn').click()")
             expect("current.status==='interrupted' && q('prompt').value==='unsent' && document.querySelectorAll('#messages article.user').length===1",
                    "explicit stop keeps the unsent draft")
+            js("q('recovery').querySelector('button').click()")
+            expect("document.querySelector('.nativeResume input')?.checked && document.querySelector('.reviewSheet textarea').value.includes('hold-steer-stop') && q('prompt').value==='unsent'","review interrupted session before resuming and retain unsent text")
+            js("document.querySelector('.nativeResume input').click()")
+            expect("!document.querySelector('.reviewSheet textarea').readOnly && document.querySelector('.reviewSheet p').innerText.includes('摘要')","explicit editable portable fallback")
+            js("document.querySelector('.reviewSheet').close()")
+            expect("current.status==='interrupted' && document.querySelectorAll('#messages article.user').length===1 && q('prompt').value==='unsent'","cancel recovery without reissuing a request")
             let agent = beginHold("hold-reconnect")
             js("void change(current,{pinned:true})")
             expect("document.querySelectorAll('#sessions .active .spinner').length===2 && document.querySelector('#sessions .pinned .active')?.dataset.id===current.id", "pin running chat without removing its workspace row")
@@ -1791,6 +1848,14 @@ enum AIWorkspaceTest {
             js("document.querySelector('#messages .tool summary')?.click()")
             expect("document.querySelector('#messages .tool details[open]')?.innerText.includes('Read project files') && !document.getElementById('messages').textContent.includes('private-fixture')","expand progress without raw thoughts")
             expect("!document.querySelector('#messages .fork')", "no fork for streaming or intermediate text")
+            expect("""
+                (()=>{const node=messageNode({role:'tool',seq:0,text:'✕ commandExecution · failed'},false)
+                $('messages').append(node)
+                const title=node.querySelector('strong')
+                const ok=title.textContent.includes('失败') && getComputedStyle(title).color===getComputedStyle(node).color
+                node.remove()
+                return ok})()
+                ""","failed tool uses ordinary step color and keeps the failure label")
             screenshot("-stream")
             js("document.getElementById('toggleMonitor').click()")
             check(wait { UserDefaults.standard.bool(forKey: "aihub.usageCollapsed") }, "persist collapsed quota layout")
@@ -1813,11 +1878,24 @@ enum AIWorkspaceTest {
             expect("document.querySelectorAll('#messages .fork').length===1 && document.querySelector('#messages .fork').getAttribute('aria-label')==='从此处分支对话'","one localized fork for the completed answer")
             js("""
               window.originID=current.id
+              window.elById=$;window.originAccess=selected.mode
               document.getElementById('prompt').value='source draft'
               document.getElementById('prompt').dispatchEvent(new Event('input'))
               document.querySelector('#messages .fork').click()
             """)
-            expect("current?.forkSource===originID && current.id!==originID && !selected.mode && !loading && !document.getElementById('prompt').value && document.querySelector('.branchOrigin button')?.textContent.includes('hold-reconnect')","open independent branch with a return link")
+            expect("!elById('menu').hidden && elById('menu').querySelector('svg[data-harness=codex]')","fork picker offers alternate installed harnesses")
+            js("elById('menu').querySelector('svg[data-harness=codex]').closest('button').click()")
+            expect("document.querySelector('.reviewSheet textarea')?.value.includes('hold-reconnect') && !document.querySelector('.reviewSheet textarea').value.includes('source draft')","review history without exposing draft")
+            js("document.querySelector('.transferChoices button').click()")
+            expect("document.querySelector('.reviewSheet textarea').value.includes('目标与最近要求')","local transfer summary includes the task goal")
+            js("document.querySelector('.reviewSheet textarea').value='approved context';document.querySelector('.reviewSheet .primary').click()")
+            expect("current?.provider==='codex' && current.forkSource===originID && selected.mode===originAccess && !loading && messages.size===1 && elById('messages').textContent.includes('approved context') && !elById('messages').textContent.includes('In progress')","cross-harness branch carries only approved context and source access")
+            js("document.querySelector('.branchOrigin button').click()")
+            expect("current?.id===originID && !loading && elById('prompt').value==='source draft'","handoff preserves source and unsent draft")
+            js("document.querySelector('#messages .fork').click()")
+            expect("!elById('menu').hidden","open branch picker again")
+            js("elById('menu').firstElementChild.click()")
+            expect("current?.forkSource===originID && current.id!==originID && selected.mode===originAccess && !loading && !document.getElementById('prompt').value && document.querySelector('.branchOrigin button')?.textContent.includes('hold-reconnect')","open independent branch with a return link")
             expect("document.getElementById('model').value==='alpha' && document.getElementById('effort').value==='low' && document.querySelectorAll('article.user').length===1 && document.querySelectorAll('#messages .tool').length===1 && !document.querySelector('#messages .retry')","inherit settings and visible history without replay")
             expect("document.querySelector('#sessions .active')?.innerText.includes('分支') && document.activeElement===document.getElementById('prompt')","select branch and focus composer")
             expect("document.getElementById('cwd').previousElementSibling.textContent==='default' && !document.querySelector('#sessions .pinned .active')", "branch keeps default directory without inheriting pin")
@@ -1839,6 +1917,13 @@ enum AIWorkspaceTest {
             expect("document.getElementById('newSession') && !document.getElementById('newSession').disabled && document.querySelector('#sessions .row')", "reopen idle hub")
             expect("document.querySelector('#toggleMonitor[aria-expanded=true]') && document.querySelector('#stats:not(.compact) .metrics .quotaWindows')", "reopening after helper restart restores expanded usage")
             js("document.getElementById('hubSettings').click();document.getElementById('manageService').click()")
+            check(AINotifications.kind(["type":"permission", "permission":["kind":"question"]]) == "question" &&
+                  AINotifications.kind(["type":"permission"]) == "approval" &&
+                  AINotifications.kind(["type":"done", "status":"idle"]) == "finished" &&
+                  AINotifications.kind(["type":"done", "status":"error"]) == "failed" &&
+                  AINotifications.kind(["type":"done", "status":"interrupted"]) == nil &&
+                  AINotifications.kind(["type":"message"]) == nil, "notify for actionable events, never for deltas or a manual stop")
+            expect("$('taskNotifications')?.disabled===false && !$('taskNotifications').checked","native alerts are opt-in without a permission prompt")
             expect("document.getElementById('keepAlive')?.disabled===false && !document.getElementById('keepAlive').checked","service is opt-in")
             expect("document.querySelectorAll('.sleepPolicy input[type=radio]').length===4 && document.querySelector('.sleepPolicy input:checked')?.value==='off' && $('acOnly').checked && $('acOnly').disabled","automatic sleep prevention defaults off, AC only")
             js("document.querySelector('.sleepPolicy input[value=tasks]').click()")

@@ -109,6 +109,18 @@ final class WebEditorView: NSView {
         aiDraft = ["id": UUID(uuidString: id)?.uuidString ?? ""]
     }
 
+    func isViewingAI(_ source: String, _ id: String) -> Bool {
+        NSApp.isActive && window?.isKeyWindow == true && host?.activeWebEditor === self
+            && (aiDraft?["_host"] as? String ?? "local") == source && aiDraft?["id"] as? String == id
+    }
+
+    func focusAI(_ source: String, _ id: String) {
+        guard buffer.plugin.isAI, let host else { return }
+        host.newPlugin(PluginLibrary.aiID)
+        window?.makeKeyAndOrderFront(nil)
+        aiEvent(["type":"openTask","source":source,"id":id])
+    }
+
     func aiEvent(_ event: [String: Any]) {
         guard buffer.plugin.isAI, ready, window != nil || event["type"] as? String == "visibility" else { return }
         send(["action": "aiEvent", "event": event])
@@ -460,6 +472,8 @@ final class WebEditorView: NSView {
             } else if action == "recall" {
                 var state = aiDraft ?? ["resume": host.aiLastSession ?? ""]
                 state["lastChats"] = AIWorkspace.lastChats
+                state["taskNotifications"] = AINotifications.enabled
+                state["onlyCurrentHost"] = UserDefaults.standard.bool(forKey: "aihub.onlyCurrentHost")
                 state["usageCollapsed"] = UserDefaults.standard.bool(forKey: "aihub.usageCollapsed")
                 state["paneWidths"] = UserDefaults.standard.dictionary(forKey: "aihub.paneWidths") ?? [:]
                 AIWorkspace.respond(state, reply)
@@ -471,6 +485,13 @@ final class WebEditorView: NSView {
                 case "reset": host.resetFontSize(nil)
                 default: reply(nil, "AI_INVALID_REQUEST"); return
                 }
+                reply("{}", nil)
+            } else if action == "taskNotifications" {
+                guard let enabled = options["enabled"] as? Bool else { reply(nil, "AI_INVALID_REQUEST"); return }
+                AINotifications.shared.configure(enabled, reply: reply)
+            } else if action == "taskScope" {
+                guard let local = options["onlyCurrentHost"] as? Bool else { reply(nil, "AI_INVALID_REQUEST"); return }
+                UserDefaults.standard.set(local, forKey: "aihub.onlyCurrentHost")
                 reply("{}", nil)
             } else if action == "usageCollapsed" {
                 guard let collapsed = options["collapsed"] as? Bool else { reply(nil, "AI_INVALID_REQUEST"); return }

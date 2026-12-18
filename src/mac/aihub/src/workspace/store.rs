@@ -283,7 +283,9 @@ impl Store {
         self.0
             .execute_batch(
                 "
-            UPDATE sessions SET status='interrupted' WHERE status IN ('running','waiting','queued');
+            UPDATE sessions SET status='interrupted',
+                unread=coalesce((SELECT max(seq) FROM messages WHERE sessionId=sessions.id),0)
+                WHERE status IN ('running','waiting','queued');
             CREATE INDEX IF NOT EXISTS byConversation ON agent_tasks(conversation,continued);
             CREATE INDEX IF NOT EXISTS byParent ON sessions(parentId);
             CREATE INDEX IF NOT EXISTS bySession ON messages(sessionId,seq);

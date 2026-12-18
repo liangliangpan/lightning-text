@@ -82,7 +82,17 @@ async fn request(action: &str, opts: V) -> Res<V> {
         }
         return Ok(result);
     }
+    if action == "hostTasks" {
+        let id = workspace::string(&opts, "id", None, 256)?;
+        return Ok(serde_json::json!({"sessions":hosts::activity(&id).await?}));
+    }
     let remote = hosts::destination(&opts)?;
+    if remote.is_none() && action == "stats" && opts.get("diagnose").is_some() {
+        let id = workspace::string(&opts, "diagnose", None, 256)?;
+        return with_hub(|ws| Ok(ws.providers.clone()))?
+            .diagnose(&id, opts["test"] == true)
+            .await;
+    }
     if action == "movePin" {
         let host = opts["_host"].as_str().ok_or("AI_INVALID_REQUEST")?;
         return with_hub(|ws| ws.store.move_pin(host, &opts));
