@@ -473,6 +473,18 @@ impl Store {
         }
         Ok(())
     }
+    // Search only needs a compact list of active rows outside its results.
+    // Optional follow-ups may still be actionable after a chat becomes idle.
+    pub(super) fn activity_candidates(&self, follow_ups: bool) -> Res<Vec<V>> {
+        self.run(
+            "SELECT id,title,provider,cwd,groupId,updated,status,unread,length(team) AS teamed,
+            EXISTS(SELECT 1 FROM sessions c WHERE c.parentId=sessions.id
+                AND c.status IN ('queued','running','waiting')) AS jobs
+            FROM sessions WHERE parentId IS NULL AND archived=0
+                AND (unread>0 OR status IN ('queued','running','waiting') OR jobs OR ?)",
+            [follow_ups as i64],
+        )
+    }
     pub(super) fn sessions(&self, query: &str) -> Res<Vec<V>> {
         let select="SELECT id,title,groupId,pinned,archived,provider,cwd,model,effort,mode,profileName,forkSource,forkSeq,
             updated,status,used,size,resumable,unread,length(team) AS teamed,

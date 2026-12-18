@@ -310,6 +310,9 @@ impl<'a> Session<'a> {
             "capabilities":{"supportsStreaming":true,"supportsSessionPersistence":true,"supportsDynamicModes":true,
                 "supportsMcpServers":false,"supportsReasoningStream":true,"supportsToolInvocations":false,"supportsActiveTurnSteering":true},
             "requiresAttention":row["unread"].as_i64().unwrap_or(0)>0,"currentModeId":row["mode"],"availableModes":mode,"pendingPermissions":pending,"persistence":null});
+        if !text(&row["team"]).is_empty() {
+            snapshot["labels"] = json!({"lightningtext.team":"true"});
+        }
         if let Some(tokens) = usage(row) {
             snapshot["lastUsage"] = tokens;
         }

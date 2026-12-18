@@ -15,7 +15,15 @@ if (svg) {
 }
 
 const markdown = stylesheet !== null;
-const html = markdown ? globalThis.marked.parse(source, {gfm: true}) : source;
+let parser = globalThis.marked;
+if (markdown && globalThis.LTGraphics && /<svg[\s>]/i.test(source)) {
+    if (!globalThis.svgMarkdown) {
+        globalThis.svgMarkdown = new globalThis.marked.Marked();
+        LTGraphics.install(globalThis.svgMarkdown);
+    }
+    parser = globalThis.svgMarkdown;
+}
+const html = markdown ? parser.parse(source, {gfm: true}) : source;
 const clean = globalThis.DOMPurify.sanitize(html, {
     WHOLE_DOCUMENT: true,
     RETURN_DOM: true,
@@ -64,7 +72,7 @@ const body = clean.querySelector("body");
 if (markdown) globalThis.resetPreviewTable();
 const offset = window.scrollY, leftOffset = window.scrollX;
 for (const node of document.head.querySelectorAll("style,link")) {
-    if (node !== globalThis.markdownStyle) node.remove();
+    if (node !== globalThis.markdownStyle && node !== globalThis.ltGraphicStyle) node.remove();
 }
 if (markdown) {
     body.className = "markdown-body";
@@ -87,5 +95,8 @@ if (markdown) {
 }
 for (const node of clean.querySelectorAll("head style, head link")) document.head.append(node);
 document.body.replaceWith(body);
-if (markdown) body.append(globalThis.previewControls);
+if (markdown) {
+    body.append(globalThis.previewControls);
+    globalThis.LTGraphics?.enhance(body);
+}
 if (offset || leftOffset) window.scrollTo(leftOffset, offset);

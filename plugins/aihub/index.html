@@ -15,13 +15,20 @@
   <script defer src="app.js"></script>
 </head>
 <body hidden>
+  <svg id="harnessSprite" aria-hidden="true"><defs id="harnessSymbols"></defs></svg>
   <aside id="sidebar">
     <div class="splitter" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="sidebar" data-tip="sidebarWidth"></div>
     <div class="bar">
-      <button id="newSession" data-icon="add"><span data-label="start"></span></button>
+      <button id="newSession" data-icon="compose"><span data-label="start"></span></button>
       <button id="addGroup" data-icon="folderPlus" data-tip="newGroup"></button>
       <button id="toggleSearch" data-icon="search" data-tip="search" aria-expanded="false" aria-controls="searchBox"></button>
     </div>
+    <section id="taskSummary">
+      <button data-bucket="waiting"><span></span><b>0</b></button>
+      <button data-bucket="running"><span></span><b>0</b></button>
+      <button data-bucket="review"><span></span><b>0</b></button>
+      <div id="taskMenu" role="menu" hidden></div>
+    </section>
     <label id="searchBox" class="search" data-icon="search" hidden><input id="search" type="search" autocomplete="off"></label>
     <nav id="sessions"></nav>
     <section id="monitor">
@@ -41,7 +48,13 @@
       <button id="hubSchedules" aria-controls="scheduleView" aria-pressed="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7V3M7 7V3M3 10h18M9 21H5q-2 0-2-2V7q0-2 2-2h14q2 0 2 2v4M22 17a5 5 0 1 1-10 0 5 5 0 0 1 10 0M17 14.5V17l2 1"/></svg>
       </button>
-      <button id="activeHost" aria-controls="hostDialog" aria-haspopup="dialog"><i class="dot"></i><span></span></button>
+      <button id="activeHost" aria-controls="hostMenu" aria-haspopup="menu" aria-expanded="false">
+        <i class="dot"></i><span></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+      </button>
+      <section id="hostMenu" role="menu" aria-labelledby="hostMenuTitle" hidden>
+        <strong id="hostMenuTitle"></strong>
+        <section role="group" id="hostChoices"></section>
+      </section>
     </section>
   </aside>
   <main>

@@ -3,6 +3,7 @@
 #import <fcntl.h>
 #import <sys/stat.h>
 #import <unistd.h>
+#include "../diagram_blocks.inc"
 
 // The host retains the view. Its configuration retains the handler, which
 // must never retain either the view or its tab.
@@ -97,6 +98,7 @@
     handler.embeddedEditor = [options[@"embeddedEditor"] boolValue];
     handler.compressedScripts = [options[@"compressedScripts"] boolValue];
     handler.hashes = options[@"hashes"];
+    if ([options[@"aiHub"] boolValue]) LTInstallGraphics(config, WKContentWorld.pageWorld, handler);
     [config.userContentController addScriptMessageHandlerWithReply:handler
         contentWorld:WKContentWorld.pageWorld name:@"pluginAPI"];
     NSURL *sdk = [[NSBundle bundleForClass:self.class] URLForResource:@"plugin_sdk" withExtension:@"js"];
@@ -236,6 +238,7 @@
         reply(nil, @"PERMISSION_DENIED");
         return;
     }
+    if ([message.name isEqual:@"ltMermaid"]) { LTRenderDiagram(message, reply); return; }
     [host pluginView:message.webView request:message.body reply:reply];
 }
 

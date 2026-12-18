@@ -271,6 +271,7 @@ impl Workspace {
         if let Some(raw) = session["modelSettings"].as_str() {
             let settings: V = serde_json::from_str(raw).map_err(|_| INVALID)?;
             if settings["model"] == session["model"] {
+                harness::check_snapshot(session["provider"].as_str().ok_or(INVALID)?, &settings)?;
                 session["overrides"] = settings
             }
         }

@@ -230,9 +230,13 @@ impl Transport {
             session["childAccess"] == "read-only",
         )?;
         cmd.args(&entry.args);
+        let cfg = &launch.overrides;
         if h == Qoder {
             if !launch.model.is_empty() {
                 cmd.args(["--model", &launch.model]);
+            }
+            if let Some(n) = cfg["windowTokens"].as_u64() {
+                cmd.arg("--context-window").arg(n.to_string());
             }
             if entry.electron {
                 if let Some(policy) = policy {
@@ -240,8 +244,13 @@ impl Transport {
                 }
             }
         }
-        if h == Agy && launch.full {
-            cmd.arg("--dangerously-skip-permissions");
+        if h == Agy {
+            if launch.full {
+                cmd.arg("--dangerously-skip-permissions");
+            }
+            if let Some(at) = cfg["compactAt"].as_str() {
+                cmd.env("AGY_CLI_AUTO_COMPACT_OVERRIDE", at);
+            }
         }
         if h == Dsh {
             if launch.full {
@@ -250,10 +259,11 @@ impl Transport {
                 cmd.env_remove("DSH_PERMISSION_MODE");
             }
         }
-        let overlay = desktop
-            .map(Desktop::overlay)
-            .transpose()
-            .map_err(|_| UNAVAILABLE)?;
+        let overlay = if h == Dsh {
+            desktop::overlay(desktop, cfg)?
+        } else {
+            None
+        };
         if let Some(layer) = &overlay {
             cmd.arg("--patch").arg(&layer.0);
         }

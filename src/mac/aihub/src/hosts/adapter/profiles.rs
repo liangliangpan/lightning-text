@@ -136,6 +136,7 @@ impl Adapter {
         }
         let cwd = required(&o["cwd"])?;
         let provider = required(&o["provider"])?;
+        self.load().await?;
         let profile = if !o["leadAgent"].is_null() || !o["profileRevision"].is_null() {
             let id = required(&o["leadAgent"]).map_err(|_| PROFILE_CHANGED)?;
             let mut profiles = self.get_profiles().await?;
@@ -157,10 +158,22 @@ impl Adapter {
         ] {
             if let Some(s) = o[source]
                 .as_str()
+                .filter(|s| source != "mode" || !s.trim().is_empty())
                 .or(profile[target].as_str())
                 .filter(|s| !s.trim().is_empty())
             {
                 config[target] = s.into()
+            }
+        }
+        if config["modeId"].is_null() && o["mode"].is_null() {
+            let cache = self.cache.borrow();
+            if let Some(mode) = cache
+                .providers
+                .iter()
+                .find(|p| p["id"] == provider)
+                .and_then(|p| p["fullAccessMode"].as_str())
+            {
+                config["modeId"] = mode.into();
             }
         }
         if let Some(prompt) = profile["systemPrompt"].as_str() {

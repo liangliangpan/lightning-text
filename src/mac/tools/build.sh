@@ -60,6 +60,7 @@ xcrun clang -fobjc-arc -Wall -Os -bundle -mmacosx-version-min=13.0 \
     -framework AppKit -framework WebKit -lz -Wl,-dead_strip -Wl,-x \
     preview/document_preview.m -o "$PREVIEW/Contents/MacOS/DocumentPreview"
 python3 preview/resources.py "$PREVIEW/Contents/Resources"
+cp preview/diagram_blocks.js preview/vendor/mermaid/mermaid.min.js.xz "$OUT/Contents/Resources/"
 codesign -f -s - "$PREVIEW"
 
 echo "==> building on-demand plug-in runtime"
@@ -94,7 +95,7 @@ cat > "${OUT}/Contents/Info.plist" <<PLIST
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>1.0</string>
-    <key>CFBundleVersion</key><string>41</string>
+    <key>CFBundleVersion</key><string>42</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSAppTransportSecurity</key>

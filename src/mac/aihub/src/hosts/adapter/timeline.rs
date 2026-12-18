@@ -138,6 +138,9 @@ impl Stream {
 pub(super) fn blocking(req: &V) -> bool {
     req["name"] != "request_user_input_async"
 }
+pub(super) fn is_question(req: &V) -> bool {
+    req["kind"] == "question" && !values(&req["input"]["questions"]).is_empty()
+}
 
 fn permission(req: &V) -> V {
     let source = text(&req["provider"]);
@@ -151,7 +154,7 @@ fn permission(req: &V) -> V {
     }
     let mut card = json!({"id":req["id"],"source":source,"text":body,"blocking":blocking(req)});
     let questions = values(&req["input"]["questions"]);
-    if req["kind"] == "question" && !questions.is_empty() {
+    if is_question(req) {
         let fields:Vec<_>=questions.iter().map(|q|{
             let choices:Vec<_>=values(&q["options"]).iter().filter_map(|a|{
                 let label=a["label"].as_str().or(a.as_str())?;
@@ -445,6 +448,7 @@ impl Adapter {
                 if !pending.iter().any(|r| r["id"] == req["id"]) {
                     pending.push(req.clone());
                 }
+                c.mark_question(id);
                 if blocking(req) {
                     if let Some(s) = c.sessions.get_mut(id) {
                         s["status"] = "waiting".into();
@@ -468,6 +472,7 @@ impl Adapter {
                         }
                     }
                 }
+                c.mark_question(id);
             }
             _ => return,
         }

@@ -1,4 +1,4 @@
-// Node-only Markdown subset. No HTML parsing, navigation, images or scriptable URLs.
+// Build nodes without HTML injection. Inline graphics use inert image blobs.
 function localPath(raw, base = '') {
   let path = raw.trim().replace(/^<|>$/g, '')
   if (!path || path.startsWith('#')) return
@@ -71,11 +71,35 @@ function markdown(text, {open, openWeb, actions, base, memoryAction}) {
     if (style) el.className = style
     return el
   }
+  function codeBox(value,language,closed) {
+    const box = node('div', '', 'code')
+    const bar = node('div', '', 'tools')
+    if (memoryAction && /^aihub-(memory|note|forget)$/.test(language) && closed && value.trim())
+      bar.append(memoryAction(value.trim(),language.slice(6)))
+    else bar.append(node('span', language.slice(0, 32)))
+    bar.append(...actions(value))
+    const pre=node('pre',value)
+    box.append(bar,pre)
+    const kind=language.toLowerCase()
+    if (closed) globalThis.LTGraphics?.attach(pre,kind,value)
+    return box
+  }
   function inline(parent, line) {
-    const parts = /(!?\[([^\]\n]{1,256})\]\(([^)\n]{1,2048})\)|`([^`\n]+)`|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|\*([^*\n]+)\*|(?:^|\s)(?:\/|\.{1,2}\/|~\/)[^\s<>()\[\]`，。]*[\w-]\.[a-z0-9]{1,12}(?::\d+){0,2})/gi
+    const parts = /(<svg(?=[\s>])|!?\[([^\]\n]{1,256})\]\(([^)\n]{1,2048})\)|`([^`\n]+)`|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|\*([^*\n]+)\*|(?:^|\s)(?:\/|\.{1,2}\/|~\/)[^\s<>()\[\]`，。]*[\w-]\.[a-z0-9]{1,12}(?::\d+){0,2})/gi
     let at = 0
     let m
     while ((m = parts.exec(line))) {
+      if (m[0][0]==='<' && globalThis.LTGraphics) {
+        const end=LTGraphics.svgEnd(line,m.index)
+        if (end>0) {
+          if (at<m.index) parent.append(line.slice(at,m.index))
+          const raw=line.slice(m.index,end), code=node('code',raw)
+          parent.append(code)
+          LTGraphics.attach(code,'svg',raw,true)
+          at=parts.lastIndex=end
+          continue
+        }
+      }
       // Preserve balanced parentheses in URLs such as wiki/API_(software).
       if (m[3]?.includes('(')) {
         const start = parts.lastIndex - m[3].length - 1
@@ -124,7 +148,7 @@ function markdown(text, {open, openWeb, actions, base, memoryAction}) {
   }
   function cells(line) { return line.trim().replace(/^\||\|$/g, '').split('|') }
   try {
-    let list, paragraph
+    let list, paragraph, offsets
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i]
       const bullet = line.match(/^\s*([-*+]|\d+\.)\s+(.+)/)
@@ -145,14 +169,20 @@ function markdown(text, {open, openWeb, actions, base, memoryAction}) {
         const start = ++i
         while (i < lines.length && !lines[i].trimStart().startsWith(fence[1])) i++
         const value = lines.slice(start, i).join('\n')
-        const box = node('div', '', 'code')
-        const bar = node('div', '', 'tools')
-        if (memoryAction && /^aihub-(memory|note|forget)$/.test(fence[2]) && i < lines.length && value.trim())
-          bar.append(memoryAction(value.trim(),fence[2].slice(6)))
-        else bar.append(node('span', fence[2].slice(0, 32)))
-        bar.append(...actions(value))
-        box.append(bar, node('pre', value))
-        fragment.append(box)
+        fragment.append(codeBox(value,fence[2],i<lines.length))
+      } else if (globalThis.LTGraphics && /^\s*<svg[\s>]/i.test(line)) {
+        if (!offsets) {
+          offsets=[0]
+          for (const part of lines) offsets.push(offsets[offsets.length-1]+part.length+1)
+        }
+        const start=offsets[i]+line.indexOf('<')
+        const end=LTGraphics.svgEnd(text,start)
+        if (end>0) {
+          fragment.append(codeBox(text.slice(start,end),'svg',true))
+          while (offsets[i+1]<=end) i++
+          const rest=lines[i].slice(end-offsets[i])
+          if (rest.trim()) fragment.append(inline(node('p'),rest))
+        } else fragment.append(node('pre',line))
       } else if (head) fragment.append(inline(node('h' + head[1].length), head[2]))
       else if (line.startsWith('>')) fragment.append(inline(node('blockquote'), line.slice(1).trim()))
       else if (/^(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) fragment.append(node('hr'))

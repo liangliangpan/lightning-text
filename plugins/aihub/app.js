@@ -30,7 +30,7 @@ const words = {
   AI_HOST_TIMEOUT:['The Host did not respond in time.','Host 响应超时。'],
   fork:['Branch chat from here','从此处分支对话'],
   AI_BRANCH_TOO_LARGE:['Branch history exceeds the transfer limit. Nothing was sent.','分支历史超过传输上限，未发送消息。'],
-  start:['New chat','新建对话'], newGroup:['New group','新建分组'], search:['Search conversations','搜索会话'],
+  start:['New chat','新对话'], newGroup:['New group','新建分组'], search:['Search conversations','搜索会话'],
   conversations:['Conversations','会话列表'],
   sidebarWidth:['Conversation list width · Double-click to reset','会话栏宽度 · 双击恢复默认'],
   previewWidth:['Side panel width · Double-click to reset','右侧面板宽度 · 双击恢复默认'],
@@ -78,6 +78,8 @@ const words = {
 }
 const word = key => Object.hasOwn(words, key) ? t(...words[key]) : key
 const paths = {
+  compose:'M13 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M17.8 3.3a2.05 2.05 0 0 1 2.9 2.9l-9.4 9.4-3.7.8.8-3.7zM16.5 4.6l2.9 2.9',
+  computer:'M3 4h18v13H3zM12 17v3m-5 0h10',
   phone:'M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2ZM11 18.5h2',
   question:'M5 18.5a9 9 0 1 1 4 2L4 22l1-3.5ZM9.5 9a2.5 2.5 0 1 1 4 2l-1.5 1.2V14M12 17h.01',
   shield:'M12 3 4 6v6q0 6 8 10 8-4 8-10V6zM9 12l2 2 4-5',
@@ -85,8 +87,9 @@ const paths = {
   image:'M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M15 8h.1',
   // OpenAI Blossom belongs to OpenAI. Official vector at https://openai.com/brand/
   codex:'M508.749 317.399C516.777 287.314 508.991 253.884 485.389 230.282C461.788 206.681 428.36 198.895 398.273 206.923C376.231 184.928 343.39 174.956 311.148 183.596C278.906 192.234 255.45 217.292 247.36 247.361C217.291 255.451 192.233 278.91 183.595 311.149C174.957 343.391 184.927 376.232 206.924 398.274C198.896 428.359 206.683 461.789 230.284 485.391C253.885 508.992 287.313 516.779 317.401 508.75C339.442 530.745 372.286 540.717 404.525 532.079C436.767 523.441 460.223 498.384 468.313 468.315C498.383 460.224 523.44 436.766 532.078 404.526C540.716 372.285 530.747 339.443 508.749 317.402V317.399ZM470.899 244.776C486.892 260.77 493.488 282.601 490.687 303.412L415.577 260.046C412.411 258.218 408.509 258.218 405.345 260.046L317.401 310.82V277.526C317.401 275.191 318.652 273.005 320.676 271.837L387.644 233.174C414.178 218.353 448.346 222.223 470.901 244.776H470.899ZM357.837 311.144L398.275 334.491V381.185L357.837 404.532L317.398 381.185V334.491L357.837 311.144ZM264.776 269.693C265.207 239.305 285.644 211.649 316.453 203.393C338.3 197.54 360.505 202.744 377.127 215.573L302.014 258.937C298.848 260.764 296.898 264.144 296.898 267.798V369.346L268.065 352.699C266.043 351.531 264.776 349.353 264.776 347.017V269.691V269.693ZM203.391 316.454C209.244 294.608 224.854 277.978 244.276 269.999V356.73C244.276 360.384 246.226 363.763 249.392 365.591L337.337 416.365L308.503 433.013C306.481 434.181 303.961 434.188 301.939 433.02L234.971 394.357C208.868 378.789 195.138 347.261 203.391 316.454ZM244.775 470.9C228.781 454.906 222.186 433.075 224.986 412.264L300.096 455.63C303.263 457.457 307.164 457.457 310.328 455.63L398.273 404.856V438.149C398.273 440.485 397.022 442.671 394.997 443.839L328.029 482.502C301.495 497.322 267.327 493.452 244.772 470.9H244.775ZM450.897 445.982C450.466 476.371 430.029 504.027 399.22 512.283C377.373 518.136 355.168 512.932 338.547 500.102L413.659 456.738C416.826 454.911 418.775 451.532 418.775 447.877V346.329L447.609 362.977C449.631 364.145 450.897 366.323 450.897 368.659V445.985V445.982ZM512.282 399.221C506.429 421.068 490.819 437.697 471.397 445.676V358.946C471.397 355.292 469.448 351.912 466.281 350.085L378.336 299.311L407.17 282.663C409.192 281.495 411.712 281.487 413.734 282.655L480.702 321.318C506.805 336.887 520.536 368.415 512.282 399.221Z',
-  dsh:'M3 11c5-6 11-3 14 1 1-4 2-5 5-5-1 4-2 5-4 6-1 6-9 9-15-2zm0 0c4 1 5 6 12 6M10 11h.1',
-  qoder:'M20 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0zm-7 2 8 8h-5l-5-5',
+  // Compact silhouettes for 14–17 px: the whale's belly and eye are cutouts.
+  dsh:'M1 10.4C1 6 4.5 3.8 9 4.5q2.1-1 3.7-.5-1.3 1.1-.3 1.9c2.3 1.2 3.2 3.1 5.3 3.6l.4-1.3Q15.3 6 16.5 2.9c1.6 1.6 3 1 3.6 3 1.2-1.3 2-.6 3.5-1.8q-.1 4-3.6 4.7-.4 4.4-3.3 7.1l2.4 1.1c.7.4.5 1.1-.3 1.2l-3.6.2C9.6 23.3 1 18.3 1 10.4Zm1.8-.9c0 3.4 2.5 7.6 6.3 7.9q-.8-1.4-.4-2.2c1.6.1 3.6 3.1 6.3 2.8C11.6 16.4 9.5 9.5 2.8 9.5Zm9.2 1.3a1.1 1.1 0 1 0 2.2 0 1.1 1.1 0 1 0-2.2 0Z',
+  qoder:'M11.6 21.1 4.9 17.7A4.5 4.5 0 0 1 2.5 13.7V10C2.5 4.6 8.1 1 12.2 3L19 6.4M10 17C10 13 9.5 9.9 13.7 7.2 17.5 4.8 21.5 6.8 21.5 10.9V20a1.35 1.35 0 0 1-2 1.2l-1.7-.9C13.3 22.7 10 21 10 17ZM14.6 6.7v3.4q0 4.2-4.6 6.7',
   antigravity:'M2 18C7 18 7 5 12 5s5 13 10 13M4 18c4-1 5-6 8-6s4 5 8 6',
   fork:'M6 8v8m0-8a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Zm0 8a2.5 2.5 0 1 0 0 5 2.5 2.5 0 1 0 0-5Zm0 0c0-6 12 0 12-8m0 0a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Z',
   settings:'M10 3h4l.6 2.6 2.4 1.3 2.6-.7 2 3.5-1.9 1.9v1.9l1.9 1.8-2 3.5-2.7-.7-2.3 1.3L14 22h-4l-.6-2.6-2.3-1.3-2.7.7-2-3.5 1.9-1.8v-1.9L2.4 9.7l2-3.5 2.6.7 2.4-1.3ZM15.5 12.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
@@ -159,6 +162,7 @@ function theme({dark, colors}) {
 let visible = true, sessions = [], groups = [], providers = [], directories = [], defaultDirectory = ''
 let current = null, permission = null, selected = {}, loading = false, submitting = false
 let generation = 0, stateRequest = 0, stateTimer, statsTimer, draftTimer
+let loadingHost = false, hostChangedDuringLoad = false
 let permissionBusy = false, atIndex = null, composing = false, queuedCompose = false
 let messages = new Map(), attachments = [], files = [], file = null, raw = false, previewCounter = 0
 const settings = ['provider','cwd','model','effort','mode']
@@ -167,6 +171,7 @@ const narrow = () => window.innerWidth <= 680
 const nameOf = path => path?.split('/').filter(Boolean).pop() || path
 const busy = session => ['running','waiting'].includes(session?.status)
 const selectedProvider = () => providers.find(p => p.id === selected.provider)
+const fullAccess = (p,mode) => mode==='full-access' || !!mode && mode===p?.fullAccessMode
 const loginAction = p => p?.id === 'qoder' ? 'qoderLogin' : p?.id === 'antigravity' ? 'antigravityLogin' : null
 const edited = () => settings.reduce((a,k) => ({...a, [k]:selected[k]||''}), {groupId:selected.groupId || '',leadAgent:current ? undefined : selected.leadAgent,profileRevision:!current && selected.leadAgent ? selected.profileRevision : undefined})
 const modelOptions = () => ({model:selected.model||'',effort:selected.effort||'',mode:selected.mode||''})
@@ -188,7 +193,7 @@ function saveOptions() {
 function syncOptions(row) {
   if (!row || row.id!==current?.id || pendingOptions || submitting) return
   for (const key of ['model','effort','mode']) selected[key] = row[key] || ''
-  if (selected.mode && selected.mode===selectedProvider()?.fullAccessMode) selected.mode = 'full-access'
+  if (!isRemoteHost() && selected.mode && selected.mode===selectedProvider()?.fullAccessMode) selected.mode = 'full-access'
 }
 function closeMenu() {
   $('menu').hidden = true
@@ -273,7 +278,7 @@ function sessionMenu(s,anchor) {
     ['archive',s.archived ? t('Restore','恢复') : t('Archive','归档'),() => change(s,{archived:!s.archived})],
     ['del',word('del'),() => ask(word('del'),'',async () => {
       await api('delete',{id:s.id})
-      if (current?.id === s.id) reset()
+      if (current?.id === s.id) { reset(); remember() }
       refreshSoon()
     },t('Delete chat history for ','删除此会话的历史记录 ')+'“'+s.title+'”？')]
   ]
@@ -383,7 +388,155 @@ function bindPinMoves() {
     window.addEventListener('keydown',event=>{ if (event.key==='Escape') cancel() },options)
   })
 }
+// Session rows, pickers, quota, schedules and settings all reuse the same paths.
+const harnessGlyphs=new Map()
+function harnessIcon(id,session=false) {
+  if (!['codex','dsh','qoder','antigravity'].includes(id)) {
+    const fallback=session ? el('i','harnessInitial',Array.from(id||'?')[0].toUpperCase()) : icon('chip')
+    fallback.dataset.harness=id
+    return fallback
+  }
+  if (!harnessGlyphs.has(id)) {
+    const glyph=icon(id), path=glyph.firstElementChild
+    path.id='harness-'+id
+    $('harnessSymbols').append(path)
+    const use=document.createElementNS(glyph.namespaceURI,'use')
+    use.setAttribute('href','#'+path.id)
+    glyph.append(use)
+    glyph.dataset.harness=id
+    harnessGlyphs.set(id,glyph)
+  }
+  return harnessGlyphs.get(id).cloneNode(true)
+}
+function sessionIcon(s) {
+  if (!s.teamed && !s.jobs) return harnessIcon(s.provider,true)
+  const glyph=icon('team')
+  glyph.classList.add('teamGlyph')
+  return glyph
+}
+
+// One entry per chat, independent of pinned, recent and workspace copies.
+// The existing state subscription drives this view, including remote hosts.
+const taskSummary = (() => {
+  const root=$('taskSummary'), menu=$('taskMenu')
+  const tabs=[...root.querySelectorAll('[data-bucket]')]
+  let active, unfiltered, buckets, signature
+  const labels=()=>[t('Waiting','待回答'),t('Running','运行中'),t('Review','待查看')]
+  function close(focus=false) {
+    if (!active) return
+    active.setAttribute('aria-expanded','false')
+    if (focus) active.focus({preventScroll:true})
+    active=null
+    signature=''
+    menu.hidden=true
+    menu.replaceChildren()
+  }
+  async function activate(id) {
+    if (!active || loading || submitting || !hostOnline) return
+    const row=buckets[active.dataset.bucket].find(s=>s.id===id)
+    if (!row) return
+    close()
+    const epoch=hostEpoch
+    if ($('search').value) {
+      toggleSearch(false)
+      clearTimeout(stateTimer)
+      await refresh()
+    }
+    if (epoch!==hostEpoch || !sessions.some(s=>s.id===id)) return
+    collapsed.delete(row.groupId?'g'+row.groupId:row.cwd)
+    await openSession(id)
+    if (epoch!==hostEpoch || current?.id!==id) return
+    renderSessions()
+    $('sessions').querySelector('.row.active')?.scrollIntoView({block:'nearest'})
+  }
+  function draw() {
+    const rows=buckets[active.dataset.bucket]
+    const label=active.querySelector('span').textContent
+    const next=JSON.stringify([label,current?.id,rows.map(s=>[s.id,s.title,s.provider,s.cwd,s.groupId,s.status,s.teamed,s.jobs])])
+    if (signature===next) return
+    signature=next
+    const focused=menu.contains(document.activeElement), id=document.activeElement?.dataset.id
+    const scroll=menu.scrollTop
+    const body=document.createDocumentFragment()
+    body.append(el('strong','',label+' · '+rows.length))
+    if (!rows.length) body.append(el('p','',t('No tasks here','暂无任务')))
+    const workspace=new Map(groups.map(g=>[g.id,g.name]))
+    for (const s of rows) {
+      const title=s.title||s.provider
+      const item=button('',title,()=>activate(s.id))
+      item.dataset.id=s.id
+      item.setAttribute('role','menuitem')
+      item.setAttribute('aria-current',String(s.id===current?.id))
+      item.tabIndex=-1
+      const glyph=sessionIcon(s)
+      const text=el('span')
+      const detail=[workspace.get(s.groupId)||folderLabel(s.cwd||''),providers.find(p=>p.id===s.provider)?.name||s.provider,
+        s.status==='waiting' && !s.asking ? t('Approval','待授权') : ''].filter(Boolean).join(' · ')
+      text.append(el('b','',title),el('small','',detail))
+      tip(item,title+' · '+detail)
+      item.append(glyph,text)
+      body.append(item)
+    }
+    menu.setAttribute('aria-label',label)
+    menu.replaceChildren(body)
+    menu.scrollTop=scroll
+    if (focused) ([...menu.querySelectorAll('button')].find(b=>b.dataset.id===id)||menu.querySelector('button')||active).focus({preventScroll:true})
+  }
+  function render() {
+    buckets={waiting:[],running:[],review:[]}
+    for (const s of unfiltered||sessions) {
+      if (s.archived) continue
+      if (s.asking) buckets.waiting.push(s)
+      else if (busy(s) || s.status==='queued' || s.jobs) buckets.running.push(s)
+      else if (s.unread) buckets.review.push(s)
+    }
+    const names=labels()
+    tabs.forEach((b,i)=>{
+      const rows=buckets[b.dataset.bucket]
+      if (unfiltered) rows.sort((a,b)=>b.updated-a.updated)
+      const count=String(rows.length)
+      const label=b.querySelector('span'), number=b.querySelector('b')
+      if (label.textContent!==names[i]) label.textContent=names[i]
+      if (number.textContent!==count) number.textContent=count
+    })
+    if (active) draw()
+  }
+  function bind() {
+    for (const b of tabs) {
+      b.setAttribute('aria-controls','taskMenu')
+      b.setAttribute('aria-haspopup','menu')
+      b.setAttribute('aria-expanded','false')
+      b.onclick=()=>{
+        if (active===b) return close(true)
+        close()
+        hosts.closeMenu()
+        closeMenu()
+        active=b
+        b.setAttribute('aria-expanded','true')
+        menu.hidden=false
+        render()
+        menu.scrollTop=0
+        menu.querySelector('button')?.focus({preventScroll:true})
+      }
+    }
+    root.addEventListener('keydown',e=>{
+      if (!active) return
+      if (e.key==='Tab') return close(true)
+      if (!['ArrowUp','ArrowDown','Escape','Home','End'].includes(e.key)) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.key==='Escape') return close(true)
+      const items=[...menu.querySelectorAll('button')]
+      const i=items.indexOf(document.activeElement), n=items.length
+      if (n) items[e.key==='Home'?0:e.key==='End'?n-1:(i+n+(e.key==='ArrowDown'?1:-1))%n].focus()
+    })
+    document.addEventListener('pointerdown',e=>{ if (!root.contains(e.target)) close() })
+    window.addEventListener('blur',()=>close())
+  }
+  return {bind,render,close,source:rows=>{unfiltered=rows}}
+})()
 function renderSessions() {
+  taskSummary.render()
   if (cancelPinMove) return
   const now = Date.now()/1000
   const list = $('sessions')
@@ -474,7 +627,11 @@ function renderSessions() {
       const open = button('',s.title,() => openSession(s.id),true)
       open.title = [s.title,s.provider,s.cwd,new Date(s.updated*1000).toLocaleString()].join('\n')
       if (s.forkSeq) open.prepend(icon('fork'))
-      if (s.teamed) open.append(icon('team'))
+      const badge=el('i','sessionBadge')
+      badge.setAttribute('aria-hidden','true')
+      badge.title=s.teamed || s.jobs ? t('Multi-agent chat','多智能体会话') :
+        providers.find(p=>p.id===s.provider)?.name || s.provider
+      badge.append(sessionIcon(s))
       if (s.asking) {
         const mark = icon('question')
         mark.classList.add('needsAnswer')
@@ -514,7 +671,7 @@ function renderSessions() {
       }
       const age = el('time','age',relativeTime(s.updated,now))
       age.dataset.updated = s.updated
-      open.append(age)
+      open.append(age,badge)
       row.append(open,more)
       rows.append(row)
     }
@@ -614,18 +771,16 @@ function renderStats() {
     group.onmouseenter = group.onfocus = () => showMetricInfo(group,p)
     group.onmouseleave = group.onblur = hideMetricInfo
     if (monitorCollapsed) {
-      const mark=icon(Object.hasOwn(paths,p.id) ? p.id : 'chip')
-      mark.dataset.harness=p.id
       const left=balance(quotas)
       group.setAttribute('aria-label',p.name+' · '+(left==='—' ? t('No quota data reported','未提供额度数据') :
         t(left+' remaining','剩余 '+left)))
-      group.replaceChildren(mark,el('span',left==='—'?'unknown':'',left))
+      group.replaceChildren(harnessIcon(p.id),el('span',left==='—'?'unknown':'',left))
       return
     }
     group.setAttribute('aria-label',p.name)
     const row = el('div','metrics'+(p.available ? ' ready' : ''))
     const windows = el('div',quotas.length ? 'quotaWindows' : 'quotaWindows unknown')
-    row.append(el('i','dot'),el('b','',p.name),windows)
+    row.append(harnessIcon(p.id),el('i','dot'),el('b','',p.name),windows)
     if (!quotas.length) windows.textContent='—'
     for (const item of quotas) {
       const line = el('div',item.label?.length>4 ? 'quota long' : 'quota')
@@ -747,7 +902,12 @@ function controls() {
   const running = busy(current)
   harnessPrefs.apply(p)
   if (!running && !lock) loadEfforts(p,selected.model)
-  if (!current && p && selected.mode == null) selected.mode = p.defaultChatMode || ''
+  // A remote catalog may start out incomplete. Follow it for a fresh
+  // draft only, never for an existing chat or after a manual selection.
+  if (!current && p && (selected.mode == null || isRemoteHost() && selected.autoMode && !selected.leadAgent)) {
+    selected.mode = p.defaultChatMode || ''
+    selected.autoMode = true
+  }
   const dirs = [...new Set([defaultDirectory,selected.cwd,...directories].filter(Boolean))]
   const agents = p ? providers.map(p => [p.id,p.name]) :
     [['',current ? t('Unavailable','不可用') : t('No harness','无可用智能体')]]
@@ -762,13 +922,12 @@ function controls() {
     if (opts?.length && selected[key] && !opts.includes(selected[key]) &&
         !(current?.forkSeq && selected[key] === current[key] && key !== 'mode')) selected[key] = ''
     const rows = [...new Set([...(opts||[]),selected[key]].filter(Boolean))]
-      .map(s => [s,key === 'mode' && s === 'full-access' ? t('Full Access','完全访问 (Full Access)') :
+      .map(s => [s,key === 'mode' && fullAccess(p,s) ? t('Full Access','完全访问 (Full Access)') :
         key === 'model' && Object.hasOwn(p?.modelLabels || {},s) ? p.modelLabels[s] : s])
     const preferred = key === 'model' ? p?.modelLabels?.[p?.preferredModel] :
       key === 'effort' && (!selected.model || selected.model === p?.preferredModel) ? p?.preferredEffort : ''
     const label = key === 'mode' ? t('Harness default','智能体默认模式') : t('Default ','默认')+word(key)+(preferred ? ' · '+preferred : '')
-    const explicitMode = isRemoteHost() && key === 'mode' && opts?.includes(p.defaultChatMode)
-    if (explicitMode && !selected.mode) selected.mode = p.defaultChatMode
+    const explicitMode = isRemoteHost() && key === 'mode' && selected.mode && opts?.includes(p.defaultChatMode)
     choose(key,explicitMode ? rows : [['',label,preferred || word(key)],...rows],lock || running || !opts?.length)
     if (!opts?.length) {
       const qoder = key==='effort' && p?.id==='qoder'
@@ -781,8 +940,8 @@ function controls() {
   }
   picker.sync(p,lock || running)
   const mode = $('mode').parentElement
-  mode.classList.toggle('elevated',selected.mode === 'full-access')
-  if (selected.mode === 'full-access') mode.title += t(
+  mode.classList.toggle('elevated',fullAccess(p,selected.mode))
+  if (fullAccess(p,selected.mode)) mode.title += t(
     ' · May run commands, access the network and modify files outside this folder without individual approvals.',
     ' · 可不经逐次确认执行命令、联网并修改工作目录外的文件。')
   const group = !current && groups.find(g=>g.id===selected.groupId)
@@ -832,10 +991,12 @@ function canSend() {
 async function refresh() {
   if (!visible || !hostOnline) return
   const request = ++stateRequest
-  const state = await api('state',{query:$('search').value.trim()})
+  const query=$('search').value.trim()
+  const state = await api('state',{query,includeActivity:!!query})
   if (request !== stateRequest) return
   harnessPrefs.receive(state.harnessSettings)
   ;({groups,sessions,providers,directories} = state)
+  taskSummary.source(state.taskSessions)
   profileSupport = !isRemoteHost() || !!state.agentProfiles
   defaultDirectory = state.defaultDirectory || ''
   if (!current && isRemoteHost() && selected.cwd && !directories.includes(selected.cwd)) selected.cwd = defaultDirectory
@@ -866,13 +1027,20 @@ async function refresh() {
   crew.schedule()
 }
 function refreshSoon(delay = 90) {
+  // A remote subscription can report changes while the initial directory
+  // request is in flight. Don't supersede the snapshot used for restoration.
+  if (loadingHost) { hostChangedDuringLoad = true; return }
   clearTimeout(stateTimer)
   if (visible) stateTimer = setTimeout(attempt(refresh),delay)
 }
 
-function actions(text,ops = ['copy','insert','diff']) {
+function actions(text,source='code') {
+  const ops=source==='user' ? ['copy'] : ['copy','insert','diff']
   return ops.filter(op=>op !== 'diff' || !isRemoteHost()).map(op => button(op === 'insert'?'tabs':op,word(op),async () => {
-    await api(op,op === 'diff' ? {text,id:current?.id} : {text})
+    const options={text}
+    if (op==='diff') options.id=current?.id
+    if (op==='insert' && source==='reply') options.preview=true
+    await api(op,options)
     if (op === 'copy') notify(t('Copied','已复制'))
   }))
 }
@@ -950,7 +1118,7 @@ function messageNode(m,streaming,prior) {
   } else if (m.role === 'user') {
     const meta = el('div','userMeta')
     if (Number.isFinite(m.sentAt)) meta.append(messageTime(m.sentAt))
-    meta.append(...actions(m.text,['copy']))
+    meta.append(...actions(m.text,'user'))
     node.append(el('div','userBubble',m.text),meta)
   } else if (['tool','summary','plan'].includes(m.role)) {
     node.classList.add('steps')
@@ -1002,7 +1170,7 @@ function decorate() {
     let tools = node.querySelector(':scope > .tools')
     if (!tools) {
       tools = el('div','tools')
-      tools.append(...actions(text))
+      tools.append(...actions(text,'reply'))
       node.append(tools)
     }
     if (!isRemoteHost() && forkable && !tools.querySelector('.fork')) {
@@ -1252,25 +1420,33 @@ async function openSession(id, restore = null) {
     if (narrow()) toggleSidebar(false)
     return
   }
-  save()
+  // An automatic restore starts on a cleared view. Saving it here would
+  // replace this host's last selection before history has even arrived.
+  if (!restore) {
+    cacheHostDraft()
+    save()
+  }
   loading = true
   controls()
   try {
     const page = await api('history',{id})
+    if (epoch !== hostEpoch) return
     const query = $('search').value
     reset()
     $('search').value = query
     $('welcome').hidden = true
     current = page.session
+    if (restore && current.archived) collapsed.delete('archived')
     selected = {provider:current.provider,cwd:current.cwd}
     for (const key of ['model','effort','mode']) selected[key] = current[key]
-    if (selected.mode && selected.mode === page.provider?.fullAccessMode) selected.mode = 'full-access'
+    if (!isRemoteHost() && selected.mode && selected.mode === page.provider?.fullAccessMode) selected.mode = 'full-access'
     patchProvider(page.provider)
     $('prompt').value = restore?.draft ?? current.draft ?? ''
     permission = page.permission
     merge(page,true)
     renderPermission()
     renderSessions()
+    if (restore) $('sessions').querySelector('.row.active')?.scrollIntoView({block:'nearest'})
     resizePrompt()
   } finally {
     if (hostEpoch !== epoch) return
@@ -1568,7 +1744,7 @@ function toggleSearch(show) {
   }
 }
 function toggleSidebar(show) {
-  if (!show) hideMetricInfo()
+  if (!show) { hideMetricInfo(); hosts.closeMenu(); taskSummary.close() }
   $('sidebar').hidden = !show
   scheduleAges(show)
   layoutPanes()
@@ -1757,6 +1933,8 @@ async function eventReceived(event) {
     visible = event.visible
     updateProgress()
     if (!visible) {
+      hosts.closeMenu()
+      taskSummary.close()
       cancelPinMove?.()
       clearTimeout(statsTimer)
       clearTimeout(quotaExpiry)
@@ -1831,6 +2009,7 @@ async function eventReceived(event) {
 }
 
 function bind() {
+  taskSummary.bind()
   bindPinMoves()
   document.querySelectorAll('.splitter').forEach(bindSplitter)
   for (const node of document.querySelectorAll('[data-icon]')) node.prepend(icon(node.dataset.icon))
@@ -1922,12 +2101,13 @@ function bind() {
   // Capture the value before asynchronous capability updates redraw the form.
   const changeSetting = attempt(async (key,value) => {
     if ($(key).disabled) { controls(); return }
-    if (key === 'mode' && value === 'full-access') {
+    if (key === 'mode' && fullAccess(selectedProvider(),value)) {
       const token = generation, provider = selectedProvider()
       controls()
       ask(t('Full Access','完全访问')+' · '+provider.name,'',() => {
         if (token !== generation || selected.provider !== provider.id || busy(current) || submitting || loading) return
         selected.mode = value
+        selected.autoMode = false
         controls()
         saveOptions()
       },t('This harness may run commands, change files outside the working directory and access the network without approval. This choice applies to this chat until you change it.',
@@ -1953,6 +2133,7 @@ function bind() {
       if (!directories.includes(value)) directories.unshift(value)
     }
     selected[key] = value
+    if (key === 'mode') selected.autoMode = false
     if (key === 'cwd' && isRemoteHost()) selected.groupId = groups.find(g=>g.cwd===value)?.id || ''
     if (key === 'provider') {
       Object.assign(selected,{leadAgent:undefined,mode:undefined})
@@ -2009,6 +2190,7 @@ function bind() {
   let compact = narrow()
   window.addEventListener('resize',() => {
     hideMetricInfo()
+    hosts.closeMenu()
     closeMenu()
     picker.close()
     if (compact !== narrow()) {
@@ -2044,11 +2226,17 @@ async function initialize() {
   $('reconnect').disabled = true
   try {
     await hosts.refresh()
-    const {paneWidths:sizes,usageCollapsed,...restore} = await api('recall')
+    const {paneWidths:sizes,usageCollapsed,lastChats={},...restore} = await api('recall')
     monitorCollapsed=usageCollapsed===true
     paneWidths = sizes || {}
     layoutPanes()
-    if (!initialized) hostDrafts.set(restore._host || 'local',restore)
+    if (!initialized) {
+      for (const [host,id] of Object.entries(lastChats)) hostDrafts.set(host,{id})
+      const host = restore._host || 'local'
+      // A window's own recovery entry wins. The running-task fallback is
+      // only for a fresh local tab, never for an unvisited switch target.
+      if (restore.id!==undefined || (!hostDrafts.has(host) && host===hosts.active())) hostDrafts.set(host,restore)
+    }
     initialized = true
     await applyHost(true)
   } catch (error) {
@@ -2081,11 +2269,15 @@ async function applyHost(force = false) {
   $('settingsContent').redraw = null
   $('memoryList').replaceChildren()
   memoryFile = tree = null
-  loading = submitting = permissionBusy = queuedCompose = false
+  loading = loadingHost = online && visible
+  hostChangedDuringLoad = false
+  submitting = permissionBusy = queuedCompose = false
   pendingOptions = 0
   selected = {}
   defaultDirectory = ''
   sessions = []; groups = []; providers = []; directories = []
+  taskSummary.close()
+  taskSummary.source(null)
   collapsed.clear()
   collapsed.add('archived')
   collapsed.add('recent')
@@ -2094,6 +2286,7 @@ async function applyHost(force = false) {
   crew.hostChanged()
   harnessPrefs.reset()
   reset()
+  $('sessions').scrollTop = 0
   language()
   if (!online) {
     hostError(Error('AI_HOST_OFFLINE'))
@@ -2111,8 +2304,19 @@ async function applyHost(force = false) {
     await crew.load()
     if (epoch !== hostEpoch) return
     $('startupError').hidden = true
-    if (restore.id && sessions.some(s => s.id === restore.id)) await openSession(restore.id,restore)
-    else if (restore.id) reset()
+    loading = false
+    controls()
+    if (restore.id) {
+      if (sessions.some(s => s.id === restore.id)) {
+        try { await openSession(restore.id,restore) }
+        catch (error) { if (error.message!=='AI_NOT_FOUND') throw error }
+        if (epoch !== hostEpoch) return
+      }
+      if (!current) {
+        hostDrafts.delete(pageHost)
+        reset()
+      }
+    }
     else if (restore.draft) $('prompt').value = restore.draft
     else if (restore.resume !== undefined) {
       // A newly created tab attaches through history and subsequent events.
@@ -2126,6 +2330,7 @@ async function applyHost(force = false) {
       attachments = restore.attachments
       renderContexts()
     }
+    if (!current) remember()
     await compose()
     if (epoch !== hostEpoch) return
     resizePrompt()
@@ -2135,7 +2340,16 @@ async function applyHost(force = false) {
     // Show cached choices first. Replies arrive through ordinary state events.
     void api('stats',{refresh:true,automatic:true}).catch(report).finally(() => refreshSoon())
   } catch (error) {
-    if (epoch === hostEpoch) hostError(error)
+    if (epoch === hostEpoch) {
+      loading = false
+      controls()
+      hostError(error)
+    }
+  } finally {
+    if (epoch===hostEpoch) {
+      loadingHost = false
+      if (hostChangedDuringLoad) refreshSoon()
+    }
   }
 }
 LT.register({

@@ -30,6 +30,19 @@ final class AIWorkspace {
     private var logins = Set<String>()
     private var releaseWork: DispatchWorkItem?
 
+    // Store only opaque identifiers. Drafts and attachments stay in the editor.
+    static var lastChats: [String: String] {
+        UserDefaults.standard.dictionary(forKey: "aihub.lastChats") as? [String: String] ?? [:]
+    }
+
+    static func rememberChat(_ id: String?, on server: String) {
+        guard !server.isEmpty, server.utf8.count <= 256, (id?.utf8.count ?? 0) <= 1024 else { return }
+        var chats = lastChats
+        guard chats[server] != id else { return }
+        chats[server] = id
+        UserDefaults.standard.set(chats, forKey: "aihub.lastChats")
+    }
+
     private init() {
         NotificationCenter.default.addObserver(self, selector: #selector(pluginsChanged),
                                                name: .pluginsChanged, object: nil)
@@ -219,6 +232,9 @@ final class AIWorkspace {
              "state", "create", "fork", "history", "markRead", "send", "cancel", "approve", "answer", "update", "delete", "group", "deleteGroup", "stats", "qoderLogin", "antigravityLogin":
             if !remote, action == "state" { fields["project"] = host.projectRoot?.path }
             request(action, fields) { value, error in
+                if value != nil, action == "hostDelete", let id = options["id"] as? String {
+                    Self.rememberChat(nil, on: id)
+                }
                 if value != nil, action == "qoderLogin" || action == "antigravityLogin" { self.logins.insert(action) }
                 if !remote, value != nil, let id = options["id"] as? String {
                     if action == "send" { self.running.insert(id); self.updateActivity() }
@@ -249,8 +265,10 @@ final class AIWorkspace {
             let document = Document(string: "")
             document.insertPastedText(text)
             document.selectSyntax(named: "Markdown")
+            let tab = EditorTab(document: document, host: host)
+            if options["preview"] as? Bool == true { tab.previewMode = .full }
             reply("{}", nil)
-            host.addTab(document: document)
+            host.insertTab(tab, at: host.tabs.count, replacePlaceholder: false)
         case "pickDirectory", "pickAttachments", "export":
             panel(action, text, host, editor, result)
         case "openWebLink":

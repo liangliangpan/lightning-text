@@ -6,11 +6,6 @@ const picker = (() => {
   let key = '', scope = '', signature = '', active = -1, rows = [], host, list, nav, search
   const shortName = p => p.id === 'dsh' ? 'DSH' : p.name
   const name = (p,id) => p.modelLabels?.[id] || id
-  function mark(id) {
-    const glyph = icon(paths[id] ? id : 'chip')
-    glyph.setAttribute('data-harness',id)
-    return glyph
-  }
   function close(focus=false) {
     if (!key) return
     const trigger = $(key).parentElement
@@ -34,7 +29,7 @@ const picker = (() => {
     const prior = trigger.querySelector('svg')
     if (prior?.dataset.harness !== id) {
       prior?.remove()
-      trigger.prepend(mark(id))
+      trigger.prepend(harnessIcon(id))
     }
     if (!disabled) trigger.title = text
     trigger.setAttribute('aria-label',text)
@@ -103,7 +98,7 @@ const picker = (() => {
           const tab = el('button')
           tip(tab,p.name)
           tab.dataset.provider=p.id
-          tab.append(mark(p.id),el('span','',shortName(p)))
+          tab.append(harnessIcon(p.id),el('span','',shortName(p)))
           tab.setAttribute('aria-pressed',String(!query && p.id===scope))
           tab.onclick = () => { scope=p.id; search.value=''; draw(); search.focus() }
           nav.append(tab)
@@ -114,7 +109,7 @@ const picker = (() => {
           const defaultID = (!current && !selected.leadAgent && harnessPrefs.preferred(p)) || p.preferredModel
           const title = id ? name(p,id) : t('Default','默认')+(defaultID ? ' · '+name(p,defaultID) : '')
           const picked = selected.provider===p.id && (selected.model||'')===id
-          add(mark(p.id),prefix+title,picked,()=>chooseModel(p.id,id),p.name+' · '+title+(id && id!==title?' · '+id:''))
+          add(harnessIcon(p.id),prefix+title,picked,()=>chooseModel(p.id,id),p.name+' · '+title+(id && id!==title?' · '+id:''))
         }
       }
     } else {

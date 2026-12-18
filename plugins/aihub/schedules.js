@@ -53,11 +53,6 @@ const schedules = (() => {
   let chats = new Map()
   const live = () => isOpen() && epoch===hostEpoch
   const title = s => s.name || s.prompt.trim().split('\n',1)[0].slice(0,100)
-  function mark(id) {
-    const glyph = icon(Object.hasOwn(paths,id) ? id : 'chip')
-    glyph.setAttribute('data-harness',id)
-    return glyph
-  }
   function cadence(c) {
     if (c.type==='cron') return c.expression+' · '+(c.timezone || 'UTC')
     const every = c.everyMs
@@ -83,7 +78,7 @@ const schedules = (() => {
     nav.replaceChildren()
     for (const [id,text] of [['',t('All','全部')],...names]) {
       const b = el('button')
-      if (id) b.append(mark(id))
+      if (id) b.append(harnessIcon(id))
       b.append(el('span','',text))
       b.dataset.filter=id
       b.setAttribute('aria-pressed',String(harness===id))
@@ -103,7 +98,7 @@ const schedules = (() => {
       row.onclick=()=>inspect(s.id)
       const detail = el('span','scheduleSummary'), who = el('small')
       const where = s.target.type==='agent' ? path : folderLabel(path)
-      who.append(mark(id),el('span','',[name,where].filter(Boolean).join(' · ')))
+      who.append(harnessIcon(id),el('span','',[name,where].filter(Boolean).join(' · ')))
       who.title = [name,path].filter(Boolean).join(' · ')
       detail.append(el('strong','',title(s)),who)
       const statusLine = el('span','scheduleTiming')

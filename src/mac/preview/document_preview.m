@@ -3,10 +3,11 @@
 #import <sys/stat.h>
 #import <unistd.h>
 #import <zlib.h>
+#include "../diagram_blocks.inc"
 
 // Keep the handler independent of the web view. WKWebViewConfiguration
 // retains its handlers for the lifetime of the configuration.
-@interface LTPreviewFiles : NSObject <WKURLSchemeHandler, WKScriptMessageHandler>
+@interface LTPreviewFiles : NSObject <WKURLSchemeHandler, WKScriptMessageHandler, WKScriptMessageHandlerWithReply>
 @property(nonatomic) BOOL tableOpen;
 @property(nonatomic, copy) NSURL *documentURL;
 @property(atomic, copy) NSDictionary<NSString *, NSData *> *images;
@@ -14,6 +15,11 @@
 @end
 
 @implementation LTPreviewFiles
+
+- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message
+                 replyHandler:(void (^)(id, NSString *))reply {
+    LTRenderDiagram(message, reply);
+}
 
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
     if (message.frameInfo.isMainFrame && [message.body isKindOfClass:NSNumber.class])
@@ -124,6 +130,7 @@
     config.preferences.javaScriptCanOpenWindowsAutomatically = NO;
     if ([options[@"markdown"] boolValue]) {
         config.preferences.elementFullscreenEnabled = YES;
+        LTInstallGraphics(config, WKContentWorld.defaultClientWorld, files);
         [config.userContentController addScriptMessageHandler:files contentWorld:WKContentWorld.defaultClientWorld
                                                        name:@"previewTable"];
     }
