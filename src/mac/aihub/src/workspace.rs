@@ -61,7 +61,7 @@ pub(crate) fn task_sessions<'a>(rows: impl Iterator<Item = &'a V>) -> V {
         {
             tasks.push(json!({"id":s["id"],"title":s["title"],"cwd":s["cwd"],"provider":s["provider"],
                 "groupId":s["groupId"],"updated":s["updated"],"status":s["status"],"asking":s["asking"],
-                "unread":s["unread"],"jobs":s["jobs"],"teamed":s["teamed"]}));
+                "unread":s["unread"],"jobs":s["jobs"],"teamed":s["teamed"],"childRequest":s["childRequest"],"queuedOnly":s["queuedOnly"]}));
         }
     }
     V::Array(tasks)
@@ -279,6 +279,12 @@ impl Workspace {
                 .get(id)
                 .is_some_and(|turn| !turn.authorized.is_empty())
             || self.jobs.iter().any(|job| job.parent == id)
+    }
+    pub fn activity(&self) -> Res<V> {
+        let rows = self
+            .store
+            .activity_candidates(!self.follow_ups.is_empty())?;
+        Ok(task_sessions(self.mark_questions(rows).iter()))
     }
     pub fn changed(&self) {
         publish(json!({"type":"state"}))
@@ -613,7 +619,8 @@ impl Workspace {
                 return self.registry(action, o)
             }
             "state" => {
-                let mut state = json!({"defaultDirectory":self.default_directory});
+                let mut state =
+                    json!({"defaultDirectory":self.default_directory,"continuity":true});
                 if let Some(project) = o["project"].as_str() {
                     if let Ok(path) = self.register_directory(project, false) {
                         state["project"] = path.into()
@@ -621,11 +628,7 @@ impl Workspace {
                 }
                 let query = string(o, "query", Some(""), 1024)?;
                 if !query.is_empty() && o["includeActivity"] == true {
-                    let all = self.mark_questions(
-                        self.store
-                            .activity_candidates(!self.follow_ups.is_empty())?,
-                    );
-                    state["taskSessions"] = task_sessions(all.iter());
+                    state["taskSessions"] = self.activity()?;
                 }
                 state["sessions"] = V::Array(self.mark_questions(self.store.sessions(&query)?));
                 state["groups"] =
@@ -720,6 +723,22 @@ impl Workspace {
                 self.changed()
             }
             "fork" => {
+                if let Some(target) = o.get("provider") {
+                    let p = self
+                        .provider_list()
+                        .into_iter()
+                        .find(|p| p["id"] == *target && p["available"] == true)
+                        .ok_or("AI_PROVIDER_UNAVAILABLE")?;
+                    if !p["fullAccessMode"].is_string()
+                        && ELEVATED_MODES.contains(
+                            &self.store.session(&get_id()?)?["mode"]
+                                .as_str()
+                                .unwrap_or(""),
+                        )
+                    {
+                        return Err("AI_FULL_ACCESS_UNAVAILABLE".into());
+                    }
+                }
                 let result = self.store.branch(o)?;
                 self.changed();
                 return Ok(result);
@@ -736,6 +755,11 @@ impl Workspace {
             "history" => {
                 let id = get_id()?;
                 self.flush(&id)?;
+                if o["brief"] == true {
+                    return self
+                        .store
+                        .brief(&id, o["before"].as_i64().unwrap_or(i64::MAX));
+                }
                 let mut reply = self.store.history(
                     &id,
                     o["before"].as_i64().unwrap_or(i64::MAX),

@@ -623,6 +623,16 @@ try {
         const file=join(laptop,'data','hosts.json');
         assert.equal(statSync(file).mode&0o777,0o600);
         assert.equal((await list()).active,'local');
+        const background=async()=> (await hub('hostTasks',{id:host})).sessions;
+        assert.deepEqual((await hub('hostTasks',{id:'local'})).sessions,[]);
+        await assert.rejects(hub('hostTasks',{id:'missing'}),/OFFLINE/);
+        await background();
+        const outside=await create(cwd,'full-access');
+        await trusted.sendAgentMessage(outside.id,'full',{timeout});
+        await until(async()=>(await background()).some(s=>s.id===outside.id && s.unread));
+        const summary=(await background()).find(s=>s.id===outside.id);
+        assert(summary && !('nativeId' in summary || 'draft' in summary || 'messages' in summary));
+        assert.equal((await list()).active,'local');
         await assert.rejects(onServer('state'),/HOST_CHANGED/);
         await hub('hostSwitch',{id:host});
         await assert.rejects(hub('hostDelete',{id:host}),/ACTIVE/);
@@ -644,6 +654,12 @@ try {
             assert.equal(created.mode,'full-access');
             assert.equal((await trusted.fetchAgent(created.id,{timeout})).agent.currentModeId,'full-access');
         }
+        const transfer=await onServer('create',{cwd,provider:'dsh',mode:'full-access',draft:'reviewed local transfer'});
+        const draftPage=await onServer('history',{id:transfer.id});
+        assert.equal(draftPage.session.draft,'reviewed local transfer');
+        assert.equal(draftPage.session.mode,'full-access');
+        assert.equal(draftPage.messages.length,0);
+        assert(!(JSON.stringify(await trusted.fetchAgent(transfer.id,{timeout}))).includes('reviewed local transfer'));
         const limited=await onServer('create',{cwd,provider:'codex',mode:'read-only'});
         assert.equal((await trusted.fetchAgent(limited.id,{timeout})).agent.currentModeId,'read-only');
         console.log('Remote desktop Full Access defaults and explicit read-only override passed');

@@ -11,6 +11,18 @@ pub(super) struct Entry {
     args: Vec<String>,
     pub(super) electron: bool,
 }
+pub(super) fn version_number(raw: &str) -> Option<String> {
+    raw.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+')))
+        .map(|s| s.trim_start_matches('v'))
+        .find(|s| {
+            s.len() <= 48
+                && s.split('.')
+                    .take_while(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()))
+                    .count()
+                    >= 2
+        })
+        .map(str::to_owned)
+}
 fn paths() -> &'static [PathBuf] {
     // Cache the search path only. Installations can change during the service lifetime.
     static DIRS: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
@@ -186,6 +198,32 @@ impl Harness {
     }
 }
 impl Entry {
+    pub(super) fn describe(&self) -> V {
+        let path = if self.electron {
+            self.args[0].as_str()
+        } else {
+            self.exe.to_str().unwrap_or("")
+        };
+        json!({"path":path,"bundled":path.contains(".app/Contents/")})
+    }
+    pub(super) async fn version(&self) -> Option<String> {
+        let mut child = self
+            .command(Path::new("/"), false)
+            .ok()?
+            .args(&self.args[..self.args.len() - 1])
+            .arg("--version")
+            .spawn()
+            .ok()?;
+        let mut output = Vec::new();
+        let mut stdout = child.stdout.take()?.take(4096);
+        stdout.read_to_end(&mut output).await.ok()?;
+        if !child.wait().await.ok()?.success() {
+            return None;
+        }
+        // Never forward arbitrary CLI output, credentials or command arguments.
+        let raw = std::str::from_utf8(&output).ok()?;
+        version_number(raw)
+    }
     fn command(&self, cwd: &Path, read_only: bool) -> Res<Command> {
         let mut cmd = if read_only {
             let mut cmd = Command::new("/usr/bin/sandbox-exec");

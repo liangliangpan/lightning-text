@@ -34,6 +34,7 @@ impl Client {
             .unwrap_or(&efforts[models[0]])
             .clone();
         let mut info = self.info.borrow_mut();
+        info["catalogAt"] = crate::workspace::now().into();
         info["models"] = json!(models);
         info["modelEfforts"] = efforts;
         info["efforts"] = selected;
@@ -61,6 +62,7 @@ impl Client {
             }
             out.push(item);
         }
+        self.info.borrow_mut()["quotaAt"] = crate::workspace::now().into();
         self.info.borrow_mut()["quotas"] = V::Array(out);
         state()
     }

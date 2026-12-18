@@ -314,6 +314,29 @@ impl Providers {
             })
             .collect()
     }
+    pub async fn diagnose(&self, id: &str, test: bool) -> Res<V> {
+        let h = ALL.into_iter().find(|h| h.id() == id).ok_or(UNAVAILABLE)?;
+        let entry = h.entry().ok_or(UNAVAILABLE)?;
+        let mut report = entry.describe();
+        if test {
+            if self.busy(h) || self.signing(h) {
+                return Err("AI_BUSY".into());
+            }
+            self.enqueue(h, 0);
+            state();
+            if self.0.details[&h].borrow()["version"].is_null() {
+                if let Ok(Some(v)) = timeout(Duration::from_secs(3), entry.version()).await {
+                    self.0.details[&h].borrow_mut()["version"] = v.into();
+                }
+            }
+        }
+        report["provider"] = self
+            .list()
+            .into_iter()
+            .find(|p| p["id"] == id)
+            .ok_or(UNAVAILABLE)?;
+        Ok(report)
+    }
     pub fn refresh(&self, automatic: bool) {
         if !automatic {
             desktop::invalidate();
@@ -425,6 +448,11 @@ impl Providers {
                 self.probe(job.h)
             };
             if result.is_err() {
+                if !job.account {
+                    let mut info = self.0.details[&job.h].borrow_mut();
+                    info["probeStatus"] = "launch".into();
+                    info["checkedAt"] = crate::workspace::now().into();
+                }
                 state();
             }
         }
@@ -444,6 +472,9 @@ impl Providers {
             .remove(&h)
             .unwrap_or_default();
         let opts = json!({"cwd":dir.to_string_lossy()});
+        if h == Codex {
+            self.0.details[&h].borrow_mut()["catalogAt"] = V::Null;
+        }
         let rc = Client::open(self, h, &opts, model, None, true).inspect_err(|_| {
             let _ = std::fs::remove_dir_all(&dir);
         })?;
@@ -483,6 +514,7 @@ impl Providers {
                 if h == Agy && details["signedIn"] != false {
                     let quotas = agy_quotas(&response);
                     if quotas.is_some() {
+                        details["quotaAt"] = crate::workspace::now().into();
                         details["signedIn"] = json!(true);
                     }
                     details["quotas"] = V::Array(quotas.unwrap_or_default());

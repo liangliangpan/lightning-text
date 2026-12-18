@@ -298,6 +298,20 @@ const crew = (() => {
       'Start AI Hub with LightningText and keep it running even after tasks and phone sharing stop.',
       '随 LightningText 启动。即使没有任务且已停止手机共享，AI Hub 也会在后台运行。')))
     const server = el('section')
+    const notices=el('input'), alerts=el('label','pairFull')
+    notices.id='taskNotifications'
+    notices.type='checkbox'
+    notices.disabled=true
+    alerts.append(notices,t('macOS task notifications','macOS 任务通知'))
+    body.append(alerts,el('p','note',t('Notify me about questions, approvals, failures and results while LightningText is open. Hide chat content.',
+      'LightningText 打开时提醒待回答、待授权、失败和已完成的任务。通知中隐藏对话内容。')))
+    void api('recall').then(r=>{notices.checked=!!r.taskNotifications;notices.disabled=false}).catch(report)
+    notices.onchange=guarded(async()=>{
+      notices.disabled=true
+      try {await api('taskNotifications',{enabled:notices.checked})}
+      catch(e) {notices.checked=!notices.checked;throw e}
+      finally {notices.disabled=false}
+    })
     server.id = 'paseoServer'
     body.append(server)
     renderServer()
@@ -1269,5 +1283,5 @@ const crew = (() => {
     else body.append(node)
     if (follow) body.scrollTop = body.scrollHeight
   }
-  return {bind,language,load,hostChanged,staleLead,chooseTeam,selection,renderTeam,reset,command,suggest,leavePanel,event,schedule}
+  return {bind,language,load,showTask,hostChanged,staleLead,chooseTeam,selection,renderTeam,reset,command,suggest,leavePanel,event,schedule}
 })()

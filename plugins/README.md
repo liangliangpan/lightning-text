@@ -777,7 +777,7 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 - 新建对话时，目录菜单首项为 `default`。私有 `state.defaultDirectory` 返回 `~/Documents/aihub/` 的绝对路径。`create` 省略 `cwd` 时使用此目录，首次使用时才创建。目录不可用时返回 `AI_DEFAULT_DIRECTORY`，可在菜单中另选目录。已有会话的 `cwd` 保持不变。
 - 置顶后，同一会话 ID 同时出现在顶部和原工作区或分组中。折叠分组不影响顶部入口，取消置顶只移除顶部入口。内置 AI Hub 可用 `LT.ai.request('movePin',{_host:active,id,target,after:false})` 将置顶的 `id` 移至同一 Host 的已置顶 `target` 之前，传 `after:true` 移到之后。成功返回 `{}`。`state.sessions` 中的可选 `pinRank` 从 0 开始，数值小的排在前面。顺序按 Host 保存在本机，拖动不改变分组、最近会话或更新时间。参数无效或两 ID 相同返回 `AI_INVALID_REQUEST`，缺失置顶项返回 `AI_NOT_FOUND`，Host 切换或掉线时返回 `AI_HOST_CHANGED` 或 `AI_HOST_OFFLINE`。旧版无排序字段时沿用原顺序，第三方插件权限不变。
 - 向智能体提问两次，在第一条已完成回复下点击「从此处分支对话」。新会话只显示截至该回复的历史，点击分支来源可以返回。成功完成时，`done.forkableSeq` 标记可分支的最终回复，历史记录中对应消息含 `forkable`。调用 `fork` 并传入 `{id,seq,title}`，返回 `{id,resetAccess}`。无效的分支点返回 `AI_INVALID_REQUEST`。新会话的 `forkSource` 和 `forkSeq` 分别表示来源会话和分支内的本地分界序号。
-- 分支保留目录、分组、智能体、模型和思考强度，旧记录采用原会话最后保存的配置。完全访问权限和协作授权需重新确认。创建分支不发送请求。首次续聊时，Codex 优先使用经校验的原生分支，无法验证分界或使用其他智能体时，在新会话中将此前记录作为引用上下文提供。引用超过 16 MiB 时返回 `AI_BRANCH_TOO_LARGE`，本地历史仍可查看。
+- 分支保留目录、分组、智能体、模型和思考强度，旧记录采用原会话最后保存的配置。分支继承原会话当前的完全访问设置，协作授权仍需单独选择。创建分支不发送请求。首次续聊时，Codex 优先使用经校验的原生分支，无法验证分界或使用其他智能体时，在新会话中将此前记录作为引用上下文提供。引用超过 16 MiB 时返回 `AI_BRANCH_TOO_LARGE`，本地历史仍可查看。
 - 点击「资源与额度」标题或箭头可切换紧凑视图。内置 AI Hub 通过 `LT.ai.request('usageCollapsed',{collapsed:true})` 保存本机布局，`recall` 返回 `usageCollapsed`。默认展开。无效参数返回 `AI_INVALID_REQUEST`。折叠时显示最少的有效剩余额度，缺失时显示短横线。
 - 拖动侧栏或预览面板的分隔线，松开后通过私有操作 `paneWidth` 保存 `{pane,width}`。仅接受 `sidebar` 或 `preview`，宽度为 0 到 65535 的整数，0 恢复默认值。非法参数返回 `AI_INVALID_REQUEST`。`recall.paneWidths` 返回保存的宽度，配置保存在本机应用偏好中。
 - 悬停智能体可查看 CPU 使用率、驻留内存和已上报的额度详情。进度条显示 `quotas[].remaining`，重置时间使用本地时间。
@@ -857,7 +857,7 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 - `LT.ai.request('hostList',{})` 返回 `{active,hosts}`，变动事件为 `{type:'hosts',active,hosts}`。每项含 `id,name,status,connected,latencyMs` 和可选错误码。状态为 `connected`、`connecting`、`offline` 或 `auth`。未连接时延迟为空。本机 ID 为 `local`。
 - AI Hub 1.13 的快捷菜单使用同一份 Host 列表和 `hostSwitch` 操作，只展示本机及在线可用的主机。内置页面的 `remember` 用 `_host` 和 `id` 更新本机的上次会话选择。`recall` 返回可选的 `lastChats`，按 Host ID 映射到会话 ID，空字符串表示未选择。该映射不含消息、草稿或凭据，移除主机时一并清除对应项。恢复时仅打开目标主机仍列出的会话。旧版本未提供映射时沿用页面内的会话记录。
 - 从构建号 42 起，远端 `providers[].defaultChatMode` 优先选择该 Host 明确提供的完全访问模式。此时 `fullAccessMode` 是服务端原生模式 ID（例如 `full-access` 或 `bypassPermissions`）。远端新会话省略 `create.mode` 时优先沿用角色的显式模式，否则使用可用的完全访问模式。明确的模式选择优先。无此权限的主机沿用其默认值。现有会话不会自动提权。
-- 侧栏以当前 Host 的未归档主会话为单位，依次判断 `asking`、执行状态或活动子任务、`unread`，每个会话只计一次。`asking` 表示有可回答的问题，工具审批不会设置此标记。搜索时可请求 `state` 并传入 `{query:"release",includeActivity:true}`，可选的 `taskSessions` 提供未经过搜索筛选的任务摘要，不含提问和消息正文。没有此字段时使用 `sessions`。
+- 每台主机以未归档主会话为单位，依次判断 `asking`、待授权或排队、执行中或活动子任务、`unread`，每个会话只计一次。`asking` 表示有可回答的问题，工具审批不会设置此标记。搜索时可请求 `state` 并传入 `{query:"release",includeActivity:true}`，可选的 `taskSessions` 提供未经过搜索筛选的任务摘要，不含提问和消息正文。没有此字段时使用 `sessions`。
 - 会话行和任务菜单根据会话自己的 `provider` 显示图标。`teamed` 非零或有活动子任务时显示团队图标。AI Hub 通过 Paseo 快照的可选 `labels["lightningtext.team"]` 传递字符串 `"true"`，不需要传递团队配置。未提供该标记的服务器沿用 Harness 图标。
 - 例如使用 `hostAdd` 和 `{name:'Demo',address:'ws://127.0.0.1:6767'}` 登记本机上的 Paseo 服务，按需传入 `password`。支持受保护的 v2 配对链接、二维码文字、WSS 及回环 WS。连接信息保存在用户私有文件中，未加密，列表和事件不含地址和密码。最多登记 16 个远端。`hostEdit` 另传 `id` 并重新输入连接信息。`hostRename` 接受 `{id,name}`。`hostReconnect`、`hostDelete`、`hostSwitch` 接受 `{id}`。只能选择已连接项，移除前须先切换到其他项。
 - 切换后给 `state`、`history`、`create`、`send`、`agentList` 等操作传入 `_host:active`。远端会话事件带相同字段。旧请求省略该字段时仍使用本机。远端新增项目用 `addDirectory` 和 `{_host:active,path:'/srv/project'}`，本机仍使用 `pickDirectory`。远端配置、历史和记忆由目标服务管理。远端无法访问本机文件接口。
@@ -893,3 +893,13 @@ if (first) {
 - `windowTokens` 与 `context` 互斥，`autoCompact` 与 `compact` 互斥。优先使用 ACP 已提供的选项。参数只传给对应模型的独立进程，省略则沿用原配置。远端 Host 不接受这些参数。旧版服务可能返回 `AI_INVALID_REQUEST`。权限与清单保持不变。
 - 保存时全量替换当前 Host 在本机的偏好，返回更新后的 `{items,revision}` 并发送 `state` 事件。偏好不会上传到远端。并发修改返回 `AI_DEFAULTS_CHANGED`，需重新读取。其他错误包括 `AI_INVALID_REQUEST`、`AI_LIMIT`、`AI_HOST_CHANGED`、`AI_HOST_OFFLINE`、`AI_STORAGE_ERROR`。旧版没有该字段时保留 Harness 默认行为。
 - 桌面端在新建普通对话时明确传入模型和思考强度，本机会话保存当前模型的上下文配置快照。压缩事件为 `{type:'compaction',id,active}`。重新进入运行中的对话时，读取 `history` 的可选 `compacting`。结束时清除指示。压缩摘要不进入对话。
+
+### 11.16 AI Hub 1.16 会话交接、任务与诊断
+
+以下接口仅供内置 AI Hub 使用。清单、公共 SDK、权限和第三方插件兼容性不变。升级到 Build 48 时请一并重启旧版后台。本机 `state.continuity` 为 `true` 时支持交接和恢复。旧版缺失该标记时，界面会提示 `AI_RESTART_REQUIRED`。远端缺少与原会话匹配的受限模式且可能提升权限时，交接会提示 `AI_MODE_UNAVAILABLE`。
+
+- 本机对话的 `fork` 保留原会话**当前**的完全访问设置。兼容字段 `resetAccess` 为 `false`。跨 Harness 时另传 `provider`、`model`、`effort` 及审核后的 `handoff` 字符串（最多 512 KiB）。仅复制这段引用，目录和分组保留，目标使用自己的模型配置和全局记忆。创建分支不会发送消息。不可用或隐藏的目标、无法提供完全访问的目标分别返回 `AI_PROVIDER_UNAVAILABLE`、`AI_COLLAB_DENIED`、`AI_FULL_ACCESS_UNAVAILABLE`。在 ACP 协商阶段仍可能因权限不兼容而中止。Paseo 远端改用 `create`，传入目标的原生权限 ID 和 `draft`，草稿只留在本机连接缓存，断开后可能丢失。
+- 本机 `history` 传入 `{id,brief:true}`，返回 `{status,native,messages}`，包括任务目标、近期请求、工具结果与计划的有限摘录。可选 `before` 不含边界消息。`send` 携带 `recovery:{through}` 仅在失败或中断状态且最后序号仍匹配时续接。传入 `recovery.context` 改为用这段可编辑摘要启动新线程。过期返回 `AI_RECOVERY_STALE`，原生续接不可用时返回 `AI_RESUME_UNAVAILABLE`。不自动重发，原草稿保持不变。
+- 通过 `hostList` 获取主机 ID。调用 `LT.ai.request('hostTasks',{id:'local'})` 或传入在线主机 ID，获得 `{sessions}`。响应只含任务摘要，不切换主机。离线返回 `AI_HOST_OFFLINE`。本机子任务阻塞时，主会话可带 `childRequest`。主会话不在运行且子任务均在排队时返回 `queuedOnly:true`。AI Hub 主机可用 `labels["lightningtext.status"]` 补充 `queued` 或 `interrupted`。接收 `state` 事件时按 `_host` 更新相应主机。切换仍须使用 `hostSwitch`。
+- `taskScope` 的 `onlyCurrentHost` 和 `taskNotifications` 的 `enabled` 均为布尔值，默认关闭。`recall` 返回 `onlyCurrentHost` 和 `taskNotifications`。首次开启通知会请求系统权限。拒绝会返回 `AI_NOTIFICATIONS_DENIED`。仅在桌面进程连接时可发通知，不含消息或文件信息。
+- 本机 `LT.ai.request('stats',{_host:'local',diagnose:'codex',test:true})` 会尝试刷新指定 CLI 的连接、模型和版本。省略 `test` 读取已有结果。`path`、`bundled` 表示入口和来源，`provider` 可报告 `version`、`probeStatus`、`checkedAt` 和 `quotaAt`（Unix 秒）。运行中或正在登录返回 `AI_BUSY`，安装缺失返回 `AI_PROVIDER_UNAVAILABLE`。远端使用已有的 `stats` 刷新目录，不执行本机 CLI。

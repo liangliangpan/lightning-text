@@ -343,5 +343,6 @@ const hosts = (() => {
       if (document.hidden && dialog.open && page!=='list') dialog.close()
     })
   }
-  return {bind,language,refresh,event,open,current,closeMenu,active:()=>state.active,remote:()=>state.active!=='local'}
+  return {bind,language,refresh,event,open,current,closeMenu,name,online:()=>state.hosts.filter(selectable),
+    jump:id=>run('hostSwitch',{id},true),active:()=>state.active,remote:()=>state.active!=='local'}
 })()
