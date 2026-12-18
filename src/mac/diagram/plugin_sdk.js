@@ -198,6 +198,9 @@
       debug: logger('debug'), info: logger('info'), warn: logger('warn'), error: logger('error')
     }),
     get ai() { return ai },
+    aiHub: Object.freeze({
+      compose: options => request({op: 'aiHubCompose', options})
+    }),
     get locale() { return locale },
     get theme() { return theme },
     get settings() { return settings },

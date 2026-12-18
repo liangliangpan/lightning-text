@@ -514,6 +514,14 @@ final class WebEditorView: NSView {
         guard view === webView, window != nil, environment != nil, let plugin = registered, plugin.canOpen,
               plugin.manifest.apiVersion == 2 else { reply(nil, "PERMISSION_DENIED"); return }
         let op = request["op"] as? String
+        if op == "aiHubCompose" {
+            guard ready, plugin.aiComposeAllowed, let host, host.activeWebEditor === self,
+                  window?.attachedSheet == nil else { reply(nil, "PERMISSION_DENIED"); return }
+            guard let options = request["options"] as? [String: Any] else { reply(nil, "INVALID_REQUEST"); return }
+            if let error = host.composePluginDraft(options) { reply(nil, error) }
+            else { reply("true", nil) }
+            return
+        }
         if op == "mapExport" {
             guard plugin.isMindMap, ready,
                   let host, host.activeWebEditor === self else { reply(nil, "PERMISSION_DENIED"); return }

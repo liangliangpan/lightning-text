@@ -202,6 +202,8 @@ In **Usage & quota**, each harness shows remaining percentages and progress bars
 
 **DeepSeek Harness** and [**DSH Desktop**](https://github.com/dataelement/dsh-desktop) share a whale icon and have separate entries in the model picker. DeepSeek Harness uses the CLI bundled in DeepSeek Harness.app or a global `dsh`. DSH Desktop uses its own packaged runtime and model settings in `~/Library/Application Support/dsh-desktop/harness/`. Unavailable harnesses stay hidden. Configure each account in its own app. Defaults, sessions and credentials stay separate.
 
+Expand a DeepSeek Harness or DSH Desktop action to see the arguments and text result, including errors. During multi-step work AI Hub also asks the model for brief progress updates. Tool previews are limited in length and saved in chat history. Common credentials are masked, but previews can still include sensitive data from files or commands.
+
 After installing or updating a harness, select **Local** and open **Usage & quota → Harness preferences**. Click **Rescan installed harnesses** at the top. The list updates in place and keeps your unsaved changes. A chat created with DeepSeek Harness requires that harness or the global CLI to resume.
 
 The selector and usage panel show installed CLIs only. After installing a CLI, click **Refresh models and usage**. Antigravity quotas require [agy 1.5.22 or later](https://antigravity.google/docs/cli/reference/). If a CLI is removed, its chats remain available for reading and export.
@@ -320,6 +322,8 @@ On first use, AI Hub copies the old SQLite history from `~/.lightning-text/ai/` 
 [**Super Q**](https://github.com/liangliangpan/super-q) (超级小Q) is an optional offline platform game with 32 courses in eight regions. It starts disabled. The game opens in Chinese by default. Choose **English** on the title screen or **EN** during play. Language, course times and high scores persist on this Mac separately from the standalone browser game. Enable it in **Settings → Plug-ins** and open it from **…** on the tab bar. Use ← → to move, Space to jump or swim, Shift to run or fire, and ↓ to crouch, dive or enter a marked pipe. Hold → against a side pipe or ↑ at a vine to find bonus rooms. Defeat each guardian by jumping on its core, using fireballs or touching the lit crystals in order. Press P to pause and L to choose an unlocked course. Each course has three collectible stars, including stars in bonus rooms. The course map shows which of the 96 stars you have collected. The game loads only when opened and saves progress locally.
 
 Install trusted ZIPs from **Settings → Plug-ins**. To try the optional [Markdown Polish example](plugins/examples/markdown_polish/), install `markdown_polish.zip` from the DMG and review the requested text permissions. Right-click a selection for formatting commands or insert a table of contents from Tools. JavaScript text commands can appear in Tools, shortcuts and the context menu. Web plug-ins can provide document editors or tool tabs. Review the requested permissions before enabling them.
+
+Starting with Build 49, API v2 tools and editors can request the optional `aihub.compose` permission and call `LT.aiHub.compose({title, text})`. AI Hub opens an editable draft. You review and send it yourself.
 
 The [English plug-in protocol](plugins/README.en.md) covers manifests, grants, SDK examples, limits and compatibility. Sublime Text Python plug-ins and project files cannot be imported directly.
 

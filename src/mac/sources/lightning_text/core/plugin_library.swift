@@ -178,6 +178,7 @@ final class PluginLibrary {
                             item.values = Self.compatibleValues(old.values, manifest)
                             if old.manifest.version == manifest.version,
                                old.manifest.usesHTTP == manifest.usesHTTP, old.manifest.usesFiles == manifest.usesFiles,
+                               old.manifest.usesAICompose == manifest.usesAICompose,
                                old.manifest.tools == manifest.tools, old.manifest.textCommands == manifest.textCommands {
                                 item.grants = old.grants
                                 item.cliApprovals = old.cliApprovals
@@ -346,6 +347,7 @@ final class PluginLibrary {
         var legal = Set(manifest.tools.filter(\.supported).map(\.grant))
         if manifest.usesHTTP { legal.insert("network") }
         if manifest.usesFiles { legal.insert("filesystem.read") }
+        if manifest.usesAICompose { legal.insert("aihub.compose") }
         if manifest.isText { legal.insert("text.edit") }
         let approved = Set(manifest.tools.filter { $0.isHostCLI && plugin.grants?.contains($0.grant) == true }.map(\.executable))
         guard (plugin.grants ?? []).isSubset(of: legal), Set((plugin.cliApprovals ?? [:]).keys) == approved,

@@ -182,6 +182,12 @@ article:hover .tools,.tools:focus-within {opacity:1}
 .steps details[open] summary svg:last-child {transform:rotate(90deg)}
 .steps details>div {margin:4px 0 10px 6px;padding:2px 14px;line-height:1.8;border-left:2px solid var(--line);color:var(--ink)}
 .tool.steps details>div {font:.9rem/1.8 ui-monospace,monospace}
+.steps .trace section+section {margin-top:10px}
+.steps .trace strong {font-weight:600}
+.steps .trace small {margin-left:8px;color:var(--sub)}
+.steps .trace section>div {display:grid;grid-template-columns:4.4em minmax(0,1fr);margin:3px 0;line-height:1.55}
+.steps .trace span {font: .82rem/1.7 -apple-system,sans-serif;color:var(--sub)}
+.steps .trace pre {margin:0;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;max-height:14em;overflow:auto}
 .answer.plain::after {content:"";display:inline-block;width:.4em;height:.9em;border-radius:2px;background:var(--accent);margin-left:3px;vertical-align:-1px}
 article.commentary {margin-bottom:12px}
 @keyframes pulse {50% {opacity:.3}}

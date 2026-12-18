@@ -27,6 +27,7 @@ struct Stream {
 fn row(item: &V, seq: u64, sent: &V) -> V {
     let (role, body) = match text(&item["type"]) {
         "user_message" => ("user", item["text"].clone()),
+        "assistant_message" if item["aiHubRole"] == "tool" => ("tool", item["text"].clone()),
         "assistant_message" => ("assistant", item["text"].clone()),
         "reasoning" => ("summary", item["text"].clone()),
         "error" => ("error", item["message"].clone()),
@@ -116,7 +117,7 @@ impl Stream {
         let key = merge_key(item);
         if let Some((prior, mut prev)) = self.prefix.take() {
             if key.as_ref() == Some(&prior) {
-                if m["role"] == "tool" {
+                if item["type"] == "tool_call" {
                     m["seq"] = prev["seq"].take();
                 } else if let V::String(mut s) = prev["text"].take() {
                     if s.len() + text(&m["text"]).len() <= 512 * 1024 {
@@ -499,6 +500,28 @@ mod tests {
         assert!(response("answer", &request, &choice).is_err());
         request["name"] = "request_user_input_async".into();
         assert_eq!(permission(&request)["blocking"], false);
+    }
+    #[test]
+    fn hub_tool_fragments_append_but_native_tool_updates_replace() {
+        let mut stream = Stream::default();
+        let mut send = |seq, item: V| {
+            stream
+                .accept(&json!({"seq":seq, "event":{"item":item}}))
+                .unwrap()
+        };
+        let mut item = json!({"type":"assistant_message","aiHubRole":"tool","messageId":"8","text":"#1 read\n"});
+        let first = send(1, item.clone());
+        item["text"] = "↳ #1 Output \"text\"\n".into();
+        let next = send(2, item);
+        assert_eq!(next["role"], "tool");
+        assert_eq!(next["seq"], first["seq"]);
+        assert_eq!(next["text"], "#1 read\n↳ #1 Output \"text\"\n");
+        let mut native = json!({"type":"tool_call","name":"bash","callId":"x"});
+        let first = send(3, native.clone());
+        native["detail"] = json!({"command":"printf example"});
+        let next = send(4, native);
+        assert_eq!(next["seq"], first["seq"]);
+        assert_eq!(next["text"], "bash printf example");
     }
     #[test]
     fn compaction_uses_timeline_order_and_never_becomes_text() {

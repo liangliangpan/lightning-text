@@ -551,6 +551,7 @@ impl Client {
         self.codex.streamed.clear();
         self.codex.commentary.clear();
         self.tools.clear();
+        self.acp.trace = Default::default();
         self.progress_key.clear();
     }
     pub(super) fn finish(&mut self, status: &str, error: Option<&str>) {

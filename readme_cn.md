@@ -256,6 +256,8 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 
 **DeepSeek Harness** 和 [**DSH Desktop**](https://github.com/dataelement/dsh-desktop) 共用鲸鱼图标，可在模型菜单中分别选择。前者优先使用 DeepSeek Harness.app 内置的 CLI，再查找全局 `dsh`。后者使用 DSH Desktop.app 自带的运行时，读取 `~/Library/Application Support/dsh-desktop/harness/` 下的模型。未安装的选项自动隐藏。请在对应应用里配置账号和模型。两者的默认值、会话和密钥独立管理。
 
+使用 DeepSeek Harness 或 DSH Desktop 时，展开工具操作即可查看入参、文本结果和错误信息。AI Hub 也会请模型在多步任务中简短汇报进展。工具预览有长度限制，并随对话历史保存。系统会遮盖常见凭据，但文件内容和命令输出仍可能包含敏感信息。
+
 安装或升级 Harness 后，先切换到本机，在「资源和额度 → Harness 设置」顶部点击「重新检测本机已安装的 Harness」。列表会就地更新，保留尚未保存的修改。继续旧的 DeepSeek Harness 会话需要安装该应用或全局 CLI。
 
 智能体选择器和用量区只显示已安装的 CLI。安装后点击「刷新模型和用量」即可重新检测。Antigravity 额度查询需要 [agy 1.5.22 或更高版本](https://antigravity.google/docs/cli/reference/)。卸载后，原会话仍可查看和导出。
@@ -378,6 +380,8 @@ Paseo 0.21.5 没有单独的工作区永久删除指令。要删除已归档的�
 - [**超级小Q**](https://github.com/liangliangpan/super-q) 默认停用。游戏默认中文，点击标题页的 **English** 或游戏中的 **EN** 切换语言。语言选择、最快用时和单关最高分随进度保存在本机，与独立网页版分开。在「设置 → 插件」中启用后，从标签栏「…」进入游戏。8 个区域共 32 关，离线运行。用 ← → 移动，空格跳跃或上浮，Shift 奔跑或发射火球，↓ 下蹲、钻管或下潜。贴住横管按住 →，或在藤蔓下按住 ↑，可以进入奖励房间。对战守卫时可跳踩核心、发射火球，或依次触碰亮起的晶体。P 暂停，L 选关。每关有 3 枚星芒，共 96 枚，部分藏在奖励房间。选关时金色标记表示已收集。切走标签时自动暂停，关卡进度和星芒保存在本机。
 - **Postman** 默认启用，图标默认隐藏。支持粘贴 cURL、保存请求集合、环境变量、认证、参数、请求头、请求体和响应检查。⌘Return 发送，Esc 取消。首次发送需要授予 HTTP/HTTPS 权限。勾选「记住」的认证值或私密变量明文写入 `~/.lightning-text/plugins/.postman.json`，普通变量、URL 和请求体也按输入内容保存。详见[客户端说明](plugins/postman/README.md)。
 - **时间与编码转换** 默认启用，图标默认隐藏。首次打开显示时间戳，之后会记住上次选中的时间戳、Base64、URL 或十六进制页面，切换标签、关闭重开和重启应用后均有效。支持秒和毫秒时间戳、ISO 8601、时区转换、Base64URL 等。「时区」默认选中上海（`Asia/Shanghai`）。未指定时区的日期按所选时区解析。时间戳和带明确偏移的日期只转换显示。关闭后不保留输入、结果和时区选择。
+
+从 Build 49 起，API v2 工具和文档编辑器可以申请 `aihub.compose` 权限。授权后，插件可用 `LT.aiHub.compose({title, text})` 在 AI Hub 中打开可编辑的草稿，由你核对并手动发送。
 
 ### 文本命令插件
 

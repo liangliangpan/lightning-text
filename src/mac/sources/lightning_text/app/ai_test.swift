@@ -47,6 +47,22 @@ enum AIWorkspaceTest {
         } catch { print("AI peer error", error); return 1 }
     }
 
+    private static func installComposer(in library: PluginLibrary, at folder: URL) throws -> String {
+        let id = "org.example.composer"
+        let manifest = #"{"apiVersion":2,"kind":"tool","id":"org.example.composer","version":"1.0.0","entry":"index.html","name":{"en":"Draft sender"},"permissions":["aihub.compose"]}"#
+        try manifest.write(to: folder.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+        try #"<script src="app.js"></script>"#.write(to: folder.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        try "LT.register({open(){}})".write(to: folder.appendingPathComponent("app.js"), atomically: true, encoding: .utf8)
+        let zip = Process()
+        zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        zip.currentDirectoryURL = folder
+        zip.arguments = ["-q", "composer.zip", "manifest.json", "index.html", "app.js"]
+        try zip.run()
+        zip.waitUntilExit()
+        try library.install(PluginLibrary.Package(url: folder.appendingPathComponent("composer.zip")), grants: ["aihub.compose"])
+        return id
+    }
+
     static func run() -> Int32 {
         if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--peer" {
             return peer(URL(fileURLWithPath: CommandLine.arguments[3]))
@@ -292,6 +308,8 @@ enum AIWorkspaceTest {
                         assert r['params']['sessionId']=='demo' and 'Continue in this session' in context['text']
                     elif user['text']=='profile-lead':
                         assert 'child-role' in context['text'] and 'AI Hub collaboration' not in context['text']
+                    elif user['text']=='plugin-body edited':
+                        (pathlib.Path(__file__).resolve().parent / 'plugin-sent').touch()
                     elif user['text']=='group message':
                         assert pathlib.Path.cwd().name=='notes 练习'
                     elif user['text'].startswith('hold-'):
@@ -718,14 +736,16 @@ enum AIWorkspaceTest {
                 savedHostAPI('openDocument',{path:'/tmp/example.md'}).catch(e=>window.blockedRemotePath=String(e).includes('AI_HOST_UNSUPPORTED'))
                 """)
             expect("blockedRemotePath", "remote paths are rejected by the native bridge")
+            controller.aiPending = ["title":"Offline check", "text":"Remote draft", "newChat":true]
+            controller.activeWebEditor?.aiEvent(["type":"compose"])
+            expect("!current && $('title').textContent==='Offline check' && $('prompt').value==='Remote draft' && selected.mode==='review' && sessions.length===1", "compose on restricted host stays in the local UI")
             js("""
-                elById('prompt').value='Remote draft'
                 mockHosts.hosts[1].connected=false
                 hosts.event(mockHosts)
                 """)
             expect("pageHost==='office' && !elById('startupError').hidden && elById('prompt').disabled && !elById('sessions').children.length","disconnect blocks sending and opening local paths")
             js("mockHosts.hosts[1].connected=true;hosts.event(mockHosts)")
-            expect("elById('startupError').hidden && elById('prompt').value==='Remote draft' && selected.cwd==='/remote'","reconnection restores only the remote draft")
+            expect("elById('startupError').hidden && elById('prompt').value==='Remote draft' && $('title').textContent==='Offline check' && selected.cwd==='/remote'","reconnection restores only the remote draft")
             js("""
                 window.studio={id:'studio',name:'Studio Mac',connected:true,latencyMs:9}
                 mockHosts.hosts.push(studio,{id:'disabled',name:'Disabled',enabled:false,connected:true})
@@ -1856,6 +1876,28 @@ enum AIWorkspaceTest {
                 node.remove()
                 return ok})()
                 ""","failed tool uses ordinary step color and keeps the failure label")
+            expect("""
+                (()=>{
+                  const line=(id,type,value)=>'↳ #'+id+' '+type+' '+JSON.stringify(value)
+                  const data=['#1 read',line(1,'Input','{"file_path":"sample.md"}')]
+                  const start=messageNode({role:'tool',seq:0,text:data.join('\\n')},false)
+                  if (!start.querySelector('summary').textContent.includes('sample.md') ||
+                      start.querySelector('.trace section')) return false
+                  start.querySelector('details').open=true
+                  for (let i=2;i<=93;i++) data.push('#'+i+' bash',line(i,'Input','{"command":"echo '+i+'"}'))
+                  for (let i=93;i>1;i--) data.push(line(i,'Output','out '+i))
+                  data.push(line(1,'Output','first\\n<img src=x>\\n✕ #3'),'✕ #2')
+                  const next=messageNode({role:'tool',seq:0,text:data.join('\\n')},false,start)
+                  const rows=next.querySelectorAll('details[open] .trace section')
+                  return rows.length===93 && !next.querySelector('img') &&
+                    next.querySelector('summary').textContent.includes('93 项操作') &&
+                    next.querySelector('summary').textContent.includes('bash · echo 93') &&
+                    rows[0].innerText.includes('first\\n<img src=x>') && rows[1].textContent.includes('失败') &&
+                    !rows[2].textContent.includes('失败') &&
+                    Array.from(rows).slice(1).every((row,i)=>row.querySelector('pre:last-child') &&
+                      row.querySelectorAll('pre')[1].textContent==='out '+(i+2))
+                })()
+                ""","DSH trace groups interleaved results, preserves open state and treats output as plain text")
             screenshot("-stream")
             js("document.getElementById('toggleMonitor').click()")
             check(wait { UserDefaults.standard.bool(forKey: "aihub.usageCollapsed") }, "persist collapsed quota layout")
@@ -2045,6 +2087,68 @@ enum AIWorkspaceTest {
             expect("current?.id===latestChats[0] && !loading && document.querySelector('.recent .active')?.dataset.id===current.id", "open existing chat from recent")
             js("recentToggle().click()")
             expect("recentIDs().length===0 && current?.id===latestChats[0] && document.querySelector('#sessions > .active')?.dataset.id===current.id", "collapse recent without disturbing workspace or current chat")
+            // Use a real installed v2 tool and the shipping WebKit reply channel.
+            let composer = try installComposer(in: library, at: home)
+            let sentMarker = home.appendingPathComponent("plugin-sent")
+            // Switching between two plug-ins may evict the destination WebView.
+            let previousChat = js("current.id")
+            let previousCount = js("String(sessions.length)")
+            js("$('prompt').value='original draft';save()")
+            let hubPage = controller.activeWebEditor
+            controller.newPlugin(composer)
+            guard let sender = controller.activeWebEditor, wait({ sender.ready }),
+                  let sourceIndex = controller.tabs.firstIndex(where: { $0.webEditor === sender })
+            else { print("AI FAIL open sender"); return 1 }
+            js("LT.aiHub.compose({title:'  报告 <b>📝  ',text:'plugin-body'}).then(ok=>window.ok=String(ok));void 0")
+            check(wait { controller.activeWebEditor === hubPage && hubPage?.ready == true && js("String(draftTitle)") == "报告 <b>📝" }, "wait for sender handoff")
+            expect("!current && !loading && $('title').textContent==='报告 <b>📝' && !$('title').children.length && $('prompt').value==='plugin-body' && sessions.length===\(previousCount) && document.activeElement===$('prompt')", "compose fills a clean named draft in the existing AI tab")
+            check(controller.activeWebEditor === hubPage && controller.aiPending == nil &&
+                  controller.tabs.filter({$0.document.webDocument?.plugin.isAI == true}).count == 1 &&
+                  !fm.fileExists(atPath: sentMarker.path), "one hub, no automatic request")
+            if let web = sender.webView {
+                check(wait { js("String(window.ok)", in: web) == "true" }, "compose acknowledgement")
+                js("LT.aiHub.compose({text:'hidden'}).catch(e=>window.denied=e.message);void 0", in: web)
+                check(wait { js("String(window.denied)", in: web).contains("PERMISSION_DENIED") }, "hidden sender denied")
+            } else { check(false, "warm sender") }
+            js("""
+              api('history',{id:'\(previousChat)'}).then(s=>window.oldDraft=s.session.draft)
+              api('recall').then(s=>window.savedDraft=s)
+              void 0
+            """)
+            expect("window.oldDraft==='original draft' && window.savedDraft?.draftTitle==='报告 <b>📝' && savedDraft.draft==='plugin-body' && !savedDraft.id", "preserve prior session and remember unsent title")
+            controller.selectTab(at: sourceIndex)
+            check(wait { sender.ready && controller.activeWebEditor === sender }, "second sender ready")
+            js("LT.aiHub.compose({title:'other',text:'replace'});void 0")
+            expect("$('dialog').open && $('prompt').value==='plugin-body'", "a second request cannot overwrite unsubmitted text silently")
+            js("$('dismiss').click()")
+            expect("!$('dialog').open && draftTitle==='报告 <b>📝' && $('prompt').value==='plugin-body'", "cancel replacement")
+            controller.selectTab(at: sourceIndex)
+            hubPage?.releaseIfHidden()
+            check(wait { hubPage?.webView == nil }, "evict unsent draft page")
+            controller.newPlugin(ai)
+            expect("initialized && !loading && !current && $('title').textContent==='报告 <b>📝' && $('prompt').value==='plugin-body'", "restore draft and title together after eviction")
+            js("""
+               $('provider').value='dsh';$('provider').dispatchEvent(new Event('change'))
+               $('prompt').value+=' edited';$('prompt').dispatchEvent(new Event('input'))
+               window.originalAPI=api
+               api=async(a,o)=>{if(a==='create') {window.triedTitle=o.title;throw Error('AI_BUSY')} return originalAPI(a,o)}
+               $('send').click()
+            """)
+            expect("!submitting && !current && window.triedTitle===draftTitle && draftTitle==='报告 <b>📝' && $('prompt').value==='plugin-body edited'", "failed creation preserves title and edited message")
+            js("api=originalAPI;$('send').click()")
+            expect("current?.title==='报告 <b>📝' && !busy(current) && !draftTitle && !submitting && document.querySelector('#messages .fork')", "explicit send creates titled chat")
+            check(fm.fileExists(atPath: sentMarker.path), "explicit send reaches harness with edited body only")
+            js("$('newSession').click()")
+            expect("!draftTitle && $('title').textContent===word('start') && !$('prompt').value", "new chat clears submitted title")
+            controller.closeTab()
+            check(wait { sender.ready && controller.activeWebEditor === sender }, "return to sender")
+            js("LT.aiHub.compose({title:'cold',text:'unsent'});void 0")
+            expect("initialized && !loading && !current && $('title').textContent==='cold' && $('prompt').value==='unsent' && !sessions.some(s=>s.title==='cold')", "deliver through pending on cold tab launch")
+            controller.aiPending = ["text":"No title", "newChat":true]
+            controller.activeWebEditor?.aiEvent(["type":"compose"])
+            expect("$('dialog').open && $('prompt').value==='unsent'", "ask before replacing a new chat")
+            js("$('accept').click()")
+            expect("!$('dialog').open && !current && !draftTitle && $('title').textContent===word('start') && $('prompt').value==='No title'", "explicit replacement resets prior title without appending")
             try library.update(ai) { $0.enabled = false }
             check(AIWorkspace.activity == nil && oldPage?.webView == nil, "deactivation")
             let disabled = MainWindowController(pasteboard: .withUniqueName())

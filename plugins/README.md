@@ -106,7 +106,7 @@ python3 src/mac/tools/pack_plugin.py /path/to/TabInfo /tmp/TabInfo.ltplugin.zip
 | `icon` | 推荐 SF Symbol 名称。也支持 `{"file":"icon.png"}`，最大 255 × 255、128 KiB |
 | `entry` | ZIP 根目录下的相对路径，文本命令用 `.js`，网页用 `.html` |
 | `document` | 仅编辑器必填，声明 UTF-8 文档及后缀 |
-| `permissions` | 文本命令必须且只能声明 `["text.edit"]`。网页可省略或填空数组，可选 `network`、`commands` 和 `filesystem.read`（第 9 节） |
+| `permissions` | 文本命令必须且只能声明 `["text.edit"]`。网页可省略或填空数组，可选 `network`、`commands`、`filesystem.read`（第 9 节）和 `aihub.compose`（第 3.1 节） |
 | `textCommands` | 仅 `text` 使用，1–32 个文本命令，见第 10 节 |
 | `commands` | 网页插件声明最多 32 个可信程序或固定操作，与 `commands` 权限同时出现。调用名不能重复 |
 | `settings` | 最多 64 个配置项，未声明时使用空数组 |
@@ -173,6 +173,27 @@ const stop = LT.on('activeTabTitleChanged', (current, previous) => {
 ```
 
 监听只在 WebView 驻留期间有效。应用默认保留最近隐藏的一个网页编辑器 60 秒，可在「设置 → 编辑」中调整。被回收时监听终止，再次打开将收到最新快照。无需常驻进程或轮询。
+
+### 3.1 向 AI Hub 投递草稿
+
+LightningText Build 49 起，API v2 的工具和文档编辑器可以请求 `aihub.compose`。在第 1 节示例的 `manifest.json` 中改为 `"permissions": ["aihub.compose"]`，在 `index.html` 的脚本标签前加入 `<button id="compose">在 AI Hub 中查看草稿</button>`，将以下代码放在 `app.js` 末尾。
+
+```js
+document.querySelector('#compose').onclick = async () => {
+  try {
+    await LT.aiHub.compose({title: '核对周报', text: '请帮我检查这份周报中的日期。'})
+  } catch (error) {
+    document.querySelector('#count').textContent = error.message
+  }
+}
+```
+
+重新打包安装，在权限审核时勾选「在 AI Hub 中创建草稿」。该权限默认关闭，随时可在插件设置中撤销。旧版宿主会拒绝含未知权限的清单。此权限不提供 `LT.ai`、对话读取、发送或授权能力。
+
+- 在插件就绪且处于当前窗口的活动标签时调用。成功返回的 Promise 解析为 `true`，仅表示宿主已接收草稿。当前窗口会打开或切换到 AI Hub。原有会话保留自己的草稿。若是尚未创建会话的新草稿，将先询问是否替换。
+- 正文 `text` 必须是非空白字符串，最多 512 KiB，不允许 NUL。可选标题 `title` 为单行纯文本，最多 512 字节，不能有控制字符。大小按 UTF-8 计算。仅接受这两个字段。
+- 标题立即显示。草稿保存在当前标签中，可随页面回收与重新加载恢复。用户首次发送时才在所选主机创建会话，未提供标题或标题为空白时沿用正文前 60 字的规则。投递本身不会向远端或模型发送正文，也不自动批准任何操作。
+- 缺少声明、授权或活动页面时返回 `PERMISSION_DENIED`。字段错误返回 `INVALID_REQUEST`，超限返回 `REQUEST_TOO_LARGE`，AI Hub 已停用或不可用返回 `AI_HUB_UNAVAILABLE`，窗口尚有待接收内容时返回 `AI_BUSY`。
 
 ## 4. HTTP 请求
 
@@ -903,3 +924,9 @@ if (first) {
 - 通过 `hostList` 获取主机 ID。调用 `LT.ai.request('hostTasks',{id:'local'})` 或传入在线主机 ID，获得 `{sessions}`。响应只含任务摘要，不切换主机。离线返回 `AI_HOST_OFFLINE`。本机子任务阻塞时，主会话可带 `childRequest`。主会话不在运行且子任务均在排队时返回 `queuedOnly:true`。AI Hub 主机可用 `labels["lightningtext.status"]` 补充 `queued` 或 `interrupted`。接收 `state` 事件时按 `_host` 更新相应主机。切换仍须使用 `hostSwitch`。
 - `taskScope` 的 `onlyCurrentHost` 和 `taskNotifications` 的 `enabled` 均为布尔值，默认关闭。`recall` 返回 `onlyCurrentHost` 和 `taskNotifications`。首次开启通知会请求系统权限。拒绝会返回 `AI_NOTIFICATIONS_DENIED`。仅在桌面进程连接时可发通知，不含消息或文件信息。
 - 本机 `LT.ai.request('stats',{_host:'local',diagnose:'codex',test:true})` 会尝试刷新指定 CLI 的连接、模型和版本。省略 `test` 读取已有结果。`path`、`bundled` 表示入口和来源，`provider` 可报告 `version`、`probeStatus`、`checkedAt` 和 `quotaAt`（Unix 秒）。运行中或正在登录返回 `AI_BUSY`，安装缺失返回 `AI_PROVIDER_UNAVAILABLE`。远端使用已有的 `stats` 刷新目录，不执行本机 CLI。
+
+### 11.17 AI Hub 1.17 草稿标题
+
+第 3.1 节的投递请求通过窗口内的 `compose` 事件和一次性 `pending` 交接给内置 AI Hub。宿主设置 `newChat: true`。内置页面通过 `remember` 和 `recall` 保存、恢复当前标签的 `draftTitle` 和 `draft`，页面重载时有效。未发送的新草稿不会写入 `lastChats`、会话数据库或退出恢复文件。首次手动发送时，`create` 使用该标题。创建失败保留草稿。第三方插件不能直接调用这些私有操作。
+
+内置 AI Hub 的 `tool` 消息现在可以包含 DeepSeek Harness 和 DSH Desktop 的入参和文本结果预览。它们按调用编号关联，长内容会截断，并以纯文本显示。旧记录仍可阅读。第三方插件不能通过 `aihub.compose` 读取工具预览或对话。

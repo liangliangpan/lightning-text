@@ -43,7 +43,13 @@ fn item(row: &V) -> V {
         "summary" | "reasoning" | "thinking" => "reasoning",
         _ => "assistant_message",
     };
-    json!({"type":role,"text":row["text"],"messageId":row["seq"].to_string()})
+    // A tool transcript is append-only like an assistant message. Preserve its
+    // plain-text role between AI Hub hosts, including incremental fragments.
+    let mut item = json!({"type":role,"text":row["text"],"messageId":row["seq"].to_string()});
+    if row["role"] == "tool" {
+        item["aiHubRole"] = "tool".into();
+    }
+    item
 }
 fn permission(p: &V, provider: &V) -> V {
     if p["kind"] == "question" {

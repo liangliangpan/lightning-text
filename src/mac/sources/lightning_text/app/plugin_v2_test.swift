@@ -48,7 +48,7 @@ enum PluginV2Test {
             {
               "apiVersion":2, "kind":"tool", "id":"org.example.dashboard", "version":"1.0.0",
               "entry":"index.html", "name":{"en":"Dashboard","zh-Hans":"数据看板"},
-              "permissions":["network","commands"],
+              "permissions":["network","commands","aihub.compose"],
               "commands":[
                 {"id":"count","name":"Count lines","executable":"wc","arguments":["-l"]},
                 {"id":"first","name":"First lines","executable":"head","arguments":["-n","${lines}"],
@@ -110,7 +110,8 @@ enum PluginV2Test {
             var required = InstalledPlugin(manifest: try package(manifest.replacingOccurrences(
                 of: #""executable":"printf""#, with: #""executable":"printf","required":true"#)).manifest)
             let form = PluginOptionsPanel(plugin: plugin, installing: true)
-            check(form.boxes.count == 10 && form.grants.isEmpty && form.boxes["command:blocked"]?.isEnabled == false, "permissions default off")
+            check(form.boxes["aihub.compose"]?.state == .off, "AI draft permission is opt-in")
+            check(form.boxes.count == 11 && form.grants.isEmpty && form.boxes["command:blocked"]?.isEnabled == false, "permissions default off")
             check(form.boxes["cli:bash"]?.isEnabled == false && form.boxes["cli:example-tool-not-installed"]?.isEnabled == false,
                   "unavailable programs disabled")
             capture(form, "-approval")
@@ -275,6 +276,31 @@ enum PluginV2Test {
             check(eval("typeof LT.ai") == "undefined" &&
                   promise("window.webkit.messageHandlers.pluginAPI.postMessage({op:'ai',action:'state',options:{}})").contains("PERMISSION_DENIED"),
                   "ZIP cannot access AI conversations or harnesses")
+            let compose = "LT.aiHub.compose({title:'Report',text:'draft'})"
+            check(eval("String(Object.isFrozen(LT.aiHub))") == "true" &&
+                  promise(compose).contains("PERMISSION_DENIED"), "AI draft requires explicit consent")
+            try lib.update(id) { $0.grants = ["aihub.compose"] }
+            check(PluginLibrary(directory: root).enabled(id)?.aiComposeAllowed == true, "draft grant persisted")
+            let malformed = ["{}", "{text:1}", "{text:'  '}", "{text:'x',title:1}",
+                             "{text:'x',title:'a\\nb'}", "{text:'x',sessionId:'existing'}",
+                             "{text:'x',send:true}", "{text:'x',mode:'full-access'}"]
+            for value in malformed {
+                check(promise("LT.aiHub.compose(\(value))").contains("INVALID_REQUEST"), "reject untrusted draft fields " + value)
+            }
+            check(promise("LT.aiHub.compose({title:'字'.repeat(171),text:'x'})").contains("REQUEST_TOO_LARGE") &&
+                  promise("LT.aiHub.compose({text:'字'.repeat(174763)})").contains("REQUEST_TOO_LARGE"), "UTF-8 draft bounds")
+            check(promise("window.webkit.messageHandlers.pluginAPI.postMessage({op:'ai',action:'send',options:{}})").contains("PERMISSION_DENIED"),
+                  "draft grant does not grant private bridge access")
+            try lib.update(PluginLibrary.aiID) { $0.enabled = false }
+            check(promise(compose).contains("AI_HUB_UNAVAILABLE") && controller.aiPending == nil &&
+                  controller.activeWebEditor === web, "do not enable a disabled hub")
+            try lib.update(PluginLibrary.aiID) { $0.enabled = true }
+            controller.aiPending = ["text":"older"]
+            check(promise(compose).contains("AI_BUSY") && controller.aiPending?["text"] as? String == "older",
+                  "preserve a pending request")
+            controller.aiPending = nil
+            try lib.update(id) { $0.grants = [] }
+            check(promise(compose).contains("PERMISSION_DENIED"), "draft access revoked immediately")
             let wc = #"LT.commands.run('count',{}, {stdin:'a\nb\n'}).then(v=>v.stdout.trim())"#
             check(promise(wc).contains("PERMISSION_DENIED"), "CLI requires consent")
             check(promise("LT.http.get('http://localhost:1')").contains("PERMISSION_DENIED"), "HTTP requires consent")

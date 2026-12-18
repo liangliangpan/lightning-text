@@ -1017,8 +1017,9 @@ const crew = (() => {
       controls()
       try {
         if (!current) {
-          const title = Array.from(query.split('\n')[0]).slice(0,60).join('')
+          const title = draftTitle || Array.from(query.split('\n')[0]).slice(0,60).join('')
           current = await api('create',{...edited(),title,...selection()})
+          draftTitle = ''
           $('welcome').hidden = true
           $('search').value = ''
           collapsed.delete(current.groupId ? 'g'+current.groupId : current.cwd)

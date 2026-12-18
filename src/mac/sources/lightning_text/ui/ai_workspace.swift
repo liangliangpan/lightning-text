@@ -227,6 +227,15 @@ final class AIWorkspace {
         let text = options["text"] as? String ?? ""
         guard text.utf8.count <= 2 << 20 else { reply(nil, "REQUEST_TOO_LARGE"); return }
         let remote = (fields["_host"] as? String ?? "local") != "local"
+        // Drafts are delivered within this window, never over the remote
+        // connection. Native editor excerpts remain local-only.
+        if action == "pending" {
+            if remote && host.aiPending?["newChat"] as? Bool != true { reply("{}", nil); return }
+            let pending = host.aiPending
+            host.aiPending = nil
+            Self.respond(pending ?? [:], reply)
+            return
+        }
         if !remote && action == "addDirectory" { reply(nil, "PERMISSION_DENIED"); return }
         if remote {
             // Never resolve a remote workspace path against this Mac.
@@ -267,9 +276,6 @@ final class AIWorkspace {
             }
         case "saveMemory":
             confirmMemory(text, options["kind"] as? String ?? "", host, editor, result)
-        case "pending":
-            Self.respond(host.aiPending ?? [:], reply)
-            host.aiPending = nil
         case "copy":
             host.pasteboard.clearContents()
             if host.pasteboard.setString(text, forType: .string) { reply("{}", nil) }
