@@ -682,6 +682,7 @@ impl Client {
             return Err(LIMIT.into());
         }
         let weak = self.launch.tracking.clone();
+        input = input.for_harness(self.h.name());
         input.guidance = self.guide.clone();
         Ok(Box::new(move || {
             if let Some(rc) = weak.client() {

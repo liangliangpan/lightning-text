@@ -303,7 +303,9 @@ Each child receives its task, working directory and shared memory. This can shar
 
 The book button opens **Memory** in the right panel. AI Hub reads `~/.lightning-text/aihub/Agents.md` on every send across projects and agents. Keep short preferences here. The selected CLI and its provider can retain these contents. Keep secrets out of memory. The injected text stays out of the local transcript and export unless someone quotes it.
 
-Ask the agent to remember a preference, then review the proposal before saving. For details, use a Markdown link such as `[Writing](memory/writing.md)` in the index. Open a note in the tree, then click **@** to include it in the next message. The pencil opens the file for editing. Removing the last link moves a previously tracked note to the Trash when AI Hub next reads the index.
+When you explicitly request a global memory update, AI Hub instructs the agent to edit AI Hub memory first and then the active harness’s own global memory. Preferences under 60 characters go in the index. For 60 characters or more, the agent creates or updates a Markdown note in `memory/` and links it from the index with guidance on when to use it, such as “For weekly reports, see [Writing](memory/writing.md).” Writes depend on the agent’s permissions and harness support. If the agent cannot edit AI Hub files, you can still review and save a proposal manually.
+
+Open a note in the tree, then click **@** to include it in the next message. The pencil opens the file for editing. Removing the last link moves a previously tracked note to the Trash when AI Hub next reads the index.
 
 On first use, AI Hub copies the old SQLite history from `~/.lightning-text/ai/` if the new database is absent. The original remains available for rollback.
 
