@@ -103,7 +103,7 @@ const crew = (() => {
         newSession(selected.cwd)
         chooseLead(a)
       })
-      chat.disabled = !a.enabled || !a.available || submitting || loading
+      chat.disabled = !a.enabled || !a.available || !p || !harnessPrefs.displayed(p) || submitting || loading
       chat.className = 'startAgent'
       row.append(info,chat,toggle,button('copy',word('copy'),() => edit({...a,id:'',name:a.name+'_2'})),
         button('del',word('del'),() => ask(word('del'),'',async () => {
@@ -693,6 +693,7 @@ const crew = (() => {
     const rows = [[selected.leadAgent?'':'check',t('Default chat','普通对话'),()=>chooseLead(null)]]
     for (const a of available()) {
       const p = providers.find(p=>p.id===a.provider)
+      if (!p || !harnessPrefs.displayed(p)) continue
       rows.push([selected.leadAgent===a.id?'check':'star',[a.name,p?.name||a.provider,a.model].filter(Boolean).join(' · '),
         ()=>chooseLead(a)])
     }

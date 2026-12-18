@@ -893,12 +893,14 @@ function updateProgress() {
   progressTimer = setTimeout(updateProgress,1000)
 }
 function controls() {
-  // Only new conversations can change harness. Keep a missing harness's
-  // history readable without accidentally showing or sending to another CLI.
-  if (!current && !selectedProvider() && !selected.leadAgent) {
-    selected = {cwd:selected.cwd,groupId:selected.groupId,provider:providers[0]?.id}
+  // Filter the composer, not the host catalog. A bound chat must never
+  // switch providers when its harness is hidden or uninstalled.
+  const choices = providers.filter(p => harnessPrefs.displayed(p) && (!current || current.provider===p.id))
+  let p = selectedProvider()
+  if (!current && (p ? !harnessPrefs.displayed(p) : !selected.leadAgent)) {
+    p = choices[0]
+    selected = {cwd:selected.cwd,groupId:selected.groupId,provider:p?.id}
   }
-  const p = selectedProvider()
   const lock = submitting || loading || !hostOnline
   const running = busy(current)
   harnessPrefs.apply(p)
@@ -910,7 +912,7 @@ function controls() {
     selected.autoMode = true
   }
   const dirs = [...new Set([defaultDirectory,selected.cwd,...directories].filter(Boolean))]
-  const agents = p ? providers.map(p => [p.id,p.name]) :
+  const agents = p && choices.length ? choices.map(p => [p.id,p.name]) :
     [['',current ? t('Unavailable','不可用') : t('No harness','无可用智能体')]]
   choose('provider',agents,!!current || lock || !p)
   choose('cwd',[
@@ -939,7 +941,7 @@ function controls() {
         t('No options reported. Check sign-in and refresh models and usage.','智能体未返回选项。请检查登录状态并刷新模型和用量。')
     }
   }
-  picker.sync(p,lock || running)
+  picker.sync(p,lock || running,choices)
   const mode = $('mode').parentElement
   mode.classList.toggle('elevated',fullAccess(p,selected.mode))
   if (fullAccess(p,selected.mode)) mode.title += t(
@@ -975,6 +977,7 @@ function controls() {
       : t('Enter to interrupt this response and continue in the same chat','回车追加指令，将中断本轮回复并在原会话继续')
     : !p ? (current
     ? t('The original harness is missing. You can still read or export this chat.','原智能体未安装，仍可查看和导出此会话。')
+    : providers.length && !choices.length ? t('Show a harness in Harness preferences to start a chat.','请在「Harness 设置」中显示至少一个 Harness 后再开始对话。')
     : t('Install a supported CLI, then refresh usage.','安装受支持的 CLI 后，请刷新用量。'))
     : !selected.cwd ? t('Choose a working directory to begin','请先选择工作目录')
       : current?.status === 'interrupted' ? t('Interrupted · Send again to continue','已中断，可重新发送')

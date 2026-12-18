@@ -230,7 +230,7 @@ AI Hub stores addresses and passwords unencrypted in `~/.lightning-text/aihub/ho
 
 Click the **Usage & quota** heading or arrow to collapse or expand the panel. Each compact icon shows the lowest remaining percentage across active quota windows. A dash means no data. Hover or focus an icon to see all windows, reset times, CPU and memory. The app remembers the layout.
 
-Click the sliders beside Refresh in **Usage & quota**. Each host has separate preferences on this Mac. **Show in sidebar** controls the usage row only. The three buttons at the bottom open Settings, Hosts and Schedules. Hover for their names.
+Click the sliders beside Refresh in **Usage & quota**. Each host has separate preferences on this Mac. Turn off **Show in sidebar and picker** to hide a harness from usage, the chat model menu and model search. New drafts use the first visible harness if their selection is hidden. Existing chats keep the original harness and model. Show it again to change models. The three buttons at the bottom open Settings, Hosts and Schedules. Hover for their names.
 
 Choose a model and a reasoning effort. Switch models to set other effort levels before saving. The last selected model becomes the default for that harness. New chats apply the saved effort for the selected model. Existing chats, agent profiles and scheduled jobs keep their own settings.
 

@@ -212,7 +212,7 @@ const harnessPrefs = (() => {
     toggle.type='checkbox'
     toggle.setAttribute('role','switch')
     toggle.checked=!pref.hidden
-    const toggleLabel=t('Show in sidebar','在侧栏显示')
+    const toggleLabel=t('Show in sidebar and picker','在侧栏和选择器中显示')
     tip(toggle,p.name+' · '+toggleLabel)
     toggle.onchange=()=>{pref.hidden=!toggle.checked}
     const show=el('label','',toggleLabel)

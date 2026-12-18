@@ -3,7 +3,7 @@
 // The hidden form values keep one validation path for clicks, restoration
 // and external updates. Only the custom triggers are reachable from the UI.
 const picker = (() => {
-  let key = '', scope = '', signature = '', active = -1, rows = [], host, list, nav, search
+  let key = '', scope = '', signature = '', active = -1, rows = [], sources = [], host, list, nav, search
   const shortName = p => p.id === 'dsh' ? 'DSH' : p.name
   const name = (p,id) => p.modelLabels?.[id] || id
   function close(focus=false) {
@@ -14,9 +14,10 @@ const picker = (() => {
     key = ''
     if (focus) trigger.focus()
   }
-  function sync(provider,locked) {
+  function sync(provider,locked,choices) {
+    sources = choices
     const trigger = $('modelChoice')
-    const disabled = locked || !provider || (!!current && $('model').disabled)
+    const disabled = locked || !provider || !sources.length || (!!current && $('model').disabled)
     trigger.classList.toggle('locked',disabled)
     trigger.setAttribute('aria-disabled',String(disabled))
     trigger.tabIndex = disabled ? -1 : 0
@@ -31,11 +32,12 @@ const picker = (() => {
       prior?.remove()
       trigger.prepend(harnessIcon(id))
     }
-    if (!disabled) trigger.title = text
+    if (provider && !sources.length) trigger.title = text+t(' · Hidden in Harness preferences',' · 已在「Harness 设置」中隐藏')
+    else if (!disabled) trigger.title = text
     trigger.setAttribute('aria-label',text)
     if (!key) return
     if ($(key).parentElement.classList.contains('locked')) close()
-    else if (key==='model' && (current || !providers.some(p=>p.id===scope))) scope = id
+    else if (key==='model' && !sources.some(p=>p.id===scope)) scope = id
     if (key && signature!==optionsKey()) draw()
   }
   function move(index) {
@@ -52,10 +54,10 @@ const picker = (() => {
   function optionsKey() {
     if (key!=='model') return $(key).dataset.options+'|'+$(key).value
     return JSON.stringify([!!current,selected.provider,selected.model,scope,LT.locale,
-      providers.map(p=>[p.id,p.name,p.preferredModel,p.models,p.modelLabels,harnessPrefs.preferred(p)])])
+      sources.map(p=>[p.id,p.name,p.preferredModel,p.models,p.modelLabels,harnessPrefs.preferred(p)])])
   }
   function chooseModel(providerID,id) {
-    const p = providers.find(p=>p.id===providerID)
+    const p = sources.find(p=>p.id===providerID)
     if (!p) return
     if (loading || submitting || busy(current) || (current && current.provider!==p.id)) return
     if (id && !p.models?.includes(id)) return
@@ -70,7 +72,6 @@ const picker = (() => {
     signature = optionsKey()
     const query = search.value.trim().toLowerCase()
     const models = key==='model'
-    const sources = current ? providers.filter(p=>p.id===current.provider) : providers
     nav.hidden = !models || sources.length<2
     nav.replaceChildren()
     list.replaceChildren()

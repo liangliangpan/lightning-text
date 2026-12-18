@@ -93,7 +93,7 @@ Paseo schedule RPCs are available to Full Access shares. Both the server and cli
 
 ## Harness preferences and compaction
 
-The local SQLite registry keys desktop preferences by host. A revision check protects concurrent edits. Filtering usage rows leaves the provider catalog intact. A new desktop chat snapshots supported local context overrides for its initial model. Explicit roles, scheduled jobs and separate phone chats keep their own settings.
+The local SQLite registry keys desktop preferences by host. A revision check protects concurrent edits. The usage panel and chat model picker share the visibility filter. The full provider catalog remains available for settings and bound sessions. A new desktop chat snapshots supported local context overrides for its initial model. Explicit roles, scheduled jobs and separate phone chats keep their own settings.
 
 ACP follows [session config options](https://agentclientprotocol.com/protocol/v1/session-config-options). Check advertised choices and switches against the refreshed options before sending. Codex uses thread-local [configuration](https://developers.openai.com/codex/config-reference/). No harness configuration file is modified.
 
