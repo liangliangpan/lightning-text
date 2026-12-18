@@ -106,7 +106,7 @@ Choose Settings → Plug-ins → Install ZIP…, select the archive and click Op
 | `icon` | Prefer an SF Symbol. A file such as `{"file":"icon.png"}` can be up to 255 × 255 pixels and 128 KiB. |
 | `entry` | Path relative to ZIP root. Use `.js` for text commands and `.html` for web views. |
 | `document` | Required for editors only. Declares UTF-8 documents and extensions. |
-| `permissions` | Text commands require exactly `["text.edit"]`. Web plug-ins can omit this field, supply an empty array or request `network`, `commands` or `filesystem.read` (section 9). |
+| `permissions` | Text commands require exactly `["text.edit"]`. Web plug-ins can omit this field, supply an empty array or request `network`, `commands`, `filesystem.read` (section 9) or `aihub.compose` (section 3.1). |
 | `textCommands` | For `text` only. Declare 1–32 commands as described in section 10. |
 | `commands` | Up to 32 trusted programs or fixed actions for web plug-ins. Declare together with the `commands` permission. Invocation names must be unique. |
 | `settings` | Up to 64 entries. Defaults to an empty array. |
@@ -173,6 +173,27 @@ const stop = LT.on('activeTabTitleChanged', (current, previous) => {
 ```
 
 Listeners live as long as the WebView. By default the most recently hidden web editor stays resident for 60 seconds, adjustable in Settings → Editing. Disposal ends subscriptions. Reopening supplies fresh state without polling or a persistent process.
+
+### 3.1 Compose a draft in AI Hub
+
+Starting in LightningText Build 49, API v2 tools and editors can request `aihub.compose`. In the example in section 1, set `"permissions": ["aihub.compose"]` in `manifest.json`. Add `<button id="compose">Review in AI Hub</button>` before the script tag in `index.html` and append this handler to `app.js`.
+
+```js
+document.querySelector('#compose').onclick = async () => {
+  try {
+    await LT.aiHub.compose({title: 'Review weekly report', text: 'Please check the dates in this report.'})
+  } catch (error) {
+    document.querySelector('#count').textContent = error.message
+  }
+}
+```
+
+Repackage and install the ZIP. Select **Create drafts in AI Hub** during permission review. The grant starts unchecked and can be revoked in plug-in settings. Older hosts reject manifests with unknown permissions. This grant does not expose `LT.ai`, chat history, sending or approval APIs.
+
+- Call from the ready, active plug-in tab in the current window. The Promise resolves to `true` when the host accepts the draft. It opens or selects the AI Hub tab in that window. Existing conversations keep their drafts. AI Hub asks before replacing a draft that has no session yet.
+- Required `text` must contain non-whitespace, with no NUL, up to 512 KiB. Optional `title` accepts a single line of plain text without control characters up to 512 bytes. Both limits count UTF-8 bytes. No other fields are accepted.
+- The title appears immediately. The tab restores the draft and title after WebView eviction. The user's first send creates a conversation on the selected host. A blank or omitted title uses the first 60 characters of the message. Composing alone does not transmit the draft to a remote host or model or approve any action.
+- Errors include `PERMISSION_DENIED` for missing declaration, grant or active page, `INVALID_REQUEST` for invalid fields, `REQUEST_TOO_LARGE` for size limits, `AI_HUB_UNAVAILABLE` for a disabled or unavailable AI Hub and `AI_BUSY` for another pending draft in this window.
 
 ## 4. HTTP requests
 
@@ -903,3 +924,9 @@ These operations are private to the bundled AI Hub. Public SDK behavior, manifes
 - Use `LT.ai.request('hostTasks',{id:'local'})` or an online ID from `hostList`. It returns `{sessions}` without message content or a host switch. Offline hosts return `AI_HOST_OFFLINE`. A local lead may include a blocked child's `childRequest` or `queuedOnly:true` when only queued child tasks remain. AI Hub peers may set `labels["lightningtext.status"]` to `queued` or `interrupted`. Refresh summaries for the host indicated by each `state` event. Use `hostSwitch` before opening remote history.
 - Pass `onlyCurrentHost` to `taskScope` and `enabled` to `taskNotifications`. Both are booleans defaulting to false. Read them as `onlyCurrentHost` and `taskNotifications` via `recall`. Enabling alerts requests system permission and can return `AI_NOTIFICATIONS_DENIED`. A connected desktop process delivers alerts without message or file content.
 - Local `LT.ai.request('stats',{_host:'local',diagnose:'codex',test:true})` checks the CLI connection, models and version. Omit `test` for available results. The response includes `path`, `bundled` and a `provider` with optional `version`, `probeStatus`, `checkedAt` and `quotaAt` in Unix seconds. Busy or signing-in harnesses return `AI_BUSY`. A missing CLI returns `AI_PROVIDER_UNAVAILABLE`. Remote checks refresh the host catalog via `stats`.
+
+### 11.17 AI Hub 1.17 draft titles
+
+The host handles section 3.1 requests with a per-window `compose` event and a single-use `pending` payload marked `newChat: true`. The built-in page uses `remember` and `recall` to preserve `draftTitle` and `draft` through page reloads in the same tab. An unsent new draft stays out of `lastChats`, the chat database and quit recovery files. The first manual send passes the title to `create`. Failed creation retains the draft. Third-party plug-ins cannot call these private operations directly.
+
+Built-in `tool` messages can include numbered previews of arguments and text results from DeepSeek Harness and DSH Desktop. The UI groups them by call and renders bounded plain text. Older transcripts remain readable. The `aihub.compose` permission provides no read access to tool previews or conversations.

@@ -572,6 +572,14 @@ by the note, or aihub-forget for one exact index line. A proposal is not a saved
     pub fn for_harness(mut self, name: &str) -> Self {
         self.instructions.push_str("\nActive harness: ");
         self.instructions.push_str(name);
+        if matches!(name, "DSH Desktop" | "DeepSeek Harness") {
+            self.instructions.push_str(
+                "\nFor multi-step work, unless the user requests silence or an exact output format, \
+                 give a brief public progress update in the user's language before a group of tools \
+                 and at meaningful milestones. State the action or finding in ordinary assistant text. \
+                 Avoid narrating every call and never expose private reasoning.",
+            );
+        }
         self
     }
 

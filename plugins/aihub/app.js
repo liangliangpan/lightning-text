@@ -165,7 +165,7 @@ function theme({dark, colors}) {
 }
 
 let visible = true, sessions = [], groups = [], providers = [], directories = [], defaultDirectory = ''
-let current = null, permission = null, selected = {}, loading = false, submitting = false
+let current = null, draftTitle = '', permission = null, selected = {}, loading = false, submitting = false
 let generation = 0, stateRequest = 0, stateTimer, statsTimer, draftTimer
 let loadingHost = false, hostChangedDuringLoad = false
 let permissionBusy = false, atIndex = null, composing = false, queuedCompose = false
@@ -974,7 +974,7 @@ function controls() {
     ' · May run commands, access the network and modify files outside this folder without individual approvals.',
     ' · 可不经逐次确认执行命令、联网并修改工作目录外的文件。')
   const group = !current && groups.find(g=>g.id===selected.groupId)
-  const title = current?.title || (group ? word('start')+' · '+group.name : word('start'))
+  const title = current?.title || draftTitle || (group ? word('start')+' · '+group.name : word('start'))
   $('title').textContent = title
   $('title').title = title
   const login = $('signIn')
@@ -1098,22 +1098,86 @@ function toolLabel(text) {
     mark+(name === 'aihub' ? t('Agent collaboration','多智能体协作') :
       (Object.hasOwn(labels,type) ? labels[type] : type)+' · '+name))
 }
+// DSH emits an append-only trace. A result may follow several other calls.
+// Only create the potentially large detail DOM when the disclosure is open.
+function toolTrace(lines) {
+  const calls = new Map()
+  for (const line of lines) {
+    const match = /^(↳ |✕ )?#(\d+)(?: (.*))?$/.exec(line)
+    if (!match) return null
+    const [,mark,id,body=''] = match
+    let call = calls.get(id)
+    if (!call) {
+      call = {id,name:'#'+id,input:'',output:[]}
+      calls.set(id,call)
+    }
+    if (!mark) call.name = body
+    else if (mark==='✕ ') call.failed = true
+    else if (body==='…') call.limited = true
+    else {
+      const detail = /^(Input|Output) (.*)$/.exec(body)
+      if (!detail) return null
+      try {
+        const text = JSON.parse(detail[2])
+        if (typeof text!=='string') return null
+        if (detail[1]==='Input') call.input = text
+        else call.output.push(text)
+      } catch { return null }
+    }
+  }
+  return [...calls.values()]
+}
+function traceSummary(call) {
+  let hint = ''
+  try {
+    const args = JSON.parse(call.input)
+    hint = [args?.description,args?.command,args?.file_path,args?.path,args?.name,args?.pattern]
+      .find(s=>typeof s==='string' && s.trim()) || ''
+  } catch {}
+  return call.name + (hint ? ' · '+hint.split('\n',1)[0].slice(0,160) : '')
+}
+function traceBody(box,calls) {
+  const body = el('div','trace')
+  box.append(body)
+  function show() {
+    if (!box.open || body.childElementCount) return
+    for (const call of calls) {
+      const row = el('section')
+      row.append(el('strong','',call.name),el('small','','#'+call.id))
+      if (call.failed) row.append(el('small','',t('Failed','失败')))
+      const field = (label,value) => {
+        const line = el('div')
+        line.append(el('span','',label),el('pre','',value))
+        row.append(line)
+      }
+      if (call.input) field(t('Input','入参'),call.input)
+      if (call.output.length) field(t('Result','结果'),call.output.join('\n') || t('Completed without text output','已完成，无文本输出'))
+      if (call.limited) row.append(el('small','',t('Preview limit reached','已达预览上限')))
+      body.append(row)
+    }
+  }
+  if (box.open) show()
+  else box.addEventListener('toggle',show)
+}
 function steps(m, prior) {
   const box = el('details'), head = el('summary')
   const lines = m.text.trim().split('\n').filter(Boolean)
   const plan = m.role === 'plan', summary = m.role === 'summary'
+  const trace = m.role==='tool' && /^(?:↳ |✕ )?#\d+\b/.test(lines[0]) ? toolTrace(lines) : null
   const last = lines.at(-1) || ''
   const failed = lines.some(s=>s.startsWith('✕'))
-  const actions = lines.filter(s=>!s.startsWith('↳') && !s.startsWith('✕')).length
+  const actions = trace?.length ?? lines.filter(s=>!s.startsWith('↳') && !s.startsWith('✕')).length
   let title = summary ? t('Summary','进度摘要') : plan ? t('Plan','计划') :
     actions > 1 ? t(actions+' actions',actions+' 项操作') : t('Tool','工具')
   if (plan) title += ' '+lines.filter(s=>s.startsWith('✓')).length+'/'+lines.length
   if (failed) title += t(' · Failed',' · 有失败')
-  const detail = plan ? lines.find(s=>s.startsWith('›'))?.slice(2) || last.slice(2) : summary ? last : toolLabel(last)
+  const detail = plan ? lines.find(s=>s.startsWith('›'))?.slice(2) || last.slice(2) : summary ? last : trace ? traceSummary(trace.at(-1)) : toolLabel(last)
   head.append(icon(plan ? 'check' : summary ? 'star' : 'code'),el('strong','',title),
     el('span','',detail),icon('next'))
-  box.append(head,el('div','plain',plan || summary ? m.text : lines.map(toolLabel).join('\n')))
+  box.append(head)
   box.open = prior?.querySelector('details')?.open ?? false
+  if (trace) traceBody(box,trace)
+  else box.append(el('div','plain',plan || summary ? m.text : lines.map(toolLabel).join('\n')))
   return box
 }
 const answerRole = role => role === 'assistant' || role === 'commentary'
@@ -1399,7 +1463,7 @@ function promptText() {
   return [$('prompt').value,...attachments.map(a => a.text)].join('\n\n')
 }
 function tooLarge(text) { return text.length > 524288 || new TextEncoder().encode(text).length > 524288 }
-const draftOptions = () => ({...edited(),autoModel:selected.autoModel!==false,autoEffort:selected.autoEffort!==false})
+const draftOptions = () => ({...edited(),draftTitle:current ? '' : draftTitle,autoModel:selected.autoModel!==false,autoEffort:selected.autoEffort!==false})
 function remember() {
   if (loading || !hostOnline) return
   api('remember',{...draftOptions(),id:current?.id||'',draft:promptText()}).catch(report)
@@ -1422,6 +1486,7 @@ function reset(cwd = defaultDirectory,groupId = '') {
   ++generation
   clearTimeout(draftTimer)
   current = permission = activity = null
+  draftTitle = ''
   delete selected.leadAgent
   harnessPrefs.fresh()
   if (cwd) selected.cwd = cwd
@@ -1553,8 +1618,9 @@ async function send(retry,recovery) {
   controls()
   try {
     if (!current) {
-      const title = Array.from(text.trim().slice(0,512).replace(/[\x00-\x1f]+/g,' ')).slice(0,60).join('') || selected.provider
+      const title = draftTitle || Array.from(text.trim().slice(0,512).replace(/[\x00-\x1f]+/g,' ')).slice(0,60).join('') || selected.provider
       current = await api('create',{...edited(),title,...crew.selection()})
+      draftTitle = ''
       $('welcome').hidden = true
       $('search').value = ''
       collapsed.delete(current.groupId ? 'g'+current.groupId : current.cwd)
@@ -1681,8 +1747,28 @@ function contextMenu(index) {
   menu($('context'),Object.entries(sources).map(([key,symbol]) => [symbol,word(key),at => context(key,at)]))
   atIndex = index
 }
+function composeNewDraft(pending) {
+  const epoch=hostEpoch, token=generation
+  const accept=()=>{
+    if (epoch!==hostEpoch || token!==generation || submitting || loading) return
+    save()
+    reset()
+    draftTitle=pending.title || ''
+    $('prompt').value=pending.text
+    resizePrompt()
+    controls()
+    remember()
+    refreshSoon()
+    $('prompt').focus()
+  }
+  // An existing conversation saves its draft independently. An unsent new
+  // chat has no backing session, so never discard it without a decision.
+  if (!current && ($('prompt').value || attachments.length || draftTitle)) {
+    ask(t('New AI Hub draft','新的 AI Hub 草稿'),'',accept,
+      t('Replace your unsent draft and its attachments?','替换尚未发送的草稿及其附件？'),false,t('Replace draft','替换草稿'))
+  } else accept()
+}
 async function compose() {
-  if (isRemoteHost()) return
   // The editor can request a draft while a history page or a send acknowledgement is in flight.
   if (loading || submitting) {
     if (!queuedCompose) queuedCompose = true
@@ -1696,6 +1782,10 @@ async function compose() {
   if (loading || submitting) {
     queuedCompose = pending
     return
+  }
+  if (pending.newChat) {
+    composeNewDraft(pending)
+    return true
   }
   if (pending.sessionId) await openSession(pending.sessionId)
   else if (!pending.current && current) newSession()
@@ -1987,6 +2077,10 @@ async function eventReceived(event) {
     return
   }
   if (event.type === 'fonts') return applyFonts(event.fonts)
+  if (event.type === 'compose') {
+    if (visible && hostOnline) return compose()
+    return
+  }
   if (event.type !== 'visibility' && (event._host || 'local') !== pageHost) {
     if (visible && event.type==='state') taskSummary.sources.invalidate(event._host||'local')
     return
@@ -2029,7 +2123,6 @@ async function eventReceived(event) {
   if (event.type === 'schedules') return schedules.event(event)
   crew.event(event)
   if (event.type === 'agents') return crew.load()
-  if (event.type === 'compose') return compose()
   if (event.type === 'state') return refreshSoon()
   if (!current || event.id !== current.id) return
   switch (event.type) {
@@ -2369,7 +2462,7 @@ async function applyHost(force = false) {
   try {
     if (!visible) { hostOnline = false; return }
     if (restore.provider) {
-      const {attachments,draft,...options} = restore
+      const {attachments,draft,draftTitle,...options} = restore
       selected = options
     }
     await refresh()
@@ -2390,7 +2483,11 @@ async function applyHost(force = false) {
         reset()
       }
     }
-    else if (restore.draft) $('prompt').value = restore.draft
+    else if (restore.draft || restore.draftTitle) {
+      draftTitle=restore.draftTitle || ''
+      $('prompt').value=restore.draft || ''
+      controls()
+    }
     else if (restore.resume !== undefined) {
       // A newly created tab attaches through history and subsequent events.
       // Never call send or launch a second CLI to reconnect.
@@ -2405,10 +2502,10 @@ async function applyHost(force = false) {
       renderContexts()
     }
     if (!current) remember()
-    await compose()
+    const receivedDraft = await compose()
     if (epoch !== hostEpoch) return
     resizePrompt()
-    if (reopenSchedules) await schedules.open()
+    if (reopenSchedules && !receivedDraft) await schedules.open()
     else if (!$('hostDialog').open) $('prompt').focus()
     if (isRemoteHost()) return
     // Show cached choices first. Replies arrive through ordinary state events.

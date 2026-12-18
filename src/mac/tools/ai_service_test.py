@@ -425,6 +425,19 @@ def fake_acp(agy=False):
                 assert selected['reasoning_effort']=='high'
             check_memory_policy(params['prompt'][0]['text'], harness)
             prompt = check_prompt(params['prompt'],vision)
+            if prompt=='tool-details':
+                assert 'brief public progress update' in params['prompt'][0]['text']
+                chunk('Checking files')
+                update('agent_thought_chunk',content=dict(type='text',text='private-thought'))
+                update('tool_call',toolCallId='a',title='read',rawInput=dict(file_path='demo.txt'),status='in_progress')
+                update('tool_call',toolCallId='b',title='bash',rawInput=dict(command='printf marker'),status='in_progress')
+                time.sleep(.3)
+                update('tool_call_update',toolCallId='b',status='completed',
+                       content=[dict(type='content',content=dict(type='text',text='result-1\nresult-2'))])
+                update('tool_call_update',toolCallId='a',status='failed',rawOutput=dict(error='missing file'))
+                chunk('File checked')
+                emit(id=key,result=dict(stopReason='end_turn'))
+                continue
             if prompt=='compact-test':
                 assert params['sessionId']==sid
                 update('compaction_summary_chunk',compactionId='s1',content=dict(type='text',text='private compact summary'))
@@ -795,6 +808,19 @@ def check_acp(binary, root, path):
             assert client.event('done')['status']=='idle',call('history',id=job)['messages'][-1]
             assert call('history',id=job)['messages'][-1]['text']=='verified full'
             call('agentDelete',id=role)
+            if provider in ('dsh', 'dsh-desktop'):
+                client.events.clear()
+                call('send',id=auto['id'],text='tool-details')
+                assert client.event('done')['status']=='idle'
+                streamed = [e['message']['text'] for e in client.events
+                            if e['type']=='message' and e['message']['role']=='tool']
+                assert any('printf marker' in text and 'result-1' not in text for text in streamed), streamed
+                before, tools, after = call('history',id=auto['id'])['messages'][-3:]
+                assert before['text']=='Checking files' and after['text']=='File checked'
+                trace=tools['text']
+                assert 'private-thought' not in trace and '#1 read' in trace and '#2 bash' in trace
+                assert 'demo.txt' in trace and '↳ #1 Output "missing file"' in trace and '✕ #1' in trace
+                assert '↳ #2 Output "result-1\\nresult-2"' in trace and trace==streamed[-1]
             call('delete',id=auto['id'])
             settings.setdefault('mode','')
             sid = call('create', provider=provider, cwd=path, model='large', **settings)['id']

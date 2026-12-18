@@ -168,6 +168,30 @@ extension MainWindowController {
         }
     }
 
+    // Accept only a new draft. Never pass the caller's dictionary on to the
+    // private AI bridge, even for an already authorized plug-in.
+    func composePluginDraft(_ options: [String: Any]) -> String? {
+        guard options.keys.allSatisfy({ $0 == "title" || $0 == "text" }),
+              let text = options["text"] as? String,
+              let title = (options["title"] ?? "") as? String else { return "INVALID_REQUEST" }
+        guard text.utf8.count <= 512 * 1024, title.utf8.count <= 512 else { return "REQUEST_TOO_LARGE" }
+        guard text.rangeOfCharacter(from: .whitespacesAndNewlines.inverted) != nil,
+              !text.contains("\0"),
+              title.rangeOfCharacter(from: CharacterSet.controlCharacters.union(.newlines)) == nil
+        else { return "INVALID_REQUEST" }
+        guard let hub = PluginLibrary.shared.enabled(PluginLibrary.aiID), hub.isAI, hub.canOpen
+        else { return "AI_HUB_UNAVAILABLE" }
+        guard aiPending == nil else { return "AI_BUSY" }
+        aiPending = ["title": title.trimmingCharacters(in: .whitespaces), "text": text, "newChat": true]
+        newPlugin(PluginLibrary.aiID)
+        guard let editor = activeWebEditor, activeDocument.webDocument?.plugin.isAI == true else {
+            aiPending = nil
+            return "AI_HUB_UNAVAILABLE"
+        }
+        editor.aiEvent(["type": "compose"])
+        return nil
+    }
+
     @objc func composeAI(_ sender: NSMenuItem) {
         guard PluginLibrary.shared.enabled(PluginLibrary.aiID)?.isAI == true, isTextEditor else { return }
         let doc = activeDocument

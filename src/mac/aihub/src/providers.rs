@@ -20,6 +20,7 @@ mod codex;
 mod desktop;
 mod permissions;
 mod questions;
+mod tool_trace;
 mod transport;
 use desktop::Desktop;
 pub use questions::question_response;
@@ -771,6 +772,7 @@ struct Permission {
 }
 #[derive(Default)]
 struct Acp {
+    trace: tool_trace::Trace,
     controls: V,
     ids: HashMap<String, String>,
     values: HashMap<String, String>,

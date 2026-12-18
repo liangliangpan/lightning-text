@@ -77,6 +77,7 @@ extension PluginManifest {
             !["constructor", "prototype", "__proto__"].contains(string)
     }
     var usesHTTP: Bool { permissions?.contains("network") == true }
+    var usesAICompose: Bool { permissions?.contains("aihub.compose") == true }
     var usesFiles: Bool { permissions?.contains("filesystem.read") == true }
     var needsApproval: Bool { !(permissions ?? []).isEmpty }
     var fields: [PluginField] { settings ?? [] }
@@ -90,7 +91,7 @@ extension PluginManifest {
                   textCommands.allSatisfy(\.valid) else { throw PluginError.manifest }
         } else {
             guard textCommands == nil, apiVersion == 2 || (apiVersion == 1 && list.isEmpty && fields.isEmpty && tools.isEmpty),
-                  Set(list).isSubset(of: ["network", "commands", "filesystem.read"]) else { throw PluginError.manifest }
+                  Set(list).isSubset(of: ["network", "commands", "filesystem.read", "aihub.compose"]) else { throw PluginError.manifest }
         }
         guard Set(list).count == list.count,
               list.contains("commands") == !tools.isEmpty,
@@ -119,6 +120,7 @@ extension InstalledPlugin {
         command.supported && grants?.contains(command.grant) == true &&
             (!command.isHostCLI || cliApprovals?[command.executable] != nil)
     }
+    var aiComposeAllowed: Bool { manifest.usesAICompose && grants?.contains("aihub.compose") == true }
     var filesAllowed: Bool { manifest.usesFiles && grants?.contains("filesystem.read") == true }
     var networkAllowed: Bool { manifest.usesHTTP && grants?.contains("network") == true }
     var canOpen: Bool { enabled && configured }
