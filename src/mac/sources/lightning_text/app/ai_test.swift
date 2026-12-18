@@ -144,9 +144,11 @@ enum AIWorkspaceTest {
             try fm.createDirectory(at: other, withIntermediateDirectories: true)
             let export = home.appendingPathComponent("export.md")
             let fake = home.appendingPathComponent("dsh")
-            let desktopCLI = home.appendingPathComponent("Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh")
-            try fm.createDirectory(at: desktopCLI.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try fm.createSymbolicLink(at: desktopCLI, withDestinationURL: fake)
+            for product in ["DeepSeek Harness", "DSH Desktop"] {
+                let desktopCLI = home.appendingPathComponent("Applications/\(product).app/Contents/Resources/runtime/cli/bin/dsh")
+                try fm.createDirectory(at: desktopCLI.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fm.createSymbolicLink(at: desktopCLI, withDestinationURL: fake)
+            }
             setenv("CFFIXED_USER_HOME", home.path, 1)
             try #"""
             #!/usr/bin/python3
@@ -423,7 +425,7 @@ enum AIWorkspaceTest {
             check(fm.fileExists(atPath: memory.path), "private memory exists")
             try "secret-test-marker".write(to: memory, atomically: true, encoding: .utf8)
             js("window.elById = id => document.getElementById(id);window.fontOf = s=>parseFloat(getComputedStyle(document.querySelector(s)).fontSize)")
-            expect("providers.length===4 && providers.every(p=>!p.discovering && (p.id==='antigravity' ? p.signedIn===false && !p.checkingLogin : p.models?.length)) && !sessions.length", "discover signed-out Antigravity and other catalogs without a prompt")
+            expect("providers.length===5 && providers.every(p=>!p.discovering && (p.id==='antigravity' ? p.signedIn===false && !p.checkingLogin : p.models?.length)) && !sessions.length", "discover signed-out Antigravity and other catalogs without a prompt")
             check(!fm.fileExists(atPath: home.appendingPathComponent("agy.signed").path) && !fm.fileExists(atPath: home.appendingPathComponent("requested-login").path), "discovery never signs in")
             expect("fontOf('#prompt')===17.5 && fontOf('#newSession')===16.75 && LT.ai.fonts.editor===17.5","initial editor and interface font sizes")
             SettingsStore.shared.mutate { $0.fontSize = 14; $0.uiFontSize = 13 }
@@ -469,14 +471,21 @@ enum AIWorkspaceTest {
                 window.hToggle=p=>document.querySelector('#harnessList [data-provider='+p+'] [role=switch]')
                 elById('harnessConfig').click()
                 """)
-            expect("elById('harnessDialog').open && elById('harnessList').children.length===4 && hToggle('dsh').checked && elById('refresh').nextElementSibling.id==='harnessConfig'", "harness controls beside usage refresh")
+            expect("elById('harnessDialog').open && elById('harnessList').children.length===5 && hToggle('dsh').checked && elById('refresh').nextElementSibling.id==='harnessConfig'", "harness controls beside usage refresh")
             expect("""
-                ['dsh','qoder'].every(id=>['#harnessList','#stats'].every(scope=>{
+                ['dsh','dsh-desktop','qoder'].every(id=>['#harnessList','#stats'].every(scope=>{
                   const use=document.querySelector(scope+' svg[data-harness='+id+'] use')
-                  return use?.getAttribute('href')==='#harness-'+id && use.getBBox().width>19
+                  return use?.getAttribute('href')==='#harness-'+(id==='dsh-desktop'?'dsh':id) && use.getBBox().width>19
                 }))
                 ""","settings and expanded quota reuse both harness marks")
             js("""
+              window.dataelem=providers.find(p=>p.id==='dsh-desktop')
+              window.dataelemControls=dataelem.modelControls
+              dataelem.modelControls=null
+              dataelem.windowModels=['alpha']
+              hPick(hField('dsh-desktop','model'),'alpha')
+              hPick(hField('dsh-desktop','windowTokens'),'256000')
+              hPick(hField('dsh-desktop','compactPercent'),'82')
               window.demoDSH=providers.find(p=>p.id==='dsh')
               window.originalControls=demoDSH.modelControls
               demoDSH.modelControls=null
@@ -494,9 +503,9 @@ enum AIWorkspaceTest {
             js("elById('harnessSave').click()")
             expect("!elById('harnessDialog').open","save native settings")
             js("elById('harnessConfig').click()")
-            expect("hField('dsh','compactPercent')?.value==='78' && hField('dsh','windowTokens').value==='128000' && hField('qoder','windowTokens').value==='400000'","startup preferences round trip")
+            expect("hField('dsh-desktop','compactPercent')?.value==='82' && hField('dsh-desktop','windowTokens').value==='256000' && hField('dsh','compactPercent')?.value==='78' && hField('dsh','windowTokens').value==='128000' && hField('qoder','windowTokens').value==='400000'","startup preferences round trip")
             screenshot("-startup-settings")
-            js("demoDSH.modelControls=originalControls;demoDSH.windowModels=[];elById('harnessRestore').click()")
+            js("dataelem.modelControls=dataelemControls;dataelem.windowModels=[];demoDSH.modelControls=originalControls;demoDSH.windowModels=[];elById('harnessRestore').click()")
             js("hToggle('qoder').click(); hPick(hField('dsh','model'),'alpha'); hPick(hField('dsh','effort'),'low')")
             expect("hField('dsh','context') && hField('dsh','compact') && !hField('qoder','compact')", "only advertise known model controls")
             js("hPick(hField('dsh','context'),'128k');hPick(hField('dsh','compact'),'false');hField('dsh','context').closest('details').open=true")
@@ -522,9 +531,9 @@ enum AIWorkspaceTest {
             js("elById('harnessRestore').click();elById('harnessSave').click()")
             expect("!elById('harnessDialog').open && elById('stats').innerText.includes('Qoder') && !selected.model && !selected.effort","restore all harness defaults")
             js("elById('harnessConfig').click(); document.querySelectorAll('#harnessList [role=switch]').forEach(b=>b.click());elById('harnessSave').click()")
-            expect("!elById('harnessDialog').open && !elById('stats').querySelector('.metrics') && elById('harnessConfig').offsetWidth>0 && elById('provider').options.length===4", "all usage rows hidden, configuration remains accessible")
+            expect("!elById('harnessDialog').open && !elById('stats').querySelector('.metrics') && elById('harnessConfig').offsetWidth>0 && elById('provider').options.length===5", "all usage rows hidden, configuration remains accessible")
             js("elById('harnessConfig').click();elById('harnessRestore').click();elById('harnessSave').click()")
-            expect("!elById('harnessDialog').open && elById('stats').querySelectorAll('.metrics').length===4","restore all hidden rows")
+            expect("!elById('harnessDialog').open && elById('stats').querySelectorAll('.metrics').length===5","restore all hidden rows")
             js("hPick(elById('provider'),'codex')")
             // A refused loopback connection exercises the real host registry without a running Paseo server.
             expect("""
@@ -547,10 +556,14 @@ enum AIWorkspaceTest {
                 elById('hostName').value='Office Mac'
                 elById('hostAddress').value='ws://localhost:1'
                 elById('hostPassword').value='host-test-secret'
-                elById('hostSave').click()
+                elById('hostReveal').click()
                 """)
+            expect("elById('hostPassword').type==='text' && elById('hostPassword').value==='host-test-secret'", "check entered password before pairing")
+            js("window.dispatchEvent(new Event('blur'))")
+            expect("elById('hostPassword').type==='password' && elById('hostPassword').value==='host-test-secret'", "losing focus hides the password without changing it")
+            js("elById('hostReveal').click();elById('hostSave').click()")
             expect("""
-                elById('hostForm').hidden && !elById('hostPassword').value && !elById('hostAddress').value &&
+                elById('hostForm').hidden && elById('hostPassword').type==='password' && !elById('hostPassword').value && !elById('hostAddress').value &&
                 elById('hostList').children.length===2 && !elById('hostList').innerText.includes('host-test-secret') &&
                 document.querySelector('.hostRow:not(.connected) .hostReconnect:not([hidden])') &&
                 document.querySelector('.hostRow:not(.connected) .hostDefault[hidden]') &&
@@ -708,7 +721,7 @@ enum AIWorkspaceTest {
             js("elById('hubHosts').click()")
             expect("document.querySelector('[data-id=office][aria-current=true]') && !document.querySelector('[data-id=local] .hostDefault').hidden","checkmark follows selected host")
             js("document.querySelector('[data-id=local] .hostDefault').click()")
-            expect("pageHost==='local' && elById('prompt').value.includes('selected text') && providers.length===4 && !elById('sessions').innerText.includes('Remote workspace')","restore the local project and draft")
+            expect("pageHost==='local' && elById('prompt').value.includes('selected text') && providers.length===5 && !elById('sessions').innerText.includes('Remote workspace')","restore the local project and draft")
             expect("schedules.isOpen() && !document.querySelector('.scheduleRow') && !elById('scheduleAdd').disabled","host switch replaces schedules even when the task page is open")
             js("api=savedHostAPI;void hosts.refresh()")
             expect("schedules.isOpen() && !document.querySelector('main').offsetWidth && !elById('scheduleAdd').disabled && !elById('scheduleList').children.length","schedules replace the chat and start empty")
@@ -758,7 +771,7 @@ enum AIWorkspaceTest {
             js("elById('scheduleClose').click()")
             expect("!schedules.isOpen() && document.querySelector('main').offsetWidth && elById('prompt').value.includes('selected text')","back to original draft without an automatic run")
             js("elById('modelChoice').click()")
-            expect("!elById('picker').hidden && document.querySelectorAll('#harnesses button').length===4 && document.querySelectorAll('#choiceList button').length>1 && [...document.querySelectorAll('#controls select')].every(o=>!o.offsetWidth)", "combined model picker with four harnesses and no native popups")
+            expect("!elById('picker').hidden && document.querySelectorAll('#harnesses button').length===5 && document.querySelectorAll('#choiceList button').length>1 && [...document.querySelectorAll('#controls select')].every(o=>!o.offsetWidth)", "combined model picker with five harnesses and no native popups")
             js("document.querySelector('#harnesses [data-provider=codex]').click()")
             expect("""
                 ['#harnesses','#choiceList'].every(s=>{
@@ -770,11 +783,11 @@ enum AIWorkspaceTest {
             screenshot("-codex")
             js("document.querySelector('#harnesses [data-provider=qoder]').click()")
             expect("""
-                ['dsh','qoder'].every(id=>{
+                ['dsh','dsh-desktop','qoder'].every(id=>{
                   const svg=document.querySelector('#harnesses svg[data-harness='+id+']')
                   const css=getComputedStyle(svg)
-                  return svg.firstChild.getAttribute('href')==='#harness-'+id &&
-                    (id==='dsh' ? css.fill!=='none' && css.stroke==='none' : css.fill==='none' && css.stroke!=='none')
+                  return svg.firstChild.getAttribute('href')==='#harness-'+(id==='dsh-desktop'?'dsh':id) &&
+                    (id!=='qoder' ? css.fill!=='none' && css.stroke==='none' : css.fill==='none' && css.stroke!=='none')
                 })
                 ""","dark picker renders the filled whale and interlocking Qoder outline")
             expect("[...elById('choiceList').children].every(b=>b.querySelector('svg[data-harness=qoder]') && b.textContent.startsWith('(Qoder) '))", "each model row includes its harness icon and prefix")
@@ -822,8 +835,8 @@ enum AIWorkspaceTest {
             try fm.moveItem(at: moved, to: agy)
             js("elById('refresh').click()")
             expect("elById('provider').querySelector('option[value=antigravity]') && elById('stats').innerText.includes('Antigravity')", "rediscover installed CLI without restarting")
-            expect("providers.every(p=>p.chatModes.filter(m=>m==='full-access').length===1)","full access on all four main harnesses")
-            for harness in ["codex", "dsh", "qoder", "antigravity"] {
+            expect("providers.every(p=>p.chatModes.filter(m=>m==='full-access').length===1)","full access on all five main harnesses")
+            for harness in ["codex", "dsh", "dsh-desktop", "qoder", "antigravity"] {
                 js("elById('provider').value='\(harness)';elById('provider').dispatchEvent(new Event('change'))")
                 expect("selected.provider==='\(harness)' && modelOptions().mode==='full-access' && elById('mode').value==='full-access' && elById('mode').parentElement.classList.contains('elevated')", "default main mode for \(harness)")
             }
@@ -1470,7 +1483,7 @@ enum AIWorkspaceTest {
             js("q('teamDefaults').click()")
             expect("!document.querySelector('[data-provider=dsh] input:checked') && document.querySelector('#temporaryRows input:checked')","defaults exclude lead")
             js("q('teamClear').click();q('teamSearch').value='alpha';q('teamSearch').dispatchEvent(new Event('input'))")
-            expect("q('temporaryRows').querySelectorAll('.tempRow').length===1","search by cached model")
+            expect("q('temporaryRows').querySelectorAll('.tempRow').length===2 && ['dsh','dsh-desktop'].every(id=>q('temporaryRows').querySelector('[data-provider='+id+'] input'))","search both DSH catalogs by cached model")
             js("q('temporaryRows').querySelector('input').click();window.eff=()=>q('temporaryRows').querySelector('select');eff().value='high';eff().dispatchEvent(new Event('change'));q('teamSearch').value='';q('teamSearch').dispatchEvent(new Event('input'))")
             js("document.querySelector('#temporaryRows [data-provider=dsh] input').click()")
             expect("q('temporaryRows').querySelectorAll('input:checked').length===2 && q('tempAccess').lastChild.disabled","multi-model selection and unsupported access")
@@ -1508,6 +1521,40 @@ enum AIWorkspaceTest {
             expect("!q('remoteRemember').checked && !q('remoteForget').disabled && q('remoteForget').textContent!==window.forgetLabel","remember is optional and forgetting requires confirmation")
             js("q('remoteFull').click()")
             expect("q('remoteForget').textContent===window.forgetLabel && !q('pairCode')","changing scope cancels forget and does not start sharing")
+            js("""
+              window.savedPairAPI=api
+              window.samplePhones=[{name:'测试手机',appKind:'mobile',clientType:'mobile',osName:'iOS',osVersion:'18.1',appVersion:'0.21.5',
+                authMethod:'password',access:'full-access',connectedAt:1700000000},{deviceModel:'<img onerror=bad>',clientType:'cli',
+                authMethod:'password',access:'restricted',connectedAt:1700000123}]
+              window.copiedParts=[]
+              api=async (key,args)=>key==='copy' ? copiedParts.push(args.text) : key==='remoteStatus' ? {status:samplePhones.length?'connected':'ready',
+                connections:samplePhones.length,devices:samplePhones,fullAccess:true,
+                ...(!args?.publicOnly ? {qr:['1'],offer:'sample-link',password:'sample-password'} : {})} : savedPairAPI(key,args)
+              q('manageRemote').click()
+              """)
+            expect("""
+              q('connectedDevices')?.tBodies[0]?.rows.length===2 && q('connectedDevices').querySelectorAll('th').length===5 && q('connectedDevices').rows[1].cells[4].title &&
+              ['测试手机','Paseo Mobile','iOS 18.1','0.21.5','<img onerror=bad>','CLI'].every(v=>q('connectedDevices').innerText.includes(v)) &&
+              q('connectedDevices').querySelectorAll('.full').length===1 && !q('connectedDevices').querySelector('img') && !q('pairCode') &&
+              q('connectedDevices').parentElement.scrollWidth<=q('connectedDevices').parentElement.clientWidth+1
+              ""","authenticated device metadata renders as text without exposing the pairing code")
+            js("samplePhones[1].deviceModel='MacBook Pro';samplePhones[1].appKind='LightningText';q('manageRemote').click()")
+            expect("q('connectedDevices')?.innerText.includes('MacBook Pro')","same-size device list refreshes")
+            screenshot("-paired-devices")
+            js("q('pairReveal').click()")
+            expect("q('pairCode')?.querySelector('canvas') && q('pairCopy') && !q('pairCode').innerText.includes('sample-password') && !copiedParts.length","showing QR keeps the password hidden and clipboard untouched")
+            js("q('pairCopy').click()")
+            expect("copiedParts.join(',')==='sample-link'","only the link is copied on the QR screen")
+            js("q('pairNext').click()")
+            expect("!q('pairCode')?.querySelector('canvas') && q('pairCode')?.querySelector('code')?.innerText==='sample-password' && copiedParts.length===1","password is shown separately")
+            js("q('pairCopy').click()")
+            expect("copiedParts.join(',')==='sample-link,sample-password'","only the password is copied on the password screen")
+            js("q('pairCode').querySelector('button:last-child').click()")
+            expect("!q('pairCode') && !q('pairCopy') && !q('agentSettings').innerText.includes('sample-password')","hiding credentials removes the copy control")
+            js("samplePhones.splice(0);q('manageRemote').click()")
+            expect("!q('connectedDevices') && q('remoteAction') && !q('pairCode')","last disconnect clears device rows")
+            js("api=savedPairAPI;delete window.samplePhones;delete window.savedPairAPI;delete window.copiedParts;q('manageRemote').click()")
+            expect("q('remoteFull') && !q('connectedDevices')","restore real local pairing status")
             js("q('manageArchives').click()")
             expect("q('manageArchives').getAttribute('aria-pressed')==='true' && q('archiveList')?.dataset.loaded==='true' && !q('archiveList').querySelector('button')", "workspace archive opens while sharing is off")
             js("""

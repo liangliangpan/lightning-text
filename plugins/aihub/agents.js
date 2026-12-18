@@ -392,11 +392,11 @@ const crew = (() => {
     try {
       const data = await api(action,options)
       if (request !== remoteVersion) return
-      const {status,fullAccess,connections,remembered,reused,restoring,restoreError,autoResume,savedFullAccess} = data
+      const {status,fullAccess,connections,devices,remembered,reused,restoring,restoreError,autoResume,savedFullAccess} = data
       if (action === 'remoteStart' && reused) codePart = ''
       if (status === 'off' && remote.status !== 'off') data.stopped = remote
       if (status === 'off' || (status === 'connected' && remote.connections !== connections)) codePart = ''
-      remote = {status,fullAccess,connections,remembered,reused,restoring,restoreError,autoResume,savedFullAccess}
+      remote = {status,fullAccess,connections,devices,remembered,reused,restoring,restoreError,autoResume,savedFullAccess}
       remoteKnown = visible
       indicator()
       if (visible && $('agentSettings').open && page === 'remote') showRemote(data)
@@ -418,7 +418,7 @@ const crew = (() => {
       }
     }
   }
-  function pairCode(body,{qr,password}) {
+  function pairCode(body,{qr,password,offer}) {
     const panel = el('section','pairPanel')
     panel.id = 'pairCode'
     if (codePart === 'qr') {
@@ -440,14 +440,25 @@ const crew = (() => {
     const guide = el('section')
     const scan = codePart === 'qr'
     guide.append(el('strong','',scan ? t('1. Scan with Paseo','1. 用 Paseo 扫码') : t('2. Enter the password','2. 输入配对密码')),
-      el('p','',scan ? t('On your phone, add a server and scan this code.','在手机上添加服务器，扫描此二维码。')
-        : t('Enter this password on your phone. Keep it private.','请在手机上输入此密码，切勿泄露。')))
+      el('p','',scan ? t('Scan on your phone or copy the link to Hosts on another Mac.','用手机扫码，或将链接复制到另一台 Mac 的 Host 配置中。')
+        : t('Enter this password on the other device. Keep it private, including on the clipboard.','在另一台设备上输入密码。复制后请注意剪贴板安全。')))
     const next = act(scan ? t('Show password','显示密码') : t('Show QR code','显示二维码'),() => {
       codePart = scan ? 'password' : 'qr'
       return syncRemote()
     },true)
     next.id = 'pairNext'
-    guide.append(next,act(t('Hide','隐藏'),hideCode))
+    guide.append(next)
+    const value = scan ? offer : password
+    if (value) {
+      const copy = act(scan ? t('Copy pairing link','复制配对链接') : t('Copy password','复制密码'),async () => {
+        if (!panel.isConnected) return
+        await api('copy',{text:value})
+        copy.textContent = t('Copied','已复制')
+      })
+      copy.id = 'pairCopy'
+      guide.append(copy)
+    }
+    guide.append(act(t('Hide','隐藏'),hideCode))
     panel.append(guide)
     body.append(panel)
   }
@@ -455,6 +466,50 @@ const crew = (() => {
     codePart = ''
     if ($('agentSettings').open && page === 'remote') showRemote()
     else $('pairCode')?.remove()
+  }
+  function connectedDevices(body) {
+    if (remote.status!=='connected' || !remote.devices?.length) return
+    const panel=el('section','pairDevices')
+    const table=el('table')
+    table.id='connectedDevices'
+    const header=table.createTHead().insertRow()
+    for (const title of [t('Device','设备'),t('App','应用'),t('Auth','认证'),t('Access','权限'),t('Since','连接于')]) {
+      const th=el('th','',title)
+      th.scope='col'
+      header.append(th)
+    }
+    const rows=table.createTBody()
+    const unknown=t('Not provided','未提供')
+    const types={mobile:t('Mobile client','移动客户端'),browser:t('Browser','浏览器'),cli:'CLI',mcp:'MCP',hub:'Hub'}
+    const platforms={macos:'macOS',ios:'iOS',android:'Android',windows:'Windows',linux:'Linux',web:'Web'}
+    for (const d of remote.devices) {
+      const row=rows.insertRow()
+      function cell(value,detail) {
+        const td=row.insertCell()
+        td.append(el('bdi','',value || unknown))
+        if (detail) td.append(el('small','',detail))
+        return td
+      }
+      const name=d.name || d.deviceModel
+      const os=d.osName || (Object.hasOwn(platforms,d.platform) ? platforms[d.platform] : '')
+      const system=[os,d.osVersion].filter(Boolean).join(' ')
+      cell(name,[name!==d.deviceModel && d.deviceModel,system].filter(Boolean).join(' · '))
+      const type=Object.hasOwn(types,d.clientType) ? types[d.clientType] : ''
+      const app=d.appKind==='mobile' && d.clientType==='mobile' ? 'Paseo Mobile' : d.appKind || d.browserName
+      cell(app || type,[d.appVersion,app && type && type!==app && type].filter(Boolean).join(' · '))
+      cell(d.authMethod==='password' ? t('Password','密码') : unknown)
+      const full=d.access==='full-access'
+      const access=cell(full ? t('Full Access','完全访问') : d.access==='restricted' ? t('Restricted','受限访问') : unknown)
+      access.className=full?'full':''
+      if (d.connectedAt) {
+        const date=new Date(d.connectedAt*1000)
+        const stamp=cell(date.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',hourCycle:'h23'}))
+        stamp.title=t('Connected since ','连接时间 ')+date.toLocaleString()
+      } else cell()
+    }
+    table.createCaption().textContent=t('Connected devices','已连接设备')
+    panel.append(table)
+    body.append(panel,el('p','note',t('Device and app names are reported by each client.','设备和应用名称由客户端提供。')))
   }
   function showRemote(data) {
     const full = $('remoteFull')?.checked ?? data?.stopped?.fullAccess ?? remote.savedFullAccess
@@ -468,6 +523,7 @@ const crew = (() => {
       stop.id = 'remoteAction'
       bar.append(stop)
       if (remote.restoring) return
+      connectedDevices(body)
       body.append(el('strong','pairPath',t('All AI Hub projects','全部 AI Hub 项目')),
         el('p','note',remote.fullAccess ? t('Full Access enabled','已启用完全访问') : t('Full Access and team chats excluded','已排除完全访问和多智能体协作会话')))
       if (remote.remembered) body.append(el('p','note',remote.reused

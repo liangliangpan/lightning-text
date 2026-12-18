@@ -50,7 +50,7 @@ struct Share {
     url: String,
     qr: Vec<String>,
     status: Cell<&'static str>,
-    users: Cell<usize>,
+    devices: RefCell<Vec<Rc<V>>>,
     revoked: Cell<bool>,
     // Retries after a phone loses connectivity should not run another turn.
     // Only retain opaque identifiers, never prompts, across connections.
@@ -231,7 +231,7 @@ fn activate(
         url,
         qr,
         status: Cell::new("connecting"),
-        users: Cell::new(0),
+        devices: RefCell::default(),
         revoked: Cell::new(false),
         recent: RefCell::default(),
     });
@@ -352,7 +352,9 @@ pub async fn control(action: &str, opts: V) -> Res<V> {
     }
     if let Some(status) = REMOTE.with(|s|s.borrow().as_ref().map(|r|{
         let s=&r.share;
-        let mut result=json!({"status":s.status.get(),"connections":s.users.get(),"scope":"allProjects","fullAccess":s.full,"remembered":s.remembered,"autoResume":s.remembered,"reused":s.reused});
+        let devices=s.devices.borrow();
+        let mut result=json!({"status":s.status.get(),"connections":devices.len(),
+            "devices":devices.iter().map(Rc::as_ref).collect::<Vec<_>>(),"scope":"allProjects","fullAccess":s.full,"remembered":s.remembered,"autoResume":s.remembered,"reused":s.reused});
         if opts["publicOnly"]!=true && !(action=="remoteStart" && s.reused){
             result["offer"]=json!(s.url);
             result["qr"]=json!(s.qr);
@@ -365,7 +367,7 @@ pub async fn control(action: &str, opts: V) -> Res<V> {
     let (enabled, saved) =
         with_hub(|ws| Ok((saved_grant(ws, false)?.is_some(), saved_grant(ws, true)?)))?;
     Ok(
-        json!({"status":"off","restoring":restoring(),"autoResume":enabled,
+        json!({"status":"off","connections":0,"devices":[],"restoring":restoring(),"autoResume":enabled,
         "savedFullAccess":saved.map(|(_,full)| full),
         "restoreError":RESTORE_ERROR.with(|e|e.borrow().clone())}),
     )
@@ -497,13 +499,15 @@ async fn next(ws: &mut Socket) -> Option<Message> {
         }
     }
 }
-struct Client(Rc<Share>);
+// Retain only display metadata during the authenticated socket lifetime.
+// A reconnect may overlap the previous socket and reuse its client ID.
+struct Client(Rc<Share>, Rc<V>);
 impl Drop for Client {
     fn drop(&mut self) {
         let s = &self.0;
-        s.users.set(s.users.get().saturating_sub(1));
+        s.devices.borrow_mut().retain(|d| !Rc::ptr_eq(d, &self.1));
         if s.status.get() == "connected" {
-            s.notify(if s.users.get() == 0 {
+            s.notify(if s.devices.borrow().is_empty() {
                 "ready"
             } else {
                 "connected"
@@ -511,7 +515,42 @@ impl Drop for Client {
         }
     }
 }
-async fn authenticate(ws: &mut Socket, s: &Share) -> Option<Channel> {
+fn device_info(hello: &V, full: bool) -> V {
+    let mut out = json!({
+        "connectedAt": crate::workspace::now(),
+        "authMethod":"password",
+        "access": if full {"full-access"} else {"restricted"},
+    });
+    let info = &hello["clientInfo"];
+    for (obj, key, limit) in [
+        (hello, "clientType", 32),
+        (hello, "appVersion", 48),
+        (info, "name", 128),
+        (info, "appKind", 32),
+        (info, "platform", 16),
+        (info, "deviceModel", 96),
+        (info, "osName", 48),
+        (info, "osVersion", 48),
+        (info, "browserName", 48),
+    ] {
+        if let Some(raw) = obj[key].as_str() {
+            let clean: String = raw
+                .trim()
+                .chars()
+                .take(limit)
+                .filter(|c| {
+                    !c.is_control()
+                        && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                })
+                .collect();
+            if !clean.trim().is_empty() {
+                out[key] = clean.into();
+            }
+        }
+    }
+    out
+}
+async fn authenticate(ws: &mut Socket, s: &Share) -> Option<(Channel, V)> {
     let Message::Text(hello) = next(ws).await? else {
         return None;
     };
@@ -546,16 +585,16 @@ async fn authenticate(ws: &mut Socket, s: &Share) -> Option<Channel> {
         let _ = ws.close(None).await;
         return None;
     }
-    Some(channel)
+    Some((channel, device_info(&auth, s.full)))
 }
 async fn data_socket(s: Rc<Share>, mut ws: Socket) -> Option<()> {
-    let mut channel = timeout(HANDSHAKE, authenticate(&mut ws, &s)).await.ok()??;
+    let (mut channel, device) = timeout(HANDSHAKE, authenticate(&mut ws, &s)).await.ok()??;
     if s.revoked.get() {
         return None;
     }
-    s.users.set(s.users.get() + 1);
+    let _client = Client(s.clone(), Rc::new(device));
+    s.devices.borrow_mut().push(_client.1.clone());
     s.notify("connected");
-    let _client = Client(s.clone());
     let mut state = protocol::Session::new(&s);
     let mut events = subscribe();
     let hello = state.info();

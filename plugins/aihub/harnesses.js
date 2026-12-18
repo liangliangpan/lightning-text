@@ -54,7 +54,7 @@ const harnessPrefs = (() => {
   function probe(p,model) {
     if (!model || isRemoteHost() || !visible || p.discovering || p.signingIn || !p.models?.includes(model)) return
     if (p.id==='qoder') return loadEfforts(p,model)
-    if (!p.modelControls || own(p.modelControls,model) || !['dsh','antigravity'].includes(p.id)) return
+    if (!p.modelControls || own(p.modelControls,model) || !['dsh','dsh-desktop','antigravity'].includes(p.id)) return
     const key=JSON.stringify([pageHost,p.id,model])
     if (probes.has(key)) return
     probes.add(key)
@@ -113,7 +113,7 @@ const harnessPrefs = (() => {
   function startupFields(fields,p,m,cfg,controls) {
     const context=t('Context window','上下文窗口')
     const note=(en,cn)=>fields.append(el('small','',t(en,cn)))
-    const dsh=p.id==='dsh'
+    const dsh=p.id==='dsh' || p.id==='dsh-desktop'
     if (!controls?.context && cfg.context==null) {
       if (dsh && (p.windowModels?.includes(m) || cfg.windowTokens!=null)) {
         number(fields,'windowTokens',context+t(' · tokens',' · Token 数'),cfg,1024)
@@ -168,7 +168,7 @@ const harnessPrefs = (() => {
     if (!m || isRemoteHost() || !p.models?.includes(m)) return
     const codex=p.id==='codex'
     const controls=own(p.modelControls,m)
-    if (!codex && !controls?.context && !controls?.compact && !['dsh','qoder','antigravity'].includes(p.id)) return
+    if (!codex && !controls?.context && !controls?.compact && !['dsh','dsh-desktop','qoder','antigravity'].includes(p.id)) return
     const more=el('details','modelLimits')
     const summary=el('summary','',t('Context & compaction','上下文与压缩'))
     const fields=el('section','harnessFields')

@@ -319,9 +319,7 @@ impl Workspace {
                         merge_qoder_levels(&mut p, saved)
                     }
                 }
-                if p["id"] == "dsh" {
-                    self.providers.include_desktop(&mut p)
-                }
+                self.providers.include_desktop(&mut p);
                 let empty = p["models"].as_array().is_none_or(Vec::is_empty);
                 if p["qoderModelFlag"] == true
                     && p["preferredModel"] == "auto"

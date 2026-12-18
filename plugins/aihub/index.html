@@ -259,7 +259,10 @@
       <section id="hostPairing">
         <label><span></span><textarea id="hostAddress" rows="3" spellcheck="false" autocomplete="off" autocapitalize="off" dir="ltr" placeholder="https://app.paseo.sh/#offer=…"></textarea></label>
         <p id="hostAddressHint"></p>
-        <label><span></span><input id="hostPassword" type="password" autocomplete="off" spellcheck="false" dir="ltr"></label>
+        <section class="hostSecret">
+          <label><span></span><input id="hostPassword" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" dir="ltr"></label>
+          <button type="button" id="hostReveal" aria-controls="hostPassword"></button>
+        </section>
         <p id="hostPrivacy"></p>
       </section>
       <p id="hostRemove" hidden></p>

@@ -48,15 +48,17 @@ fn valid_override(id: &str, key: &str, cfg: &V) -> bool {
         }
         "context" | "compact" => token(v) || key == "compact" && v.is_boolean(),
         "windowTokens" if cfg["context"].is_null() => match id {
-            "dsh" => v
+            "dsh" | "dsh-desktop" => v
                 .as_u64()
                 .is_some_and(|n| (1024..=i32::MAX as u64).contains(&n)),
             "qoder" => matches!(v.as_u64(), Some(200000 | 400000 | 1000000)),
             _ => false,
         },
-        "autoCompact" => id == "dsh" && cfg["compact"].is_null() && v.is_boolean(),
+        "autoCompact" => {
+            matches!(id, "dsh" | "dsh-desktop") && cfg["compact"].is_null() && v.is_boolean()
+        }
         "compactPercent" => {
-            id == "dsh"
+            matches!(id, "dsh" | "dsh-desktop")
                 && cfg["autoCompact"] != false
                 && cfg["compact"] != false
                 && matches!(v.as_u64(), Some(17..=99))

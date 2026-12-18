@@ -291,8 +291,8 @@ svg[data-harness] {width:17px;height:17px;stroke-width:1.85}
 /* The official 716-unit canvas includes clear space on all four sides. */
 svg[data-harness=codex] {width:32px;height:32px;margin:-8px;stroke:none;fill:black}
 .dark svg[data-harness=codex] {fill:white}
-svg[data-harness=dsh] {stroke:none;fill:currentColor;fill-rule:evenodd;color:#3265db}
-.dark svg[data-harness=dsh] {color:#85adff}
+svg:is([data-harness=dsh],[data-harness=dsh-desktop]) {stroke:none;fill:currentColor;fill-rule:evenodd;color:#3265db}
+.dark svg:is([data-harness=dsh],[data-harness=dsh-desktop]) {color:#85adff}
 svg[data-harness=qoder] {color:var(--green);stroke-width:2.15}
 svg[data-harness=antigravity] {color:#8654d5}
 .dark svg[data-harness=antigravity] {color:#c29cff}
@@ -438,6 +438,9 @@ dialog button {padding:5px 16px;border:1px solid var(--line)}
 #hostForm :is(input,textarea):focus {border-color:var(--accent)}
 .hostActions {gap:8px;margin-top:18px}
 #hostForm button {padding:7px 14px}
+.hostSecret {position:relative;margin-top:13px}
+#hostForm #hostReveal {position:absolute;right:0;top:0;padding:0 4px;color:var(--accent);font-size:var(--small)}
+#hostForm #hostPassword {font-family:var(--mono)}
 #hostSave {color:#fff;background:#2069da}
 #hostSave.remove {background:#c73f42}
 #hostSave:hover {filter:brightness(1.08)}
@@ -551,7 +554,7 @@ dialog button {padding:5px 16px;border:1px solid var(--line)}
 #agentError {color:var(--red);padding:8px 18px;margin:0;border-top:1px solid var(--line)}
 #remoteIndicator {color:var(--green);background:var(--field)}
 #manageRemote.sharing::after {content:'';width:6px;height:6px;background:var(--green);border-radius:50%}
-.pairActions {position:sticky;top:-16px;padding:10px 0;background:var(--bg);margin-top:-10px;flex-wrap:wrap}
+.pairActions {position:sticky;z-index:1;top:-16px;padding:10px 0;background:var(--bg);margin-top:-10px;flex-wrap:wrap}
 .pairActions strong {min-width:0}
 #paseoServer {display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px;flex-wrap:wrap}
 #paseoServer>div {display:block;flex:1 1 205px;min-width:0}
@@ -562,6 +565,19 @@ dialog button {padding:5px 16px;border:1px solid var(--line)}
 .pairState {font-size:var(--caption);border-radius:20px;background:var(--field);color:var(--sub);padding:3px 9px}
 .pairState.connected,.pairState.ready {color:var(--green)}
 .pairState.retrying,.pairState.failed {color:var(--amber)}
+.pairDevices {border:1px solid var(--line);border-radius:11px;overflow:auto;margin:0 0 7px}
+#connectedDevices {width:100%;min-width:420px;table-layout:fixed;border-spacing:0;text-align:left;font-size:var(--small)}
+#connectedDevices caption {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#connectedDevices th {font-weight:500;color:var(--sub);background:var(--side);font-size:var(--caption);padding:8px}
+#connectedDevices th:first-child {width:27%}
+#connectedDevices th:nth-child(2) {width:24%}
+#connectedDevices th:nth-child(3),#connectedDevices th:last-child {width:16%}
+#connectedDevices td:last-child {font-variant-numeric:tabular-nums;color:var(--sub)}
+#connectedDevices td {vertical-align:top;padding:10px 8px;overflow-wrap:anywhere;border-top:1px solid var(--line)}
+#connectedDevices tr:hover td {background:var(--tint)}
+#connectedDevices td:first-child {font-weight:500}
+#connectedDevices .full bdi {color:var(--amber)}
+#connectedDevices small {display:block;font-size:var(--caption);font-weight:400;color:var(--sub);margin-top:3px}
 .pairPath {display:block;overflow-wrap:anywhere;font-size:var(--small)}
 .pairFull {display:flex;align-items:center;margin:16px 0 3px -6px;cursor:pointer}
 .sleepPolicy {min-width:0;border:1px solid var(--line);border-radius:12px;margin:18px 0 6px;padding:6px 12px 9px}
@@ -755,6 +771,9 @@ footer:has(.asking) #contexts {max-height:7vh}
 #stats.compact .unknown {color:var(--sub)}
 #stats.compact .note {grid-column:1/-1}
 #stats.compact {container:usage / inline-size}
+@container usage (max-width:24em) {
+  #stats.compact:has(>:nth-child(5)) .metricGroup {flex-direction:column;line-height:1.15}
+}
 @container usage (max-width:19em) {
   #stats.compact .metricGroup {flex-direction:column;line-height:1.15}
 }

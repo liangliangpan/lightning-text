@@ -16,13 +16,20 @@ pub(super) struct Desktop {
     pub(super) preferred: Option<String>,
     pub(super) reasoning: Option<String>,
 }
-fn read_profile(name: &str) -> Option<String> {
-    let mut base = std::env::var("DSH_HOME")
+// Dataelem's packaged product uses Electron userData/harness, independent
+// of the upstream CLI. Discovery and the actual process must agree on it.
+pub(super) fn profile_home(h: Harness) -> PathBuf {
+    if h == DshDesktop {
+        return home().join("Library/Application Support/dsh-desktop/harness");
+    }
+    std::env::var("DSH_HOME")
         .ok()
         .filter(|v| v.starts_with('/'))
         .map(PathBuf::from)
-        .unwrap_or_else(|| home().join(".dsh"));
-    base.push(format!("profiles/{name}/cordis.patch.yml"));
+        .unwrap_or_else(|| home().join(".dsh"))
+}
+fn read_profile(root: &Path, name: &str) -> Option<String> {
+    let base = root.join(format!("profiles/{name}/cordis.patch.yml"));
     let mut file = read_file(&base).ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() || !(1..=524288).contains(&meta.len()) {
@@ -89,9 +96,10 @@ fn valid_route(route: &V) -> bool {
 }
 
 impl Desktop {
-    pub(super) fn load() -> Option<Self> {
-        let text = read_profile("desktop")?;
-        let acp = read_profile("acp").unwrap_or_default();
+    pub(super) fn load(h: Harness) -> Option<Self> {
+        let root = profile_home(h);
+        let text = read_profile(&root, "desktop")?;
+        let acp = read_profile(&root, "acp").unwrap_or_default();
         let (mut routes, defaults) = Self::parse(&text);
         let (excluded, _) = Self::parse(&acp);
         let mut result = Self {
@@ -336,8 +344,15 @@ fn layers(desktop: Option<&Desktop>, cfg: &V) -> Res<Vec<V>> {
     Ok(layers)
 }
 
-pub(super) fn overlay(desktop: Option<&Desktop>, cfg: &V) -> Res<Option<Overlay>> {
-    let patch = layers(desktop, cfg)?;
+pub(super) fn overlay(
+    desktop: Option<&Desktop>,
+    cfg: &V,
+    events: Option<&Path>,
+) -> Res<Option<Overlay>> {
+    let mut patch = layers(desktop, cfg)?;
+    if let Some(path) = events {
+        patch.push(json!({"insert":[{"id":"lightningtext-acp-events","name":path}]}));
+    }
     if patch.is_empty() {
         return Ok(None);
     }
@@ -452,7 +467,7 @@ mod tests {
         );
         let compact = layers(None, &json!({"compactPercent":80})).unwrap();
         assert_eq!(compact[0]["config"], json!({"thresholdRatio":0.8}));
-        assert!(overlay(None, &V::Null).unwrap().is_none());
+        assert!(overlay(None, &V::Null, None).unwrap().is_none());
     }
 
     #[test]

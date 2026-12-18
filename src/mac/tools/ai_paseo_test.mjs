@@ -126,11 +126,11 @@ try {
     assert.equal(offer.relay.endpoint, endpoint);
     assert(!share.offer.includes(share.password));
     assert(share.qr.length > 20);
-    const open = password => {
+    const open = (password, metadata={}) => {
         const url = 'ws://' + endpoint + '/ws?serverId=' + offer.serverId +
                     '&role=client&v=2&connectionId=' + crypto.randomUUID();
         const client = new DaemonClient({
-            url, clientId:crypto.randomUUID(), clientType:'mobile', password,
+            url, clientId:crypto.randomUUID(), clientType:'mobile', password,...metadata,
             e2ee:{ enabled:true, daemonPublicKeyB64:offer.daemonPublicKeyB64, minimumMode:'protected' },
             reconnect:{enabled:false}, connectTimeout:timeout,
         });
@@ -139,12 +139,23 @@ try {
     };
     await assert.rejects(open().connect(), /Password required/i);
     await assert.rejects(open('wrong-password').connect(), /Incorrect password/i);
-    const client = open(share.password);
+    assert.deepEqual((await call('remoteStatus',{publicOnly:true})).devices,[]);
+    const client = open(share.password,{appVersion:'0.21.5',clientInfo:{
+        name:'  Test\nPhone\u202e  ',appKind:'Paseo',osName:'iOS',deviceModel:'Phone 1',platform:'ios',
+        osVersion:'18.1',password:'ignored',access:'full-access'}});
+
     const events = [];
     client.subscribeRawMessages(msg => events.push(msg));
     await client.connect();
     assert.equal(client.getLastServerInfoMessage().serverId, offer.serverId);
-    assert.equal((await call('remoteStatus')).connections, 1);
+    const phone = await call('remoteStatus',{publicOnly:true});
+    assert.equal(phone.connections, 1);
+    assert.equal(phone.devices.length,1);
+    const {connectedAt,...identity}=phone.devices[0];
+    assert(connectedAt>0 && connectedAt<=Date.now()/1000+1);
+    assert.deepEqual(identity,{name:'TestPhone',appKind:'Paseo',appVersion:'0.21.5',osName:'iOS',deviceModel:'Phone 1',
+        osVersion:'18.1',platform:'ios',clientType:'mobile',authMethod:'password',access:'restricted'});
+    assert(!JSON.stringify(phone).includes(share.password));
     console.log('Relay v2, protected Noise transport and password verification passed');
     await client.ping({timeoutMs:timeout});
     async function sameProjects(phone) {
@@ -191,11 +202,19 @@ try {
     assert(events.some(m => m.type === 'agent_stream' && m.payload.event.type === 'turn_completed'));
     const second = open(share.password);
     await second.connect();
+    const both = await call('remoteStatus',{publicOnly:true});
+    assert.equal(both.connections,2);
+    assert.equal(both.devices.length,2);
+    assert.equal(both.devices[1].name,undefined);
+    assert.equal(both.devices[1].clientType,'mobile');
     await second.sendAgentMessage(id, 'mobile-test-message', {timeout, messageId});
     const recovered = await second.fetchAgentTimeline(id, {timeout, direction:'after',cursor:timeline.endCursor});
     assert(recovered.reset);
     assert.equal(recovered.entries.length,2);
     await second.close();
+    await until(async () => (await call('remoteStatus',{publicOnly:true})).connections===1);
+    assert.deepEqual((await call('remoteStatus',{publicOnly:true})).devices,phone.devices);
+    console.log('Authenticated devices, optional metadata, restricted grant and disconnect cleanup passed');
     const config = {provider:'codex',cwd,title:'Phone',modeId:'read-only',idempotencyKey:crypto.randomUUID()};
     const created = await client.createAgent(config);
     assert.equal((await client.createAgent(config)).id, created.id);
@@ -271,10 +290,10 @@ try {
     console.log('Archive, read history, refresh, batch close, delete active and archived chats, restricted and busy guards passed');
     console.log('Approval, structured user question, steer, cancellation and archiving passed');
     await call('stats', {refresh:true});
-    for (const provider of ['dsh','antigravity','qoder']) {
+    for (const provider of ['dsh','dsh-desktop','antigravity','qoder']) {
         await until(async () => (await call('stats')).providers.find(p => p.id === provider)?.models?.includes('large'));
         const options = {provider,cwd,model:'large'};
-        if (provider !== 'dsh') options.modeId = 'plan';
+        if (!['dsh','dsh-desktop'].includes(provider)) options.modeId = 'plan';
         if (provider !== 'qoder') options.thinkingOptionId = 'high';
         const chat = await client.createAgent(options);
         await client.sendAgentMessage(chat.id,'revert',{timeout});
@@ -292,8 +311,9 @@ try {
     await assert.rejects(open(share.password).connect(), /Incorrect password/i);
     const trusted = open(renewed.password);
     await trusted.connect();
+    assert.equal((await call('remoteStatus',{publicOnly:true})).devices[0].access,'full-access');
     const entries = (await trusted.getProvidersSnapshot({timeout})).entries;
-    assert.equal(entries.length, 4);
+    assert.equal(entries.length, 5);
     for (const p of entries) {
         assert.equal(p.defaultModeId,'full-access');
         assert.equal(p.modes[0].label,'Full Access');
@@ -587,10 +607,14 @@ try {
         await assert.rejects(hub('hostAdd',{name:'Invalid',address:'ws://example.com:6767'}));
         const address=renewed.offer;
         const password=renewed.password;
-        const added=await hub('hostAdd',{name:'Work',address,password:'incorrect'});
+        const added=await hub('hostAdd',{name:'Work',address});
         const host=added.hosts[1].id;
         const onServer=(action,opts={})=>hub(action,{...opts,_host:host});
-        await until(async()=>(await list()).hosts[1].status==='auth');
+        await until(async()=>(await list()).hosts[1].error==='AI_HOST_PASSWORD_REQUIRED');
+        assert.equal((await list()).hosts[1].status,'auth');
+        await hub('hostEdit',{id:host,name:'Work',address,password:'incorrect'});
+        await until(async()=>(await list()).hosts[1].error==='AI_HOST_AUTH');
+        assert.equal((await list()).hosts[1].status,'auth');
         await assert.rejects(hub('hostSwitch',{id:host}),/OFFLINE/);
         await hub('hostEdit',{id:host,name:'Work',address,password});
         await until(async()=>(await list()).hosts[1].connected);
@@ -613,7 +637,7 @@ try {
         await until(async () => (await onServer('state')).sessions.some(s=>s.id===sharedTeam.id && s.teamed));
         assert(!remote.sessions.find(s=>s.id===blocked.id).teamed);
         console.log('Remote team icon flag without team roster passed');
-        for (const provider of ['codex','dsh','qoder','antigravity']) {
+        for (const provider of ['codex','dsh','dsh-desktop','qoder','antigravity']) {
             const p=remote.providers.find(p=>p.id===provider);
             assert.equal(p.defaultChatMode,'full-access');
             const created=await onServer('create',{cwd,provider,title:'Remote defaults'});

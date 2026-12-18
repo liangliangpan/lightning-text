@@ -17,7 +17,9 @@ const hosts = (() => {
   const errors = {
     AI_HOST_NAME:['Choose a unique name of 1–64 characters.','请填写不重复的名称，长度为 1 至 64 个字符。'],
     AI_HOST_ADDRESS:['Check the pairing link or WebSocket address. Only local connections can use ws://.','请检查配对链接或 WebSocket 地址。仅本机可使用 ws://。'],
-    AI_HOST_AUTH:['Check the password and update the connection.','密码有误或缺失，请重新配对。'],
+    AI_HOST_AUTH:['Use Update connection to enter the link and password again.','请点击「重新配对」，重新输入链接和密码。'],
+    AI_HOST_PASSWORD_REQUIRED:['Use Update connection to enter the server password.','请点击「重新配对」并填写服务器密码。'],
+    AI_HOST_UPGRADE_REJECTED:['WebSocket handshake denied (401/403) before sending the password. Check the server, relay or proxy.','发送密码前，WebSocket 握手已被拒绝（401/403）。请检查服务器、中继或代理。'],
     AI_HOST_SECURITY:['Could not verify this host. Check the pairing link.','无法验证主机身份，请核对配对链接。'],
     AI_HOST_OFFLINE:['Could not connect. Check the network and server.','无法连接，请检查网络和服务器。'],
     AI_HOST_TIMEOUT:['Connection timed out. Check the network and server.','连接超时，请检查网络和服务器。'],
@@ -35,7 +37,8 @@ const hosts = (() => {
   function status(h) {
     if (h.connected) return t('Connected','已连接')
     if (h.status==='connecting') return t('Connecting…','连接中…')
-    if (h.status==='auth') return t('Password required','请检查密码')
+    if (h.error==='AI_HOST_AUTH') return t('Incorrect password','密码不匹配')
+    if (h.status==='auth') return t('Password required','需要密码')
     return t('Disconnected','未连接')
   }
   function latency(h) {
@@ -203,8 +206,13 @@ const hosts = (() => {
     $('hostSave').classList.toggle('remove',page==='remove')
     if (page==='list') list()
   }
+  function reveal(show) {
+    $('hostPassword').type = show ? 'text' : 'password'
+    $('hostReveal').textContent = show ? t('Hide password','隐藏密码') : t('Show password','显示密码')
+  }
   function clearFields() {
     for (const id of ['hostAddress','hostPassword','hostName']) $(id).value = ''
+    reveal(false)
   }
   function show(next,id) {
     const h = id && state.hosts.find(host=>host.id===id)
@@ -278,6 +286,7 @@ const hosts = (() => {
       '粘贴 Paseo 的配对链接或二维码内容，也可使用 wss:// 地址或 ws://localhost:6767。')
     $('hostPassword').previousElementSibling.textContent = t('Server password','服务器密码')
     $('hostPassword').placeholder = t('Leave blank if not required','未设置密码时留空')
+    reveal(false)
     $('hostPrivacy').textContent = t(
       'AI Hub saves the connection and password unencrypted in a private file accessible only to your Mac account.',
       'AI Hub 将连接信息和密码以明文保存在本机私有文件中，仅当前系统用户可读写。')
@@ -311,7 +320,11 @@ const hosts = (() => {
     document.addEventListener('pointerdown',e=>{
       if (!e.target.closest('#activeHost,#hostMenu')) closeMenu()
     })
-    window.addEventListener('blur',()=>closeMenu())
+    $('hostReveal').onclick = () => reveal($('hostPassword').type==='password')
+    window.addEventListener('blur',()=>{
+      closeMenu()
+      if ($('hostPassword').type==='text') reveal(false)
+    })
     $('hostAdd').onclick = () => show('add')
     $('hostClose').onclick = () => dialog.close()
     $('hostBack').onclick = $('hostCancel').onclick = () => show('list')

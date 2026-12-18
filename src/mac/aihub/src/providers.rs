@@ -73,16 +73,21 @@ fn state() {
 enum Harness {
     Codex,
     Dsh,
+    DshDesktop,
     Qoder,
     Agy,
 }
 use Harness::*;
-const ALL: [Harness; 4] = [Codex, Dsh, Qoder, Agy];
+const ALL: [Harness; 5] = [Codex, Dsh, DshDesktop, Qoder, Agy];
 impl Harness {
+    fn is_dsh(self) -> bool {
+        matches!(self, Dsh | DshDesktop)
+    }
     fn id(self) -> &'static str {
         match self {
             Codex => "codex",
             Dsh => "dsh",
+            DshDesktop => "dsh-desktop",
             Qoder => "qoder",
             Agy => "antigravity",
         }
@@ -91,6 +96,7 @@ impl Harness {
         match self {
             Codex => "Codex",
             Dsh => "DeepSeek Harness",
+            DshDesktop => "DSH Desktop",
             Qoder => "Qoder",
             Agy => "Antigravity",
         }
@@ -160,7 +166,7 @@ impl Queue {
 struct Inner {
     home: String,
     details: HashMap<Harness, Rc<RefCell<V>>>,
-    desktop: RefCell<std::cell::OnceCell<Option<Rc<Desktop>>>>,
+    desktop: RefCell<HashMap<Harness, Option<Rc<Desktop>>>>,
     queue: RefCell<Queue>,
     clients: RefCell<HashMap<String, ClientRef>>,
     login: RefCell<Option<tokio::task::AbortHandle>>,
@@ -221,15 +227,21 @@ impl Providers {
         reply(json!({"error":"AI_COLLAB_DENIED"}));
         None
     }
-    fn desktop(&self) -> Option<Rc<Desktop>> {
+    fn desktop(&self, h: Harness) -> Option<Rc<Desktop>> {
         self.0
             .desktop
-            .borrow()
-            .get_or_init(|| Desktop::load().map(Rc::new))
+            .borrow_mut()
+            .entry(h)
+            .or_insert_with(|| Desktop::load(h).map(Rc::new))
             .clone()
     }
     pub fn include_desktop(&self, item: &mut V) {
-        let desktop = self.desktop();
+        let h = match s(&item["id"]) {
+            "dsh" => Dsh,
+            "dsh-desktop" => DshDesktop,
+            _ => return,
+        };
+        let desktop = self.desktop(h);
         if let Some(d) = &desktop {
             d.include(item);
         }
@@ -313,8 +325,8 @@ impl Providers {
         if self.signing(h) {
             return;
         }
-        if h == Dsh && !self.0.queue.borrow().probes.contains_key(&h) {
-            self.0.desktop.borrow_mut().take();
+        if h.is_dsh() && !self.0.queue.borrow().probes.contains_key(&h) {
+            self.0.desktop.borrow_mut().remove(&h);
         }
         if !self.busy(h) {
             self.schedule(Job::models(h), interval);
@@ -344,7 +356,7 @@ impl Providers {
         true
     }
     pub fn probe_controls(&self, id: &str, model: &str) -> bool {
-        let Some(h) = [Dsh, Agy].into_iter().find(|h| h.id() == id) else {
+        let Some(h) = [Dsh, DshDesktop, Agy].into_iter().find(|h| h.id() == id) else {
             return false;
         };
         let info = self.0.details[&h].borrow();
@@ -575,7 +587,7 @@ impl Providers {
                 return Err(BUSY.into());
             }
             let permission_change =
-                c.launch.full != (matches!(h, Agy | Dsh) && unrestricted(&session));
+                c.launch.full != ((h == Agy || h.is_dsh()) && unrestricted(&session));
             let config_change = c.launch.overrides != session["overrides"];
             if config_change && !resumable {
                 return Err(
