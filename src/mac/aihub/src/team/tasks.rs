@@ -8,7 +8,7 @@ use crate::workspace::{canonical_directory, content, now, string, Workspace};
 use crate::{post, publish, Reply, Res, V};
 use rusqlite::params;
 use serde_json::json;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
@@ -46,7 +46,7 @@ pub struct AgentTask {
     text: Rc<str>,
     started: bool,
     reason: Option<String>,
-    folder: Option<String>,
+    folder: String,
     waiters: HashMap<String, Waiter>,
     _deadline: Deadline,
 }
@@ -104,10 +104,6 @@ impl Workspace {
     ) -> Res<Vec<Handle>> {
         if query.trim().is_empty() {
             return Err(INVALID.into());
-        }
-        // Eight blocked leads cannot release a slot for a synchronous delegate.
-        if self.turns.len() >= 8 && !self.jobs.iter().any(|job| job.started) {
-            return Err(BUSY.into());
         }
         let session = self.store.session(parent)?;
         let cwd = string(&session, "cwd", None, 1024)?;
@@ -244,7 +240,7 @@ impl Workspace {
                 agent,
                 text: text.clone(),
                 started: false,
-                folder: None,
+                folder: cwd.clone(),
                 reason: None,
                 waiters: HashMap::new(),
                 _deadline: Deadline::after(seconds as u64, move |ws| ws.stop_task(&key, "timeout")),
@@ -256,35 +252,55 @@ impl Workspace {
         Ok(handles)
     }
 
-    /// Skip saturated parents, preserve FIFO within a chat, and serialize
-    /// writers that target the same workspace or an ancestor/descendant.
+    // Keep admission and the explanation returned by taskList/CLI in sync.
+    fn queue_reason(&self, job: &AgentTask) -> Option<&'static str> {
+        if self
+            .jobs
+            .iter()
+            .any(|j| j.parent == job.parent && j.reason.is_some())
+        {
+            return Some("stopping");
+        }
+        let live = self.jobs.iter().filter(|j| j.started);
+        if live.clone().count() >= self.limits["global"] {
+            return Some("global");
+        }
+        if live.clone().filter(|j| j.parent == job.parent).count() >= self.limits["parallel"] {
+            return Some("parallel");
+        }
+        // One lead can coordinate disjoint edits among its Full Access workers.
+        // Independent leads and workspace-write roles still serialize writers.
+        if job.agent["access"] != "read-only"
+            && live.into_iter().any(|j| {
+                j.agent["access"] != "read-only"
+                    && !(j.parent == job.parent
+                        && j.agent["access"] == "full-access"
+                        && job.agent["access"] == "full-access")
+                    && overlaps(&job.folder, &j.folder)
+            })
+        {
+            return Some("workspace");
+        }
+        None
+    }
+
     pub fn drain(&mut self) {
         if self.draining {
             return;
         }
         self.draining = true;
-        let stopping: HashSet<_> = self
-            .jobs
-            .iter()
-            .filter(|j| j.reason.is_some())
-            .map(|j| j.parent.clone())
-            .collect();
         // A failed launch can remove a job synchronously. Snapshot IDs only.
         let ready: Vec<_> = self
             .jobs
             .iter()
-            .filter(|j| !j.started && j.reason.is_none() && !stopping.contains(&j.parent))
+            .filter(|j| !j.started && j.reason.is_none())
             .map(|j| j.id.clone())
             .collect();
         for id in ready {
-            let live = self.jobs.iter().filter(|j| j.started);
-            if self.turns.len() >= 8 || live.clone().count() >= self.limits["global"] {
-                break;
-            }
             let Some(job) = self.jobs.iter().find(|j| j.id == id) else {
                 continue;
             };
-            if live.filter(|j| j.parent == job.parent).count() >= self.limits["parallel"] {
+            if self.queue_reason(job).is_some() {
                 continue;
             }
             if let Err(error) = self.launch_task(&id) {
@@ -295,23 +311,7 @@ impl Workspace {
     }
 
     fn launch_task(&mut self, id: &str) -> Res<()> {
-        let session = self.store.session(id)?;
-        let cwd = session["cwd"].as_str().ok_or(INVALID)?;
-        let index = self.jobs.iter().position(|j| j.id == id).ok_or(MISSING)?;
-        if self.jobs[index].agent["access"] != "read-only"
-            && self.jobs.iter().any(|other| {
-                other.started
-                    && other.agent["access"] != "read-only"
-                    && other
-                        .folder
-                        .as_deref()
-                        .is_some_and(|dir| overlaps(cwd, dir))
-            })
-        {
-            return Ok(());
-        }
-        let task = &mut self.jobs[index];
-        task.folder = Some(cwd.to_owned());
+        let task = self.jobs.iter_mut().find(|j| j.id == id).ok_or(MISSING)?;
         task.started = true;
         let agent = task.agent.clone();
         let opts = json!({"id":id,"text":std::mem::take(&mut task.text).as_ref()});
@@ -401,11 +401,22 @@ impl Workspace {
                     json_extract(t.snapshot,'$.name') AS agentName
              FROM sessions s JOIN agent_tasks t ON t.id=s.id WHERE s.parentId=? {scope}"
         );
-        if let Some(id) = id {
-            self.store.run(&sql, [parent, id])
+        let mut rows = if let Some(id) = id {
+            self.store.run(&sql, [parent, id])?
         } else {
-            self.store.run(&sql, [parent])
+            self.store.run(&sql, [parent])?
+        };
+        for row in rows.iter_mut().filter(|row| row["status"] == "queued") {
+            if let Some(reason) = self
+                .jobs
+                .iter()
+                .find(|j| row["id"] == j.id)
+                .and_then(|job| self.queue_reason(job))
+            {
+                row["queueReason"] = reason.into();
+            }
         }
+        Ok(rows)
     }
 
     pub fn promote_task(&mut self, id: &str) -> Res<V> {
@@ -554,16 +565,17 @@ impl Workspace {
                 if o["async"] != true {
                     return Ok(Dispatch::Wait(handle.id, None));
                 }
-                let status = if let Some(task) = self.jobs.iter().find(|j| j.id == handle.id) {
-                    if task.started {
-                        "running"
-                    } else {
-                        "queued"
-                    }
-                } else {
+                let Some(task) = self.jobs.iter().find(|j| j.id == handle.id) else {
                     return Ok(Dispatch::Immediate(self.task_result(&handle.id)?));
                 };
-                json!({"id":handle.id,"taskId":handle.id,"sessionId":handle.conversation,"status":status})
+                let mut result = json!({"id":handle.id,"taskId":handle.id,"sessionId":handle.conversation,
+                    "status":if task.started {"running"} else {"queued"}});
+                if !task.started {
+                    if let Some(reason) = self.queue_reason(task) {
+                        result["queueReason"] = reason.into();
+                    }
+                }
+                result
             }
             "tasks" | "status" | "wait" | "result" | "cancel" => {
                 let visible = |row: &V| team.iter().any(|a| a["id"] == row["agentId"]);

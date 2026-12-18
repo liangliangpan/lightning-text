@@ -252,9 +252,22 @@ impl Workspace {
         prompt.attach(o.get("images"))?;
         Ok(prompt)
     }
+    // A lead waiting for a synchronous child must not consume a worker slot.
+    // Child turns are admitted separately by the bounded delegation queue.
+    pub(super) fn main_turns_full(&self) -> bool {
+        const MAX_CHATS: usize = 8;
+        self.turns.len() >= MAX_CHATS
+            && self
+                .turns
+                .keys()
+                .filter(|id| !self.jobs.iter().any(|job| job.id == **id))
+                .take(MAX_CHATS)
+                .count()
+                == MAX_CHATS
+    }
     pub fn start(&mut self, o: &V, child: Option<&V>, answering: bool) -> Res<()> {
         let id = string(o, "id", None, 256)?;
-        if self.turns.contains_key(&id) || self.turns.len() >= 8 {
+        if self.turns.contains_key(&id) || (child.is_none() && self.main_turns_full()) {
             return Err(BUSY.into());
         }
         let mut session = self.store.session(&id)?;
