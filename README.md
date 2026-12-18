@@ -299,7 +299,7 @@ For a reusable role, open **Settings → Agents** at the bottom of AI Hub. Add a
 
 Each child receives its task, working directory and shared memory. This can share information across providers and consume quota. Use trusted projects and keep secrets out of prompts. Read-only mode restricts direct writes to the project by the child process. External services and tools can have independent permissions. Edits remain subject to the harness's permissions. Keep the lead and child agents from editing the same files.
 
-**Collaboration** settings default to three parallel tasks per chat, four globally, eight per turn and a 900-second timeout. Only the lead can delegate via AI Hub. If a harness restricts command or socket access, use the direct task picker.
+**Collaboration** defaults to six parallel child tasks per chat, eight globally, sixteen submissions per turn and a 900-second timeout. Previously saved limits still apply. The lead chat has a separate slot. Full Access children of a single lead can work in one folder concurrently. Assign different files to each worker. Writers from different chats and Workspace write tasks still wait for overlapping directories. Hover over a queued task or open its details to see why it is waiting. Only the lead can delegate via AI Hub. If a harness restricts command or socket access, use the direct task picker.
 
 ### Shared memory
 

@@ -119,8 +119,15 @@ def actor():
                 assert p['sandboxPolicy']['type'] == ('dangerFullAccess' if unrestricted else 'readOnly')
                 assert p['approvalPolicy'] == ('never' if unrestricted else 'on-request')
                 assert p['model']=='fixture' and p['effort']=='high'
-            elif value!='unsupported':
+            elif value not in ('unsupported','foreground'):
                 assert 'Reviewer policy' in context['text']
+            if value=='barrier':
+                assert unrestricted
+                root=Path.home()
+                (root/f'worker-{os.getpid()}').touch()
+                until=time.monotonic()+12
+                while not (root/'release').exists() and time.monotonic()<until: time.sleep(.02)
+                assert (root/'release').exists()
             assert 'AI Hub collaboration' not in context['text']
             if value.startswith('slow'):
                 time.sleep(4)
@@ -192,6 +199,7 @@ def exercise(binary, root):
         call('agentRun',id=sid,agents=members,query='excess',error='AI_LIMIT')
         running, queued = submit('slow',members[:2])
         assert [r['status'] for r in tasks()[:2]]==['queued','running']
+        assert tasks()[0]['queueReason']=='parallel'
         call('delete',id=sid,error='AI_BUSY')
         call('cancel',id=queued)
         assert done()[0]['id']==queued
@@ -292,7 +300,52 @@ def temporary(binary, root):
     print('Temporary agents, mixed prompts, exact capabilities, stable IDs, full access and restart passed')
 
 
+def concurrency(binary,root):
+    fixture(root,'codex')
+    with Service(binary,root) as client:
+        call=client.call
+        assert call('agentList')['limits']==dict(parallel=6,perTurn=16,timeout=900,**{'global':8})
+        members=[register(call,'Worker'+str(i),access='full-access') for i in range(7)]
+        limited=register(call,'Writer',access='workspace-write')
+        def chat(name):
+            folder=root/name
+            folder.mkdir(parents=True,exist_ok=True)
+            return call('create',provider='codex',cwd=call('addDirectory',path=str(folder))['path'])['id']
+        def launch(parent,ids,query='barrier'):
+            call('agentRun',id=parent,agents=ids,query=query)
+        def tasks(parent):
+            return call('taskList',id=parent)['tasks']
+        a,b,c,fg=[chat(name) for name in ('work','work/sub','other','chat')]
+        launch(a,members)
+        assert [j['status'] for j in tasks(a)]==['queued']+['running']*6
+        assert tasks(a)[0]['queueReason']=='parallel'
+        launch(b,[members[0]])
+        assert tasks(b)[0]['queueReason']=='workspace'
+        launch(c,members[:3])
+        assert tasks(c)[0]['queueReason']=='global'
+        # Eight real children reach the barrier. A foreground turn still fits.
+        until=time.monotonic()+6
+        while len(list(root.glob('worker-*')))<8 and time.monotonic()<until: time.sleep(.02)
+        assert len(list(root.glob('worker-*')))==8
+        call('send',id=fg,text='foreground')
+        assert client.event('done')['id']==fg
+        (root/'release').touch()
+        assert all(client.event('done')['status']=='idle' for _ in range(11))
+        assert all('queueReason' not in j for parent in (a,b,c) for j in tasks(parent))
+        launch(a,[limited,members[0]],'slow')
+        assert tasks(a)[0]['queueReason']=='workspace'
+        call('cancel',id=a)
+        for _ in range(2): client.event('done')
+        call('agentLimits',parallel=8,perTurn=32,timeout=900,**{'global':12})
+        call('agentLimits',parallel=9,perTurn=32,timeout=900,**{'global':12},error='AI_INVALID_REQUEST')
+    with Service(binary,root) as client:
+        assert client.call('agentList')['limits']==dict(parallel=8,perTurn=32,timeout=900,**{'global':12})
+    print('Six Full Access siblings, eight workers plus foreground chat, queue reasons, drainage and saved limits passed')
+
+
 def check(binary):
+    with tempfile.TemporaryDirectory() as path:
+        concurrency(binary,Path(path).resolve())
     with tempfile.TemporaryDirectory() as path:
         temporary(binary, Path(path).resolve())
     with tempfile.TemporaryDirectory() as path:

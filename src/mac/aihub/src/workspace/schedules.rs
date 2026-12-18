@@ -287,7 +287,7 @@ impl Schedule {
         self.data["lastRunAt"] = when.into();
         let res = (|| -> Res<()> {
             self.check_target(ws)?;
-            if ws.turns.len() >= 8 {
+            if ws.main_turns_full() {
                 return Err(BUSY.into());
             }
             let id = if create {

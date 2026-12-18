@@ -191,13 +191,15 @@ const crew = (() => {
     const {body} = view('limits',t('Collaboration','协作设置'))
     const inputs = {}
     for (const [key,label,max] of [
-      ['parallel',t('Parallel tasks per chat','每个会话并行子任务数'),6],['global',t('Parallel tasks across chats','全局并行子任务数'),6],
+      ['parallel',t('Parallel tasks per chat','每个会话并行子任务数'),8],['global',t('Parallel tasks across chats','全局并行子任务数'),12],
       ['perTurn',t('Tasks per turn','每轮最多子任务数'),32],['timeout',t('Timeout in seconds','超时秒数'),7200]
     ]) {
       const node = field(body,label+' (1–'+max+')','limit'+key,limits[key])
       node.type='number';node.min=1;node.max=max
       inputs[key] = node
     }
+    body.append(el('p','note',t('Full Access agents in one chat can work in the same folder at once. Assign different files to each agent.',
+      '同一会话的完全访问子任务可以在同一目录并行执行。请让不同智能体分别修改不同文件。')))
     body.append(el('p','note',t('Only the lead agent may delegate. Child agents receive the query, shared memory and working folder, not the full chat. Tasks can use separate provider quotas.','仅主智能体可委派。子智能体接收任务、全局记忆和工作目录，不自动复制完整会话。任务可能消耗不同服务商的额度。')))
     body.append(act(word('ok'),async () => {
       await api('agentLimits',Object.fromEntries(Object.entries(inputs).map(([k,n])=>[k,n.valueAsNumber])))
@@ -1036,6 +1038,12 @@ const crew = (() => {
     queued:['Queued','排队中'],running:['Working','执行中'],waiting:['Needs approval','等待授权'],idle:['Done','已完成'],
     cancelled:['Cancelled','已取消'],timeout:['Timed out','已超时'],interrupted:['Interrupted','已中断'],error:['Failed','失败']
   }[state] || [state,state]))
+  const queueHint = job => job.status==='queued' && ({
+    parallel:t('Chat limit reached','已达会话并发上限'),
+    global:t('Global limit reached','已达全局并发上限'),
+    workspace:t('Waiting for a workspace writer','等待同目录写入任务结束'),
+    stopping:t('Waiting for cancellation','等待任务停止')
+  })[job.queueReason]
   function elapsed() {
     for (const node of document.querySelectorAll('[data-elapsed]')) {
       const secs = Math.max(0,Math.floor((Number(node.dataset.end) || Date.now()/1000)-Number(node.dataset.elapsed)))
@@ -1054,7 +1062,7 @@ const crew = (() => {
     const name = el('b','',job.name)
     if (job.temporary) name.append(el('small','',taskLabel(job)))
     row.append(mark,name,el('span','',statusName(job.status)),timer)
-    tip(row,job.name+' · '+taskLabel(job)+' · '+accessName(job.access))
+    tip(row,[job.name,taskLabel(job),accessName(job.access),queueHint(job)].filter(Boolean).join(' · '))
     return row
   }
   function draw() {
@@ -1166,7 +1174,7 @@ const crew = (() => {
       },t('Move this task out of this chat?','将本任务移出当前会话，转为独立会话？'))
       $('accept').textContent = t('Move','移动')
     }))
-    const metrics = [job.provider,job.model,job.effort,accessName(job.access),
+    const metrics = [queueHint(job),job.provider,job.model,job.effort,accessName(job.access),
       job.used!=null && (job.used+' / '+job.size+' tokens')].filter(Boolean)
     head.append(el('small','',metrics.join(' · ')))
     if (job.sessionId) {

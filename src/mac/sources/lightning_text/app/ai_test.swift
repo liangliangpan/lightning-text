@@ -214,6 +214,9 @@ enum AIWorkspaceTest {
                         assert invoke('wait',task['taskId'])['sessionId']==session
                         nextjob=invoke('run','--temp','t1','temp-first')
                         assert nextjob['sessionId']!=session and len(invoke('tasks')['tasks'])==3
+                        batch=[invoke('run','--temp','t1','parallel-'+str(i),'--async') for i in range(3)]
+                        assert all(job['status']=='running' for job in batch)
+                        assert all(invoke('wait',job['taskId'])['text']=='child answer' for job in batch)
                         (pathlib.Path(__file__).resolve().parent/'temp-returned').touch()
                     elif user['text']=='lead-task':
                         import subprocess
@@ -269,7 +272,13 @@ enum AIWorkspaceTest {
                         assert decision['result']['outcome']['optionId']=='reject'
                         print(json.dumps(dict(id=r['id'],result=dict(stopReason='end_turn'))),flush=True)
                         continue
-                    elif user['text'] in ('审核','temp-first','temp-follow'):
+                    elif user['text'] in ('审核','temp-first','temp-follow') or user['text'].startswith('parallel-'):
+                        if user['text'].startswith('parallel-'):
+                            folder=pathlib.Path(__file__).resolve().parent
+                            (folder/user['text']).touch()
+                            until=time.monotonic()+4
+                            while len(list(folder.glob('parallel-*')))<3 and time.monotonic()<until: time.sleep(.02)
+                            assert len(list(folder.glob('parallel-*')))==3
                         assert ('child-role' in context['text'])==(user['text']=='审核') and 'AIHUB_GRANT' not in os.environ
                         assert os.environ.get('DSH_PERMISSION_MODE')=='danger-full-access'
                         assert resumed==(user['text']=='temp-follow')
@@ -1512,7 +1521,7 @@ enum AIWorkspaceTest {
                 print("AI FAIL temporary CLI",js("document.body.innerText.slice(-680)"))
                 return 1
             }
-            expect("!busy(current) && document.querySelectorAll('.jobCard .jobRow.idle').length===3","temporary CLI and follow-up")
+            expect("!busy(current) && document.querySelectorAll('.jobCard .jobRow.idle').length===6","temporary CLI follow-up and three concurrent Full Access workers")
             js("document.querySelector('.jobCard').open=true")
             expect("q('messages').innerText.includes('Revise') && q('messages').innerText.includes('high')","expanded follow-up title and model")
             js("document.querySelector('.jobCard .jobRow').click()")
@@ -1526,6 +1535,8 @@ enum AIWorkspaceTest {
             expect("q('teamDialog').open && q('temporaryRows').querySelectorAll('input:checked').length===2 && Array.from(q('temporaryRows').querySelectorAll('select')).some(s=>s.value==='high')","remember confirmed combinations")
             js("q('teamClear').click();q('teamCancel').click();q('provider').value='dsh';q('provider').dispatchEvent(new Event('change'));q('hubSettings').click()")
             expect("q('agentSettings').open && document.querySelector('#settingsContent .primary')","agent settings")
+            js("q('manageLimits').click()")
+            expect("q('limitparallel').value==='6' && q('limitglobal').value==='8' && q('limitperTurn').value==='16' && q('limittimeout').value==='900' && q('limitparallel').max==='8' && q('limitglobal').max==='12'", "collaboration limits and separate worker capacity")
             js("q('manageRemote').click();api('remoteStatus',{publicOnly:true}).then(r=>window.pairingState=r.status)")
             expect("""
                 window.pairingState==='off' && q('remoteIndicator').hidden &&
