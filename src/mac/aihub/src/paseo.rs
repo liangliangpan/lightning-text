@@ -34,7 +34,7 @@ use uuid::Uuid;
 
 const RELAY: &str = "relay.paseo.sh:443";
 const HANDSHAKE: Duration = Duration::from_secs(15);
-const IDLE_LIMIT: Duration = Duration::from_secs(600);
+const MARKER: &str = "paseo-server.enabled";
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 struct Share {
     catalog: projects::Catalog,
@@ -51,9 +51,7 @@ struct Share {
     qr: Vec<String>,
     status: Cell<&'static str>,
     users: Cell<usize>,
-    last: Cell<Instant>,
     revoked: Cell<bool>,
-    policy_changed: tokio::sync::Notify,
     // Retries after a phone loses connectivity should not run another turn.
     // Only retain opaque identifiers, never prompts, across connections.
     recent: RefCell<VecDeque<(String, String)>>,
@@ -63,16 +61,24 @@ struct Remote {
     task: JoinHandle<()>,
 }
 thread_local! {static REMOTE:RefCell<Option<Remote>>=const{RefCell::new(None)};}
+fn restoring() -> bool {
+    RESTORING.with(|s| s.borrow().is_some())
+}
 pub fn active() -> bool {
-    REMOTE.with(|s| s.borrow().is_some()) || RESTORING.with(Cell::get)
+    REMOTE.with(|s| s.borrow().is_some()) || restoring()
 }
 pub fn stop() {
+    // Cancellation also covers a pending credential read. Its blocking worker
+    // only reads bytes and cannot activate a server on its own.
+    if let Some(task) = RESTORING.with(|s| s.take()) {
+        task.abort();
+    }
     if let Some(r) = REMOTE.with(|s| s.take()) {
         r.share.revoked.set(true);
         r.task.abort();
-        let _ = with_hub(|ws| Ok(ws.sync_power()));
-        publish(json!({"type":"remote","status":"off"}));
     }
+    let _ = with_hub(|ws| Ok(ws.sync_power()));
+    publish(json!({"type":"remote","status":"off"}));
 }
 fn id() -> String {
     Uuid::new_v4().to_string()
@@ -86,7 +92,7 @@ impl Drop for Changing {
     }
 }
 thread_local! {
-    static RESTORING: Cell<bool> = const {Cell::new(false)};
+    static RESTORING: RefCell<Option<JoinHandle<()>>> = const {RefCell::new(None)};
     static RESTORE_ERROR: RefCell<Option<String>> = const {RefCell::new(None)};
 }
 fn check_relay(addr: &str) -> Res<()> {
@@ -99,49 +105,46 @@ fn check_relay(addr: &str) -> Res<()> {
     }
     Err("AI_INVALID_REQUEST".into())
 }
-fn save_resume(addr: &str, full: bool) -> Res<()> {
+// Keep a stopped grant separate. Older builds read paseo_resume directly and
+// must also respect Stop. A launch hint alone can never turn a server on.
+fn disable_resume() -> Res<()> {
     with_hub(|ws| {
-        ws.store.run(
-            "INSERT OR REPLACE INTO paseo_resume VALUES(1,?,?)",
-            rusqlite::params![addr, full],
-        )?;
-        Ok(())
+        ws.store.transaction(|| {
+            ws.store.run(
+                "INSERT OR REPLACE INTO paseo_stopped SELECT * FROM paseo_resume WHERE relay<>''",
+                [],
+            )?;
+            ws.store.run("DELETE FROM paseo_resume", [])?;
+            Ok(())
+        })?;
+        ws.set_marker(MARKER, false)
     })
 }
-pub fn policy_changed() {
-    REMOTE.with(|s| {
-        if let Some(r) = s.borrow().as_ref() {
-            r.share.last.set(Instant::now());
-            r.share.policy_changed.notify_one();
-        }
-    });
+fn saved_grant(ws: &crate::workspace::Workspace, stopped: bool) -> Res<Option<(String, bool)>> {
+    let query = if stopped {
+        "SELECT relay,fullAccess FROM paseo_stopped WHERE singleton=1"
+    } else {
+        "SELECT relay,fullAccess FROM paseo_resume WHERE singleton=1"
+    };
+    Ok(ws.store.run(query, [])?.first().and_then(|row| {
+        let addr = row["relay"].as_str()?.to_owned();
+        (!addr.is_empty()).then_some((addr, row["fullAccess"] == 1))
+    }))
 }
 // Only explicit saved grants can resume. Never generate an identity on startup.
-pub fn resume(root: &str) {
-    let Ok(rows) = with_hub(|ws| {
-        ws.store.run(
-            "SELECT relay,fullAccess FROM paseo_resume WHERE singleton=1",
-            [],
-        )
-    }) else {
-        return;
-    };
-    let Some(saved) = rows.first() else {
-        return;
-    };
-    let addr = saved["relay"].as_str().unwrap_or("").to_owned();
-    if addr.is_empty() {
+pub fn resume(ws: &crate::workspace::Workspace) {
+    // Startup, a preference change and a closing editor may overlap. Never
+    // replace an active channel or compete with a pairing change in progress.
+    if active() || BUSY.with(Cell::get) {
         return;
     }
-    let full = saved["fullAccess"] == 1;
-    let root = root.to_owned();
-    RESTORING.with(|s| s.set(true));
-    BUSY.with(|s| s.set(true));
-    spawn_local(async move {
-        let guard = Changing;
+    let Ok(Some((addr, full))) = saved_grant(ws, false) else {
+        return;
+    };
+    let root = ws.profile_dir.clone();
+    let task = spawn_local(async move {
         let result = resume_inner(root, addr, full).await;
-        RESTORING.with(|s| s.set(false));
-        drop(guard);
+        RESTORING.with(|s| s.take());
         if !active() {
             let _ = with_hub(|ws| Ok(ws.sync_power()));
             RESTORE_ERROR.with(|e| e.replace(result.err()));
@@ -149,6 +152,8 @@ pub fn resume(root: &str) {
         }
         crate::wake();
     });
+    RESTORING.with(|s| s.replace(Some(task)));
+    publish(json!({"type":"remote","status":"connecting"}));
 }
 async fn resume_inner(root: String, addr: String, full: bool) -> Res<()> {
     check_relay(&addr)?;
@@ -159,9 +164,29 @@ async fn resume_inner(root: String, addr: String, full: bool) -> Res<()> {
     if let Some(identity) = saved {
         activate(identity, addr, full, true, true)
     } else {
-        save_resume("", false)?;
+        forget_grant(&addr, full)?;
         Err("AI_PAIRING_MISSING".into())
     }
+}
+fn forget_grant(addr: &str, full: bool) -> Res<()> {
+    with_hub(|ws| {
+        ws.store.transaction(|| {
+            let args = rusqlite::params![addr, full];
+            ws.store.run(
+                "DELETE FROM paseo_stopped WHERE relay=? AND fullAccess=?",
+                args,
+            )?;
+            ws.store.run(
+                "DELETE FROM paseo_resume WHERE relay=? AND fullAccess=?",
+                args,
+            )?;
+            Ok(())
+        })?;
+        if saved_grant(ws, false)?.is_none() {
+            ws.set_marker(MARKER, false)?;
+        }
+        Ok(())
+    })
 }
 fn activate(
     identity: Identity,
@@ -207,15 +232,23 @@ fn activate(
         qr,
         status: Cell::new("connecting"),
         users: Cell::new(0),
-        last: Cell::new(Instant::now()),
         revoked: Cell::new(false),
-        policy_changed: tokio::sync::Notify::new(),
         recent: RefCell::default(),
     });
     if remembered {
-        save_resume(&share.addr, full)?
+        with_hub(|ws| {
+            ws.set_marker(MARKER, true)?;
+            ws.store.transaction(|| {
+                ws.store.run(
+                    "INSERT OR REPLACE INTO paseo_resume VALUES(1,?,?)",
+                    rusqlite::params![share.addr, full],
+                )?;
+                ws.store.run("DELETE FROM paseo_stopped", [])?;
+                Ok(())
+            })
+        })?;
     } else {
-        save_resume("", false)?
+        disable_resume()?;
     }
     RESTORE_ERROR.with(|e| e.take());
     let task = spawn_local(lifetime(share.clone()));
@@ -262,10 +295,9 @@ pub async fn control(action: &str, opts: V) -> Res<V> {
     };
     match action {
         "remoteStop" => {
-            // Only an explicit stop opts out. Process shutdown and idle timeout
-            // must leave the saved reconnect preference intact.
+            // Process shutdown calls stop() alone and keeps the grant enabled.
             stop();
-            save_resume("", false)?;
+            disable_resume()?;
             RESTORE_ERROR.with(|e| e.take());
         }
         "remoteStart" | "remoteForget" => {
@@ -278,44 +310,65 @@ pub async fn control(action: &str, opts: V) -> Res<V> {
                 return Err(invalid.into());
             }
             let full = opts["fullAccess"] == true;
-            let remembered = opts["remember"] == true;
-            let addr = opts["relay"].as_str().unwrap_or(RELAY).to_owned();
+            let restart = action == "remoteStart" && opts["resumeSaved"] == true;
+            let remembered = restart || opts["remember"] == true;
+            let addr = if restart {
+                let (addr, permission) =
+                    with_hub(|ws| saved_grant(ws, true))?.ok_or("AI_PAIRING_MISSING")?;
+                if opts["fullAccess"].as_bool() != Some(permission) {
+                    return Err("AI_INVALID_REQUEST".into());
+                }
+                addr
+            } else {
+                opts["relay"].as_str().unwrap_or(RELAY).to_owned()
+            };
             check_relay(&addr)?;
-            let root = std::env::args().nth(1).ok_or(invalid)?;
+            let root = with_hub(|ws| Ok(ws.profile_dir.clone()))?;
             if action == "remoteForget" {
                 let file = PairingFile::new(&root, full, &addr)?;
                 let forgotten = tokio::task::spawn_blocking(move || file.forget())
                     .await
                     .map_err(|_| credentials::ERROR)??;
-                with_hub(|ws| {
-                    ws.store.run("UPDATE paseo_resume SET relay='', fullAccess=0 WHERE relay=? AND fullAccess=?",rusqlite::params![addr,full])
-                })?;
+                forget_grant(&addr, full)?;
+                publish(json!({"type":"remote","status":"off"}));
                 RESTORE_ERROR.with(|e| e.take());
                 return Ok(json!({"status":"off","forgotten":forgotten}));
             }
-            let (identity, reused) = if remembered {
-                let file = PairingFile::new(&root, full, &addr)?;
-                tokio::task::spawn_blocking(move || file.load_or_create())
-                    .await
-                    .map_err(|_| credentials::ERROR)??
+            if restart {
+                resume_inner(root, addr, full).await?;
             } else {
-                (Identity::fresh()?, false)
-            };
-            activate(identity, addr, full, remembered, reused)?;
+                let (identity, reused) = if remembered {
+                    let file = PairingFile::new(&root, full, &addr)?;
+                    tokio::task::spawn_blocking(move || file.load_or_create())
+                        .await
+                        .map_err(|_| credentials::ERROR)??
+                } else {
+                    (Identity::fresh()?, false)
+                };
+                activate(identity, addr, full, remembered, reused)?;
+            }
         }
         _ => {}
     }
-    Ok(REMOTE.with(|s|s.borrow().as_ref().map(|r|{
+    if let Some(status) = REMOTE.with(|s|s.borrow().as_ref().map(|r|{
         let s=&r.share;
-        let mut result=json!({"status":s.status.get(),"connections":s.users.get(),"scope":"allProjects","fullAccess":s.full,"remembered":s.remembered,"reused":s.reused});
+        let mut result=json!({"status":s.status.get(),"connections":s.users.get(),"scope":"allProjects","fullAccess":s.full,"remembered":s.remembered,"autoResume":s.remembered,"reused":s.reused});
         if opts["publicOnly"]!=true && !(action=="remoteStart" && s.reused){
             result["offer"]=json!(s.url);
             result["qr"]=json!(s.qr);
             result["password"]=json!(s.password);
         }
         result
-    }).unwrap_or_else(||json!({"status":"off","restoring":RESTORING.with(Cell::get),
-        "restoreError":RESTORE_ERROR.with(|e|e.borrow().clone())}))))
+    })) {
+        return Ok(status)
+    }
+    let (enabled, saved) =
+        with_hub(|ws| Ok((saved_grant(ws, false)?.is_some(), saved_grant(ws, true)?)))?;
+    Ok(
+        json!({"status":"off","restoring":restoring(),"autoResume":enabled,
+        "savedFullAccess":saved.map(|(_,full)| full),
+        "restoreError":RESTORE_ERROR.with(|e|e.borrow().clone())}),
+    )
 }
 impl Share {
     fn previous(&self, key: &str) -> Option<String> {
@@ -367,46 +420,19 @@ impl Share {
         )
     }
 }
-// Disconnection records the start of the idle period. A pending wakeup for
-// an older deadline must not restart the countdown when it fires.
-fn idle_deadline(now: Instant, last: Instant, users: usize) -> Option<Instant> {
-    let deadline = if users == 0 { last } else { now } + IDLE_LIMIT;
-    (deadline > now).then_some(deadline)
-}
-
+// Stay reachable until the user revokes sharing, including across long
+// periods without a phone. Network failures back off without an idle timer.
 async fn lifetime(share: Rc<Share>) {
     let mut backoff = 1;
-    let control = async {
-        loop {
-            let since = Instant::now();
-            control_socket(share.clone()).await;
-            share.notify("retrying");
-            if since.elapsed() > Duration::from_secs(45) {
-                backoff = 1
-            }
-            sleep(Duration::from_secs(backoff)).await;
-            backoff = (backoff * 2).min(30);
+    loop {
+        let since = Instant::now();
+        control_socket(share.clone()).await;
+        share.notify("retrying");
+        if since.elapsed() > Duration::from_secs(45) {
+            backoff = 1
         }
-    };
-    let expiry = async {
-        loop {
-            if share.remembered && with_hub(|ws| Ok(ws.keep_alive)).unwrap_or(false) {
-                share.policy_changed.notified().await;
-                continue;
-            }
-            let Some(deadline) = idle_deadline(Instant::now(), share.last.get(), share.users.get())
-            else {
-                break;
-            };
-            tokio::select! {
-                _=tokio::time::sleep_until(deadline)=>{},
-                _=share.policy_changed.notified()=>{},
-            }
-        }
-    };
-    tokio::select! {_=control=>{},_=expiry=>{}}
-    if !share.revoked.get() {
-        stop()
+        sleep(Duration::from_secs(backoff)).await;
+        backoff = (backoff * 2).min(30);
     }
 }
 async fn control_socket(share: Rc<Share>) -> Option<()> {
@@ -476,7 +502,6 @@ impl Drop for Client {
     fn drop(&mut self) {
         let s = &self.0;
         s.users.set(s.users.get().saturating_sub(1));
-        s.last.set(Instant::now());
         if s.status.get() == "connected" {
             s.notify(if s.users.get() == 0 {
                 "ready"
@@ -554,22 +579,5 @@ async fn data_socket(s: Rc<Share>, mut ws: Socket) -> Option<()> {
             }
             send(&mut ws, channel.seal(&frame)?).await?;
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn idle_expiry_follows_last_disconnect() {
-        let start = Instant::now();
-        let first = start + IDLE_LIMIT;
-        let disconnect = start + Duration::from_secs(30);
-        assert_eq!(idle_deadline(first, start, 0), None);
-        assert!(idle_deadline(first, start, 1).is_some());
-        let deadline = disconnect + IDLE_LIMIT;
-        assert_eq!(idle_deadline(first, disconnect, 0), Some(deadline));
-        assert_eq!(idle_deadline(deadline, disconnect, 0), None);
     }
 }

@@ -196,6 +196,8 @@ impl Store {
                 title TEXT NOT NULL, receipt TEXT UNIQUE);
             CREATE TABLE IF NOT EXISTS paseo_resume (
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1), relay TEXT NOT NULL, fullAccess INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS paseo_stopped (
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1), relay TEXT NOT NULL, fullAccess INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS paseo_archives (
                 workspaceId TEXT PRIMARY KEY, cwd TEXT NOT NULL REFERENCES directories(path) ON DELETE CASCADE,
                 isHome INTEGER NOT NULL, archivedAt TEXT);

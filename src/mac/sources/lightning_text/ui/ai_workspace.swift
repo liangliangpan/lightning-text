@@ -37,14 +37,17 @@ final class AIWorkspace {
                                                name: NSApplication.willTerminateNotification, object: nil)
     }
 
-    // A single off-main check after restoring the windows. A normal launch
-    // does not open SQLite or start a helper just to read this preference.
+    // Check launch hints off-main. Only the helper can validate the saved grant.
     static func resumeIfRequested() {
-        let file = PluginLibrary.shared.directory.deletingLastPathComponent()
-            .appendingPathComponent("aihub/keep-alive.enabled")
+        let directory = PluginLibrary.shared.directory.deletingLastPathComponent()
+            .appendingPathComponent("aihub", isDirectory: true)
         DispatchQueue.global(qos: .utility).async {
-            guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey]),
-                  values.isRegularFile == true, values.isSymbolicLink != true, values.fileSize == 0 else { return }
+            let requested = ["keep-alive.enabled", "paseo-server.enabled"].contains { name in
+                let file = directory.appendingPathComponent(name)
+                let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey])
+                return values?.isRegularFile == true && values?.isSymbolicLink != true && values?.fileSize == 0
+            }
+            guard requested else { return }
             DispatchQueue.main.async {
                 guard PluginLibrary.shared.enabled(PluginLibrary.aiID)?.isAI == true,
                       shared.service == nil else { return }

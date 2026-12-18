@@ -152,8 +152,10 @@ async fn run(root: &str, shared: bool) -> std::io::Result<()> {
     // The lock must be held before SQLite recovery, including for a second editor.
     let hub = Workspace::new(root).ok();
     HUB.with(|cell| cell.replace(hub));
-    paseo::resume(root);
-    let _ = with_hub(|ws| Ok(ws.sync_power()));
+    let _ = with_hub(|ws| {
+        paseo::resume(ws);
+        Ok(ws.sync_power())
+    });
     let service = async {
         if let Some((listener, _guard)) = listener {
             ipc::serve(listener).await;

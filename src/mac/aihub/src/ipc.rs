@@ -284,8 +284,22 @@ pub async fn editor(r: impl AsyncRead + Unpin, mut w: impl AsyncWrite + Unpin, s
     }
 }
 
+pub(crate) fn editor_left(editors: &Cell<usize>) {
+    editors.set(editors.get() - 1);
+    if editors.get() == 0 {
+        let _ = with_hub(|ws| {
+            if ws.keep_alive {
+                crate::paseo::resume(ws);
+            }
+            Ok(())
+        });
+    }
+}
+
 pub async fn serve(listener: UnixListener) {
     let count = Rc::new(Cell::new(0usize));
+    // A long-running agent CLI can still be attached after the last window exits.
+    let editors = Rc::new(Cell::new(0usize));
     let idle = IDLE.with(Clone::clone);
     let mut grace = Duration::from_secs(5);
     loop {
@@ -302,9 +316,15 @@ pub async fn serve(listener: UnixListener) {
                 grace=Duration::from_millis(350);
                 count.set(count.get()+1);
                 let count=count.clone();
+                let editors=editors.clone();
+                if peer==Peer::Editor { editors.set(editors.get()+1); }
                 spawn_local(async move{
                     if peer==Peer::Cli{cli_peer(sock).await}
-                    else{let (r,w)=sock.into_split();editor(r,w,true).await}
+                    else{
+                        let (r,w)=sock.into_split();
+                        editor(r,w,true).await;
+                        editor_left(&editors);
+                    }
                     count.set(count.get()-1);
                     if count.get()==0 {crate::hosts::close()}
                     wake();
