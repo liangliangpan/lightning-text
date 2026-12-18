@@ -873,7 +873,7 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 
 ### 11.15 AI Hub 1.12 的 Harness 偏好与压缩状态
 
-仅内置 AI Hub 可调用，清单 API 2、第三方权限和 SDK 保持兼容。使用 `hostList` 返回的当前 Host ID。以下示例把该 Host 的第一项 Harness 的用量从侧栏隐藏，保留原有模型偏好。
+仅内置 AI Hub 可调用，清单 API 2、第三方权限和 SDK 保持兼容。使用 `hostList` 返回的当前 Host ID。从构建号 47 起，`hidden:true` 同时隐藏该 Host 用量列表、对话模型选择器和搜索结果中的对应 Harness。Host 仍返回全部已安装的提供方，已绑定的会话沿用原 Harness 和模型。以下示例隐藏第一项 Harness 并保留模型偏好。
 
 ```js
 const {active} = await LT.ai.request('hostList', {})

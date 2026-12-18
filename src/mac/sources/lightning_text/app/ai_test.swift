@@ -525,7 +525,11 @@ enum AIWorkspaceTest {
             js("hPick(hField('codex','context'),'64000');hPick(hField('codex','compact'),'80000');elById('harnessSave').click()")
             expect("!elById('harnessError').hidden && elById('harnessDialog').open", "reject threshold above window")
             js("hPick(hField('codex','compact'),'48000');elById('harnessSave').click()")
-            expect("!elById('harnessDialog').open && !elById('stats').innerText.includes('Qoder') && elById('provider').querySelector('option[value=qoder]')", "hiding usage leaves model selection available")
+            expect("!elById('harnessDialog').open && !elById('stats').innerText.includes('Qoder') && !elById('provider').querySelector('option[value=qoder]') && providers.length===5", "hide the harness without losing its catalog")
+            js("elById('modelChoice').click();hPick(elById('filterChoices'),'q-two')")
+            expect("!elById('picker').hidden && elById('harnesses').children.length===4 && !document.querySelector('#harnesses [data-provider=qoder],#choiceList button')","hidden harness and models excluded from navigation and search")
+            js("elById('filterChoices').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));picker.close()")
+            expect("selected.provider!=='qoder'","keyboard cannot select a hidden model")
             js("hPick(elById('provider'),'dsh')")
             expect("selected.model==='beta' && selected.effort==='high' && elById('effort').value==='high'", "new chat picks harness defaults")
             js("elById('modelChoice').click(); document.querySelector('#choiceList').children[1].click()")
@@ -538,12 +542,44 @@ enum AIWorkspaceTest {
             expect("hField('dsh','context').value==='128k' && hField('dsh','compact').value==='false' && hField('dsh','effort').value==='low'","remember multiple models and explicit boolean false")
             js("elById('harnessRestore').click();elById('harnessCancel').click();elById('harnessConfig').click()")
             expect("hField('dsh','model').value==='beta' && !hToggle('qoder').checked","cancel restores saved values")
+            js("hToggle('dsh').click();elById('harnessSave').click()")
+            expect("""
+              !elById('harnessDialog').open && selected.provider==='codex' && selected.model==='test-codex' &&
+              !selected.effort && elById('prompt').value===hDraft && elById('provider').options.length===3
+            ""","hiding the draft harness selects the first visible default and keeps the draft")
+            js("elById('harnessConfig').click()")
             js("elById('harnessRestore').click();elById('harnessSave').click()")
-            expect("!elById('harnessDialog').open && elById('stats').innerText.includes('Qoder') && !selected.model && !selected.effort","restore all harness defaults")
+            expect("!elById('harnessDialog').open && elById('stats').innerText.includes('Qoder') && elById('provider').options.length===5 && !selected.model && !selected.effort","restore all harness defaults")
+            js("""
+              elById('modelChoice').click()
+              window.staleTab=document.querySelector('#harnesses [data-provider=qoder]')
+              staleTab.click()
+              window.staleModel=elById('choiceList').children[1]
+              window.hideElsewhere=async id=>{
+                const {items,revision}=(await api('state')).harnessSettings
+                items[id]={hidden:true,model:'',byModel:{}}
+                await api('harnessSettings',{items,revision})
+              }
+              void hideElsewhere('qoder')
+            """)
+            expect("""
+              !elById('picker').hidden && !document.querySelector('#harnesses [data-provider=qoder]') &&
+              document.querySelector('#harnesses [data-provider=codex][aria-pressed=true]') &&
+              document.querySelector('#choiceList button svg[data-harness=codex]')
+            ""","a settings update from another window rebuilds the open picker")
+            js("staleModel.click();delete window.staleModel;delete window.staleTab")
+            expect("selected.provider==='codex'","ignore stale picker actions after hiding a harness")
+            js("elById('harnessConfig').click();hToggle('qoder').click();elById('harnessSave').click()")
+            expect("!elById('harnessDialog').open && elById('provider').options.length===5","re-enable one harness")
             js("elById('harnessConfig').click(); document.querySelectorAll('#harnessList [role=switch]').forEach(b=>b.click());elById('harnessSave').click()")
-            expect("!elById('harnessDialog').open && !elById('stats').querySelector('.metrics') && elById('harnessConfig').offsetWidth>0 && elById('provider').options.length===5", "all usage rows hidden, configuration remains accessible")
+            expect("""
+              !elById('harnessDialog').open && !elById('stats').querySelector('.metrics') && elById('harnessConfig').offsetWidth>0 &&
+              !selected.provider && elById('provider').disabled && !elById('provider').value &&
+              elById('modelChoice').getAttribute('aria-disabled')==='true' && elById('send').disabled &&
+              elById('prompt').value===hDraft && elById('hint').innerText.includes('Harness')
+            """, "all harnesses hidden, preserve draft and direct the user to settings")
             js("elById('harnessConfig').click();elById('harnessRestore').click();elById('harnessSave').click()")
-            expect("!elById('harnessDialog').open && elById('stats').querySelectorAll('.metrics').length===5","restore all hidden rows")
+            expect("!elById('harnessDialog').open && elById('stats').querySelectorAll('.metrics').length===5 && selected.provider==='codex' && !elById('send').disabled","restore all hidden rows and resume the draft")
             js("""
               elById('harnessConfig').click()
               providers=providers.filter(p=>p.id!=='dsh-desktop')
@@ -1060,6 +1096,13 @@ enum AIWorkspaceTest {
             js("elById('modelChoice').click()")
             expect("!elById('picker').hidden && elById('harnesses').hidden && document.querySelectorAll('#choiceList button').length>1 && [...elById('choiceList').children].every(b=>b.querySelector('svg[data-harness=dsh]'))", "bound chat only offers models from the original harness")
             js("picker.close()")
+            js("window.boundOptions=JSON.stringify(edited());void hideElsewhere('dsh')")
+            expect("""
+              current?.provider==='dsh' && selectedProvider()?.id==='dsh' && JSON.stringify(edited())===boundOptions &&
+              elById('modelChoice').getAttribute('aria-disabled')==='true' && !elById('provider').querySelector('option[value=dsh]')
+            ""","hiding a bound harness preserves the chat and prevents selecting hidden models")
+            js("elById('modelChoice').click();elById('harnessConfig').click();hToggle('dsh').click();elById('harnessSave').click()")
+            expect("!elById('harnessDialog').open && elById('picker').hidden && elById('modelChoice').getAttribute('aria-disabled')==='false' && JSON.stringify(edited())===boundOptions","show the original models again without rebinding")
             expect("!document.querySelector('#sessions .row .unread')", "opening completed session marks it read")
             expect("!document.body.innerText.includes('secret-test-marker') && !!document.querySelector('.remember')", "offer memory without exposing context")
             for save in [false, true] {

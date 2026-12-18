@@ -872,7 +872,7 @@ These operations are private to the bundled AI Hub. The API 2 manifest and third
 
 ### 11.15 AI Hub 1.12 harness preferences and compaction
 
-Only the built-in AI Hub can use these calls. Manifest API 2, third-party permissions and the SDK remain compatible. This example hides the first harness from the current host’s usage panel while keeping model preferences.
+Only the built-in AI Hub can use these calls. Manifest API 2, third-party permissions and the SDK remain compatible. From Build 47, `hidden:true` hides a harness from the current host’s usage panel, chat model menu and model search. The host still returns all installed providers. Bound sessions retain their original provider and model. This example hides the first harness while keeping its preferences.
 
 ```js
 const {active} = await LT.ai.request('hostList', {})
