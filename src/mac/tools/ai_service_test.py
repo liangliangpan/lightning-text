@@ -672,13 +672,40 @@ def check_dsh_discovery(binary):
             item = dict(files={key:item})
         index = json.dumps(item).encode()
         padded = index + bytes(-len(index)%4)
-        archive.write_bytes(struct.pack('<4I',4,len(padded)+8,len(padded)+4,len(index)) + padded + b'x')
+        valid_archive = struct.pack('<4I',4,len(padded)+8,len(padded)+4,len(index)) + padded + b'x'
+        archive.write_bytes(valid_archive)
         check(f'electron|1|{archive}/{script} acp', 'dsh-desktop')
         archive.write_bytes(b'not an ASAR')
         check(None, 'dsh-desktop')
         check('global||acp')
         fallback.unlink()
         check(None)
+        # Keep this same service alive across install, removal and replacement.
+        with Service(wrapper, root) as client:
+            def scan(*expected):
+                result = client.call('stats',refresh=True)
+                assert result['rescanned'] is True
+                for state in (result, client.call('state')):
+                    assert {p['id'] for p in state['providers'] if p['id'].startswith('dsh')} == set(expected)
+            scan()
+            archive.write_bytes(valid_archive)
+            scan('dsh-desktop')
+            fake(primary,'primary')
+            scan('dsh','dsh-desktop')
+            archive.unlink()
+            scan('dsh')
+            primary.unlink()
+            scan()
+            desktop_cli = resources / 'runtime/cli/bin/dsh'
+            fake(desktop_cli,'desktop')
+            fallback.symlink_to(desktop_cli)
+            scan('dsh-desktop')
+            fallback.unlink()
+            fake(fallback,'global')
+            scan('dsh','dsh-desktop')
+            desktop_cli.unlink()
+            scan('dsh')
+        print('Hot rescan detects DSH Desktop installation, replacement, removal and separate DSH CLI')
 
 
 def check_antigravity_login(binary, root, path):
@@ -753,6 +780,12 @@ def check_acp(binary, root, path):
                         break
                     time.sleep(.05)
                 assert agy['quotas'][0]['remaining'] == 37.5
+            # The same Full Access must reach ACP when delegated through a saved role.
+            role=call('agentSave',name='Helper',description='',prompt='',provider=provider,enabled=True,model='large')['id']
+            job=call('agentRun',id=auto['id'],agents=[role],query='full')['ids'][0]
+            assert client.event('done')['status']=='idle',call('history',id=job)['messages'][-1]
+            assert call('history',id=job)['messages'][-1]['text']=='verified full'
+            call('agentDelete',id=role)
             call('delete',id=auto['id'])
             settings.setdefault('mode','')
             sid = call('create', provider=provider, cwd=path, model='large', **settings)['id']

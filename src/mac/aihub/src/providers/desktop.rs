@@ -376,11 +376,70 @@ impl Drop for Overlay {
     }
 }
 
+type Revision = (u64, u64, u64, i64, i64);
+thread_local! {
+    static ARCHIVES: RefCell<HashMap<PathBuf,(Revision,bool)>> = RefCell::default();
+    static INSTALLED: RefCell<Option<Vec<PathBuf>>> = const { RefCell::new(None) };
+}
+
+pub(super) fn invalidate() {
+    ARCHIVES.with_borrow_mut(HashMap::clear);
+    INSTALLED.with_borrow_mut(|paths| *paths = None);
+}
+
+// Use Launch Services only as a fallback for renamed or nested installations.
+// A registered download, mounted installer or Trash copy is not an installation.
+fn registered_paths() -> Vec<PathBuf> {
+    use core_foundation::{
+        array::{CFArray, CFArrayRef},
+        base::TCFType,
+        error::CFErrorRef,
+        string::{CFString, CFStringRef},
+        url::CFURL,
+    };
+    #[link(name = "CoreServices", kind = "framework")]
+    extern "C" {
+        fn LSCopyApplicationURLsForBundleIdentifier(
+            id: CFStringRef,
+            error: *mut CFErrorRef,
+        ) -> CFArrayRef;
+    }
+    let id = CFString::new("io.dsh.desktop");
+    // SAFETY: Launch Services returns a retained array of CFURL objects or NULL.
+    let urls = unsafe {
+        let a = LSCopyApplicationURLsForBundleIdentifier(
+            id.as_concrete_TypeRef(),
+            std::ptr::null_mut(),
+        );
+        if a.is_null() {
+            return Vec::new();
+        }
+        CFArray::<CFURL>::wrap_under_create_rule(a)
+    };
+    let user = home().join("Applications");
+    urls.iter()
+        .filter_map(|url| url.to_path()?.canonicalize().ok())
+        .filter(|path| {
+            path.extension().is_some_and(|s| s == "app")
+                && (path.starts_with(&user) || path.starts_with("/Applications"))
+                && !path.ends_with("DeepSeek Harness.app")
+                && path != &user.join("DSH Desktop.app")
+                && path != Path::new("/Applications/DSH Desktop.app")
+        })
+        .collect()
+}
+
+pub(super) fn registered_install<T>(mut locate: impl FnMut(&Path) -> Option<T>) -> Option<T> {
+    INSTALLED.with_borrow_mut(|cache| {
+        cache
+            .get_or_insert_with(registered_paths)
+            .iter()
+            .find_map(|path| locate(path))
+    })
+}
+
 // Electron can see scripts inside ASAR archives that Rust's filesystem APIs cannot.
-// Cache the narrow index lookup until a different archive revision appears.
 pub(super) fn archive_cli(path: &Path) -> bool {
-    type Revision = (u64, u64, u64, i64, i64);
-    thread_local! {static CACHE:RefCell<HashMap<PathBuf,(Revision,bool)>>=RefCell::default();}
     let Ok(m) = path.symlink_metadata() else {
         return false;
     };
@@ -388,7 +447,7 @@ pub(super) fn archive_cli(path: &Path) -> bool {
         return false;
     }
     let rev = (m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec());
-    CACHE.with_borrow_mut(|cache| {
+    ARCHIVES.with_borrow_mut(|cache| {
         if let Some((old, yes)) = cache.get(path) {
             if *old == rev {
                 return *yes;

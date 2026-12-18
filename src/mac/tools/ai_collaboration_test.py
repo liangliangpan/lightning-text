@@ -38,6 +38,8 @@ def registry(binary, root):
         settings = call('agentList')
         assert settings['limits']['parallel'] == 2 and settings['agents'][0]['enabled'] is False
         assert settings['agents'][0]['name'] == 'Review'
+        call('agentSave', id=key, name='Review', description='', prompt='', enabled=False, provider='codex')
+        assert call('agentList')['agents'][0]['access']=='read-only'
         sid = call('create', provider='codex', cwd=call('state', project=str(root))['project'])['id']
         call('team', id=sid, agents=[key], error='AI_PROVIDER_UNAVAILABLE')
         register(call, id=key)
@@ -81,6 +83,7 @@ def actor():
                 assert ('temp' in schema) == ('--temp' in guide)
             if 'AI Hub sub-agent' in p['developerInstructions']:
                 unrestricted = p['sandbox'] == 'danger-full-access'
+                assert p['approvalPolicy'] == ('never' if unrestricted else 'on-request')
         elif op == 'session/new':
             result = dict(sessionId='native')
         elif op in ('turn/start','session/prompt'):
@@ -109,10 +112,10 @@ def actor():
                 emit(id='dynamic', method='item/tool/call', params=dict(threadId='native',turnId='T',tool='aihub',
                       arguments=dict(op='run',agent='审查',query='child')))
                 continue
-            if value in ('temporary-child','elevated','second turn'):
+            if value in ('temporary-child','limited','second turn'):
                 assert resumed == (value=='second turn')
                 assert 'Reviewer policy' not in context['text']
-                assert unrestricted == (value=='elevated')
+                assert unrestricted == (value!='limited')
                 assert p['sandboxPolicy']['type'] == ('dangerFullAccess' if unrestricted else 'readOnly')
                 assert p['approvalPolicy'] == ('never' if unrestricted else 'on-request')
                 assert p['model']=='fixture' and p['effort']=='high'
@@ -225,7 +228,7 @@ def temporary(binary, root):
             (dict(temporary=[combo,dict(combo,effort='')]),'AI_INVALID_REQUEST'),
             (dict(temporary=[dict(combo,model='gone')]),'AI_PROVIDER_UNAVAILABLE'),
             (dict(temporary=[dict(combo,effort='low')]),'AI_PROVIDER_UNAVAILABLE'),
-            (dict(temporary=[dict(provider='dsh')],access='full-access'),'AI_PROVIDER_UNAVAILABLE')]:
+            (dict(temporary=[dict(provider='missing')],access='full-access'),'AI_PROVIDER_UNAVAILABLE')]:
             call('create',provider='codex',cwd=cwd,agents=[],error=error,**config)
         assert not call('state')['sessions']
         sid = call('create',provider='codex',cwd=cwd,agents=[],temporary=[combo,dict(provider='dsh')])['id']
@@ -239,13 +242,13 @@ def temporary(binary, root):
             for _ in range(2):
                 assert client.event('done')['status']=='idle', call('history',id=sid)['messages'][-1]
             task = call('taskList',id=sid)['tasks'][0]
-            assert task['name']=='Parallel review' and task['agentId']=='t1' and task['model']=='fixture'
-        assert call('team',id=sid,agents=[],temporary=[combo],access='full-access')['team']=='t3'
+            assert task['access']=='full-access' and task['name']=='Parallel review' and task['agentId']=='t1' and task['model']=='fixture'
+        assert call('team',id=sid,agents=[],temporary=[combo],access='read-only')['team']=='t3'
         call('agentRun',id=sid,agents=['t1'],query='old',error='AI_PROVIDER_UNAVAILABLE')
-        child=call('agentRun',id=sid,agents=['t3'],query='elevated')['ids'][0]
+        child=call('agentRun',id=sid,agents=['t3'],query='limited')['ids'][0]
         assert client.event('done')['status']=='idle'
         call('promoteTask',id=child)
-        assert call('history',id=child)['session']['mode']==''
+        assert call('history',id=child)['session']['mode']=='read-only'
         call('team',id=sid,agents=[])
         assert not call('taskList',id=sid)['team']
         assert call('team',id=sid,agents=[],temporary=[combo])['team']=='t1'
@@ -277,6 +280,7 @@ def temporary(binary, root):
         assert chain[0]['name']=='Fix review' and chain[-1]['name']=='Parallel review'
         call('promoteTask',id=first['taskId'],error='AI_RESUME_UNAVAILABLE')
         call('promoteTask',id=chain[0]['id'])
+        assert call('history',id=chain[0]['id'])['session']['mode']==''
         resume(sid,'AI_COLLAB_DENIED')
         assert call('taskList',id=sid)['team']=='t1'
         assert call('create',provider='codex',cwd=cwd)['team']==''

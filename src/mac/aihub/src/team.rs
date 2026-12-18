@@ -104,10 +104,6 @@ impl Workspace {
             .get("profileMode")
             .map(|_| string(o, "profileMode", None, 256))
             .transpose()?;
-        let access = string(o, "access", Some("read-only"), 256)?;
-        if !matches!(access.as_str(), "read-only" | "workspace-write") {
-            return Err(INVALID.into());
-        }
         if content(o, "description")?.len() > 4096 {
             return Err(LIMIT.into());
         }
@@ -118,6 +114,16 @@ impl Workspace {
         let provider = label(o, "provider")?;
         let agents = self.agent_list()?;
         let old = agents.iter().find(|a| a["id"] == id);
+        let previous = old
+            .and_then(|a| a["access"].as_str())
+            .unwrap_or("full-access");
+        let access = string(o, "access", Some(previous), 256)?;
+        if !matches!(
+            access.as_str(),
+            "read-only" | "workspace-write" | "full-access"
+        ) {
+            return Err(INVALID.into());
+        }
         if !id.is_empty() && old.is_none() {
             return Err(MISSING.into());
         }
@@ -258,10 +264,10 @@ impl Workspace {
     pub fn child_policy(&self, agent: &V) -> Res<String> {
         let name = label(agent, "name")?;
         let note = content(agent, "prompt")?;
-        let access = if agent["access"] == "read-only" {
-            "Inspect only. Do not edit files."
-        } else {
-            "Keep changes within the assigned working directory."
+        let access = match agent["access"].as_str() {
+            Some("full-access") => "Full Access is enabled. Stay within the assigned task.",
+            Some("workspace-write") => "Keep changes within the assigned working directory.",
+            _ => "Inspect only. Do not edit files.",
         };
         Ok(format!(
             r#"

@@ -272,6 +272,8 @@ const harnessPrefs = (() => {
   function language() {
     const title=t('Harness preferences','Harness 设置')
     tip($('harnessConfig'),title)
+    tip($('harnessRefresh'),isRemoteHost() ? t('Refresh host harnesses','刷新当前主机的 Harness') :
+      t('Rescan installed harnesses','重新检测本机已安装的 Harness'))
     $('harnessTitle').textContent=title
     $('harnessHelp').textContent=t('Choose a model to set its defaults. Changes apply to new chats on this host.',
       '选择模型后可分别设置默认值，保存后用于当前 Host 的新对话。')
@@ -284,10 +286,42 @@ const harnessPrefs = (() => {
     draft=restore?{}:JSON.parse(JSON.stringify(saved.items))
     revision=saved.revision
     $('harnessError').hidden=true
+    $('harnessStatus').hidden=true
     $('harnessHost').textContent=$('activeHost').innerText.trim()
     if (!dialog().open) dialog().showModal()
     render(true)
     $('harnessList').scrollTop=0
+  }
+  async function rescan() {
+    const button=$('harnessRefresh'), status=$('harnessStatus'), error=$('harnessError')
+    if (saving || button.disabled || !draft) return
+    const editing=draft, before=new Set(providers.map(p=>p.id))
+    probes.clear()
+    button.setAttribute('aria-busy','true')
+    error.hidden=true
+    status.hidden=false
+    status.textContent=t('Checking installed harnesses…','正在检测已安装的 Harness…')
+    try {
+      const result=await refreshStats(true)
+      if (draft!==editing) return
+      if (!result) throw Error('AI_HOST_OFFLINE')
+      if (!isRemoteHost() && !result.rescanned) {
+        status.textContent=t('An older AI Hub service is running. Restart it to enable a full rescan.',
+          '正在运行旧版 AI Hub 后台，重启后台后可完整检测。')
+        return
+      }
+      const added=providers.filter(p=>!before.has(p.id)).map(p=>p.name)
+      const count=providers.length
+      status.textContent=added.length ? t('Newly detected · ','新检测到 · ')+added.join(t(', ','、')) :
+        t('Detected '+count+(count===1?' harness':' harnesses'),'已检测到 '+count+' 个 Harness')
+    } catch (e) {
+      if (draft!==editing) return
+      status.hidden=true
+      error.textContent=word(e.message)
+      error.hidden=false
+    } finally {
+      button.removeAttribute('aria-busy')
+    }
   }
   async function savePrefs() {
     if (saving || !draft) return
@@ -337,6 +371,7 @@ const harnessPrefs = (() => {
   function bind() {
     reset()
     $('harnessConfig').onclick=()=>edit()
+    $('harnessRefresh').onclick=rescan
     $('harnessRestore').onclick=()=>edit(true)
     $('harnessClose').onclick=$('harnessCancel').onclick=()=>dialog().close()
     $('harnessSave').onclick=attempt(savePrefs)

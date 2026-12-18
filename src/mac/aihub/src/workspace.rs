@@ -73,12 +73,25 @@ pub fn full_access_mode(p: &V) -> Option<String> {
     if p["id"] == "codex" {
         return Some("danger-full-access".into());
     }
-    p["modes"]
-        .as_array()?
-        .iter()
+    let advertised = p["modes"]
+        .as_array()
+        .into_iter()
+        .flatten()
         .filter_map(V::as_str)
-        .find(|m| ELEVATED_MODES.contains(m))
-        .map(str::to_owned)
+        .find(|m| ELEVATED_MODES.contains(m));
+    if let Some(native) = advertised {
+        return Some(native.to_owned());
+    }
+    // DSH and agy opt in at launch, even without a mode selector. Qoder
+    // must choose and verify the native ACP mode before sending a prompt.
+    if matches!(
+        p["id"].as_str(),
+        Some("dsh" | "dsh-desktop" | "antigravity")
+    ) || (p["id"] == "qoder" && p["modes"].is_null())
+    {
+        return Some(DEFAULT_MODE.into());
+    }
+    None
 }
 pub fn string(o: &V, key: &str, fallback: Option<&str>, max: usize) -> Res<String> {
     let value = match &o[key] {
@@ -655,10 +668,16 @@ impl Workspace {
                     }
                     return Ok(json!({"deferred":!self.providers.discover_qoder_efforts(model)}));
                 }
+                let manual = o["refresh"] == true && o["automatic"] != true;
                 if o["refresh"] == true {
                     self.providers.refresh(o["automatic"] == true)
                 }
-                return Ok(json!({"providers":self.provider_list()}));
+                let mut result = json!({"providers":self.provider_list()});
+                if manual {
+                    result["rescanned"] = true.into();
+                    self.changed();
+                }
+                return Ok(result);
             }
             "addDirectory" => {
                 return Ok(json!({"path":self.add_directory(&string(o,"path",None,1024)?)?}))
