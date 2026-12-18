@@ -12,7 +12,12 @@ Verify the SHA-256 published on the release page before opening a download.
 The optional `markdown_polish.zip` on the disk image installs separately.
 
 The deployment target is macOS 13. Build on macOS with Xcode or the Command
-Line Tools, a Swift 5.9 or newer toolchain and Python 3. The build script
+Line Tools, a Swift 5.9 or newer toolchain, Python 3 and current stable Rust
+with Cargo. A first build needs network access to fetch crates pinned in
+`src/mac/aihub/Cargo.lock`. Cargo outputs default to `.build/aihub`.
+Run `cargo test --locked --manifest-path src/mac/aihub/Cargo.toml` to check
+the native AI Hub service. See the [AI Hub test instructions](src/mac/aihub/README.md)
+for the isolated Paseo client test. The build script
 compiles the native editor, generates the icon, packages offline resources
 and signs the app locally. From the repository root, choose a command below.
 
@@ -821,8 +826,8 @@ local resource is limited to 32 MiB. The preview uses an ephemeral WKWebView
 with document scripts and form submission disabled.
 
 Markdown uses [Marked, DOMPurify and GitHub Markdown CSS](src/mac/preview/vendor/README.md).
-The build uses the checked-in releases and includes their licenses. No
-network connection or Node installation is needed. Use `./src/build.sh` to
+The Markdown renderer uses checked-in releases with their licenses.
+Rendering local Markdown requires no network connection or Node installation. Use `./src/build.sh` to
 build the complete app, since `swift build` alone builds only the editor.
 
 ## Paste images into Markdown

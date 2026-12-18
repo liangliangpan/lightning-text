@@ -57,7 +57,7 @@ const picker = (() => {
   function optionsKey() {
     if (key!=='model') return $(key).dataset.options+'|'+$(key).value
     return JSON.stringify([!!current,selected.provider,selected.model,scope,LT.locale,
-      providers.map(p=>[p.id,p.name,p.preferredModel,p.models,p.modelLabels])])
+      providers.map(p=>[p.id,p.name,p.preferredModel,p.models,p.modelLabels,harnessPrefs.preferred(p)])])
   }
   function chooseModel(providerID,id) {
     const p = providers.find(p=>p.id===providerID)
@@ -65,11 +65,10 @@ const picker = (() => {
     if (loading || submitting || busy(current) || (current && current.provider!==p.id)) return
     if (id && !p.models?.includes(id)) return
     const changed = p.id !== selected.provider
-    if (changed) Object.assign(selected,{provider:p.id,mode:undefined})
-    if (changed || selected.model!==id) selected.effort=''
-    selected.model = id
+    if (changed) Object.assign(selected,{provider:p.id,mode:undefined,leadAgent:undefined})
+    if (changed || selected.model!==id || !id) harnessPrefs.pick(p,id)
     controls()
-    remember()
+    saveOptions()
     $('prompt').focus()
   }
   function draw() {
@@ -112,7 +111,8 @@ const picker = (() => {
         if (!query && scope!==p.id) continue
         const prefix = '('+shortName(p)+') '
         for (const id of ['',...new Set((p.models||[]).filter(Boolean))]) {
-          const title = id ? name(p,id) : t('Default','默认')+(p.preferredModel ? ' · '+name(p,p.preferredModel) : '')
+          const defaultID = (!current && !selected.leadAgent && harnessPrefs.preferred(p)) || p.preferredModel
+          const title = id ? name(p,id) : t('Default','默认')+(defaultID ? ' · '+name(p,defaultID) : '')
           const picked = selected.provider===p.id && (selected.model||'')===id
           add(mark(p.id),prefix+title,picked,()=>chooseModel(p.id,id),p.name+' · '+title+(id && id!==title?' · '+id:''))
         }

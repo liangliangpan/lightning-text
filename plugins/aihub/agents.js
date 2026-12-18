@@ -20,23 +20,55 @@ const crew = (() => {
     return b
   }
   function title() {
-    $('hubSettings').querySelector('span').textContent = t('Settings','设置')
-    $('hubSettings').querySelector('small').textContent = agents.length+' '+t('agents','个智能体')
+    $('hubSettings').setAttribute('aria-label',t('Settings','设置'))
+    $('hubSettings').title = t('Settings','设置')+' · '+agents.length+' '+t('agents','个智能体')
+  }
+  function hostChanged() {
+    ++version
+    ++remoteVersion
+    ++archiveRequest
+    agents = []
+    limits = {}
+    remote = {status:'off'}
+    changing = refreshPending = remoteKnown = false
+    hideCode()
+    page = 'list'
   }
   async function load() {
+    if (!isRemoteHost() && !remoteKnown && visible) attempt(syncRemote)()
     const request = ++version
     const data = await api('agentList')
     if (request !== version) return
+    const old = agents.find(a=>a.id===selected.leadAgent)
     ;({agents,limits} = data)
+    $('manageAgents').hidden = !profileSupport
+    if (!current && selected.leadAgent) {
+      const next = available().find(a=>a.id===selected.leadAgent)
+      if (!next || next.provider !== selected.provider) {
+        notify(t('The selected agent is no longer available.','所选智能体已不可用。'))
+      } else if (selected.profileRevision && selected.profileRevision !== next.profileRevision) {
+        notify(word('AI_HOST_PROFILE_CHANGED'))
+      } else if (old) {
+        for (const [field,key] of [['model','model'],['effort','effort'],['mode','profileMode']]) {
+          if (old[key]!==next[key] && selected[field]===old[key]) selected[field] = next[key]
+        }
+        controls()
+      }
+    }
     title()
     if ($('agentSettings').open && page === 'list') showList()
     renderTeam()
+    canSend()
   }
   function view(key,name) {
+    if (page !== 'remote' || key !== 'remote') $('agentError').hidden = true
     page = key
-    $('agentError').hidden = true
-    $('manageAgents').setAttribute('aria-pressed',String(key !== 'limits'))
+    if (key !== 'remote') codePart = ''
+    $('manageAgents').setAttribute('aria-pressed',String(key === 'list' || key === 'edit'))
     $('manageLimits').setAttribute('aria-pressed',String(key === 'limits'))
+    $('manageService').setAttribute('aria-pressed',String(key === 'service'))
+    $('manageRemote').setAttribute('aria-pressed',String(key === 'remote'))
+    $('manageArchives').setAttribute('aria-pressed',String(key === 'archives'))
     const body = $('settingsContent')
     const bar = el('section','agentBar')
     bar.append(el('strong','',name))
@@ -48,7 +80,7 @@ const crew = (() => {
   function showList() {
     const {body,bar} = view('list',t('Agents','智能体管理'))
     bar.append(act(t('+ New agent','＋ 新增智能体'),() => edit({}),true))
-    if (!agents.length) body.append(el('p','note',t('Create a role for code review, research or other tasks. Use / in a chat to run it.','为代码审查、调研等任务创建角色。在会话中输入 / 即可调用。')))
+    if (!agents.length) body.append(el('p','note',isRemoteHost() ? t('Create a chat agent on this Host.','在此 Host 上创建对话智能体。') : t('Create a role for code review, research or other tasks. Use / in a chat to run it.','为代码审查、调研等任务创建角色。在会话中输入 / 即可调用。')))
     for (const a of agents) {
       const p = providers.find(p => p.id === a.provider)
       const row = el('section','agentRecord')
@@ -56,17 +88,26 @@ const crew = (() => {
       info.className = 'agentInfo'
       info.append(el('strong','',a.name),el('span','',a.description),el('small','',[
         p?.name || a.provider,p?.modelLabels?.[a.model] || a.model,a.effort,
-        a.access === 'read-only' ? t('Read only','只读') : t('Write','可写'),
+        isRemoteHost() ? a.profileMode : a.access === 'read-only' ? t('Read only','只读') : t('Write','可写'),
         !a.available && t('Unavailable','未安装'),!a.enabled && t('Disabled','已停用')
       ].filter(Boolean).join(' · ')))
       const toggle = el('input')
       toggle.type = 'checkbox'
+      toggle.hidden = isRemoteHost()
       toggle.checked = a.enabled
       tip(toggle,t('Enabled','启用'))
       toggle.onchange = guarded(async () => { await api('agentSave',{...a,enabled:toggle.checked}); await load() })
-      row.append(info,toggle,button('copy',word('copy'),() => edit({...a,id:'',name:a.name+'_2'})),
+      const chat = button('add',t('New chat with ','与此智能体新建对话 · ')+a.name,() => {
+        if (submitting || loading) return
+        $('agentSettings').close()
+        newSession(selected.cwd)
+        chooseLead(a)
+      })
+      chat.disabled = !a.enabled || !a.available || submitting || loading
+      chat.className = 'startAgent'
+      row.append(info,chat,toggle,button('copy',word('copy'),() => edit({...a,id:'',name:a.name+'_2'})),
         button('del',word('del'),() => ask(word('del'),'',async () => {
-          await api('agentDelete',{id:a.id})
+          await api('agentDelete',{id:a.id,profileRevision:a.profileRevision})
           await load()
         },t('Remove agent ','删除智能体 ')+a.name+'?')))
       body.append(row)
@@ -87,7 +128,7 @@ const crew = (() => {
   }
   function edit(a) {
     const {body,bar} = view('edit',a.id ? t('Edit agent','编辑智能体') : t('New agent','新增智能体'))
-    const name = field(body,t('Name · letters, numbers, _ or -','名称 · 中英文、数字、_ 或 -'),'agentName',a.name)
+    const name = field(body,t('Name · letters, numbers, spaces, . _ -','名称 · 中英文、数字、空格、. _ -'),'agentName',a.name)
     name.maxLength = 48
     const desc = field(body,t('Description for the lead agent','简介 · 主智能体据此分配任务'),'agentDesc',a.description)
     const row = el('section','agentFields')
@@ -95,13 +136,19 @@ const crew = (() => {
     const harness = field(row,'Harness','agentProvider','','select')
     const model = field(row,word('model'),'agentModel','','select')
     const effort = field(row,word('effort'),'agentEffort','','select')
+    const mode = field(body,t('Chat mode','对话模式'),'agentMode','','select')
     const choices = providers.map(p => [p.id,p.name])
     if (a.provider && !choices.some(([id]) => id === a.provider)) choices.push([a.provider,a.provider+t(' (missing)','（未安装）')])
     options(harness,choices,a.provider || selected.provider)
     const picker = (node,list,labels,val) => options(node,[['',t('Default','默认')],...[...new Set([...(list||[]),val].filter(Boolean))].map(v=>[v,labels?.[v] || v])],val)
     const update = (keep,levelsOnly=false,selectedModel=a.model,selectedEffort=a.effort) => {
       const p = providers.find(p => p.id === harness.value)
-      if (!levelsOnly) picker(model,p?.models,p?.modelLabels,keep && selectedModel)
+      if (!levelsOnly) {
+        picker(model,p?.models,p?.modelLabels,keep && selectedModel)
+        const saved = keep ? mode.value || a.profileMode : ''
+        const modes = [...new Set([...(p?.chatModes||[]),saved].filter(Boolean))]
+        options(mode,[['',t('Default chat mode','默认对话模式')],...modes.map(m=>[m,m==='full-access'?t('Full Access','完全访问 (Full Access)'):m])],saved)
+      }
       loadEfforts(p,model.value)
       picker(effort,p?.modelEfforts?.[model.value || p?.preferredModel] || p?.efforts,null,keep && selectedEffort)
     }
@@ -113,8 +160,9 @@ const crew = (() => {
       await refreshStats(true)
     }))
     const prompt = field(body,t('Prompt · optional','Prompt · 可选'),'agentPrompt',a.prompt,'textarea')
-    const access = field(body,t('Workspace permissions','工作区权限'),'agentAccess','','select')
+    const access = field(body,t('Permissions when delegated a task','作为子智能体时的工作区权限'),'agentAccess','','select')
     options(access,[['read-only',t('Read only','只读')],['workspace-write',t('Allow edits · harness permissions apply','允许修改 · 遵循 Harness 权限')]],a.access)
+    access.parentElement.hidden = isRemoteHost()
     const enabled = el('input')
     enabled.type = 'checkbox'
     enabled.checked = a.enabled !== false
@@ -122,10 +170,10 @@ const crew = (() => {
     check.prepend(enabled)
     const saveAgent = async test => {
       if (!harness.value) throw Error('AI_PROVIDER_UNAVAILABLE')
-      if (!name.value.trim() || !desc.value.trim()) throw Error(t('Enter a name and description.','请填写名称和简介。'))
+      if (!name.value.trim()) throw Error(t('Enter an agent name.','请填写名称。'))
       if (test && (!enabled.checked || !selected.cwd)) throw Error(t('Enable this agent and choose a folder first.','请先启用并选择工作目录。'))
-      const {id} = await api('agentSave',{id:a.id,name:name.value.trim(),description:desc.value.trim(),
-        prompt:prompt.value,provider:harness.value,model:model.value,effort:effort.value,access:access.value,enabled:enabled.checked})
+      const {id} = await api('agentSave',{id:a.id,profileRevision:a.id?a.profileRevision:undefined,name:name.value.trim(),description:desc.value.trim(),
+        prompt:prompt.value,provider:harness.value,model:model.value,effort:effort.value,profileMode:mode.value,access:access.value,enabled:enabled.checked})
       await load()
       showList()
       if (test) {
@@ -134,7 +182,8 @@ const crew = (() => {
       }
     }
     const actions = el('section','agentButtons')
-    actions.append(check,act(t('Save & test…','保存并测试…'),() => saveAgent(true)),act(word('cancel'),showList),act(word('ok'),() => saveAgent(false),true))
+    if (!isRemoteHost()) actions.append(check,act(t('Save & test…','保存并测试…'),() => saveAgent(true)))
+    actions.append(act(word('cancel'),showList),act(word('ok'),() => saveAgent(false),true))
     body.append(actions)
     name.focus()
   }
@@ -156,6 +205,311 @@ const crew = (() => {
       showList()
     },true))
   }
+  // Cache only the non-secret status. Fetch codes on demand and discard them
+  // whenever the user leaves this page, switches tabs or pairs a device.
+  let remote = {status:'off'}, remoteKnown = false, remoteVersion = 0
+  let changing = false, refreshPending = false, codePart = ''
+  const serviceTitle = () => t('Background service','后台服务')
+  const archiveTitle = () => t('Archived workspaces','已归档工作区')
+  let archiveRequest = 0
+  function showArchives() {
+    const {body} = view('archives',archiveTitle())
+    if (!isRemoteHost()) body.append(el('p','note',t('Restoring brings back the chats archived with a workspace. Deleting a workspace keeps its chats in Archived and leaves files on this Mac untouched.',
+      '恢复工作区会同时恢复随它归档的会话。删除工作区后，会话仍保留在「归档」中，本机文件不受影响。')))
+    const list = el('section')
+    list.id = 'archiveList'
+    body.append(list)
+    const update = async (action = 'workspaceArchives', data = {}) => {
+      const current = ++archiveRequest
+      const {workspaces} = await api(action,data)
+      if (current !== archiveRequest || !list.isConnected) return
+      const rows = document.createDocumentFragment()
+      if (!workspaces.length) rows.append(el('p','note',t('No archived workspaces.','暂无已归档工作区。')))
+      for (const {workspaceId,archivedAt,projectName,name} of workspaces) {
+        const args = {workspaceId,archivedAt}
+        const row = el('section','agentRecord')
+        const info = el('section','agentInfo')
+        const date = new Date(archivedAt).toLocaleString(LT.locale,{dateStyle:'medium',timeStyle:'short'})
+        info.append(el('strong','',name),el('small','',projectName+' · '+date))
+        const restore = act(t('Restore','恢复'),() => update('restoreWorkspace',args))
+        const remove = button('del',t('Delete workspace','删除工作区'),() => ask(
+          t('Delete workspace','删除工作区'),'',guarded(() => update('deleteWorkspace',args)),
+          t('Delete “'+name+'”? This cannot be undone. Archived chats and local files will be kept.',
+            '确定删除工作区「'+name+'」吗？此操作无法撤销。已归档的会话和本机文件会保留。')))
+        remove.className = 'error'
+        row.append(info,restore)
+        if (!isRemoteHost()) row.append(remove)
+        rows.append(row)
+      }
+      list.replaceChildren(rows)
+      list.dataset.loaded = 'true'
+    }
+    body.redraw = guarded(async () => {
+      if (visible && $('agentSettings').open && list.isConnected) await update()
+    })
+    body.redraw()
+  }
+  function showService() {
+    const {body} = view('service',serviceTitle())
+    const label = el('label','pairFull')
+    const box = el('input')
+    box.id = 'keepAlive'
+    box.type = 'checkbox'
+    box.disabled = true
+    label.append(box,t('Keep AI Hub running in the background','让 AI Hub 后台服务一直运行'))
+    body.append(label,el('p','note',t(
+      'AI Hub starts with LightningText and stays running after you quit. Remembered phones can reconnect at any time while sharing is on. When off, the idle service exits after tasks and sharing end.',
+      '开启后，AI Hub 随 LightningText 启动，退出应用后仍在后台运行。共享开启期间，已记住的手机可随时重连。关闭此选项后，任务和共享结束时空闲服务会退出。')))
+    const panel = el('fieldset','sleepPolicy')
+    const status = el('span','pairState')
+    status.id = 'sleepStatus'
+    status.setAttribute('role','status')
+    const legend = el('legend','',t('Prevent automatic sleep','防止 Mac 自动睡眠'))
+    legend.append(status)
+    panel.append(legend)
+    const modes = [
+      ['off',t('Off','关闭')],
+      ['tasks',t('While running tasks','仅在执行任务时')],
+      ['sharing',t('While running tasks or sharing with a phone','执行任务或开启手机共享时')],
+      ['always',t('Whenever AI Hub is running','AI Hub 后台服务运行期间始终开启')]
+    ].map(([value,title]) => {
+      const row = el('label')
+      const input = el('input')
+      input.type = 'radio'
+      input.name = 'sleepMode'
+      input.value = value
+      row.append(input,title)
+      panel.append(row)
+      return input
+    })
+    const ac = el('input')
+    ac.id = 'acOnly'
+    ac.type = 'checkbox'
+    const power = el('label','powerSource')
+    power.append(ac,t('Only when connected to power','仅接通电源时生效'))
+    panel.append(power)
+    body.append(panel,el('p','note',t(
+      'Your screen can still lock and turn off. Sharing includes waiting for phones to reconnect. Keeping your Mac awake uses more energy.',
+      '仍可锁屏和关闭显示器。手机共享包括等待重连的时间。防止自动睡眠会增加耗电量。')))
+    const captions = {
+      active:t('Active','生效中'), battery:t('Waiting for power','等待接通电源'),
+      idle:t('Standby','待命'), error:t('Could not prevent sleep','未能阻止睡眠')
+    }
+    let current, saving = false
+    const render = state => {
+      current = state
+      box.checked = !!state?.keepAlive
+      box.disabled = !state || saving
+      panel.disabled = !state?.sleepMode || saving
+      for (const input of modes) input.checked = input.value === state?.sleepMode
+      ac.checked = state?.acOnly ?? true
+      ac.disabled = !state || state.sleepMode === 'off'
+      status.dataset.state = state?.sleepStatus || ''
+      status.textContent = state?.sleepMode === 'off' ? '' : captions[state?.sleepStatus] || ''
+    }
+    const update = patch => guarded(async () => {
+      saving = true
+      box.disabled = panel.disabled = true
+      try {
+        current = await api('serviceSettings',patch)
+      } finally {
+        saving = false
+        render(current)
+      }
+    })()
+    box.onchange = () => update({keepAlive:box.checked})
+    ac.onchange = () => update({acOnly:ac.checked})
+    for (const input of modes) input.onchange = () => update({sleepMode:input.value})
+    body.redraw = state => state ? render(state) : !saving && update({})
+    render()
+    body.redraw()
+  }
+  function remoteTitle() {
+    return t('Phone pairing','手机配对')
+  }
+  function indicator() {
+    const active = remote.status !== 'off'
+    $('remoteIndicator').hidden = !active
+    $('manageRemote').classList.toggle('sharing',active)
+    tip($('remoteIndicator'),t('Phone sharing is on · Manage or stop','手机共享已开启 · 管理或停止'))
+  }
+  async function syncRemote(action = 'remoteStatus', options = {}) {
+    if (changing) {
+      refreshPending = true
+      return
+    }
+    const request = ++remoteVersion
+    changing = action !== 'remoteStatus'
+    // Other editor windows and the toolbar need only the public status.
+    if (!changing && !codePart) options.publicOnly = true
+    if (changing) {
+      codePart = action === 'remoteStart' ? 'qr' : ''
+      if ($('remoteAction')) $('remoteAction').disabled = true
+      $('pairCode')?.remove()
+    }
+    try {
+      const data = await api(action,options)
+      if (request !== remoteVersion) return
+      const {status,fullAccess,connections,remembered,reused,restoring,restoreError} = data
+      if (action === 'remoteStart' && reused) codePart = ''
+      if (status === 'off' && remote.status !== 'off') data.stopped = remote
+      if (status === 'off' || (status === 'connected' && remote.connections !== connections)) codePart = ''
+      remote = {status,fullAccess,connections,remembered,reused,restoring,restoreError}
+      remoteKnown = visible
+      indicator()
+      if (visible && $('agentSettings').open && page === 'remote') showRemote(data)
+    } catch (error) {
+      if (request !== remoteVersion) return
+      codePart = ''
+      remoteKnown = false
+      if ($('remoteAction')) $('remoteAction').disabled = false
+      if (changing) refreshPending = true
+      throw error
+    } finally {
+      if (request === remoteVersion) {
+        changing = false
+        if (refreshPending && visible) {
+          refreshPending = false
+          attempt(syncRemote)()
+        }
+      }
+    }
+  }
+  function pairCode(body,{qr,password}) {
+    const panel = el('section','pairPanel')
+    panel.id = 'pairCode'
+    if (codePart === 'qr') {
+      const canvas = el('canvas')
+      // Four white modules on each side keep the quiet zone intact in dark mode.
+      canvas.width = canvas.height = (qr.length + 8) * 8
+      const ctx = canvas.getContext('2d',{alpha:false})
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(0,0,canvas.width,canvas.height)
+      ctx.fillStyle = '#000'
+      qr.forEach((row,y) => {
+        for (let x = 0; x < row.length; x++) if (row[x] === '1') ctx.fillRect((x+4)*8,(y+4)*8,8,8)
+      })
+      canvas.setAttribute('aria-label',t('Paseo pairing QR code','Paseo 配对二维码'))
+      panel.append(canvas)
+    } else {
+      panel.append(el('code','',password))
+    }
+    const guide = el('section')
+    const scan = codePart === 'qr'
+    guide.append(el('strong','',scan ? t('1. Scan with Paseo','1. 用 Paseo 扫码') : t('2. Enter the password','2. 输入配对密码')),
+      el('p','',scan ? t('On your phone, add a server and scan this code.','在手机上添加服务器，扫描此二维码。')
+        : t('Enter this password on your phone. Keep it private.','请在手机上输入此密码，切勿泄露。')))
+    const next = act(scan ? t('Show password','显示密码') : t('Show QR code','显示二维码'),() => {
+      codePart = scan ? 'password' : 'qr'
+      return syncRemote()
+    },true)
+    next.id = 'pairNext'
+    guide.append(next,act(t('Hide','隐藏'),hideCode))
+    panel.append(guide)
+    body.append(panel)
+  }
+  function hideCode() {
+    codePart = ''
+    if ($('agentSettings').open && page === 'remote') showRemote()
+    else $('pairCode')?.remove()
+  }
+  function showRemote(data) {
+    const full = $('remoteFull')?.checked ?? data?.stopped?.fullAccess
+    const remember = $('remoteRemember')?.checked ?? data?.stopped?.remembered
+    const {body,bar} = view('remote',remoteTitle())
+    const active = remote.status !== 'off'
+    const status = {off:t('Off','已关闭'),connecting:t('Connecting…','正在连接…'),retrying:t('Reconnecting…','正在重连…'),
+      ready:t('Waiting for phone','等待手机连接'),connected:t('Connected','已连接')+' · '+remote.connections}
+    const badge = el('span','pairState '+remote.status,remote.restoring
+      ? t('Restoring pairing…','正在恢复配对…') : status[remote.status])
+    badge.setAttribute('role','status')
+    bar.append(badge)
+    if (active) {
+      bar.classList.add('pairActions')
+      const stop = act(t('Stop sharing','停止共享'),() => syncRemote('remoteStop'))
+      stop.id = 'remoteAction'
+      bar.append(stop)
+      body.append(el('strong','pairPath',t('All AI Hub projects','全部 AI Hub 项目')),
+        el('p','note',remote.fullAccess ? t('Full Access enabled','已启用完全访问') : t('Full Access and team chats excluded','已排除完全访问和多智能体协作会话')))
+      if (remote.remembered) body.append(el('p','note',remote.reused
+        ? t('Using the saved pairing. Reconnect to this host in Paseo.','已复用本机保存的配对。在手机 Paseo 中连接原主机即可。')
+        : t('Pairing saved in the local AI Hub folder.','配对已保存在本机 AI Hub 配置目录。')))
+      if (codePart && data?.qr && data.password) pairCode(body,data)
+      else {
+        const reveal = act(t('Show pairing code','显示配对码'),() => {
+          codePart = 'qr'
+          return syncRemote()
+        },true)
+        reveal.id = 'pairReveal'
+        body.append(reveal)
+      }
+    } else {
+      body.append(el('p','',t('Paseo and AI Hub use the same project list on this Mac. Projects added on either device appear on both.',
+        '手机 Paseo 与本机 AI Hub 同步全部项目。任意一端添加项目，两端都会显示。')))
+      const box = el('label','pairFull')
+      const check = el('input')
+      check.type = 'checkbox'
+      check.id = 'remoteFull'
+      check.checked = full ?? true
+      box.append(check,t('Allow Full Access','允许完全访问（Full Access）'))
+      body.append(box,el('p','note',t('New phone chats default to Full Access. Uncheck to block this mode and hide team chats.',
+        '手机新会话默认使用完全访问。取消勾选后，禁用此模式并隐藏完全访问和多智能体协作会话。')))
+      const save = el('input')
+      save.id = 'remoteRemember'
+      save.type = 'checkbox'
+      save.checked = remember ?? false
+      const label = el('label','pairFull')
+      label.append(save,t('Remember pairing on this Mac','在本机记住配对'))
+      body.append(label,el('p','note',t('Saves an unencrypted file in ~/.lightning-text/aihub/ for your user account. Sharing resumes on restart with this permission. Stop sharing to disable reconnect.',
+        '凭据保存在 ~/.lightning-text/aihub/ 下，仅当前用户可读写，文件未加密。重启后按此权限恢复共享。点击「停止共享」可关闭自动重连。')))
+      const warning = el('section','pairWarning')
+      warning.append(icon('shield'),el('span','',t('Anyone with the code and password can run agents. They can see project history and may change files on this Mac.',
+        '获得配对码和密码的人可以运行智能体。他们可以查看项目历史，智能体工具可能修改本机文件。')))
+      body.append(warning)
+      const scope = () => ({scope:'allProjects',fullAccess:check.checked})
+      const start = act(t('Start sharing','开启共享'),() => syncRemote('remoteStart',{...scope(),remember:save.checked}),true)
+      start.id = 'remoteAction'
+      const forgetText = t('Forget pairing','忘记配对')
+      const confirmText = t('Confirm forgetting with this permission','确认忘记此权限的配对')
+      const forget = act(forgetText,() => {
+        if (forget.textContent !== confirmText) {
+          forget.textContent = confirmText
+          return
+        }
+        return syncRemote('remoteForget',scope())
+      })
+      forget.id = 'remoteForget'
+      const result = el('p','note')
+      result.setAttribute('role','status')
+      check.onchange = save.onchange = () => {
+        forget.textContent = forgetText
+        result.textContent = ''
+      }
+      if (data?.forgotten !== undefined) result.textContent = data.forgotten
+        ? t('Saved pairing removed.','已删除本机保存的配对。')
+        : t('No pairing saved with this permission.','当前权限没有已保存的配对。')
+      const actions = el('section','pairControls')
+      start.disabled = forget.disabled = Boolean(remote.restoring)
+      if (remote.restoreError) {
+        result.setAttribute('role','alert')
+        result.textContent = word(remote.restoreError)
+      }
+      actions.append(start,forget)
+      body.append(actions,result)
+    }
+    const notes = el('section','pairNotes')
+    notes.append(el('p','',t('For a new pairing, scan the code and enter the separate password. Sharing stops after about 10 minutes without a phone unless both Remember pairing and Keep AI Hub running are on. Stop to disconnect all phones. Forget to delete a saved pairing.',
+      '首次配对请扫码并输入独立密码。约 10 分钟无人连接后共享会停止。同时开启「记住配对」和后台常驻可持续等待手机连接。停止共享会断开所有手机。「忘记配对」会删除已保存的凭据。')))
+    const terms = act(t('Paseo terms','Paseo 服务条款'),() => openWeb('https://paseo.sh/terms'))
+    terms.className = 'link'
+    notes.append(t('Uses the official encrypted Paseo relay. ','使用 Paseo 官方加密中继。'),terms)
+    body.append(notes)
+  }
+  function openRemote() {
+    codePart = ''
+    showRemote()
+    guarded(syncRemote)()
+  }
   function language() {
     $('useTeam').nextElementSibling.textContent = t('Multi-agent','多 Agent 协作')
     $('teamManage').textContent = t('Manage agents','管理智能体')
@@ -165,19 +519,44 @@ const crew = (() => {
     $('settingsTitle').textContent = t('AI Hub settings','AI Hub 设置')
     $('manageAgents').replaceChildren(icon('team'),t('Agents','智能体管理'))
     $('manageLimits').replaceChildren(icon('sliders'),t('Collaboration','协作设置'))
-    if ($('agentSettings').open && page !== 'edit') page === 'limits' ? showLimits() : showList()
+    $('manageService').replaceChildren(icon('settings'),serviceTitle())
+    $('manageRemote').replaceChildren(icon('phone'),remoteTitle())
+    $('manageArchives').replaceChildren(icon('archive'),archiveTitle())
+    indicator()
+    if ($('agentSettings').open && page !== 'edit') {
+      if (page === 'service') showService()
+      else if (page === 'remote') openRemote()
+      else if (page === 'archives') showArchives()
+      else page === 'limits' ? showLimits() : showList()
+    }
   }
   function settings() {
     $('agentSettings').showModal()
-    showList()
+    if (profileSupport) showList()
+    else showArchives()
     attempt(load)()
   }
   function bind() {
     bindTeam()
     $('hubSettings').onclick = settings
+    $('leadAgent').onclick = pickLead
     $('exitSettings').onclick = () => $('agentSettings').close()
     $('manageAgents').onclick = showList
     $('manageLimits').onclick = showLimits
+    $('manageService').onclick = showService
+    $('manageRemote').onclick = openRemote
+    $('manageArchives').onclick = showArchives
+    $('remoteIndicator').onclick = () => {
+      $('agentSettings').showModal()
+      openRemote()
+    }
+    $('agentSettings').addEventListener('close',() => {
+      if (!$('agentSettings').open) $('settingsContent').redraw = null
+      hideCode()
+    })
+    document.addEventListener('visibilitychange',() => {
+      if (document.hidden && codePart) hideCode()
+    })
   }
   const emptyTeam = () => ({agents:[],temporary:[],access:'read-only'})
   let draftTeam = emptyTeam(), tasks = [], selectedId = '', pending, request = 0, detail = 0, clock
@@ -198,7 +577,45 @@ const crew = (() => {
   function manualMembers() {
     return available().concat((current?.temporary || []).filter(a=>a.available).map(a=>({...a,description:taskLabel(a)})))
   }
+  function chooseLead(agent) {
+    if (current || loading || submitting) return
+    if (agent) {
+      Object.assign(selected,{leadAgent:agent.id,profileRevision:agent.profileRevision,provider:agent.provider,model:agent.model,
+        effort:agent.effort,mode:agent.profileMode || undefined})
+    } else {
+      delete selected.leadAgent
+      harnessPrefs.fresh()
+      selected.mode=undefined
+    }
+    controls()
+    remember()
+    $('prompt').focus()
+  }
+  function pickLead() {
+    if (current || submitting || loading) return
+    const rows = [[selected.leadAgent?'':'check',t('Default chat','普通对话'),()=>chooseLead(null)]]
+    for (const a of available()) {
+      const p = providers.find(p=>p.id===a.provider)
+      rows.push([selected.leadAgent===a.id?'check':'star',[a.name,p?.name||a.provider,a.model].filter(Boolean).join(' · '),
+        ()=>chooseLead(a)])
+    }
+    rows.push(['settings',t('Manage agents…','管理智能体…'),settings])
+    menu($('leadAgent'),rows)
+  }
+  function staleLead() {
+    if (!selected.leadAgent) return false
+    const a = available().find(a=>a.id===selected.leadAgent)
+    return !a || a.provider!==selected.provider || !!selected.profileRevision && selected.profileRevision!==a.profileRevision
+  }
   function renderTeam() {
+    const lead = $('leadAgent')
+    const name = current ? current.profileName : available().find(a=>a.id===selected.leadAgent)?.name
+    lead.hidden = !profileSupport && !selected.leadAgent || !!current && !name
+    lead.disabled = !!current || submitting || loading
+    lead.classList.toggle('chosen',!!name)
+    lead.querySelector('span').textContent = !current && staleLead() ? t('Reselect agent','重选智能体') : name || t('Agent','主智能体')
+    tip(lead,current && name ? t('Chat agent · ','主智能体 · ')+name : t('Choose a chat agent','选择主智能体'))
+
     const count = total(selection())
     $('useTeam').checked = !!count
     $('useTeam').disabled = submitting || loading
@@ -461,15 +878,16 @@ const crew = (() => {
     return true
   }
   function command(text) {
-    const match = /^\/([\p{L}\p{N}_-]+)(?:\s+([\s\S]*))?$/u.exec(text)
-    if (!match) return false
-    const name = match[1].toLowerCase()
-    const known = agents.concat(current?.temporary || []).find(a=>a.name.toLowerCase()===name)
-    if (!known && name !== 'all') return false
+    if (!text.startsWith('/')) return false
+    const lower = text.slice(1).toLowerCase()
+    const known = agents.concat(current?.temporary || []).sort((a,b)=>b.name.length-a.name.length).find(a=>
+      lower.startsWith(a.name.toLowerCase()) && /^($|\s)/.test(lower.slice(a.name.length)))
+    if (!known && !/^all($|\s)/.test(lower)) return false
+    const query = text.slice(1+(known?.name.length ?? 3)).trim()
     const ids = manualMembers().filter(a=>!known || known.id===a.id).map(a=>a.id)
     if (!ids.length) throw Error('AI_PROVIDER_UNAVAILABLE')
-    if (!match[2]?.trim()) throw Error(t('Enter a task after the agent name.','请在智能体名称后输入任务。'))
-    propose(ids,match[2].trim(),true)
+    if (!query) throw Error(t('Enter a task after the agent name.','请在智能体名称后输入任务。'))
+    propose(ids,query,true)
     return true
   }
   function propose(ids,query,clear=false) {
@@ -595,7 +1013,7 @@ const crew = (() => {
   }
   function schedule() {
     clearTimeout(pending)
-    if (current && visible) pending = setTimeout(attempt(loadTasks),60)
+    if (!isRemoteHost() && current && visible) pending = setTimeout(attempt(loadTasks),60)
   }
   function leavePanel() {
     ++detail
@@ -705,8 +1123,25 @@ const crew = (() => {
     }
   }
   function event(e) {
+    if (page==='archives' && $('agentSettings').open && (e.type==='state' || e.type==='visibility' && e.visible)) {
+      $('settingsContent').redraw?.()
+    }
+    if (e.type==='serviceSettings') {
+      if (page==='service' && $('agentSettings').open) $('settingsContent').redraw?.(e)
+      return
+    }
+    if (e.type==='remote') {
+      if (e.status==='off' || e.status==='connected') hideCode()
+      attempt(syncRemote)()
+      return
+    }
     if (e.type==='visibility') {
-      if (!e.visible) clearInterval(clock)
+      remoteKnown = false
+      if (e.visible && page==='service' && $('agentSettings').open) $('settingsContent').redraw?.()
+      if (!e.visible) {
+        clearInterval(clock)
+        hideCode()
+      }
       return
     }
     if (e.parent && e.parent===current?.id || ['permission','resolved'].includes(e.type) && tasks.some(j=>j.id===e.id)) schedule()
@@ -725,5 +1160,5 @@ const crew = (() => {
     else body.append(node)
     if (follow) body.scrollTop = body.scrollHeight
   }
-  return {bind,language,load,chooseTeam,selection,renderTeam,reset,command,suggest,leavePanel,event,schedule}
+  return {bind,language,load,hostChanged,staleLead,chooseTeam,selection,renderTeam,reset,command,suggest,leavePanel,event,schedule}
 })()

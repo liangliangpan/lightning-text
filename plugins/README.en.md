@@ -738,7 +738,7 @@ The bundled directory is `plugins/aihub`. Both the plug-in and its tab use AI Hu
 - Opening, refreshing, saving and sending reconcile the index. Removing the last link moves the previously tracked note to the Trash only if its identity still matches. A missing index does not trigger mass deletion. To try it, edit the index with the pencil in **Memory**, save a relative link to a note, refresh the tree and click **@** on that note.
 - The chat list shows a spinner while running or waiting for approval. A completed, unseen reply has a dot. The session field `unread` carries the last completed message sequence or zero. The UI calls `markRead` with `{id,through}` after displaying the result. Stale acknowledgements, pagination and exports cannot clear newer replies.
 
-Each window keeps one AI Hub tab. LightningText processes using the same user profile share one helper over a local Unix domain socket. A file lock covers the helper lifetime. Requests return to their own connection and session events reach all clients. Closing a tab leaves active turns and approval requests intact. A new tab prefers the last active session in that window, then a pending approval or another live session. The helper and its managed CLIs exit when the last client disconnects and all tasks end. No public socket access or new third-party SDK permissions are granted.
+Each window keeps one AI Hub tab. LightningText processes using the same user profile share one helper over a local Unix domain socket. A file lock covers the helper lifetime. Requests return to their own connection and session events reach all clients. Closing a tab leaves active turns and approval requests intact. A new tab prefers the last active session in that window, then a pending approval or another live session. By default the helper and its managed CLIs exit when the last client disconnects, all tasks end and phone sharing stops. No public socket access or new third-party SDK permissions are granted.
 
 ### 11.2 Private collaboration actions in AI Hub 1.4
 
@@ -771,7 +771,7 @@ The private API retains the API 2 manifest, permissions and third-party restrict
 The API 2 manifest, SDK and permissions are unchanged. These private fields and operations are available only to the bundled AI Hub.
 
 - Open a new chat. The first folder option is `default`. The private `state.defaultDirectory` field gives the absolute path of `~/Documents/aihub/`. Omitting `cwd` in `create` selects it. AI Hub creates the directory on first use. If access fails with `AI_DEFAULT_DIRECTORY`, choose another folder. Existing chats keep their `cwd`.
-- Pin a chat. The same ID appears at the top and in its workspace or group. Collapsing the group leaves the pinned entry visible. Unpinning removes only the top entry.
+- Pin a chat. The same ID appears at the top and in its workspace or group. Collapsing the group leaves the pinned entry visible. Unpinning removes only the top entry. The built-in AI Hub can call `LT.ai.request('movePin',{_host:active,id,target,after:false})` to place a pin before another pin on the same host. Set `after:true` to place it after the target. Success returns `{}`. Sort only the pinned section by the optional zero-based `pinRank` in `state.sessions`, falling back to the existing order on older hosts. This Mac saves the order per host. Reordering preserves group membership, recent activity order and timestamps. Invalid parameters or matching IDs return `AI_INVALID_REQUEST`, missing pins return `AI_NOT_FOUND`, and host changes or disconnects return `AI_HOST_CHANGED` or `AI_HOST_OFFLINE`. Third-party permissions are unchanged.
 - Ask two questions, then click **Branch chat from here** under the first completed answer. Only history through that reply appears. Click the source link to return. On success, `done.forkableSeq` identifies the final answer and history marks the message as `forkable`. Calling `fork` with `{id,seq,title}` returns `{id,resetAccess}`. Invalid boundaries return `AI_INVALID_REQUEST`. The new session records the source chat in `forkSource` and its own local boundary in `forkSeq`.
 - The folder, group, harness, model and reasoning effort carry over. Earlier builds use the last saved chat settings. Confirm Full Access and collaboration separately. Creating a branch sends no prompt. On first continuation, Codex prefers a verified native fork. If verification fails or another harness is selected, a new session receives earlier messages as quoted context. Quoted history exceeding 16 MiB produces `AI_BRANCH_TOO_LARGE`. Local history remains readable.
 - Drag either divider and release to save `{pane,width}` via the private `paneWidth` action. Supported panes are `sidebar` and `preview`. Widths are integers from 0 through 65535. Zero restores the default and invalid values return `AI_INVALID_REQUEST`. The private `recall.paneWidths` field returns the sizes stored in local app preferences.
@@ -829,3 +829,50 @@ This extension is private to the bundled AI Hub. The API 2 manifest, public SDK 
 - Click the title of `[Example](https://example.org/guide?q=1#intro)` in a reply or focus the link and press Return. The bundled AI Hub calls `LT.ai.request('openWebLink',{url:'https://example.org/guide?q=1#intro'})` to open it in the default browser. The conversation stays in place. AI Hub reads no content from the site.
 - Only the active, enabled AI Hub can use this operation. It accepts HTTP or HTTPS URLs up to 8192 UTF-8 bytes with a host and no username or password. Success returns `{opened:true}`. Invalid URLs and unauthorized requests return `PERMISSION_DENIED`. Failure to launch the browser returns `OPEN_FAILED`.
 - The API 2 manifest, public SDK and third-party permissions are unchanged. Both `preview` and `openDocument` still accept only local files. Code, remote images and raw HTML stay inert.
+
+### 11.12 AI Hub background service and idle sleep
+
+Only the bundled AI Hub can use these private operations. The API 2 manifest, public SDK and third-party permissions are unchanged.
+
+- In **AI Hub → Settings → Background service**, selecting **While running tasks or sharing with a phone** calls `LT.ai.request('serviceSettings',{sleepMode:'sharing'})`. Pass an empty object to read the settings. Modes are `off` (default), `tasks` (active tasks), `sharing` (tasks or phone sharing, including waiting for reconnection) and `always` (while the service runs). The boolean `acOnly` defaults to true. With that restriction the service allows automatic sleep on battery, UPS or unknown power.
+- Send `{keepAlive:true}` separately to start the service with the editor and keep it running after the editor quits. This defaults to false. Sleep prevention never starts the service. With persistence off, the idle service exits after all clients disconnect, sharing stops and tasks finish.
+- The result contains `{keepAlive,sleepMode,acOnly,sleepStatus}`. Change events also have `type:'serviceSettings'`. The status is `idle`, `active`, `battery` or `error`. Only `active` denotes an idle sleep assertion. The display can still turn off or lock. An invalid value or updating persistence and power settings in the same request returns `AI_INVALID_REQUEST`. Write failures can return `AI_STORAGE_ERROR`. The page disables power settings if an older helper omits `sleepMode`.
+
+### 11.13 AI Hub 1.11 chat agents and Paseo hosts
+
+These operations are private to the bundled AI Hub. The API 2 manifest and third-party permissions are unchanged. Restart the helper when upgrading from a version without Host support.
+
+- Create a role in **Settings → Agents**. Click its plus button or choose **Agent** in the composer. `agentSave` accepts `profileMode`. Pass `leadAgent` and an optional `profileRevision` to `create`. Existing chats keep the original role instructions. History returns the role name in `profileName` and omits the instructions. Sharing with Full Access allows bidirectional sync of enabled Paseo Agent Profiles.
+- `LT.ai.request('hostList',{})` returns `{active,hosts}`. Changes emit `{type:'hosts',active,hosts}`. Entries contain `id,name,status,connected,latencyMs` and an optional error code. Status is `connected`, `connecting`, `offline` or `auth`. Latency is null while disconnected. The permanent local ID is `local`.
+- Register a local Paseo server with `hostAdd` and `{name:'Demo',address:'ws://127.0.0.1:6767'}`. Supply `password` if required. Protected v2 pairing links, QR text, WSS and loopback WS are supported. Addresses and passwords are stored in a private, unencrypted file and omitted from lists and events. Save up to 16 remote entries. To replace credentials, pass the same fields and `id` to `hostEdit`. Use `{id,name}` with `hostRename` and `{id}` with `hostReconnect`, `hostDelete` or `hostSwitch`. Select a connected host. Switch away before removing it.
+- Pass `_host:active` to `state`, `history`, `create`, `send`, `agentList` and related calls. Remote events carry the same field. Older requests without the field remain local. Use `addDirectory` with `{_host:active,path:'/srv/project'}` on a remote server and `pickDirectory` on Local. The remote server manages its own settings, history and memory. Local file actions are unavailable to remote sessions.
+- A connection can report `AI_HOST_ADDRESS`, `AI_HOST_AUTH`, `AI_HOST_SECURITY` or `AI_HOST_PROTOCOL`. Invalid names return `AI_HOST_NAME`. Duplicate names or addresses return `AI_HOST_DUPLICATE`. Other errors include `AI_HOST_ACTIVE`, `AI_HOST_OFFLINE`, `AI_HOST_TIMEOUT`, `AI_HOST_CHANGED`, `AI_HOST_PROFILE_CHANGED`, `AI_HOST_UNSUPPORTED`, `AI_LIMIT` and `AI_STORAGE_ERROR`. Outgoing messages pause on disconnect and are never automatically replayed.
+
+### 11.14 AI Hub schedules
+
+- The bundled Schedules view calls `LT.ai.request('schedule',{_host:'local',op:'list'})` and receives `{schedules}`. Use the selected Host ID for a remote view. Section 11.13 describes access restrictions. API 2, the manifest and third-party permissions are unchanged.
+- Valid operations are `list`, `inspect`, `logs`, `create`, `update`, `pause`, `resume` and `delete`. All except listing and creation take a `scheduleId`. Status is `active`, `paused` or `completed`. Inspection and updates return a `schedule` including `runs`. Logs return `{runs}`. Deletion returns `{scheduleId}`. Updates, pause, resume and deletion accept `expectedUpdatedAt`. AI Hub checks this timestamp during mutation. Older servers use an inspection before writing. Refresh on `{type:'schedules'}`.
+- Creation requires a nonempty `prompt` and a target such as `{type:'agent',agentId:session.id}` or `{type:'new-agent',config:{provider:'codex',cwd:state.defaultDirectory,modeId:'read-only',archiveOnFinish:false}}`. Use a registered directory. The target kind and any existing chat ID remain fixed. Pass just the changed fields in `newAgentConfig` when updating new-chat settings.
+- Set `cadence` to `{type:'every',everyMs:3600000}` or `{type:'cron',expression:'0 9 * * 1-5',timezone:'Asia/Shanghai'}`. The minimum interval is one minute. Cron defaults to UTC. Optional fields include `name`, `maxRuns` and an RFC 3339 `expiresAt`. The page sends `runOnCreate:false`. Local storage allows 100 tasks with the latest 20 runs each.
+- A disconnected or unsupported host never redirects a job locally. A request may return `AI_SCHEDULE_CADENCE`, `AI_SCHEDULE_TIMEZONE`, `AI_SCHEDULE_TARGET`, `AI_SCHEDULE_EXPIRED`, `AI_SCHEDULE_CONFLICT`, `AI_SCHEDULE_NOT_FOUND` or `AI_BUSY`. A running local schedule can be paused. Wait for the current run to finish before editing or deleting. Phone access requires sharing with Full Access.
+
+### 11.15 AI Hub 1.12 harness preferences and compaction
+
+Only the built-in AI Hub can use these calls. Manifest API 2, third-party permissions and the SDK remain compatible. This example hides the first harness from the current host’s usage panel while keeping model preferences.
+
+```js
+const {active} = await LT.ai.request('hostList', {})
+const state = await LT.ai.request('state', {_host:active})
+const {items, revision} = state.harnessSettings
+const first = state.providers[0]
+if (first) {
+  const old = items[first.id] ?? {model:'', byModel:{}}
+  items[first.id] = {...old, hidden:true}
+  await LT.ai.request('harnessSettings', {_host:active, revision, items})
+}
+```
+
+- Click the Usage & quota heading or arrow to switch layouts. The built-in `LT.ai.request('usageCollapsed',{collapsed:true})` saves the local layout. The `recall` response includes `usageCollapsed`. The initial layout is expanded. Invalid input returns `AI_INVALID_REQUEST`. Compact rows show the lowest active remaining quota or a dash if unknown.
+- Each harness ID maps to `{hidden,model,byModel}`. An empty model follows the harness. Each model ID in `byModel` can specify `effort`. Explicit local models may also specify `context` and `compact`. Codex takes a positive window size and automatic compaction threshold in tokens. For ACP use advertised select values or a boolean switch from `providers[].modelControls[model]`.
+- Saving replaces this host’s preferences on the Mac, returns the new `{items,revision}` and emits a `state` event. Preferences stay local. Reload on `AI_DEFAULTS_CHANGED`. Other errors include `AI_INVALID_REQUEST`, `AI_LIMIT`, `AI_HOST_CHANGED`, `AI_HOST_OFFLINE` and `AI_STORAGE_ERROR`. Older responses without preferences retain harness defaults.
+- The editor sends model and effort explicitly when creating an ordinary chat. Local chats snapshot the chosen model’s context options. Watch `{type:'compaction',id,active}` and the optional `compacting` field in `history` when reattaching. Clear the indicator at turn end. Compaction summaries stay out of chat history.

@@ -70,6 +70,13 @@ body:has(.splitter.dragging) * {cursor:col-resize!important;user-select:none!imp
 .row button:first-child {padding:6px 4px 6px 12px;font-size:calc(var(--ui) - .5px)}
 .row:hover {background:var(--hot)}
 .row.active,.row.active button:hover {background:var(--tint);color:var(--accent)}
+.pinned .row>button:first-child {cursor:grab;touch-action:none}
+.pinned.sorting,.pinned.sorting button {cursor:grabbing}
+.movingPin {opacity:.48;background:var(--hot)}
+.pinned .row:is(.pinBefore,.pinAfter)::after {content:"";position:absolute;inset-inline:3px;
+  height:2px;border-radius:2px;pointer-events:none;background:var(--accent);z-index:1}
+.pinned .pinBefore::after {top:-1px}
+.pinned .pinAfter::after {bottom:-1px}
 .row .menu,.heading .menu,.tools {opacity:0}
 .row:hover .menu,.heading:hover .menu,.row:focus-within .menu,.heading:focus-within .menu,
 article:hover .tools,.tools:focus-within {opacity:1}
@@ -103,19 +110,18 @@ article:hover .tools,.tools:focus-within {opacity:1}
 #metricInfo .quotaTitle {border-top:1px solid var(--line);padding-top:8px;margin-top:9px}
 #metricInfo .balance b {color:var(--accent);font-weight:500}
 .metrics {font-size:var(--caption);line-height:1.6;padding:5px 0;gap:7px;color:var(--sub)}
-.metrics b {flex:1;font-size:var(--small);font-weight:500}
+.metrics b {min-width:0;font-size:var(--small);font-weight:500}
 .metrics.ready b {color:var(--ink)}
 .metrics .dot {background:var(--sub);width:6px;height:6px}
 .metrics.ready .dot {background:var(--green)}
-.quota {font-size:var(--caption);display:flex;align-items:center;gap:6px;color:var(--sub);padding-left:13px}
-.quota span:first-child {max-width:60%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.quotaWindows {display:flex;flex:1 0 47%;min-width:0;flex-wrap:wrap;justify-content:flex-end;gap:2px 10px}
+.quotaWindows.unknown {flex-basis:auto}
+.quota {flex:1 1 5.9em;min-width:0;display:flex;align-items:center;gap:4px}
+.quota.long {flex-basis:100%}
+.quota span:first-child {max-width:46%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .quota span:last-child {flex:none}
-.largeUI .metrics {display:grid;grid-template-columns:6px 1fr auto;line-height:1.35;gap:1px 7px}
-.largeUI .metrics b {grid-column:2 / -1}
-.largeUI .metrics span:first-of-type {grid-column:2}
 .largeUI #metricInfo {width:min(380px,100vw - 16px)}
-.largeUI #hubSettings :is(span,small) {overflow:hidden;text-overflow:ellipsis}
-.track {flex:1;min-width:20px;background:var(--line);height:4px;border-radius:2px;overflow:hidden}
+.track {flex:1;min-width:min(20%,20px);background:var(--line);height:4px;border-radius:2px;overflow:hidden}
 .track div {background:var(--accent);height:100%}
 .column {margin:0 auto;width:100%;max-width:880px;padding:0 clamp(12px,3vw,38px)}
 #feed {display:flex;flex-direction:column;position:relative}
@@ -128,6 +134,11 @@ article:hover .tools,.tools:focus-within {opacity:1}
 #shortcuts svg {color:var(--sub)}
 #more,#progress {display:flex;gap:9px;align-items:center;font-size:var(--small);color:var(--sub);margin:14px auto}
 #progress i {animation:pulse 1.5s infinite}
+#progress.compacting {color:var(--accent)}
+#progress.compacting i,#usage.compacting::before {width:13px;height:13px;background:none;border-radius:50%;
+  border:1.5px solid var(--accent);border-right-color:transparent;animation:turn 1.1s linear infinite}
+#usage.compacting::before {content:"";position:absolute;width:21px;height:21px}
+@media(prefers-reduced-motion) {#progress.compacting i,#usage.compacting::before {animation:none}}
 #progress time {font-variant-numeric:tabular-nums;border-left:1px solid var(--line);padding-left:9px}
 .steps {margin:10px 0;color:var(--sub);font-size:.9rem}
 .steps summary {display:flex;align-items:center;gap:7px;padding:5px 0;width:fit-content;max-width:100%}
@@ -324,14 +335,150 @@ dialog button {padding:5px 16px;border:1px solid var(--line)}
   #permission {max-height:20vh}
 }
 
-#hubSettings {padding:10px 14px;border-radius:0;border-top:1px solid var(--line);font-size:var(--small);flex:none}
-#hubSettings small {margin-left:auto;color:var(--sub);font-size:var(--caption)}
+#hubToolbar {display:flex;flex:none;align-items:center;gap:3px;border-top:1px solid var(--line);padding:6px 9px}
+#hubToolbar button {font-size:var(--small);color:var(--sub);padding:7px}
+#hubToolbar button:not(#activeHost) {flex:none}
+#hubToolbar svg {width:16px;height:16px}
+#hubToolbar #activeHost {font-size:var(--caption);flex:1;justify-content:flex-end;gap:6px;padding-inline:4px}
+#activeHost span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#hubToolbar button:is(:hover,:focus-visible) {color:var(--ink)}
+#hubToolbar button[aria-pressed=true] {background:var(--tint);color:var(--accent)}
+.hostInfo strong {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#activeHost .dot,.hostInfo .dot {background:#959ca6}
+#activeHost.connected .dot,.connected .hostInfo .dot {background:var(--green)}
+#hostDialog {width:min(495px,94vw);max-height:90vh;padding:0;border-radius:15px;overflow:hidden}
+#hostDialog[open] {display:flex;flex-direction:column}
+#hostDialog .bar {padding:9px 13px;flex:none;text-align:center}
+#hostDialog button {padding:6px;border:0;font-size:var(--small)}
+#hostDialog[aria-busy=true] button {pointer-events:none;opacity:.55}
+#hostDialog #hostAdd {color:var(--accent);background:var(--tint)}
+#hostDialog #hostAdd:hover {background:var(--accent);color:var(--bg)}
+#hostOverview,#hostForm {overflow-y:auto;overscroll-behavior:contain;min-height:0}
+#hostList {padding:10px}
+.hostRow {display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:center;gap:9px;border-radius:10px;padding:10px}
+.hostRow+.hostRow {margin-top:4px}
+.hostRow:hover,.hostRow:focus-within {background:var(--side)}
+.hostRow[aria-current=true] {background:var(--tint)}
+.hostRow .hostCheck {visibility:hidden;color:var(--accent);stroke-width:2.5}
+.hostRow[aria-current=true] .hostCheck {visibility:visible}
+.hostInfo strong {display:block}
+.hostInfo small {display:flex;gap:6px;align-items:center;color:var(--sub);font-size:var(--caption);margin-top:2px}
+.hostLatency {font-variant-numeric:tabular-nums;white-space:nowrap}
+.hostLatency:before {content:"·";margin-right:6px}
+.hostTools,.hostActions {display:flex;align-items:center;justify-content:flex-end;gap:2px;color:var(--sub)}
+#hostDialog .hostDefault {color:var(--accent);background:var(--tint);padding-inline:9px}
+#hostDialog .hostDefault svg {width:14px;height:14px}
+#hostDialog .hostDelete:hover {color:var(--red)}
+#hostDialog .hostReconnect {color:var(--accent)}
+@media(hover:hover) and (pointer:fine) {
+  .hostRow:not(:hover,:focus-within) .hostTools button:not(.hostReconnect) {opacity:0;pointer-events:none}
+}
+#hostDialog p {font-size:var(--small);line-height:1.5;color:var(--sub);margin:0;overflow-wrap:anywhere}
+#hostDialog .hostIssue {color:var(--amber);font-size:var(--caption);margin-top:4px}
+#hostHint,#hostError {padding:12px 20px;border-top:1px solid var(--line)}
+#hostDialog #hostError {color:var(--red)}
+#hostForm {padding:17px 20px}
+#hostForm label {display:block;color:var(--ink);font-size:var(--small);font-weight:500}
+#hostForm label+section,#hostForm p+label {margin-top:13px}
+#hostForm input,#hostForm textarea {display:block;width:100%;margin:5px 0;padding:8px 9px;user-select:text;
+  background:var(--field);color:var(--ink);font:var(--ui)/1.45 -apple-system,BlinkMacSystemFont,sans-serif;
+  border:1px solid var(--edge);border-radius:8px}
+#hostForm textarea {font:var(--small)/1.45 var(--mono);resize:vertical;min-height:60px;max-height:25vh}
+#hostForm :is(input,textarea):focus {border-color:var(--accent)}
+.hostActions {gap:8px;margin-top:18px}
+#hostForm button {padding:7px 14px}
+#hostSave {color:#fff;background:#2069da}
+#hostSave.remove {background:#c73f42}
+#hostSave:hover {filter:brightness(1.08)}
+@media(max-width:480px) {
+  .hostRow {grid-template-columns:16px minmax(0,1fr)}
+  .hostTools:not(:empty) {grid-column:2}
+  .hostTools:not(:has(button:not([hidden]))) {display:none}
+}
+.largeUI .hostRow {grid-template-columns:16px minmax(0,1fr)}
+.largeUI .hostTools {grid-column:2;flex-wrap:wrap}
+.largeUI .hostTools:not(:has(button:not([hidden]))) {display:none}
+.showSchedules>main,.showSchedules>#preview {display:none}
+#scheduleView {flex:1;min-width:0;display:flex;flex-direction:column}
+#scheduleBody {width:min(100%,990px);margin-inline:auto;overflow:auto;padding:16px clamp(12px,2.5vw,36px)}
+#scheduleFilters,#scheduleHarnesses,#scheduleFilters label,.scheduleActions,.scheduleRun {display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+#scheduleFilters {margin:1px 0 15px;gap:8px}
+#scheduleHarnesses {flex:1 1 auto;min-width:0;gap:3px}
+#scheduleHarnesses button {padding:7px 9px;font-size:var(--small);color:var(--sub);gap:7px}
+#scheduleHarnesses button[aria-pressed=true] {background:var(--tint);color:var(--accent)}
+#scheduleFilters label,#scheduleStatus {background:var(--field);color:var(--sub);border-radius:8px;font-size:var(--small);padding:6px 8px;max-width:100%}
+#scheduleFilters label {flex-wrap:nowrap;flex:0 1 13em}
+#scheduleFilters input {width:100%;color:var(--ink)}
+#scheduleFilters label:focus-within,#scheduleStatus:focus-visible {outline:2px solid var(--accent)}
+#scheduleInfo,#scheduleHint {margin:16px 0;color:var(--sub);font-size:var(--small)}
+#scheduleInfo {text-align:center;padding:12vh 15px;font-size:var(--ui)}
+#scheduleHint {padding:10px 2px}
+#scheduleList {display:grid;gap:8px}
+.scheduleRow {display:flex;flex-wrap:wrap;justify-content:flex-start;gap:10px 20px;width:100%;padding:14px 16px;text-align:left;
+  white-space:normal;border:1px solid var(--line);border-radius:12px;line-height:1.45;overflow-wrap:anywhere}
+.scheduleRow:hover:not(:disabled) {border-color:var(--edge);background:var(--side)}
+.scheduleRow>span {display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:5px}
+.scheduleRow small {color:var(--sub);font-size:var(--small)}
+.scheduleSummary {flex:2 1 15em}
+.scheduleSummary small {display:flex;align-items:center;gap:8px;min-width:0}
+.scheduleSummary strong,.scheduleSummary small span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scheduleTiming {flex:1 1 9em}
+.scheduleTiming b,#scheduleBadge,.scheduleRun b {font-size:var(--caption);border-radius:12px;padding:2px 8px;
+  width:max-content;color:var(--sub);background:var(--field)}
+.scheduleRow[data-status=active] b,#scheduleBadge[data-status=active],.scheduleRun[data-status=succeeded] b {color:var(--green)}
+.scheduleRow[data-status=paused] b,#scheduleBadge[data-status=paused] {color:var(--amber)}
+.scheduleRun[data-status=failed] b {color:var(--red)}
+.scheduleDates {flex:1 1 15em;font-size:var(--small);font-variant-numeric:tabular-nums}
+.scheduleRow>svg {margin-left:auto;color:var(--sub)}
+#scheduleDialog {padding:0;width:min(640px,95vw);max-height:92vh;border-radius:15px;overflow:hidden}
+#scheduleForm {display:flex;flex-direction:column;max-height:90vh}
+#scheduleForm .bar {flex:none}
+#scheduleDialog button {padding:7px 12px;font-size:var(--small)}
+#scheduleDialog #scheduleDismiss {padding:5px;border:0}
+#scheduleDialog[aria-busy] button {opacity:.55;pointer-events:none}
+#scheduleDetails {padding:16px 20px;overflow:auto;min-height:0;overscroll-behavior:contain}
+#scheduleFields {border:0;margin:0;padding:0;min-width:0}
+.scheduleGrid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11em),1fr));gap:0 10px}
+#scheduleFields label {display:block;color:var(--sub);font-size:var(--small);margin-bottom:10px;min-width:0}
+#scheduleFields :is(input,select,textarea) {display:block;min-width:0;width:100%;margin:4px 0 0;border:1px solid var(--edge);
+  background:var(--field);font:var(--ui)/1.45 -apple-system,BlinkMacSystemFont,sans-serif;color:var(--ink);
+  padding:6px 9px;border-radius:7px;-webkit-user-select:text}
+#scheduleFields :is(input,select,textarea):focus {border-color:var(--accent)}
+#scheduleFields select:disabled {cursor:default}
+#scheduleFields textarea {resize:vertical;min-height:58px;max-height:35vh}
+#scheduleFields .scheduleCheck {display:flex;align-items:center;gap:5px;color:var(--ink);cursor:pointer}
+#scheduleFields input[type=checkbox] {margin:0;width:auto;accent-color:var(--accent);cursor:pointer}
+#scheduleFields #scheduleCron {font-family:var(--mono)}
+#scheduleDetails p {margin:0 0 10px;color:var(--sub);font-size:var(--small);overflow-wrap:anywhere}
+#scheduleDetails #scheduleAccess.elevated {color:var(--amber)}
+#scheduleRuns,.scheduleActions,#scheduleError {border-top:1px solid var(--line);padding:12px 18px}
+#scheduleRuns {margin-top:6px;padding:12px 0 0}
+#scheduleRuns strong {display:block;margin-bottom:8px}
+.scheduleRun {margin-top:8px;font-size:var(--small);color:var(--sub)}
+.scheduleRun details,.scheduleRun pre {width:100%}
+.scheduleRun pre {max-height:160px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--small)/1.45 var(--mono);
+  margin:3px 0;padding:7px;background:var(--field);border-radius:6px;-webkit-user-select:text}
+.scheduleRun>pre,#scheduleError,#scheduleDelete {color:var(--red)}
+.scheduleRun summary {cursor:pointer}
+.scheduleActions {justify-content:flex-end}
+#scheduleDialog #scheduleDelete {padding-inline:8px;border-color:transparent}
+#scheduleCancel {margin-left:auto}
+#scheduleDialog #scheduleConfirm,.schedulePrimary {color:white;background:#2069da;border-color:transparent}
+#scheduleDialog #scheduleConfirm {background:#bd3639}
+.schedulePrimary:hover:not(:disabled) {background:#155bcc;color:white}
+#scheduleError,#scheduleRemove {margin:0;overflow-wrap:anywhere}
+#scheduleRemove {padding:20px}
+@media(max-width:680px) {
+  .scheduleSummary {flex-basis:100%}
+  .scheduleRow>svg {display:none}
+  #scheduleDetails {padding:12px}
+}
 #agentSettings {width:min(760px,94vw);padding:0;overflow:hidden;border-radius:15px}
 #agentSettings .bar {padding:10px 16px}
 #agentSettings button {padding:6px 9px;border:0;font-size:var(--small)}
 #agentSettings button.primary {background:#2069da;color:white;padding-inline:14px}
 #settingsPage {display:flex;height:min(560px,78vh)}
-#settingsPage nav {background:var(--side);border-right:1px solid var(--line);padding:14px 9px;flex:none}
+#settingsPage nav {display:flex;flex-direction:column;background:var(--side);border-right:1px solid var(--line);padding:14px 9px;flex:none}
 #settingsPage nav button {justify-content:flex-start;width:100%;margin-bottom:5px}
 #settingsPage button[aria-pressed=true] {background:var(--tint)}
 #settingsContent {flex:1;min-width:0;overflow:auto;padding:16px 20px}
@@ -344,14 +491,55 @@ dialog button {padding:5px 16px;border:1px solid var(--line)}
 .agentField {display:block;color:var(--sub);font-size:var(--small);margin-bottom:9px;min-width:0;flex:1}
 .agentRecord {border:1px solid var(--line);border-radius:12px;margin-bottom:9px;padding:6px}
 .agentRecord .agentInfo {flex:1;min-width:0;display:grid;justify-content:stretch;text-align:left;gap:4px;white-space:normal;overflow-wrap:anywhere}
+#archiveList .agentInfo {padding:5px 7px;font-size:var(--small)}
+#archiveList button {flex:none}
 .agentRecord small,#agentSettings .note {color:var(--sub);font-size:var(--caption)}
 #agentSettings .note {display:block;margin:0 0 12px}
 .agentButtons {margin-top:14px;flex-wrap:wrap}
 .agentButtons label {margin-right:auto;font-size:var(--small)}
 #agentError {color:var(--red);padding:8px 18px;margin:0;border-top:1px solid var(--line)}
+#remoteIndicator {color:var(--green);background:var(--field)}
+#manageRemote.sharing::after {content:'';width:6px;height:6px;background:var(--green);border-radius:50%}
+.pairActions {position:sticky;top:-16px;padding:10px 0;background:var(--bg);margin-top:-10px;flex-wrap:wrap}
+.pairActions strong {min-width:0}
+.pairActions #remoteAction {color:var(--red);border:1px solid var(--line);margin-left:auto}
+.pairState {font-size:var(--caption);border-radius:20px;background:var(--field);color:var(--sub);padding:3px 9px}
+.pairState.connected,.pairState.ready {color:var(--green)}
+.pairState.retrying {color:var(--amber)}
+.pairPath {display:block;overflow-wrap:anywhere;font-size:var(--small)}
+.pairFull {display:flex;align-items:center;margin:16px 0 3px -6px;cursor:pointer}
+.sleepPolicy {min-width:0;border:1px solid var(--line);border-radius:12px;margin:18px 0 6px;padding:6px 12px 9px}
+.sleepPolicy legend {padding:0 5px;font-weight:600}
+.sleepPolicy .pairState {font-weight:400;margin-left:8px;background:var(--side)}
+.sleepPolicy .pairState:empty {display:none}
+#sleepStatus[data-state=active] {color:var(--green)}
+#sleepStatus[data-state=error] {color:var(--red)}
+.sleepPolicy label {display:flex;gap:3px;align-items:center;padding:6px 0;cursor:pointer;font-size:var(--small)}
+#agentSettings .sleepPolicy input {flex:none;width:auto;accent-color:var(--accent);margin:0 6px;padding:0}
+#agentSettings .sleepPolicy input[type=radio] {appearance:none;width:13px;height:13px;border:1px solid var(--sub);border-radius:50%;background:transparent;cursor:inherit}
+#agentSettings .sleepPolicy input[type=radio]:checked {border:4px solid var(--accent);background:var(--bg)}
+#agentSettings .sleepPolicy input:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+.sleepPolicy label:has(input[type=radio]:checked) {color:var(--accent);font-weight:500}
+.sleepPolicy .powerSource {border-top:1px solid var(--line);margin-top:6px;padding-top:11px}
+.sleepPolicy .powerSource:has(input:disabled) {color:var(--sub);cursor:default}
+.pairControls {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#remoteForget {color:var(--sub)}
+#remoteForget:hover:enabled {color:var(--red)}
+.pairWarning,.pairPanel {display:flex;gap:10px;border:1px solid var(--line);border-radius:12px;padding:14px;margin:16px 0}
+.pairWarning {font-size:var(--small);background:var(--side)}
+.pairWarning svg {color:var(--amber)}
+.pairPanel {align-items:center;flex-wrap:wrap;justify-content:center;gap:16px;background:var(--side)}
+.pairPanel canvas {display:block;width:min(228px,100%);image-rendering:pixelated}
+.pairPanel code {color:var(--ink);font:600 16px var(--mono);letter-spacing:.04em;overflow-wrap:anywhere}
+.pairPanel section {flex:1 1 165px;min-width:0}
+.pairPanel p {font-size:var(--small);color:var(--sub)}
+.pairNotes {border-top:1px solid var(--line);margin-top:20px;font-size:var(--small);color:var(--sub)}
+#agentSettings .pairNotes button {padding:0}
 @media(max-width:610px) {
   #settingsPage {flex-direction:column}
-  #settingsPage nav {display:flex;padding:4px 10px}
+  #settingsPage nav {flex-direction:row;overflow:auto;padding:4px 10px}
+  #settingsPage nav button {width:auto;min-width:max-content}
+  .pairActions {top:-12px}
   #settingsContent {padding:12px}
   .agentFields {flex-wrap:wrap}
   .agentFields label {min-width:95px}
@@ -361,6 +549,12 @@ dialog button {padding:5px 16px;border:1px solid var(--line)}
 #collaboration label {display:flex;align-items:center;gap:4px;cursor:pointer}
 #collaboration input {accent-color:var(--accent)}
 #collaboration button {font-size:var(--caption);padding:3px 5px}
+#leadAgent {max-width:min(38vw,235px);margin-right:5px}
+#leadAgent span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#leadAgent svg {width:13px;height:13px}
+#leadAgent.chosen {color:var(--accent);background:var(--tint)}
+#leadAgent.chosen:disabled {opacity:1}
+#leadAgent:not(:disabled)::after {content:'▾'}
 #collaboration #hint {min-height:0;margin-left:auto}
 #jobStatus {color:var(--accent)}
 #jobStatus.attention,.jobRow.waiting {color:var(--amber)}
@@ -484,4 +678,66 @@ footer:has(.asking) #contexts {max-height:7vh}
   .questionForm {max-height:40vh}
   .questionHeader,.questionActions {padding:4px 9px}
   footer:has(.asking) #prompt {min-height:24px}
+}
+
+/* Keep local editor files, memory and the phone server on this Mac. */
+.remoteHost :is(#addGroup,#shortcuts,#openMemory,#togglePreview,#remoteIndicator,
+  #attachFiles,#context,#teamPick,#jobStatus,#manageService,#manageRemote,#manageLimits),
+.remoteHost #collaboration > label {display:none}
+
+/* Per-host harness defaults */
+#monitor .heading {gap:2px}
+#monitor .heading button {padding:5px}
+#monitor #toggleMonitor {padding-left:0;gap:4px}
+#toggleMonitor>svg {width:12px;height:12px}
+#stats.compact {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,3.55em),1fr));font-size:var(--caption);gap:3px;margin-top:3px}
+#stats.compact .metricGroup {display:flex;align-items:center;justify-content:center;gap:4px;min-width:0;
+  padding:5px 0;background:var(--bg);box-shadow:inset 0 0 0 1px var(--line)}
+#stats.compact .metricGroup:is(:hover,:focus-visible) {background:var(--tint);box-shadow:inset 0 0 0 1px var(--accent)}
+#stats.compact svg[data-harness] {width:14px;height:14px}
+#stats.compact svg[data-harness=codex] {width:28px;height:28px;margin:-7px}
+#stats.compact .unknown {color:var(--sub)}
+#stats.compact .note {grid-column:1/-1}
+#stats.compact {container:usage / inline-size}
+@container usage (max-width:19em) {
+  #stats.compact .metricGroup {flex-direction:column;line-height:1.15}
+}
+#monitor .note {font-size:var(--caption);color:var(--sub);padding:3px 0}
+#harnessDialog {padding:0;width:min(584px,94vw);max-height:90vh;border-radius:15px;overflow:hidden}
+#harnessDialog[open] {display:flex;flex-direction:column}
+#harnessDialog .bar {padding-inline:15px;flex:none}
+#harnessDialog .bar button {padding:5px;border:0}
+#harnessHost {color:var(--sub);background:var(--field);font-size:var(--caption);border-radius:12px;padding:2px 9px;
+  min-width:0;max-width:43%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#harnessHelp,#harnessError {font-size:var(--small);color:var(--sub);margin:0;padding:12px 19px}
+#harnessError {color:var(--red);overflow-wrap:anywhere}
+#harnessList {display:grid;gap:10px;overflow:auto;padding:0 16px 14px;overscroll-behavior:contain}
+.harnessCard {min-width:0;border:1px solid var(--line);border-radius:11px;padding:12px 14px}
+.harnessTitle,.harnessTitle label,#harnessDialog footer {display:flex;align-items:center;gap:8px}
+.harnessTitle strong {min-width:0;overflow-wrap:anywhere}
+.harnessTitle label {margin-left:auto;color:var(--sub);font-size:var(--caption);cursor:pointer;flex:none}
+#harnessDialog .harnessSwitch {appearance:none;display:block;background:var(--edge);border:0;border-radius:12px;padding:2px;
+  margin:0;width:30px;height:18px;cursor:pointer}
+#harnessDialog .harnessSwitch::before {content:'';display:block;width:14px;height:14px;border-radius:50%;background:white;box-shadow:0 1px 3px #0002}
+#harnessDialog .harnessSwitch:checked {background:#2876df}
+#harnessDialog .harnessSwitch:checked::before {transform:translateX(12px)}
+.harnessFields {display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:8px 12px;margin-top:9px}
+.harnessField {min-width:0;display:grid;font-size:var(--small);gap:4px;position:relative}
+.harnessField>span,.harnessFields small,.modelLimits summary {color:var(--sub);font-size:var(--caption)}
+.harnessField:has(select)::after {content:'';position:absolute;pointer-events:none;width:5px;height:5px;right:12px;bottom:1.16em;
+  border:solid var(--sub);border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+#harnessDialog .harnessField :is(input,select) {appearance:none;background:var(--field);border:1px solid var(--line);margin:0;
+  border-radius:7px;padding:5px 9px;width:100%;min-height:2.5em;text-overflow:ellipsis;user-select:text}
+#harnessDialog .harnessField select {padding-right:26px}
+#harnessDialog select:disabled {opacity:.62;cursor:default}
+#harnessDialog :is(input,select,summary):focus-visible {outline:2px solid var(--accent);outline-offset:1px}
+.modelLimits {margin-top:9px}
+.modelLimits summary {cursor:pointer;width:fit-content}
+.modelLimits[open] summary,.modelLimits summary:hover {color:var(--accent)}
+.harnessFields small {grid-column:1/-1}
+#harnessDialog footer {border-top:1px solid var(--line);padding:11px 16px;flex-wrap:wrap}
+#harnessRestore {margin-right:auto;color:var(--sub);padding-inline:5px;border:0}
+@media(max-width:480px) {
+  .harnessFields {grid-template-columns:minmax(0,1fr)}
+  #harnessDialog footer button {padding-inline:8px}
 }

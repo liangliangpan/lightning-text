@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for source in sessionFiles() {
             guard createEditor(restoring: source) != nil else { return }
         }
+        AIWorkspace.resumeIfRequested()
         let paths = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
         if !pendingFiles.isEmpty {
             focusedEditor?.open(urls: pendingFiles)

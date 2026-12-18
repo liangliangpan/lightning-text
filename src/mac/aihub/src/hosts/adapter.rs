@@ -1,0 +1,480 @@
+//! Translate the desktop's bounded set of actions into Paseo session RPCs.
+//! Snapshots and UI-only state belong to one connection, never the local store.
+mod profiles;
+mod schedules;
+mod timeline;
+
+use super::Client;
+use crate::{Res, V};
+use serde_json::json;
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap, HashSet},
+};
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+use tokio::sync::Mutex;
+use uuid::Uuid;
+
+const UNSUPPORTED: &str = "AI_HOST_UNSUPPORTED";
+const PROTOCOL: &str = "AI_HOST_PROTOCOL";
+const INVALID: &str = "AI_INVALID_REQUEST";
+fn text(v: &V) -> &str {
+    v.as_str().unwrap_or_default()
+}
+fn values(v: &V) -> &[V] {
+    v.as_array().map_or(&[], Vec::as_slice)
+}
+fn required(v: &V) -> Res<&str> {
+    v.as_str()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| INVALID.into())
+}
+fn timestamp(v: &V) -> f64 {
+    OffsetDateTime::parse(text(v), &Rfc3339).map_or(0., |d| d.unix_timestamp_nanos() as f64 / 1e9)
+}
+fn uuid() -> String {
+    Uuid::new_v4().to_string()
+}
+fn ids(v: &V) -> Vec<&str> {
+    values(v).iter().filter_map(|r| r["id"].as_str()).collect()
+}
+
+pub(crate) struct Adapter {
+    client: Client,
+    features: V,
+    cache: RefCell<Cache>,
+    init: Mutex<()>,
+    profile_write: Mutex<()>,
+    schedule_write: Mutex<()>,
+    changes: Mutex<()>,
+}
+
+#[derive(Default)]
+struct Cache {
+    ready: bool,
+    // Directory records only, no transcript or provider persistence handles.
+    sessions: HashMap<String, V>,
+    drafts: HashMap<String, String>,
+    profile_providers: HashSet<String>,
+    groups: BTreeMap<String, V>,
+    projects: BTreeMap<String, String>,
+    providers: Vec<V>,
+    timeline: timeline::Timeline,
+    permissions: HashMap<String, Vec<V>>,
+}
+
+fn providers(entries: &V) -> Vec<V> {
+    values(entries)
+        .iter()
+        .filter(|p| {
+            p["enabled"] != false
+                && p["available"] != false
+                && p["status"] != "unavailable"
+                && p["provider"].is_string()
+        })
+        .map(provider)
+        .collect()
+}
+
+fn provider(p: &V) -> V {
+    let id = text(&p["provider"]);
+    let mut labels = json!({});
+    let mut efforts = json!({});
+    let mut preferred = "";
+    let mut effort = "";
+    let mut models = Vec::new();
+    for m in values(&p["models"]) {
+        let key = text(&m["id"]);
+        if key.is_empty()
+            || (p["shownModels"].is_array() && !values(&p["shownModels"]).contains(&m["id"]))
+        {
+            continue;
+        }
+        if m["isDefault"] == true {
+            preferred = key;
+            effort = text(&m["defaultThinkingOptionId"]);
+        }
+        models.push(key);
+        labels[key] = m["label"].as_str().unwrap_or(key).into();
+        efforts[key] = json!(ids(&m["thinkingOptions"]));
+    }
+    let modes = ids(&p["modes"]);
+    json!({"id":id,"name":p["label"].as_str().unwrap_or(id),"available":p["status"]!="error",
+        "signedIn":true,"discovering":p["status"]=="loading","models":models,"modelLabels":labels,
+        "preferredModel":preferred,"preferredEffort":effort,"efforts":efforts[preferred].as_array().map_or(&[][..],Vec::as_slice),
+        "modelEfforts":efforts,"modes":modes,"chatModes":modes,"defaultChatMode":text(&p["defaultModeId"])})
+}
+
+impl Cache {
+    fn snapshot(&mut self, a: &V) {
+        let Ok(id) = required(&a["id"]) else { return };
+        let old = self.sessions.get(id).unwrap_or(&V::Null);
+        let pending = values(&a["pendingPermissions"]);
+        if pending.is_empty() {
+            self.permissions.remove(id);
+        } else {
+            self.permissions.insert(id.to_owned(), pending.to_vec());
+        }
+        let status = if pending.iter().any(timeline::blocking) {
+            "waiting"
+        } else {
+            match text(&a["status"]) {
+                "running" | "starting" | "waiting" | "queued" => "running",
+                "error" | "failed" => "error",
+                _ => "idle",
+            }
+        };
+        let unread = match a["requiresAttention"].as_bool() {
+            Some(false) => 0,
+            Some(true) => old["unread"].as_u64().unwrap_or(0).max(1),
+            None => old["unread"].as_u64().unwrap_or(0),
+        };
+        let session = json!({"id":id,"title":a["title"].as_str().unwrap_or(text(&a["provider"])),
+            "provider":a["provider"],"cwd":a["cwd"],"groupId":text(&a["workspaceId"]),
+            "model":text(&a["model"]),"mode":text(&a["currentModeId"]),"effort":text(&a["thinkingOptionId"]),
+            "updated":timestamp(&a["updatedAt"]),"status":status,"archived":a["archivedAt"].is_string(),
+            "unread":unread,"pinned":old["pinned"]==true,
+            "profileName":text(&old["profileName"]),"used":a["lastUsage"]["contextWindowUsedTokens"],
+            "size":a["lastUsage"]["contextWindowMaxTokens"]});
+        self.sessions.insert(id.into(), session);
+    }
+    fn project(&mut self, p: &V) {
+        if let (Ok(id), Ok(cwd)) = (required(&p["projectId"]), required(&p["projectRootPath"])) {
+            self.projects.insert(id.into(), cwd.into());
+        }
+    }
+    fn group(&mut self, w: &V) {
+        let Ok(id) = required(&w["id"]) else { return };
+        let cwd = w["workspaceDirectory"]
+            .as_str()
+            .unwrap_or(text(&w["projectRootPath"]));
+        let name = w["name"].as_str().or(w["title"].as_str()).unwrap_or(cwd);
+        self.groups
+            .insert(id.into(), json!({"id":id,"name":name,"cwd":cwd}));
+    }
+    fn remove(&mut self, id: &str) {
+        self.sessions.remove(id);
+        self.drafts.remove(id);
+        self.permissions.remove(id);
+        self.timeline.remove(id);
+    }
+    fn state(&self, query: &str) -> V {
+        let mut seen = HashSet::new();
+        let dirs: Vec<_> = self
+            .projects
+            .values()
+            .map(String::as_str)
+            .chain(self.groups.values().map(|w| text(&w["cwd"])))
+            .filter(|p| !p.is_empty() && seen.insert(*p))
+            .collect();
+        let query = query.trim().to_lowercase();
+        let mut sessions: Vec<_> = self
+            .sessions
+            .values()
+            .filter(|s| {
+                query.is_empty()
+                    || ["title", "cwd", "provider"]
+                        .iter()
+                        .any(|k| text(&s[*k]).to_lowercase().contains(&query))
+            })
+            .collect();
+        sessions.sort_unstable_by(|a, b| {
+            b["updated"]
+                .as_f64()
+                .partial_cmp(&a["updated"].as_f64())
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| text(&a["id"]).cmp(text(&b["id"])))
+        });
+        json!({"groups":self.groups.values().collect::<Vec<_>>(),"sessions":sessions,
+            "directories":dirs,"defaultDirectory":dirs.first().copied().unwrap_or(""),"providers":self.providers})
+    }
+}
+
+impl Adapter {
+    pub(super) fn new(client: Client) -> Self {
+        let features = client.info()["features"].take();
+        Self {
+            client,
+            features,
+            cache: Default::default(),
+            init: Mutex::new(()),
+            profile_write: Mutex::new(()),
+            schedule_write: Mutex::new(()),
+            changes: Mutex::new(()),
+        }
+    }
+    fn changed(&self) {
+        self.client.emit(json!({"type":"state"}))
+    }
+    async fn directory(&self, agents: bool) -> Res<()> {
+        let mut req = json!({"type": if agents {"fetch_agents_request"}else{"fetch_workspaces_request"},
+            "page":{"limit":200},"subscribe":{"subscriptionId":if agents {"aihub-agents"}else{"aihub-workspaces"}}});
+        if agents {
+            req["filter"] = json!({"includeArchived":true,"excludeSubagents":true});
+        }
+        let mut cursors = HashSet::new();
+        loop {
+            let page = self.client.rpc(req.clone()).await?;
+            {
+                let mut cache = self.cache.borrow_mut();
+                for entry in page["entries"].as_array().ok_or(PROTOCOL)? {
+                    if agents {
+                        cache.snapshot(&entry["agent"]);
+                    } else {
+                        cache.group(entry);
+                    }
+                }
+            }
+            if page["pageInfo"]["hasMore"] != true {
+                return Ok(());
+            }
+            let next = required(&page["pageInfo"]["nextCursor"])?;
+            if !cursors.insert(next.to_owned()) || cursors.len() > 100 {
+                return Err(PROTOCOL.into());
+            }
+            req["page"]["cursor"] = next.into();
+            // The first page subscribed the entire query, not just its page.
+            req.as_object_mut().unwrap().remove("subscribe");
+        }
+    }
+    async fn projects(&self) -> Res<()> {
+        if self.features["projectList"] == true {
+            let r = self
+                .client
+                .rpc(json!({"type":"project.list.request"}))
+                .await?;
+            let mut c = self.cache.borrow_mut();
+            for p in values(&r["projects"]) {
+                c.project(p)
+            }
+        }
+        Ok(())
+    }
+    async fn load_providers(&self) -> Res<()> {
+        let reply = self
+            .client
+            .rpc(json!({"type":"get_providers_snapshot_request"}))
+            .await?;
+        self.cache.borrow_mut().providers = providers(&reply["entries"]);
+        Ok(())
+    }
+    async fn load(&self) -> Res<()> {
+        let _guard = self.init.lock().await;
+        if self.cache.borrow().ready {
+            return Ok(());
+        }
+        // Run independent directory reads together. Keep subscriptions on this
+        // connection so searches and ordinary UI refreshes are entirely local.
+        tokio::try_join!(
+            self.directory(true),
+            self.directory(false),
+            self.projects(),
+            self.load_providers()
+        )?;
+        self.cache.borrow_mut().ready = true;
+        Ok(())
+    }
+    pub(crate) async fn request(&self, action: &str, o: V) -> Res<V> {
+        match action {
+            "state" => {
+                self.load().await?;
+                let mut state = self.cache.borrow().state(text(&o["query"]));
+                state["agentProfiles"] = json!(self.features["agentProfiles"] == true);
+                Ok(state)
+            }
+            "stats" => {
+                self.load().await?;
+                if o["refresh"] == true {
+                    self.client
+                        .rpc(json!({"type":"refresh_providers_snapshot_request"}))
+                        .await?;
+                    if o["automatic"] != true {
+                        self.load_providers().await?;
+                    }
+                }
+                Ok(json!({"providers":self.cache.borrow().providers}))
+            }
+            "taskList" => Ok(json!({"tasks":[],"team":"","temporary":[]})),
+            "schedule" => self.schedule(&o).await,
+            "agentList" | "agentSave" | "agentDelete" => self.profiles(action, &o).await,
+            "addDirectory" | "pickDirectory" => {
+                let cwd = required(&o["path"]).or_else(|_| required(&o["cwd"]))?;
+                let path = if self.features["projectAdd"] == true {
+                    let result = self
+                        .client
+                        .rpc(json!({"type":"project.add.request","cwd":cwd}))
+                        .await?;
+                    self.cache.borrow_mut().project(&result["project"]);
+                    required(&result["project"]["projectRootPath"])?.to_owned()
+                } else {
+                    let result = self
+                        .client
+                        .rpc(json!({"type":"open_project_request","cwd":cwd}))
+                        .await?;
+                    self.cache.borrow_mut().group(&result["workspace"]);
+                    required(&result["workspace"]["workspaceDirectory"])?.to_owned()
+                };
+                self.changed();
+                Ok(json!({"path":path}))
+            }
+            "workspaceArchives" | "restoreWorkspace" => {
+                if action == "restoreWorkspace" {
+                    self.client
+                        .rpc(json!({"type":"workspace.recovery.restore.request",
+                        "workspaceId":required(&o["workspaceId"])?}))
+                        .await?;
+                    self.changed();
+                }
+                self.client
+                    .rpc(json!({"type":"workspace.archive.list.request","limit":200}))
+                    .await
+            }
+            "create" => self.create(&o).await,
+            "history" => self.history(required(&o["id"])?, &o).await,
+            "approve" | "answer" => self.respond(action, required(&o["id"])?, &o).await,
+            "update" | "send" | "delete" | "cancel" | "markRead" => {
+                self.session_action(action, required(&o["id"])?, &o).await
+            }
+            _ => Err(UNSUPPORTED.into()),
+        }
+    }
+
+    pub(super) fn event(&self, message: &V) {
+        let p = &message["payload"];
+        let id = text(&p["agentId"]);
+        let kind = text(&message["type"]);
+        match kind {
+            "status" if p["status"] == "daemon_config_changed" => {
+                self.client.emit(json!({"type":"agents"}));
+                return;
+            }
+            "agent_stream" | "agent_permission_request" | "agent_permission_resolved" => {
+                self.stream(kind, id, p);
+                return;
+            }
+            _ => {}
+        }
+        let mut c = self.cache.borrow_mut();
+        match kind {
+            "agent_update" if p["kind"] == "remove" => c.remove(id),
+            "agent_update" => c.snapshot(&p["agent"]),
+            "agent_status" => c.snapshot(&p["info"]),
+            "agent_deleted" => c.remove(id),
+            "agent_archived" => {
+                if let Some(row) = c.sessions.get_mut(id) {
+                    row["archived"] = true.into()
+                }
+            }
+            "workspace_update" if p["kind"] == "remove" => {
+                c.groups.remove(text(&p["id"]));
+                c.project(&p["emptyProject"]);
+                c.projects.remove(text(&p["removedProjectId"]));
+            }
+            "workspace_update" => c.group(&p["workspace"]),
+            "project.update" if p["kind"] == "remove" => {
+                c.projects.remove(text(&p["projectId"]));
+            }
+            "project.update" => c.project(&p["project"]),
+            "providers_snapshot_update" => {
+                let next = providers(&p["entries"]);
+                if c.providers == next {
+                    return;
+                }
+                let refresh_profiles = c.profile_providers.iter().any(|id| {
+                    c.providers.iter().find(|p| p["id"] == *id)
+                        != next.iter().find(|p| p["id"] == *id)
+                });
+                c.providers = next;
+                if refresh_profiles {
+                    self.client.emit(json!({"type":"agents"}));
+                }
+            }
+            _ => return,
+        }
+        drop(c);
+        self.changed()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hosts::Inner;
+    use std::rc::Rc;
+
+    #[test]
+    fn empty_projects_and_multiple_workspaces_share_one_directory() {
+        let mut c = Cache::default();
+        c.project(&json!({"projectId":"project","projectRootPath":"/repo"}));
+        c.project(&json!({"projectId":"empty","projectRootPath":"/empty"}));
+        for id in ["w1", "w2"] {
+            c.group(&json!({"id":id,"workspaceDirectory":"/repo","name":id}));
+        }
+        c.snapshot(
+            &json!({"id":"s","title":"Phone","workspaceId":"w2","cwd":"/repo","provider":"codex"}),
+        );
+        let state = c.state("phone");
+        assert_eq!(state["directories"], json!(["/empty", "/repo"]));
+        assert_eq!(values(&state["groups"]).len(), 2);
+        assert_eq!(state["sessions"][0]["groupId"], "w2");
+        assert!(values(&c.state("other")["sessions"]).is_empty());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn history_pages_keep_projection_and_unread_position() {
+        let (outgoing, mut wire) = tokio::sync::mpsc::channel(8);
+        let client = Client(Rc::new(Inner {
+            id: "test".into(),
+            info: json!({"features":{}}),
+            outgoing,
+            replies: Default::default(),
+        }));
+        let adapter = Adapter::new(client.clone());
+        let agent = json!({"id":"s","title":"Test","provider":"codex","requiresAttention":true});
+        adapter.cache.borrow_mut().snapshot(&agent);
+        let request = async {
+            adapter
+                .request("update", json!({"id":"s","draft":"draft","pinned":true}))
+                .await
+                .unwrap();
+            let opts = json!({"id":"s","limit":1});
+            let page = adapter.request("history", opts).await.unwrap();
+            assert_eq!(page["messages"][0]["seq"], 2);
+            assert_eq!(page["session"]["unread"], 2);
+            assert_eq!(page["session"]["draft"], "draft");
+            assert_eq!(page["session"]["pinned"], true);
+            let older = adapter
+                .request("history", json!({"id":"s","before":2,"limit":1}))
+                .await
+                .unwrap();
+            assert_eq!(older["session"]["unread"], 2);
+            assert_eq!(older["messages"][0]["seq"], 1);
+            adapter
+                .request("markRead", json!({"id":"s","through":1}))
+                .await
+                .unwrap();
+            assert_eq!(adapter.cache.borrow().sessions["s"]["unread"], 2);
+            adapter
+                .request("markRead", json!({"id":"s","through":2}))
+                .await
+                .unwrap();
+            assert_eq!(adapter.cache.borrow().sessions["s"]["unread"], 0);
+        };
+        let server = async {
+            for (seq, role) in [(2, "assistant_message"), (1, "user_message")] {
+                let q = wire.recv().await.unwrap();
+                assert_eq!(q["type"], "fetch_agent_timeline_request");
+                if seq == 1 {
+                    assert_eq!(q["cursor"], json!({"epoch":"e","seq":2}));
+                }
+                client.receive(&adapter,json!({"type":"fetch_agent_timeline_response","payload":{
+                    "agent":agent,"requestId":q["requestId"],"epoch":"e","hasOlder":seq==2,
+                    "entries":[{"seqStart":seq,"seqEnd":if seq==2{9}else{1},"item":{"type":role,"text":"example"}}]}}));
+            }
+            let q = wire.recv().await.unwrap();
+            assert_eq!(q["type"], "clear_agent_attention");
+            client.receive(&adapter,json!({"type":"clear_agent_attention_response","payload":{"requestId":q["requestId"]}}));
+        };
+        tokio::join!(request, server);
+    }
+}

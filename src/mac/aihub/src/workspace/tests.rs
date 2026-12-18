@@ -1,0 +1,658 @@
+use super::*;
+use std::os::unix::fs::{symlink, PermissionsExt};
+
+struct Profile(PathBuf);
+impl Profile {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!("lt-aihub-test-{}", new_id()));
+        DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        Self(fs::canonicalize(dir).unwrap())
+    }
+    fn path(&self) -> &str {
+        self.0.to_str().unwrap()
+    }
+}
+impl Drop for Profile {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn migrates_live_legacy_wal_and_recovers_only_the_copy() {
+    let root = Profile::new();
+    let ai = root.0.join("ai");
+    fs::create_dir(&ai).unwrap();
+    let old = rusqlite::Connection::open(ai.join("workspace.sqlite3")).unwrap();
+    old.execute_batch("
+        PRAGMA journal_mode=WAL;
+        PRAGMA wal_autocheckpoint=0;
+        CREATE TABLE directories(path TEXT PRIMARY KEY);
+        INSERT INTO directories VALUES('/project');
+        CREATE TABLE sessions(id TEXT PRIMARY KEY,title TEXT, groupId TEXT,pinned INTEGER, archived INTEGER,
+            provider TEXT,cwd TEXT,model TEXT,effort TEXT,mode TEXT,updated REAL,status TEXT,draft TEXT,
+            used INTEGER,size INTEGER,nativeId TEXT,resumable INTEGER);
+        INSERT INTO sessions VALUES('a','Title',NULL,1,0,'codex','/project','model','high',
+            'danger-full-access',30.25,'running','draft',1,2,'native',1);
+        CREATE TABLE messages(seq INTEGER PRIMARY KEY AUTOINCREMENT,sessionId TEXT,role TEXT,text TEXT);
+        INSERT INTO messages VALUES(3,'a','user','question'),(7,'a','assistant','first reply'),
+            (8,'a','user','another question'),(11,'a','assistant','partial');
+        CREATE TABLE agent_tasks(id TEXT PRIMARY KEY,turnSeq INTEGER,agentId TEXT,snapshot TEXT,
+            created REAL,started REAL,ended REAL,reason TEXT);
+        INSERT INTO agent_tasks VALUES('task',1,'agent','{}',27,28,NULL,NULL);
+    ").unwrap();
+    assert!(ai.join("workspace.sqlite3-wal").metadata().unwrap().len() > 0);
+    let target = root.0.join("aihub");
+    let path = target.to_str().unwrap();
+    let store = Store::open(path).unwrap();
+    let s = store.session("a").unwrap();
+    assert_eq!(store.pin_order("local").unwrap(), ["a"]);
+    assert_eq!(s["status"], "interrupted");
+    assert_eq!(s["pinned"], true);
+    assert_eq!(s["draft"], "draft");
+    let task = store
+        .run("SELECT * FROM agent_tasks", [])
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(task["reason"], "interrupted");
+    assert_eq!(task["conversation"], "task");
+    let page = store.history("a", i64::MAX, 3).unwrap();
+    assert_eq!(page["more"], true);
+    assert!(page["session"].get("nativeId").is_none());
+    assert_eq!(page["messages"][0]["forkable"], 1);
+    assert!(page["messages"][2].get("forkable").is_none());
+    assert!(store.branch_point("a", 11).is_err());
+    let branch = store
+        .branch(&json!({"id":"a","seq":7,"title":"copy"}))
+        .unwrap();
+    assert_eq!(branch["resetAccess"], true);
+    let id = branch["id"].as_str().unwrap();
+    let copy = store.session(id).unwrap();
+    assert_eq!(copy["mode"], "");
+    assert_eq!(copy["effort"], "high");
+    let seq = copy["forkSeq"].as_i64().unwrap();
+    let history = store.branch_history(id, seq).unwrap();
+    assert!(history.contains("first reply") && !history.contains("another question"));
+    assert!(store.branch_point(id, seq).is_ok());
+    assert_eq!(
+        old.query_row("SELECT status FROM sessions", [], |r| r.get::<_, String>(0))
+            .unwrap(),
+        "running"
+    );
+    drop(store);
+    old.execute_batch("DELETE FROM messages").unwrap();
+    let fresh = Store::open(path).unwrap();
+    assert_eq!(fresh.sessions("first reply").unwrap().len(), 2);
+}
+
+#[test]
+fn pin_moves_are_durable_and_independent_of_group_activity() {
+    let root = Profile::new();
+    let db = Store::open(root.path()).unwrap();
+    db.run("INSERT INTO directories VALUES(?)", [root.path()])
+        .unwrap();
+    for (id, updated) in [("a", 10), ("b", 30), ("c", 20)] {
+        db.run("INSERT INTO sessions(id,title,provider,cwd,model,effort,mode,updated) VALUES(?,?,'codex',?,'','','',?)",params![id,id,root.path(),updated]).unwrap();
+        db.run("UPDATE sessions SET pinned=1 WHERE id=?", [id])
+            .unwrap();
+        db.remote_pin("laptop", id, true).unwrap();
+    }
+    let order = |db: &Store| db.pin_order("local").unwrap();
+    assert_eq!(order(&db), ["c", "b", "a"]);
+    db.move_pin("local", &json!({"id":"a","target":"c","after":false}))
+        .unwrap();
+    assert_eq!(order(&db), ["a", "c", "b"]);
+    db.move_pin("local", &json!({"id":"c","target":"b","after":true}))
+        .unwrap();
+    assert_eq!(order(&db), ["a", "b", "c"]);
+    assert!(db
+        .move_pin("local", &json!({"id":"a","target":"a","after":false}))
+        .is_err());
+    assert!(db
+        .move_pin("local", &json!({"id":"a","target":"gone","after":false}))
+        .is_err());
+    drop(db);
+    let db = Store::open(root.path()).unwrap();
+    assert_eq!(order(&db), ["a", "b", "c"]);
+    let rows = db.sessions("").unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|r| r["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["b", "c", "a"]
+    );
+    db.run("UPDATE sessions SET updated=50,pinned=1 WHERE id='c'", [])
+        .unwrap();
+    assert_eq!(db.sessions("").unwrap()[0]["id"], "c");
+    assert_eq!(order(&db), ["a", "b", "c"]);
+    db.run("UPDATE sessions SET pinned=0 WHERE id='b'", [])
+        .unwrap();
+    db.run("DELETE FROM sessions WHERE id='a'", []).unwrap();
+    assert_eq!(order(&db), ["c"]);
+    assert_eq!(db.pin_order("laptop").unwrap(), ["c", "b", "a"]);
+}
+
+#[test]
+fn store_rolls_back_incomplete_turns_and_pages_by_bytes() {
+    let root = Profile::new();
+    let db = Store::open(root.path()).unwrap();
+    db.run("INSERT INTO directories VALUES(?)", [root.path()])
+        .unwrap();
+    db.run("INSERT INTO sessions(id,title,provider,cwd,model,effort,mode,updated) VALUES('a','title','codex',?,'','','',1)",[root.path()]).unwrap();
+    let text = "x".repeat(MESSAGE_BYTES);
+    let seq = db.append("a", "user", &text, Some(1.125)).unwrap();
+    let next = db.append("a", "assistant", &text, Some(2.25)).unwrap();
+    let result: Res<()> = db.transaction(|| {
+        db.append("a", "user", "rolled back", None)?;
+        db.append("missing", "user", "no parent", None)?;
+        Ok(())
+    });
+    assert!(result.is_err());
+    let latest = db.history("a", i64::MAX, 100).unwrap();
+    assert_eq!(latest["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(latest["messages"][0]["seq"], next);
+    assert_eq!(latest["more"], true);
+    let first = db.history("a", next, 100).unwrap();
+    assert_eq!(first["messages"][0]["seq"], seq);
+    assert_eq!(first["messages"][0]["sentAt"], 1.125);
+    assert_eq!(first["more"], false);
+}
+
+#[test]
+fn rejects_linked_storage_without_touching_the_target() {
+    let root = Profile::new();
+    let target = root.0.join("outside");
+    let alias = root.0.join("link");
+    fs::create_dir(&target).unwrap();
+    symlink(&target, &alias).unwrap();
+    assert!(Store::open(alias.to_str().unwrap()).is_err());
+    assert!(Store::open(&format!("{}/", alias.display())).is_err());
+    assert!(!target.join("workspace.sqlite3").exists());
+    let file = root.0.join("other");
+    fs::write(&file, b"unchanged").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
+    let db = root.0.join("workspace.sqlite3");
+    symlink(&file, &db).unwrap();
+    assert!(Store::open(root.path()).is_err());
+    fs::remove_file(&db).unwrap();
+    fs::hard_link(&file, &db).unwrap();
+    assert!(Store::open(root.path()).is_err());
+    assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o640);
+    assert_eq!(fs::read(file).unwrap(), b"unchanged");
+}
+
+#[test]
+fn memory_uses_explicit_references_and_preserves_untracked_notes() {
+    let root = Profile::new();
+    let store = Store::open(root.path()).unwrap();
+    let memory = Memory::new(root.path(), store.clone());
+    memory.ensure().unwrap();
+    let index = root.0.join("Agents.md");
+    fs::write(&index, "Heading\r\npreference\r\n").unwrap();
+    assert!(memory
+        .save("[Preferences](memory/prefs.md)\r\nnote secret", "note")
+        .unwrap());
+    assert!(!memory
+        .save("[Preferences](memory/prefs.md)\nnote secret", "note")
+        .unwrap());
+    assert!(memory.save("preference", "forget").unwrap());
+    assert!(fs::read_to_string(&index)
+        .unwrap()
+        .starts_with("Heading\r\n[Preferences]"));
+    let prompt = memory.prompt("question", None).unwrap();
+    assert!(!prompt.instructions.contains("[Preferences]"));
+    assert!(!prompt.blocks(false, false)[0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("note secret"));
+    let explicit = memory.prompt("read @memory/prefs.md", None).unwrap();
+    assert!(explicit.blocks(true, false)[0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("note secret"));
+    let note = root.0.join("memory/prefs.md");
+    fs::rename(&note, root.0.join("previous")).unwrap();
+    fs::write(&note, "different file").unwrap();
+    fs::write(&index, "index changed").unwrap();
+    memory.prompt("", None).unwrap();
+    assert_eq!(fs::read_to_string(&note).unwrap(), "different file");
+    assert!(memory
+        .save("[Preferences](memory/prefs.md)\nnew text", "note")
+        .is_err());
+    fs::write(&index, "[Preferences](memory/prefs.md)").unwrap();
+    memory.prompt("", None).unwrap();
+    fs::remove_file(index).unwrap();
+    let tree = memory.tree().unwrap();
+    assert_eq!(tree["children"], json!(["prefs.md"]));
+    assert_eq!(tree["linked"], json!([]));
+    assert!(store
+        .run("SELECT * FROM memory_refs", [])
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn memory_rejects_linked_notes_and_path_escape() {
+    let root = Profile::new();
+    let memory = Memory::new(root.path(), Store::open(root.path()).unwrap());
+    memory.ensure().unwrap();
+    assert!(memory.save("[Foo](memory/x.md)", "memory").unwrap());
+    let outside = root.0.join("outside");
+    let note = root.0.join("memory/x.md");
+    fs::write(&outside, "not a note").unwrap();
+    symlink(&outside, &note).unwrap();
+    assert!(memory.prompt("@memory/x.md", None).is_err());
+    assert!(memory.document("memory/../outside", true).is_err());
+    assert!(memory.document("memory/x.md", true).is_err());
+    fs::remove_file(&note).unwrap();
+    fs::hard_link(&outside, &note).unwrap();
+    assert!(memory.document("memory/x.md", true).is_err());
+    assert!(memory.save("[Foo](memory/x.md)\nappend", "note").is_err());
+    assert_eq!(fs::read_to_string(outside).unwrap(), "not a note");
+}
+
+#[test]
+fn only_one_process_can_open_or_recover_the_profile() {
+    let root = Profile::new();
+    let store = Store::open(root.path()).unwrap();
+    let query = || {
+        std::process::Command::new("/usr/bin/sqlite3")
+            .args(["-batch", "-init", "/dev/null"])
+            .arg(root.0.join("workspace.sqlite3"))
+            .arg("SELECT count(*) FROM sessions")
+            .output()
+            .unwrap()
+    };
+    let second = query();
+    assert!(
+        String::from_utf8_lossy(&second.stderr).contains("locked"),
+        "{:?}",
+        second
+    );
+    assert!(!second.status.success(), "database lock was released early");
+    drop(store);
+    assert!(query().status.success());
+}
+
+fn insert_session(ws: &Workspace, root: &Profile) {
+    ws.store
+        .run("INSERT INTO directories VALUES(?)", [root.path()])
+        .unwrap();
+    ws.store.run("INSERT INTO sessions(id,title,provider,cwd,model,effort,mode,updated) VALUES('a','Title','codex',?,'','','',1)",[root.path()]).unwrap();
+}
+
+#[test]
+fn paired_settings_are_scoped_to_an_idle_parent_and_shared() {
+    let root = Profile::new();
+    let ws = Workspace::new(root.path()).unwrap();
+    insert_session(&ws, &root);
+    let mut editor = crate::subscribe();
+    let mut phone = crate::subscribe();
+    for (field, value) in [
+        ("model", "a'quoted"),
+        ("effort", "high"),
+        ("mode", "read-only"),
+    ] {
+        ws.set_remote_option("a", field, value).unwrap();
+        assert_eq!(ws.store.session("a").unwrap()[field], value);
+        assert_eq!(editor.try_recv().unwrap()["type"], "state");
+        assert_eq!(phone.try_recv().unwrap()["type"], "state");
+    }
+    assert!(ws
+        .set_remote_option("a", "model=?,mode='x' WHERE id=? --", "")
+        .is_err());
+    assert!(ws.set_remote_option("a", "provider", "dsh").is_err());
+    assert!(ws.set_remote_option("a", "model", "bad\nmodel").is_err());
+    assert!(ws
+        .set_remote_option("a", "model", &"x".repeat(257))
+        .is_err());
+    for status in ["queued", "running", "waiting"] {
+        ws.store
+            .run("UPDATE sessions SET status=?", [status])
+            .unwrap();
+        assert_eq!(
+            ws.set_remote_option("a", "mode", "full-access")
+                .unwrap_err(),
+            BUSY
+        );
+    }
+    ws.store.run("INSERT INTO sessions(id,title,provider,cwd,model,effort,mode,updated,parentId) VALUES('b','Child','codex',?,'','','',2,'a')",[root.path()]).unwrap();
+    assert_eq!(
+        ws.set_remote_option("b", "mode", "full-access")
+            .unwrap_err(),
+        DENIED
+    );
+    assert_eq!(ws.store.session("a").unwrap()["mode"], "read-only");
+    assert!(editor.try_recv().is_err() && phone.try_recv().is_err());
+}
+
+#[test]
+fn shared_stream_and_permissions_stay_consistent_through_completion() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    tokio::task::LocalSet::new().block_on(&runtime,async {
+        let root=Profile::new();
+        let mut ws=Workspace::new(root.path()).unwrap();
+        insert_session(&ws,&root);
+        let mut editor=crate::subscribe();
+        let mut phone=crate::subscribe();
+        let seq=ws.store.append("a","user","start",Some(1.)).unwrap();
+        ws.turns.insert("a".into(),Turn::new(seq,&[],false));
+        assert_eq!(ws.set_remote_option("a","model","changed").unwrap_err(),BUSY);
+        for text in ["正文", " 🍎"] {
+            ws.receive("a",json!({"type":"delta","role":"assistant","text":text}));
+        }
+        ws.receive("a",json!({"type":"questionMessage","question":{"id":"follow","message":true,"kind":"question","blocking":false}}));
+        ws.receive("a",json!({"type":"permission","permission":{"id":"approval","blocking":true}}));
+        assert_eq!(ws.pending("a").unwrap()["id"],"approval");
+        assert_eq!(ws.store.session("a").unwrap()["status"],"waiting");
+        assert_eq!(ws.resolve("a",&json!({"requestId":"follow"}),true).unwrap_err(),EXPIRED);
+        ws.receive("a",json!({"type":"resolved","requestId":"approval"}));
+        assert_eq!(ws.pending("a").unwrap()["id"],"follow");
+        assert_eq!(ws.store.session("a").unwrap()["status"],"running");
+        ws.receive("a",json!({"type":"done","status":"idle","reply":{"model":"example","mode":"read-only","effort":"low"}}));
+        let page=ws.store.history("a",i64::MAX,100).unwrap();
+        let last=&page["messages"][1];
+        assert_eq!(last["text"],"正文 🍎");
+        assert_eq!(last["forkable"],1);
+        assert_eq!(last["seq"],page["session"]["unread"]);
+        let mut cards=Vec::new();
+        let mut done=0;
+        while let Ok(event)=editor.try_recv(){
+            assert_eq!(event,phone.try_recv().unwrap());
+            if event["type"]=="permission" {cards.push(event["permission"]["id"].clone());}
+            if event["type"]=="done" {
+                done+=1;
+                assert_eq!(event["permission"]["id"],"follow");
+                assert_eq!(event["timing"]["seq"],last["seq"]);
+                assert_eq!(event["timing"]["sentAt"],last["sentAt"]);
+                assert_eq!(event["timing"]["elapsed"],last["elapsed"]);
+                assert_eq!(event["forkableSeq"],last["seq"]);
+            }
+        }
+        assert_eq!(done,1);
+        assert_eq!(cards,["follow","approval","follow"]);
+        assert!(phone.try_recv().is_err());
+        ws.request("markRead",json!({"id":"a","through":seq})).unwrap();
+        assert_eq!(ws.store.session("a").unwrap()["unread"],last["seq"]);
+        ws.request("markRead",json!({"id":"a","through":last["seq"]})).unwrap();
+        assert_eq!(ws.store.session("a").unwrap()["unread"],0);
+    });
+}
+
+#[test]
+fn cached_selectors_never_expose_account_data_or_malformed_options() {
+    let prior = choices(
+        &json!({"id":"qoder","models":["auto"],"modelEfforts":{"text":["high"]},"modelLabels":{"text":"Model"},"signedIn":true,"quotas":[12],"token":"private","modes":[3]}),
+    );
+    assert_eq!(
+        prior,
+        json!({"models":["auto"],"modelEfforts":{"text":["high"]},"modelLabels":{"text":"Model"}})
+    );
+    let mut current = json!({"modelEfforts":[]});
+    merge_qoder_levels(&mut current, &prior);
+    assert_eq!(current["modelEfforts"]["text"], json!(["high"]));
+}
+
+#[test]
+fn paired_client_checks_teams_and_gets_explicit_resolution_before_next_card() {
+    let root = Profile::new();
+    let mut ws = Workspace::new(root.path()).unwrap();
+    insert_session(&ws, &root);
+    assert!(!ws.team_enabled_for(&ws.store.session("a").unwrap()));
+    assert!(ws.team_enabled_for(&json!({"id":"a"})));
+    ws.store.run("UPDATE sessions SET team='t1'", []).unwrap();
+    assert!(ws.team_enabled_for(&ws.store.session("a").unwrap()));
+    ws.turns
+        .insert("a".into(), Turn::new(1, &[json!({"id":"t1"})], false));
+    ws.store.run("UPDATE sessions SET team=''", []).unwrap();
+    assert!(ws.team_enabled_for(&ws.store.session("a").unwrap()));
+    ws.turns.remove("a");
+    assert!(!ws.team_enabled_for(&ws.store.session("a").unwrap()));
+    ws.follow_ups.insert(
+        "a".into(),
+        ["first", "second"]
+            .map(|id| json!({"id":id,"kind":"question","message":true,"fields":[]}))
+            .to_vec(),
+    );
+    let mut phone = crate::subscribe();
+    ws.request(
+        "answer",
+        json!({"id":"a","requestId":"first","decision":"cancel"}),
+    )
+    .unwrap();
+    assert_eq!(
+        *phone.try_recv().unwrap(),
+        json!({"type":"resolved","id":"a","requestId":"first","behavior":"deny"})
+    );
+    assert_eq!(phone.try_recv().unwrap()["permission"]["id"], "second");
+    assert_eq!(phone.try_recv().unwrap()["type"], "state");
+    assert_eq!(
+        ws.request(
+            "answer",
+            json!({"id":"a","requestId":"first","decision":"cancel"})
+        )
+        .unwrap_err(),
+        EXPIRED
+    );
+    assert!(phone.try_recv().is_err());
+}
+
+#[test]
+fn session_archive_clock_and_undo_membership_survive_reopening() {
+    let root = Profile::new();
+    let ws = Workspace::new(root.path()).unwrap();
+    insert_session(&ws, &root);
+    ws.store
+        .run(
+            "INSERT INTO paseo_archives VALUES('workspace',?,1,'stamp')",
+            [root.path()],
+        )
+        .unwrap();
+    ws.store
+        .run(
+            "INSERT INTO paseo_archive_members VALUES('a','workspace')",
+            [],
+        )
+        .unwrap();
+    ws.update(&json!({"id":"a","archived":true})).unwrap();
+    let saved = ws.store.session("a").unwrap();
+    assert!(saved["archivedAt"].as_f64().unwrap() > 1.0);
+    assert_eq!(saved["updated"].as_f64(), Some(1.0));
+    drop(ws);
+    let ws = Workspace::new(root.path()).unwrap();
+    assert_eq!(
+        ws.store.session("a").unwrap()["archivedAt"],
+        saved["archivedAt"]
+    );
+    ws.update(&json!({"id":"a","archived":false})).unwrap();
+    assert!(ws.store.session("a").unwrap()["archivedAt"].is_null());
+    ws.update(&json!({"id":"a","archived":true})).unwrap();
+    assert!(ws
+        .store
+        .run("SELECT * FROM paseo_archive_members", [])
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn archive_delete_cascades_only_local_conversation_records() {
+    let root = Profile::new();
+    let mut ws = Workspace::new(root.path()).unwrap();
+    insert_session(&ws, &root);
+    ws.store.run("INSERT INTO sessions(id,title,provider,cwd,model,effort,mode,updated) VALUES('b','Other','codex',?,'','','',2)",[root.path()]).unwrap();
+    ws.store
+        .run(
+            "INSERT INTO messages(sessionId,role,text) VALUES('a','user','old')",
+            [],
+        )
+        .unwrap();
+    ws.store
+        .run(
+            "INSERT INTO paseo_spaces(id,cwd,title) VALUES('workspace',?,'Test')",
+            [root.path()],
+        )
+        .unwrap();
+    ws.store
+        .run("INSERT INTO paseo_bindings VALUES('a','workspace')", [])
+        .unwrap();
+    ws.store
+        .run(
+            "INSERT INTO paseo_archives VALUES('workspace',?,0,'stamp')",
+            [root.path()],
+        )
+        .unwrap();
+    ws.store
+        .run(
+            "INSERT INTO paseo_archive_members VALUES('a','workspace')",
+            [],
+        )
+        .unwrap();
+    ws.update(&json!({"id":"a","archived":true})).unwrap();
+    ws.request("delete", json!({"id":"a"})).unwrap();
+    for table in ["paseo_bindings", "paseo_archive_members", "messages"] {
+        assert!(ws
+            .store
+            .run(&format!("SELECT * FROM {table}"), [])
+            .unwrap()
+            .is_empty());
+    }
+    assert!(ws.store.session("a").is_err());
+    assert_eq!(ws.store.session("b").unwrap()["title"], "Other");
+    assert_eq!(
+        ws.store
+            .run("SELECT * FROM paseo_archives", [])
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(ws
+        .store
+        .run("PRAGMA foreign_key_check", [])
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn schedule_suspension_restart_validation_and_conflict_checks() {
+    let root = Profile::new();
+    let mut ws = Workspace::new(root.path()).unwrap();
+    insert_session(&ws, &root);
+    let spec = json!({"target":{"type":"self","agentId":"a"},"cadence":{"type":"every","everyMs":60000},"prompt":"Review"});
+    let created = ws.schedule("create", &spec).unwrap()["schedule"].clone();
+    assert_eq!(created["target"]["type"], "agent");
+    let id = &created["id"];
+    let key = json!({"scheduleId":id});
+    let stale = json!({"scheduleId":id,"expectedUpdatedAt":created["updatedAt"]});
+    assert!(ws
+        .schedule("update", &json!({"scheduleId":id,"prompt":"  "}))
+        .is_err());
+    assert!(ws
+        .schedule(
+            "update",
+            &json!({"scheduleId":id,"cadence":{"type":"cron","expression":"61 * * * *"}})
+        )
+        .is_err());
+    assert!(ws
+        .schedule(
+            "update",
+            &json!({"scheduleId":id,"target":{"type":"agent","agentId":"moved"}})
+        )
+        .is_err());
+    assert!(ws
+        .schedule("update", &json!({"scheduleId":id,"maxRuns":0}))
+        .is_err());
+    assert!(ws
+        .schedule(
+            "update",
+            &json!({"scheduleId":id,"expiresAt":"2001-01-01T00:00:00Z"})
+        )
+        .is_err());
+    assert_eq!(
+        ws.schedule("pause", &stale).unwrap()["schedule"]["status"],
+        "paused"
+    );
+    assert_eq!(
+        ws.schedule("delete", &stale).unwrap_err(),
+        "AI_SCHEDULE_CONFLICT"
+    );
+    assert!(ws.tick(0, false).unwrap().is_none());
+    drop(ws);
+    let mut ws = Workspace::new(root.path()).unwrap();
+    assert_eq!(
+        ws.schedule("list", &V::Null).unwrap()["schedules"][0]["status"],
+        "paused"
+    );
+    ws.schedule("resume", &key).unwrap();
+    let deadline = ws.tick(0, false).unwrap().unwrap();
+    assert_eq!(ws.tick(deadline, true).unwrap(), Some(deadline + 60000));
+    assert_eq!(ws.schedule("logs", &key).unwrap()["runs"], json!([]));
+    ws.schedule("delete", &key).unwrap();
+    assert_eq!(
+        ws.schedule("inspect", &key).unwrap_err(),
+        "AI_SCHEDULE_NOT_FOUND"
+    );
+    assert!(ws.store.session("a").is_ok());
+}
+
+#[test]
+fn scheduled_turn_never_steers_or_overwrites_an_existing_turn() {
+    let root = Profile::new();
+    let mut ws = Workspace::new(root.path()).unwrap();
+    insert_session(&ws, &root);
+    let spec = json!({"target":{"type":"agent","agentId":"a"},"cadence":{"type":"every","everyMs":60000},"prompt":"Review","maxRuns":2});
+    let id = ws.schedule("create", &spec).unwrap()["schedule"]["id"].clone();
+    ws.turns.insert("a".into(), Turn::new(1, &[], false));
+    let due = ws.tick(0, false).unwrap().unwrap();
+    let second = ws.tick(due, false).unwrap().unwrap();
+    assert!(ws.turns.contains_key("a"));
+    ws.turns.remove("a");
+    ws.request("delete", json!({"id":"a"})).unwrap();
+    assert_eq!(ws.tick(second, false).unwrap(), None);
+    let task = ws.schedule("inspect", &json!({"scheduleId":id})).unwrap()["schedule"].clone();
+    assert_eq!(task["status"], "completed");
+    assert_eq!(task["runs"][1]["error"], "AI_BUSY");
+    assert_eq!(task["runs"][0]["error"], "AI_SCHEDULE_TARGET");
+    assert!(ws.turns.is_empty());
+}
+
+#[test]
+fn harness_defaults_are_local_versioned_and_snapshotted() {
+    let dir = Profile::new();
+    let store = Store::open(dir.path()).unwrap();
+    let data = json!({"revision":0,"items":{"codex":{"hidden":true,"model":"m","byModel":{"m":{"effort":"high","context":65536,"compact":48000}}}}});
+    let opts = json!({"_host":"local","model":"m"});
+    let saved = store.save_harness_settings("local", &data).unwrap();
+    assert_eq!(
+        store.save_harness_settings("local", &data).unwrap_err(),
+        "AI_DEFAULTS_CHANGED"
+    );
+    assert!(store.save_harness_settings("remote", &data).is_err());
+    assert_eq!(store.harness_settings("remote").unwrap()["revision"], 0);
+    let mut bad = data.clone();
+    bad["revision"] = 1.into();
+    bad["items"]["codex"]["byModel"]["m"]["context"] = 123.into();
+    assert!(store.save_harness_settings("local", &bad).is_err());
+    drop(store);
+    let store = Store::open(dir.path()).unwrap();
+    assert_eq!(store.harness_settings("local").unwrap(), saved);
+    assert_eq!(
+        store
+            .model_settings(&json!({"model":"m"}), "codex")
+            .unwrap(),
+        None
+    );
+    assert_eq!(store.model_settings(&opts, "dsh").unwrap(), None);
+    let snap = store.model_settings(&opts, "codex").unwrap().unwrap();
+    store
+        .save_harness_settings("local", &json!({"revision":1,"items":{}}))
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<V>(&snap).unwrap(),
+        json!({"model":"m","context":65536,"compact":48000})
+    );
+    assert_eq!(store.model_settings(&opts, "codex").unwrap(), None);
+}

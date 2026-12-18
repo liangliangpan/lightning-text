@@ -145,6 +145,10 @@ enum AIWorkspaceTest {
                     answer=dict(sessionId='demo',configOptions=[
                       dict(id='model',category='model',currentValue=models[0],options=[dict(value=x,name=x) for x in models]),
                       dict(id='effort',category='thought_level',currentValue='low',options=[dict(value=x,name=x) for x in ('low','high')])])
+                    if '--acp' not in sys.argv:
+                        answer['configOptions'].extend([
+                          dict(id='context_size',category='model_config',type='select',currentValue='64k',options=[dict(value=x) for x in ('64k','128k')]),
+                          dict(id='auto_compact',category='model_config',type='boolean',currentValue=True)])
                     if '--acp' in sys.argv:
                         if '--model' in sys.argv:
                             answer['configOptions'][0]['currentValue']=sys.argv[sys.argv.index('--model')+1]
@@ -250,6 +254,8 @@ enum AIWorkspaceTest {
                         continue
                     elif user['text']=='追加指令':
                         assert r['params']['sessionId']=='demo' and 'Continue in this session' in context['text']
+                    elif user['text']=='profile-lead':
+                        assert 'child-role' in context['text'] and 'AI Hub collaboration' not in context['text']
                     elif user['text']=='group message':
                         assert pathlib.Path.cwd().name=='notes 练习'
                     elif user['text'].startswith('hold-'):
@@ -343,6 +349,14 @@ enum AIWorkspaceTest {
                 if r['method']=='thread/start': result=dict(thread=dict(id='test'))
                 if r['method']=='turn/start':
                     print(json.dumps(dict(id=r['id'],result=dict(turn=dict(id='1')))),flush=True)
+                    import pathlib,time
+                    item=dict(type='contextCompaction',id='compact-1')
+                    def compact(method):
+                        print(json.dumps(dict(method=method,params=dict(threadId='test',turnId='1',item=item))),flush=True)
+                    compact('item/started')
+                    until=time.monotonic()+12
+                    while not pathlib.Path(__file__).with_name('compact-release').exists() and time.monotonic()<until: time.sleep(.03)
+                    compact('item/completed')
                     options=[dict(label='Blue',description='Deep blue'),dict(label='Green',description='Mint')]
                     params=dict(threadId='test',turnId='1',itemId='input',isBlocking=True,questions=[
                       dict(id='color',header='配色',question='请选择主题色',options=options,isOther=True),
@@ -392,6 +406,194 @@ enum AIWorkspaceTest {
             expect("fontOf('#prompt')===14 && fontOf('#newSession')===13", "live font settings before first turn")
             expect("elById('prompt').value.includes('selected text') && !elById('prompt').value.includes('suffix') && !elById('provider').disabled", "draft without sending")
             expect("elById('cwd').value.endsWith('/Documents/aihub') && elById('cwd').options[0].text==='default' && elById('cwd').previousElementSibling.textContent==='default' && elById('cwd').lastElementChild.value==='+'", "default directory and add directory")
+            js("""
+                window.hField=(p,k)=>document.querySelector('#harnessList [data-provider='+p+'] [data-key='+k+']')
+                window.hPick=(node,v)=>{node.value=v;node.dispatchEvent(new Event(node.tagName==='SELECT'?'change':'input'))}
+                window.hToggle=p=>document.querySelector('#harnessList [data-provider='+p+'] [role=switch]')
+                elById('harnessConfig').click()
+                """)
+            expect("elById('harnessDialog').open && elById('harnessList').children.length===4 && hToggle('dsh').checked && elById('refresh').nextElementSibling.id==='harnessConfig'", "harness controls beside usage refresh")
+            js("hToggle('qoder').click(); hPick(hField('dsh','model'),'alpha'); hPick(hField('dsh','effort'),'low')")
+            expect("hField('dsh','context') && hField('dsh','compact') && !hField('qoder','compact')", "only advertise known model controls")
+            js("hPick(hField('dsh','context'),'128k');hPick(hField('dsh','compact'),'false');hField('dsh','context').closest('details').open=true")
+            screenshot("-harnesses")
+            js("hPick(hField('dsh','model'),'beta');hPick(hField('dsh','effort'),'high');hPick(hField('codex','model'),'test-codex')")
+            expect("hField('codex','context')?.type==='number' && hField('codex','compact')?.type==='number'", "Codex token limits")
+            js("hPick(hField('codex','context'),'64000');hPick(hField('codex','compact'),'80000');elById('harnessSave').click()")
+            expect("!elById('harnessError').hidden && elById('harnessDialog').open", "reject threshold above window")
+            js("hPick(hField('codex','compact'),'48000');elById('harnessSave').click()")
+            expect("!elById('harnessDialog').open && !elById('stats').innerText.includes('Qoder') && elById('provider').querySelector('option[value=qoder]')", "hiding usage leaves model selection available")
+            js("hPick(elById('provider'),'dsh')")
+            expect("selected.model==='beta' && selected.effort==='high' && elById('effort').value==='high'", "new chat picks harness defaults")
+            js("elById('modelChoice').click(); document.querySelector('#choiceList').children[1].click()")
+            expect("selected.model==='alpha' && selected.effort==='low'", "picker applies each model's own reasoning level")
+            js("hPick(elById('effort'),'high');controls();refreshSoon()")
+            expect("selected.effort==='high' && selected.autoEffort===false","manual effort survives capability changes")
+            js("window.hDraft=elById('prompt').value;newSession();elById('prompt').value=hDraft;resizePrompt()")
+            expect("selected.model==='beta' && selected.effort==='high' && elById('prompt').value.includes('selected text')","new chat resets manual overrides")
+            js("elById('harnessConfig').click();hPick(hField('dsh','model'),'alpha')")
+            expect("hField('dsh','context').value==='128k' && hField('dsh','compact').value==='false' && hField('dsh','effort').value==='low'","remember multiple models and explicit boolean false")
+            js("elById('harnessRestore').click();elById('harnessCancel').click();elById('harnessConfig').click()")
+            expect("hField('dsh','model').value==='beta' && !hToggle('qoder').checked","cancel restores saved values")
+            js("elById('harnessRestore').click();elById('harnessSave').click()")
+            expect("!elById('harnessDialog').open && elById('stats').innerText.includes('Qoder') && !selected.model && !selected.effort","restore all harness defaults")
+            js("elById('harnessConfig').click(); document.querySelectorAll('#harnessList [role=switch]').forEach(b=>b.click());elById('harnessSave').click()")
+            expect("!elById('harnessDialog').open && !elById('stats').querySelector('.metrics') && elById('harnessConfig').offsetWidth>0 && elById('provider').options.length===4", "all usage rows hidden, configuration remains accessible")
+            js("elById('harnessConfig').click();elById('harnessRestore').click();elById('harnessSave').click()")
+            expect("!elById('harnessDialog').open && elById('stats').querySelectorAll('.metrics').length===4","restore all hidden rows")
+            js("hPick(elById('provider'),'codex')")
+            // A refused loopback connection exercises the real host registry without a running Paseo server.
+            expect("""
+                ['hubSettings','hubHosts','hubSchedules'].every(id=>{
+                  const b=elById(id)
+                  return b.offsetWidth && b.querySelector('svg') && !b.innerText.trim() && b.getAttribute('aria-label') &&
+                    b.title && b.offsetTop===elById('hubSettings').offsetTop
+                }) && elById('activeHost').innerText.trim() && elById('activeHost').classList.contains('connected')
+                """, "settings and host toolbar with the active host")
+            js("elById('hubHosts').click()")
+            expect("""
+                elById('hostDialog').open && elById('hostList').children.length===1 &&
+                document.querySelector('.hostRow.connected[data-id=local][aria-current=true] .hostLatency')?.textContent==='0 ms' &&
+                !document.querySelector('.hostRow .hostRename,.hostRow .hostDelete')
+                """, "the built-in host is local, selected and read-only")
+            js("elById('hostAdd').click()")
+            screenshot("-new-host")
+            expect("!elById('hostForm').hidden && !elById('hostPairing').hidden && elById('hostPassword').type==='password'", "add a Paseo host")
+            js("""
+                elById('hostName').value='Office Mac'
+                elById('hostAddress').value='ws://localhost:1'
+                elById('hostPassword').value='host-test-secret'
+                elById('hostSave').click()
+                """)
+            expect("""
+                elById('hostForm').hidden && !elById('hostPassword').value && !elById('hostAddress').value &&
+                elById('hostList').children.length===2 && !elById('hostList').innerText.includes('host-test-secret') &&
+                document.querySelector('.hostRow:not(.connected) .hostReconnect:not([hidden])') &&
+                document.querySelector('.hostRow:not(.connected) .hostDefault[hidden]') &&
+                !hosts.remote()
+                """, "offline host supports retry without exposing credentials or changing the default")
+            js("document.querySelector('.hostRename').focus()")
+            screenshot("-hosts")
+            js("document.querySelector('.hostRename').click()")
+            expect("!elById('hostForm').hidden && elById('hostPairing').hidden && elById('hostName').value==='Office Mac'", "rename without re-entering credentials")
+            js("elById('hostName').value='Office Mini';elById('hostSave').click()")
+            expect("elById('hostForm').hidden && elById('hostList').innerText.includes('Office Mini')", "rename a saved host")
+            js("elById('hostClose').click()")
+            expect("!elById('hostDialog').open", "close hosts")
+            js("elById('activeHost').click()")
+            expect("elById('hostDialog').open && elById('hostList').innerText.includes('Office Mini')", "reopen hosts from the active name")
+            js("document.querySelector('.hostDelete').click()")
+            expect("!elById('hostRemove').hidden && elById('hostRemove').innerText.includes('Office Mini')", "confirm which host to remove")
+            js("elById('hostSave').click()")
+            expect("elById('hostForm').hidden && elById('hostList').children.length===1 && hosts.active()==='local'", "remove the host and keep local selected")
+            // Isolate UI transitions from the live relay test in ai_paseo_test.mjs.
+            js("""
+                window.savedHostAPI=api
+                window.mockHosts={active:'local',hosts:[hosts.current(),{id:'office',name:'Office Mac',status:'connected',latencyMs:24,connected:true}]}
+                api=async (action,o={})=>{
+                  if(action==='hostList') return mockHosts
+                  if(action==='hostSwitch') {
+                    mockHosts.active=o.id
+                    return mockHosts
+                  }
+                  if(!isRemoteHost()) return savedHostAPI(action,o)
+                  if(action==='state') return {sessions:[],providers:[{id:'codex',name:'Codex',available:true,models:['remote-only'],modes:['review'],defaultChatMode:'review'}],
+                    groups:[{id:'remote',name:'Remote workspace',cwd:'/remote'}],directories:['/remote'],defaultDirectory:'/remote',agentProfiles:true}
+                  if(action==='agentList') return {agents:[],limits:{}}
+                  if(action==='schedule' && o.op==='list') return {schedules:[{id:'remote-task',name:'Remote daily',status:'paused',
+                    prompt:'check',target:{type:'new-agent',config:{provider:'codex',cwd:'/remote'}},cadence:{type:'every',everyMs:86400000}}]}
+                  if(action==='remember') return {}
+                  return savedHostAPI(action,o)
+                }
+                hosts.event(mockHosts)
+                document.querySelector('[data-id=office] .hostDefault').focus()
+                """)
+            expect("document.querySelector('[data-id=office] .hostLatency').textContent==='24 ms' && !document.querySelector('[data-id=office] .hostDefault').hidden", "connected host latency and default action")
+            js("""
+                for(const sheet of document.styleSheets) for(const rule of sheet.cssRules) {
+                  if(!rule.media) continue
+                  for(const sub of rule.cssRules) if(sub.selectorText?.includes('.hostRow:not(:hover')) {
+                    sub.selectorText=sub.selectorText.replace(':hover',':is(:hover,.testHover)')
+                  }
+                }
+                document.querySelector('[data-id=office]').classList.add('testHover')
+                """)
+            expect("getComputedStyle(document.querySelector('[data-id=office] .hostDefault')).opacity==='1'", "hover exposes the set-default action")
+            screenshot("-connected")
+            js("document.querySelector('[data-id=office] .hostDefault').click()")
+            expect("""
+                pageHost==='office' && !elById('hostDialog').open && elById('activeHost').innerText.includes('Office Mac') &&
+                elById('sessions').innerText.includes('Remote workspace') && elById('sessions').querySelectorAll('.heading').length===1 &&
+                selected.cwd==='/remote' && providers.length===1 && !elById('prompt').value &&
+                !elById('attachFiles').offsetWidth && !elById('openMemory').offsetWidth
+                ""","host switch replaces projects and keeps the local draft private")
+            js("""
+                window.blockedRemotePath=false
+                savedHostAPI('openDocument',{path:'/tmp/example.md'}).catch(e=>window.blockedRemotePath=String(e).includes('AI_HOST_UNSUPPORTED'))
+                """)
+            expect("blockedRemotePath", "remote paths are rejected by the native bridge")
+            js("""
+                elById('prompt').value='Remote draft'
+                mockHosts.hosts[1].connected=false
+                hosts.event(mockHosts)
+                """)
+            expect("pageHost==='office' && !elById('startupError').hidden && elById('prompt').disabled && !elById('sessions').children.length","disconnect blocks sending and opening local paths")
+            js("mockHosts.hosts[1].connected=true;hosts.event(mockHosts)")
+            expect("elById('startupError').hidden && elById('prompt').value==='Remote draft' && selected.cwd==='/remote'","reconnection restores only the remote draft")
+            js("elById('hubSchedules').click()")
+            expect("schedules.isOpen() && document.querySelector('.scheduleRow[data-id=remote-task]')?.innerText.includes('Remote daily')","schedules are loaded from the selected host")
+            js("elById('hubHosts').click()")
+            expect("document.querySelector('[data-id=office][aria-current=true]') && !document.querySelector('[data-id=local] .hostDefault').hidden","checkmark follows selected host")
+            js("document.querySelector('[data-id=local] .hostDefault').click()")
+            expect("pageHost==='local' && elById('prompt').value.includes('selected text') && providers.length===4 && !elById('sessions').innerText.includes('Remote workspace')","restore the local project and draft")
+            expect("schedules.isOpen() && !document.querySelector('.scheduleRow') && !elById('scheduleAdd').disabled","host switch replaces schedules even when the task page is open")
+            js("api=savedHostAPI;void hosts.refresh()")
+            expect("schedules.isOpen() && !document.querySelector('main').offsetWidth && !elById('scheduleAdd').disabled && !elById('scheduleList').children.length","schedules replace the chat and start empty")
+            js("elById('scheduleAdd').click()")
+            expect("elById('scheduleDialog').open && elById('scheduleTarget').value==='new-agent' && elById('scheduleMode').value!=='full-access'","new schedule defaults to ordinary permissions")
+            js("""
+                elById('scheduleName').value='Daily review'
+                elById('schedulePrompt').value='Review recent changes'
+                elById('scheduleEvery').value='0'
+                elById('scheduleSave').click()
+                """)
+            expect("elById('scheduleDialog').open && !elById('scheduleError').hidden","invalid frequency does not create a job")
+            js("elById('scheduleEvery').value='1440';elById('scheduleSave').click()")
+            expect("!elById('scheduleDialog').open && document.querySelector('.scheduleRow[data-status=active]')?.innerText.includes('Daily review')","create a future task on this host")
+            js("document.querySelector('.scheduleRow').click()")
+            expect("elById('scheduleDialog').open && elById('scheduleTarget').disabled && elById('schedulePrompt').value==='Review recent changes'","inspect schedule and lock target kind")
+            js("""
+                elById('scheduleName').value='Morning review'
+                elById('scheduleCadence').value='cron'
+                elById('scheduleCadence').dispatchEvent(new Event('change'))
+                elById('scheduleCron').value='0 8 15 8 *'
+                elById('scheduleTimezone').value='Asia/Shanghai'
+                elById('scheduleMaxRuns').value='3'
+                elById('scheduleSave').click()
+                """)
+            expect("!elById('scheduleDialog').open && document.querySelector('.scheduleRow')?.innerText.includes('Morning review')","save cron expression and name")
+            screenshot("-schedules")
+            js("document.querySelector('.scheduleRow').click()")
+            expect("elById('scheduleDialog').open && elById('scheduleTimezone').value==='Asia/Shanghai' && elById('scheduleMaxRuns').value==='3'","restore timezone and run limit")
+            screenshot("-schedule-edit")
+            js("elById('scheduleToggle').click()")
+            expect("!elById('scheduleDialog').open && document.querySelector('.scheduleRow[data-status=paused]')","pause task")
+            js("elById('scheduleStatus').value='active';elById('scheduleStatus').dispatchEvent(new Event('change'))")
+            expect("!document.querySelector('.scheduleRow')","filter by status")
+            js("elById('scheduleStatus').value='';elById('scheduleStatus').dispatchEvent(new Event('change'));document.querySelector('.scheduleRow').click()")
+            expect("elById('scheduleDialog').open","inspect paused task")
+            js("elById('scheduleToggle').click()")
+            expect("!elById('scheduleDialog').open && document.querySelector('.scheduleRow[data-status=active]')","resume task")
+            js("document.querySelector('.scheduleRow').click()")
+            expect("elById('scheduleDialog').open","inspect resumed task")
+            js("elById('scheduleDelete').click()")
+            expect("!elById('scheduleConfirm').hidden && elById('scheduleRemove').innerText.includes('Morning review')","delete requires explicit confirmation")
+            js("elById('scheduleCancel').click()")
+            expect("elById('scheduleDialog').open && elById('scheduleConfirm').hidden","cancel delete without closing details")
+            js("elById('scheduleDelete').click();elById('scheduleConfirm').click()")
+            expect("!elById('scheduleDialog').open && !document.querySelector('.scheduleRow')","delete schedule")
+            js("elById('scheduleClose').click()")
+            expect("!schedules.isOpen() && document.querySelector('main').offsetWidth && elById('prompt').value.includes('selected text')","back to original draft without an automatic run")
             js("elById('modelChoice').click()")
             expect("!elById('picker').hidden && document.querySelectorAll('#harnesses button').length===4 && document.querySelectorAll('#choiceList button').length>1 && [...document.querySelectorAll('#controls select')].every(o=>!o.offsetWidth)", "combined model picker with four harnesses and no native popups")
             js("document.querySelector('#harnesses [data-provider=codex]').click()")
@@ -476,7 +678,7 @@ enum AIWorkspaceTest {
             expect("modelOptions().mode==='full-access' && elById('mode').parentElement.classList.contains('elevated')","full access visibly selected")
             js("window.sampleDraft=elById('prompt').value;newSession();elById('prompt').value=window.sampleDraft;resizePrompt()")
             expect("modelOptions().mode==='full-access' && elById('mode').value==='full-access'","new chat selects Full Access")
-            expect("!elById('sessions').children.length","empty pinned area has no header or placeholder")
+            expect("!elById('sessions').querySelector('.pinned') && !Array.from(elById('sessions').querySelectorAll('.heading')).some(h=>h.textContent.includes('Pinned')) && !!elById('sessions').querySelector('.heading .addChat')","empty projects are visible without an empty pinned area")
             js("""
                 window.metric=id=>document.querySelector('#stats .metricGroup[data-provider='+id+']')
                 window.showQuota=()=>{
@@ -491,12 +693,52 @@ enum AIWorkspaceTest {
             """)
             expect("!elById('metricInfo').hidden && elById('metricInfo').textContent.includes('80% remaining · 20% used') && elById('metricInfo').textContent.includes('0% remaining · 100% used') && elById('metricInfo').textContent.includes('Resets') && !elById('metricInfo').textContent.includes('expired') && window.metric('codex').querySelectorAll('.quota').length===2", "hover reports both quota windows, reset and expiration")
             expect("elById('metricInfo').textContent.includes('121.3%') && elById('metricInfo').textContent.includes('147 MiB') && elById('metricInfo').getBoundingClientRect().bottom<=innerHeight", "local CPU and memory units, bounded tooltip")
+            expect("""
+                (() => {
+                  window.showQuota()
+                  const row=metric('codex'), name=row.querySelector('.metrics b').getBoundingClientRect()
+                  const bars=[...row.querySelectorAll('.metrics .quota')]
+                  return row.children.length===1 && bars.length===2 &&
+                    !/121.3%|MiB/.test(row.textContent) && bars.map(b=>b.textContent).join()==='5h80%,7d0%' &&
+                    bars.map(b=>b.querySelector('.track div').style.width).join()==='80%,0%' &&
+                    bars.every(b=>{
+                      const box=b.getBoundingClientRect()
+                      return box.left>name.right && box.top<name.bottom && box.bottom>name.top &&
+                        b.querySelector('.track').offsetWidth>0
+                    })
+                })()
+                ""","expanded row places both quota bars beside the name and keeps CPU and memory in the tooltip")
+            expect("metric('dsh').querySelector('.metrics .quotaWindows')?.textContent==='—' && !metric('dsh').querySelector('.track')","missing quota is distinct from an empty bar")
+            screenshot("-quota-inline")
             js("window.metric('codex').dispatchEvent(new MouseEvent('mouseleave'))")
             expect("elById('metricInfo').hidden", "hover ends on mouse leave")
             js("window.metric('dsh').focus()")
             expect("!elById('metricInfo').hidden && elById('metricInfo').textContent.includes('No quota data reported') && !elById('metricInfo').querySelector('.balance')", "focus shows unavailable quota without inventing a percentage")
             js("window.metric('dsh').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
             expect("elById('metricInfo').hidden","escape dismisses usage info")
+            js("""
+                window.showQuota()
+                window.quotaTip=elById('metricInfo').innerText
+                window.expandedHeight=elById('monitor').offsetHeight
+                elById('toggleMonitor').querySelector('span').click()
+                window.showQuota()
+                LT.ai.request('recall').then(r=>window.compactSaved=r.usageCollapsed);void 0
+                """)
+            expect("window.compactSaved && elById('toggleMonitor').getAttribute('aria-expanded')==='false' && elById('stats').classList.contains('compact') && elById('monitor').offsetHeight<expandedHeight","heading collapses usage and persists layout")
+            expect("metric('codex').textContent==='0%' && metric('codex').querySelector('svg[data-harness=codex]') && metric('dsh').textContent==='—' && metric('antigravity').textContent==='63%' && !elById('stats').querySelector('.metrics')","compact usage shows lowest remaining, never CPU, with unknown values distinct from zero")
+            expect("!elById('metricInfo').hidden && elById('metricInfo').innerText===quotaTip && elById('metricInfo').getBoundingClientRect().left>=elById('sidebar').getBoundingClientRect().right && elById('metricInfo').getBoundingClientRect().right<=innerWidth","compact and expanded usage tooltips agree")
+            screenshot("-quota-compact")
+            js("""
+                metric('codex').dispatchEvent(new MouseEvent('mouseleave'))
+                elById('toggleMonitor').focus()
+                providers.find(p=>p.id==='codex').quotas=[{label:'now',remaining:3,reset:Date.now()/1000+.85},{label:'7d',remaining:100}]
+                renderStats()
+                metric('dsh').focus()
+                """)
+            expect("!elById('metricInfo').hidden && elById('metricInfo').textContent.includes('No quota data reported') && metric('codex').textContent==='3%'","compact quota keyboard and expiring window")
+            expect("metric('codex').textContent==='100%' && Array.from(elById('stats').children).every(g=>g.scrollWidth<=g.clientWidth+1)","summary drops expired windows without polling")
+            js("elById('toggleMonitor').querySelector('svg').dispatchEvent(new MouseEvent('click',{bubbles:true}));window.showQuota();metric('codex').dispatchEvent(new MouseEvent('mouseleave'))")
+            expect("elById('toggleMonitor').getAttribute('aria-expanded')==='true' && metric('codex').querySelectorAll('.quota').length===2 && elById('metricInfo').hidden","arrow restores detailed usage")
             // Exercise an empty machine even when the test Mac has system-wide installations.
             expect("""
                 (() => {
@@ -683,6 +925,19 @@ enum AIWorkspaceTest {
             screenshot("-fonts")
             js("window.zoomKey=k=>elById('prompt').dispatchEvent(new KeyboardEvent('keydown',{key:k,metaKey:true,bubbles:true,cancelable:true}));zoomKey('+')")
             expect("fontOf('#prompt')===22.5 && LT.ai.fonts.editor===22.5 && fontOf('#sessions .row button')===19.75 && fontOf('#search')===19.25 && fontOf('.quota')===18.25", "Command-plus in composer updates global font once")
+            expect("""
+                (() => {
+                  const stats=elById('stats'), before=stats.style.width
+                  stats.style.width='175px'
+                  try {
+                    return [...stats.querySelectorAll('.metrics')].every(row=>
+                      row.scrollWidth<=row.clientWidth+1 && row.querySelector('b').getBoundingClientRect().right <
+                        row.querySelector('.quotaWindows').getBoundingClientRect().left) &&
+                      [...stats.querySelectorAll('.quota')].every(q=>q.scrollWidth<=q.clientWidth+1 &&
+                        q.querySelector('.track').offsetWidth>0)
+                  } finally { stats.style.width=before }
+                })()
+                ""","large fonts and narrow sidebar keep each remaining percentage within the row")
             js("zoomKey('-')")
             expect("fontOf('#prompt')===21.5 && fontOf('#hubSettings')===18.75 && fontOf('#newSession')===19.75", "Command-minus in composer")
             js("zoomKey('=')")
@@ -803,6 +1058,43 @@ enum AIWorkspaceTest {
             expect("!document.querySelector('#sessions .pinned') && current.id===pinID && pinRow()?.getAttribute('aria-pressed')==='false'", "unpin without navigating")
             js("pinRow().click()")
             expect("['.pinned .active','#sessions > .active'].every(s=>pinRow(s)?.getAttribute('aria-pressed')==='true') && current.id===pinID", "pin from group and sync both copies")
+            js("""
+              window.pinOrder=(selector='.pinned > .row')=>[...document.querySelectorAll('#sessions > '+selector)].map(r=>r.dataset.id)
+              window.dragPin=(from,to,stop=false)=>{
+                const rows=document.querySelectorAll('#sessions .pinned .row')
+                const fire=(type,index)=>{
+                  const title=rows[index].querySelector('button'), box=title.getBoundingClientRect()
+                  title.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:77,button:0,
+                    clientX:box.left+9,clientY:box.top+box.height/2,buttons:type==='pointerup'?0:1}))
+                }
+                fire('pointerdown',from)
+                fire('pointermove',to)
+                window.pinCue=rows[to].classList.contains(from<to?'pinAfter':'pinBefore')
+                renderSessions()
+                if(stop) window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))
+                else fire('pointerup',to)
+              }
+              window.pinFixtures=[]
+              void (async()=>{
+                const groupId=sessions.find(s=>s.id===pinID).groupId
+                for(const title of ['Earlier','Latest']) {
+                  const {id}=await api('create',{provider:'codex',cwd:current.cwd,groupId})
+                  await api('update',{id,title,pinned:true})
+                  pinFixtures.unshift(id)
+                }
+                await refresh()
+              })()
+              """)
+            expect("pinFixtures.length===2 && pinOrder().join()===[...pinFixtures,pinID].join() && pinOrder('.row').slice(0,3).join()===pinOrder().join()", "new pins lead and custom group starts newest first")
+            js("dragPin(0,2)")
+            expect("pinCue && sessions.find(s=>s.id===pinFixtures[0])?.pinRank===2 && pinOrder().join()===[pinFixtures[1],pinID,pinFixtures[0]].join() && current.id===pinID","drag pin down while refreshing without opening it")
+            expect("pinOrder('.row').slice(0,3).join()===[...pinFixtures,pinID].join()", "manual pin order does not reorder the group")
+            js("dragPin(2,0,true)")
+            expect("pinCue && !document.querySelector('.pinBefore,.movingPin,.sorting') && pinOrder()[2]===pinFixtures[0]", "Escape cancels a pin drag")
+            js("dragPin(2,0)")
+            expect("pinCue && sessions.find(s=>s.id===pinFixtures[0])?.pinRank===0 && pinOrder().join()===[...pinFixtures,pinID].join() && current.id===pinID","drag pin up and restore order after refresh")
+            js("void (async()=>{for(const id of pinFixtures) await api('delete',{id});await refresh()})()")
+            expect("pinOrder().join()===pinID && current.id===pinID","removing test pins preserves active chat")
             check(controller.pasteboard.string(forType: .string) == "selected text", "copy")
             SettingsStore.shared.mutate { $0.language = "zh-Hans"; $0.colorScheme = "Light" }
             expect("document.documentElement.lang==='zh-Hans' && !LT.theme.dark", "live language and theme")
@@ -940,13 +1232,61 @@ enum AIWorkspaceTest {
             expect("q('teamDialog').open && q('temporaryRows').querySelectorAll('input:checked').length===2 && Array.from(q('temporaryRows').querySelectorAll('select')).some(s=>s.value==='high')","remember confirmed combinations")
             js("q('teamClear').click();q('teamCancel').click();q('provider').value='dsh';q('provider').dispatchEvent(new Event('change'));q('hubSettings').click()")
             expect("q('agentSettings').open && document.querySelector('#settingsContent .primary')","agent settings")
+            js("q('manageRemote').click();api('remoteStatus',{publicOnly:true}).then(r=>window.pairingState=r.status)")
+            expect("""
+                window.pairingState==='off' && q('remoteIndicator').hidden &&
+                q('manageRemote').getAttribute('aria-pressed')==='true' && !q('remoteFolder') &&
+                q('remoteFull').checked && !q('remoteRemember').checked && q('agentSettings').innerText.includes('~/.lightning-text/aihub/') && !q('remoteForget').disabled && !q('remoteAction').disabled && !q('pairCode')
+                ""","phone sharing stays off and defaults to Full Access after explicit activation")
+            js("q('remoteFull').click()")
+            expect("!q('remoteFull').checked && !q('remoteAction').disabled && !q('pairCode')","project list does not depend on Full Access")
+            js("q('remoteRemember').click();window.forgetLabel=q('remoteForget').textContent;q('remoteForget').click()")
+            expect("q('remoteRemember').checked && !q('remoteForget').disabled && q('remoteForget').textContent!==window.forgetLabel","remember is optional and forgetting requires confirmation")
+            js("q('remoteFull').click()")
+            expect("q('remoteForget').textContent===window.forgetLabel && !q('pairCode')","changing scope cancels forget and does not start sharing")
+            js("q('manageArchives').click()")
+            expect("q('manageArchives').getAttribute('aria-pressed')==='true' && q('archiveList')?.dataset.loaded==='true' && !q('archiveList').querySelector('button')", "workspace archive opens while sharing is off")
+            js("""
+              window.realHubAPI=api; window.receivedAction=''
+              api=async (key,data) => {
+                if (key==='workspaceArchives') return {workspaces:[{workspaceId:'wks_test',archivedAt:'2026-01-01T12:00:00Z',name:'Sample',projectName:'Example'}]}
+                if (key==='deleteWorkspace' || key==='restoreWorkspace') {
+                  window.receivedAction=key+'/'+data.workspaceId
+                  return {workspaces:[]}
+                }
+                return window.realHubAPI(key,data)
+              }
+              q('manageArchives').click()
+            """)
+            expect("q('archiveList')?.innerText.includes('Sample')","archived workspace title")
+            js("q('archiveList').querySelector('button.error').click()")
+            expect("q('dialog').open && q('question').innerText.includes('Sample') && !window.receivedAction","workspace delete requires explicit confirmation")
+            js("q('dismiss').click();q('archiveList').querySelector('button:not(.error)').click()")
+            expect("window.receivedAction==='restoreWorkspace/wks_test' && !q('archiveList').querySelector('button')","restore archived workspace")
+            js("q('manageArchives').click()")
+            expect("q('archiveList')?.innerText.includes('Sample')","archive reload")
+            js("q('archiveList').querySelector('button.error').click()")
+            expect("q('dialog').open","workspace removal prompt")
+            js("q('accept').click()")
+            expect("window.receivedAction==='deleteWorkspace/wks_test' && !q('archiveList').querySelector('button')","confirmed workspace deletion")
+            js("api=window.realHubAPI;q('manageAgents').click()")
             js("document.querySelector('#settingsContent .primary').click()")
             expect("q('agentName') && q('agentPrompt').value==='' && q('agentAccess').value==='read-only'","new role defaults")
             js("q('agentName').value='Review';q('agentDesc').value='Review the patch';q('agentPrompt').value='child-role';q('agentProvider').value='dsh';q('agentProvider').dispatchEvent(new Event('change'))")
             screenshot("-edit-agent")
             js("document.querySelector('#settingsContent .primary').click()")
             expect("document.querySelector('.agentInfo')?.innerText.includes('Review')","agent registered")
-            js("q('exitSettings').click();q('useTeam').click()")
+            js("document.querySelector('.startAgent').click()")
+            expect("!current && selected.leadAgent && selected.provider==='dsh' && q('leadAgent').innerText.includes('Review')","start a chat from an agent profile")
+            js("q('prompt').value='profile-lead';q('prompt').dispatchEvent(new Event('input'));q('send').click()")
+            expect("current?.profileName==='Review' && current.status==='idle' && q('messages').querySelector('.assistant') && q('leadAgent').disabled","profile chat prompt and role snapshot")
+            js("q('newSession').click();q('leadAgent').click()")
+            expect("q('menu').innerText.includes('Review')","choose a lead agent in the composer")
+            js("q('menu').children[1].click()")
+            expect("selected.leadAgent && q('leadAgent').innerText.includes('Review')","profile preset selection")
+            js("q('leadAgent').click();q('menu').firstElementChild.click()")
+            expect("!selected.leadAgent && !q('useTeam').checked","clear lead agent independently of team")
+            js("q('useTeam').click()")
             expect("q('teamDialog').open && document.querySelector('#teamRows input')","opt in to collaboration")
             js("q('teamClear').click();q('teamRows').querySelector('input').click()")
             js("q('teamOK').click()")
@@ -999,8 +1339,17 @@ enum AIWorkspaceTest {
             expect("document.querySelectorAll('.jobCard .jobRow.idle').length===5 && !document.querySelector('.spinner')","reattached child completes once")
             js("document.querySelector('#sidebar>.splitter').dispatchEvent(new KeyboardEvent('keydown',{key:'Home'}))")
             expect("document.getElementById('sidebar').offsetWidth===202", "keyboard resizes sidebar")
+            expect("document.getElementById('hubToolbar').scrollWidth<=document.getElementById('hubToolbar').clientWidth && document.getElementById('hubSettings').offsetTop===document.getElementById('hubSchedules').offsetTop","single row of icons on the narrowest sidebar")
             js("window.q=id=>document.getElementById(id)")
             js("q('newSession').click();q('provider').value='codex';q('provider').dispatchEvent(new Event('change'));q('prompt').value='请问我两个问题';q('prompt').dispatchEvent(new Event('input'));q('send').click()")
+            expect("current?.compacting && !q('progress').hidden && q('progress').innerText.includes(t('Compacting context','正在压缩上下文')) && q('usage').classList.contains('compacting')","Codex compaction changes both progress and the context ring")
+            screenshot("-compacting")
+            js("window.compactChat=current.id;q('newSession').click()")
+            expect("!current && q('progress').hidden && !q('usage').classList.contains('compacting')","no cross-session compaction status")
+            js("void openSession(compactChat)")
+            expect("!loading && current?.id===compactChat && current.compacting && q('progress').classList.contains('compacting')","reattach to a compacting session")
+            try Data().write(to:home.appendingPathComponent("compact-release"))
+            expect("!current?.compacting && !q('progress').classList.contains('compacting') && !q('usage').classList.contains('compacting')","finished compaction clears its UI")
             expect("current?.status==='waiting' && q('permission').querySelectorAll('fieldset').length===2 && q('permission').textContent.includes('Mint') && q('permission').querySelector('.submitAnswer').disabled","Codex questions with no implicit selection")
             expect("getComputedStyle(q('modelChoice').querySelector('svg[data-harness=codex]')).fill==='rgb(0, 0, 0)'", "light Codex model trigger uses the black mark")
             js("window.askChat=current.id; q('newSession').click()")
@@ -1058,6 +1407,8 @@ enum AIWorkspaceTest {
             expect("document.querySelector('#messages .tool details[open]')?.innerText.includes('Read project files') && !document.getElementById('messages').textContent.includes('private-fixture')","expand progress without raw thoughts")
             expect("!document.querySelector('#messages .fork')", "no fork for streaming or intermediate text")
             screenshot("-stream")
+            js("document.getElementById('toggleMonitor').click()")
+            check(wait { UserDefaults.standard.bool(forKey: "aihub.usageCollapsed") }, "persist collapsed quota layout")
             controller.closeTab()
             RunLoop.main.run(until: Date().addingTimeInterval(0.85))
             check(kill(agent, 0) == 0 && kill(manager, 0) == 0 && AIWorkspace.activity != nil, "running turn survives closing last hub")
@@ -1066,6 +1417,9 @@ enum AIWorkspaceTest {
             expect("document.getElementById('title').textContent==='hold-reconnect' && document.querySelector('.spinner') && document.getElementById('messages').textContent.includes('In progress')", "reattach to running turn")
             check(controller.tabs.count == before && AIWorkspace.shared.pidForTest == manager && kill(agent, 0) == 0, "same manager and CLI")
             expect("document.getElementById('sidebar').offsetWidth===202 && paneWidths.sidebar===202", "restore sidebar width after reopening AI Hub")
+            expect("document.querySelector('#toggleMonitor[aria-expanded=false]') && document.querySelector('#stats.compact [data-harness]')", "reopening a running hub restores collapsed usage")
+            js("document.getElementById('toggleMonitor').click()")
+            check(wait { UserDefaults.standard.object(forKey: "aihub.usageCollapsed") as? Bool == false }, "persist expanded quota layout")
             js("document.querySelector('#sidebar>.splitter').dispatchEvent(new MouseEvent('dblclick'))")
             try Data().write(to: home.appendingPathComponent("hold-reconnect"))
             expect("!document.querySelector('.spinner') && document.querySelector('#messages .link') && document.querySelectorAll('article.user').length===1", "finish without replay")
@@ -1098,6 +1452,36 @@ enum AIWorkspaceTest {
             check(wait { kill(manager, 0) != 0 && kill(agent, 0) != 0 }, "last idle tab releases helper and CLI")
             controller.newPlugin(ai)
             expect("document.getElementById('newSession') && !document.getElementById('newSession').disabled && document.querySelector('#sessions .row')", "reopen idle hub")
+            expect("document.querySelector('#toggleMonitor[aria-expanded=true]') && document.querySelector('#stats:not(.compact) .metrics .quotaWindows')", "reopening after helper restart restores expanded usage")
+            js("document.getElementById('hubSettings').click();document.getElementById('manageService').click()")
+            expect("document.getElementById('keepAlive')?.disabled===false && !document.getElementById('keepAlive').checked","service is opt-in")
+            expect("document.querySelectorAll('.sleepPolicy input[type=radio]').length===4 && document.querySelector('.sleepPolicy input:checked')?.value==='off' && $('acOnly').checked && $('acOnly').disabled","automatic sleep prevention defaults off, AC only")
+            js("document.querySelector('.sleepPolicy input[value=tasks]').click()")
+            expect("!document.querySelector('.sleepPolicy').disabled && !$('acOnly').disabled && $('sleepStatus').dataset.state==='idle'","task-only policy waits for work")
+            js("$('acOnly').click()")
+            expect("!document.querySelector('.sleepPolicy').disabled && !$('acOnly').checked","allow battery use explicitly")
+            js("document.querySelector('.sleepPolicy input[value=always]').click()")
+            expect("!document.querySelector('.sleepPolicy').disabled && $('sleepStatus').dataset.state==='active' && !$('keepAlive').checked","idle sleep assertion is independent of service lifetime")
+            screenshot("-service")
+            js("document.getElementById('keepAlive').click()")
+            expect("!document.getElementById('keepAlive').disabled && document.getElementById('keepAlive').checked","enable background service")
+            let persistent = AIWorkspace.shared.pidForTest
+            controller.closeTab()
+            check(wait { AIWorkspace.shared.pidForTest == 0 }, "idle editor disconnects from persistent helper")
+            let until = Date().addingTimeInterval(1)
+            _ = wait { Date() > until }
+            check(persistent > 0 && kill(persistent, 0) == 0, "background service survives last idle tab")
+            controller.newPlugin(ai)
+            expect("document.getElementById('newSession') && !document.getElementById('newSession').disabled && document.querySelector('#sessions .row')", "reconnect to background service")
+            check(AIWorkspace.shared.pidForTest == persistent, "keep-alive reuses same process")
+            js("document.getElementById('hubSettings').click();document.getElementById('manageService').click()")
+            expect("document.getElementById('keepAlive')?.checked && !document.getElementById('keepAlive').disabled","service preference survived closing the page")
+            expect("document.querySelector('.sleepPolicy input:checked')?.value==='always' && !$('acOnly').checked && $('sleepStatus').dataset.state==='active'","reconnect to same sleep policy")
+            js("document.querySelector('.sleepPolicy input[value=off]').click()")
+            expect("!document.querySelector('.sleepPolicy').disabled && $('acOnly').disabled && $('sleepStatus').dataset.state==='idle' && $('keepAlive').checked","release sleep assertion without stopping service")
+            js("document.getElementById('keepAlive').click()")
+            expect("!document.getElementById('keepAlive').disabled && !document.getElementById('keepAlive').checked","restore idle shutdown")
+            js("document.getElementById('exitSettings').click()")
             let finishing = beginHold("hold-unseen")
             js("void change(current,{pinned:true})")
             expect("document.querySelectorAll('#sessions .active .spinner').length===2", "both pinned and workspace rows show progress")

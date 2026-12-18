@@ -37,6 +37,22 @@ final class AIWorkspace {
                                                name: NSApplication.willTerminateNotification, object: nil)
     }
 
+    // A single off-main check after restoring the windows. A normal launch
+    // does not open SQLite or start a helper just to read this preference.
+    static func resumeIfRequested() {
+        let file = PluginLibrary.shared.directory.deletingLastPathComponent()
+            .appendingPathComponent("aihub/keep-alive.enabled")
+        DispatchQueue.global(qos: .utility).async {
+            guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey]),
+                  values.isRegularFile == true, values.isSymbolicLink != true, values.fileSize == 0 else { return }
+            DispatchQueue.main.async {
+                guard PluginLibrary.shared.enabled(PluginLibrary.aiID)?.isAI == true,
+                      shared.service == nil else { return }
+                shared.request("serviceSettings", [:]) { _, _ in }
+            }
+        }
+    }
+
     @objc private func pluginsChanged() {
         if PluginLibrary.shared.enabled(PluginLibrary.aiID)?.isAI != true { stop() }
     }
@@ -100,6 +116,7 @@ final class AIWorkspace {
                 let ids = self.running
                 self.stop()
                 for id in ids { self.broadcast(["type": "done", "id": id, "status": "interrupted"]) }
+                self.broadcast(["type": "serviceClosed"])
             }
         }
     }
@@ -134,7 +151,7 @@ final class AIWorkspace {
             replies.removeValue(forKey: key)?(packet["result"] as? Object, packet["error"] as? String)
             if replies.isEmpty { releaseIfUnused() }
         } else if let event = packet["event"] as? Object {
-            if let id = event["id"] as? String {
+            if event["_host"] == nil, let id = event["id"] as? String {
                 switch event["type"] as? String {
                 case "task": running.insert(id); updateActivity()
                 case "permission": waiting.insert(id); updateActivity()
@@ -180,13 +197,27 @@ final class AIWorkspace {
         fields.removeValue(forKey: "project")
         let text = options["text"] as? String ?? ""
         guard text.utf8.count <= 2 << 20 else { reply(nil, "REQUEST_TOO_LARGE"); return }
+        let remote = (fields["_host"] as? String ?? "local") != "local"
+        if !remote && action == "addDirectory" { reply(nil, "PERMISSION_DENIED"); return }
+        if remote {
+            // Never resolve a remote workspace path against this Mac.
+            switch action {
+            case "movePin", "harnessSettings", "schedule", "state", "stats", "create", "history", "markRead", "send", "cancel", "approve", "answer",
+                 "update", "delete", "addDirectory", "workspaceArchives", "restoreWorkspace", "agentList", "agentSave", "agentDelete",
+                 "copy", "insert", "export", "openWebLink": break
+            default: reply(nil, "AI_HOST_UNSUPPORTED"); return
+            }
+        }
         switch action {
-        case "agentList", "agentSave", "agentDelete", "agentLimits", "team", "agentRun", "taskList", "promoteTask",
+        case "movePin", "harnessSettings", "schedule", "hostList", "hostAdd", "hostEdit", "hostRename", "hostReconnect", "hostDelete", "hostSwitch", "addDirectory",
+             "agentList", "agentSave", "agentDelete", "agentLimits", "team", "agentRun", "taskList", "promoteTask",
+             "workspaceArchives", "restoreWorkspace", "deleteWorkspace",
+             "serviceSettings", "remoteStart", "remoteStatus", "remoteStop", "remoteForget",
              "state", "create", "fork", "history", "markRead", "send", "cancel", "approve", "answer", "update", "delete", "group", "deleteGroup", "stats", "qoderLogin", "antigravityLogin":
-            if action == "state" { fields["project"] = host.projectRoot?.path }
+            if !remote, action == "state" { fields["project"] = host.projectRoot?.path }
             request(action, fields) { value, error in
                 if value != nil, action == "qoderLogin" || action == "antigravityLogin" { self.logins.insert(action) }
-                if value != nil, let id = options["id"] as? String {
+                if !remote, value != nil, let id = options["id"] as? String {
                     if action == "send" { self.running.insert(id); self.updateActivity() }
                     if action == "answer", value?["started"] as? Bool == true { self.running.insert(id); self.updateActivity() }
                 }

@@ -8,12 +8,21 @@ cd "$(dirname "$0")/.."
 ROOT="$(cd ../.. && pwd)"
 BUILD_DIR="$ROOT/build/mac"
 CONFIG="${1:-release}"
+if ! command -v cargo >/dev/null 2>&1; then
+    echo "Building the AI Hub helper requires Rust and Cargo. See the development guide." >&2
+    exit 1
+fi
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/.build/aihub}"
+echo "==> building the native AI Hub helper"
+AI_PROFILE=dev
+if [[ "$CONFIG" == release ]]; then AI_PROFILE=release; fi
+MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --locked --manifest-path aihub/Cargo.toml --profile "$AI_PROFILE"
 APP_NAME="LightningText"
 BUNDLE_ID="com.local.lightningtext"
 OUT="$BUILD_DIR/${APP_NAME}.app"
 
 echo "==> swift build -c ${CONFIG}"
-SWIFT_BUILD=(tools/swift_tool.sh build --scratch-path "$ROOT/.build/mac" -c "$CONFIG")
+SWIFT_BUILD=(tools/swift_tool.sh build --scratch-path "${LT_SWIFT_SCRATCH:-$ROOT/.build/mac}" -c "$CONFIG")
 "${SWIFT_BUILD[@]}"
 BIN="$("${SWIFT_BUILD[@]}" --show-bin-path)"
 
@@ -60,8 +69,7 @@ cp diagram/info.plist "$DIAGRAM/Contents/Info.plist"
 python3 tools/bundle_plugins.py "$ROOT/plugins" "$OUT/Contents/Resources"
 bash tools/build_plugin_services.sh "$OUT"
 AI="$OUT/Contents/Helpers/LightningTextAI"
-tools/swift_tool.sh swiftc -swift-version 5 -Osize -whole-module-optimization -target "$(uname -m)-apple-macosx13.0" \
-    -module-name LightningTextAI ai_service/*.swift sources/lightning_text/core/ai_socket.swift -lsqlite3 -Xlinker -dead_strip -o "$AI"
+cp "$CARGO_TARGET_DIR/$CONFIG/lightning-text-ai" "$AI"
 strip -x "$AI"
 codesign -f -s - "$AI"
 ln -s LightningTextAI "$OUT/Contents/Helpers/aihub"
@@ -86,7 +94,7 @@ cat > "${OUT}/Contents/Info.plist" <<PLIST
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>1.0</string>
-    <key>CFBundleVersion</key><string>39</string>
+    <key>CFBundleVersion</key><string>40</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSAppTransportSecurity</key>

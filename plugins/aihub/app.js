@@ -1,12 +1,33 @@
 'use strict'
 
 const $ = id => document.getElementById(id)
-function api(action, options = {}) {
+// Capture the visible host at dispatch. Discard late replies, including a
+// previous connection to the same server, before they can modify the page.
+let pageHost = 'local', hostEpoch = 0, hostOnline = false, initialized = false
+let profileSupport = true
+const isRemoteHost = () => pageHost !== 'local'
+const hostDrafts = new Map()
+async function api(action, options = {}) {
+  const global = action.startsWith('host') || ['paneWidth','usageCollapsed','adjustFont','recall'].includes(action)
+  const epoch = hostEpoch
+  if (!global) options = {...options,_host:pageHost}
   for (const key in options) if (options[key] === undefined) delete options[key]
-  return LT.ai.request(action, options)
+  try {
+    const result = await LT.ai.request(action, options)
+    if (!global && epoch !== hostEpoch) throw Error('AI_HOST_CHANGED')
+    return result
+  } catch (e) {
+    if (!global && epoch !== hostEpoch) throw Error('AI_HOST_CHANGED')
+    throw e
+  }
 }
 const t = (en, cn) => LT.locale === 'zh-Hans' ? cn : en
 const words = {
+  AI_HOST_PROFILE_CHANGED:['This agent changed on another client. Select it again.','其他客户端已更改此智能体，请重新选择。'],
+  AI_HOST_UNSUPPORTED:['This Host does not support that action.','当前 Host 不支持此操作。'],
+  AI_HOST_OFFLINE:['Host disconnected. Reconnect or select another host.','Host 已断开，请重连或切换 Host。'],
+  AI_HOST_PROTOCOL:['Cannot load this Paseo host. Check the server version.','无法载入此 Host，请检查 Paseo 服务端版本。'],
+  AI_HOST_TIMEOUT:['The Host did not respond in time.','Host 响应超时。'],
   fork:['Branch chat from here','从此处分支对话'],
   AI_BRANCH_TOO_LARGE:['Branch history exceeds the transfer limit. Nothing was sent.','分支历史超过传输上限，未发送消息。'],
   start:['New chat','新建对话'], newGroup:['New group','新建分组'], search:['Search conversations','搜索会话'],
@@ -44,6 +65,11 @@ const words = {
   AI_RESUME_UNAVAILABLE:['This child session cannot resume.','该子会话无法继续。'],
   AI_COLLAB_DENIED:['Delegation is not allowed for this session.','该会话未授权此协作任务。'],
   AI_AGENT_EXISTS:['Choose a different agent name.','智能体名称已存在，请更换名称。'],
+  AI_ARCHIVE_STALE:['The workspace archive has changed. Reopen the list and try again.','工作区归档已变更，请重新打开列表后重试。'],
+  AI_PAIRING_STORAGE:['Cannot access the local pairing file. Check ownership and permissions.','无法访问本地配对文件，请检查文件所有者和访问权限。'],
+  AI_PAIRING_INVALID:['The profile or stored pairing changed. Forget this pairing and pair again.','配置或配对凭据已改变，请忘记此配对后重新配对。'],
+  AI_PAIRING_MISSING:['No local pairing file found. Pair this Mac again.','找不到本地配对文件，请重新配对这台 Mac。'],
+  AI_REMOTE_UNAVAILABLE:['Could not create secure pairing keys.','无法生成安全配对密钥。'],
   AI_INVALID_REQUEST:['Invalid request','无效请求'], AI_NOT_FOUND:['Conversation or file not found','未找到会话或文件'],
   AI_DEFAULT_DIRECTORY:['Cannot use ~/Documents/aihub/. Check permissions or choose another directory.','无法使用 ~/Documents/aihub/，请检查访问权限或选择其他目录。'],
   AI_BUSY:['A reply is still in progress','会话仍在运行中'], AI_DIRECTORY_REQUIRED:['Choose a working directory','请选择工作目录'],
@@ -52,6 +78,7 @@ const words = {
 }
 const word = key => Object.hasOwn(words, key) ? t(...words[key]) : key
 const paths = {
+  phone:'M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2ZM11 18.5h2',
   question:'M5 18.5a9 9 0 1 1 4 2L4 22l1-3.5ZM9.5 9a2.5 2.5 0 1 1 4 2l-1.5 1.2V14M12 17h.01',
   shield:'M12 3 4 6v6q0 6 8 10 8-4 8-10V6zM9 12l2 2 4-5',
   bars:'M4 20v-4m5 4v-8m5 8V8m5 12V4',
@@ -112,7 +139,7 @@ function notify(message) {
   clearTimeout(notification)
   notification = setTimeout(() => $('notice').hidden = true,5000)
 }
-function report(error) { notify(word(error.message || String(error))) }
+function report(error) { if (error.message !== 'AI_HOST_CHANGED') notify(word(error.message || String(error))) }
 const attempt = fn => (...args) => Promise.resolve().then(() => fn(...args)).catch(report)
 function button(symbol, label, run, show = false) {
   const btn = el('button')
@@ -141,8 +168,28 @@ const nameOf = path => path?.split('/').filter(Boolean).pop() || path
 const busy = session => ['running','waiting'].includes(session?.status)
 const selectedProvider = () => providers.find(p => p.id === selected.provider)
 const loginAction = p => p?.id === 'qoder' ? 'qoderLogin' : p?.id === 'antigravity' ? 'antigravityLogin' : null
-const edited = () => settings.reduce((a,k) => ({...a, [k]:selected[k]||''}), {groupId:selected.groupId || ''})
+const edited = () => settings.reduce((a,k) => ({...a, [k]:selected[k]||''}), {groupId:selected.groupId || '',leadAgent:current ? undefined : selected.leadAgent,profileRevision:!current && selected.leadAgent ? selected.profileRevision : undefined})
 const modelOptions = () => ({model:selected.model||'',effort:selected.effort||'',mode:selected.mode||''})
+// Persist edits immediately so a phone can use the next-turn configuration
+// even when the desktop has not sent another message yet.
+let pendingOptions = 0, optionSequence = 0
+function saveOptions() {
+  remember()
+  if (!current || busy(current)) return
+  const id = current.id
+  const token = pendingOptions = ++optionSequence
+  api('update',{id,...modelOptions()}).catch(report).finally(() => {
+    if (token === pendingOptions) {
+      pendingOptions = 0
+      refreshSoon()
+    }
+  })
+}
+function syncOptions(row) {
+  if (!row || row.id!==current?.id || pendingOptions || submitting) return
+  for (const key of ['model','effort','mode']) selected[key] = row[key] || ''
+  if (selected.mode && selected.mode===selectedProvider()?.fullAccessMode) selected.mode = 'full-access'
+}
 function closeMenu() {
   $('menu').hidden = true
   $('menu').replaceChildren()
@@ -228,11 +275,11 @@ function sessionMenu(s,anchor) {
       await api('delete',{id:s.id})
       if (current?.id === s.id) reset()
       refreshSoon()
-    },t('Delete local chat history for ','删除此会话的本地历史记录 ')+'“'+s.title+'”？')]
+    },t('Delete chat history for ','删除此会话的历史记录 ')+'“'+s.title+'”？')]
   ]
-  menu(anchor,rows)
+  menu(anchor,isRemoteHost() ? rows.filter(([key])=>!['team','folder'].includes(key)) : rows)
 }
-const folderLabel = path => path === defaultDirectory ? 'default' : nameOf(path)
+const folderLabel = path => !isRemoteHost() && path === defaultDirectory ? 'default' : nameOf(path)
 function relativeTime(updated,now) {
   const seconds = now - updated
   if (seconds < 60) return t('now','刚刚')
@@ -255,7 +302,89 @@ function scheduleAges(update = false) {
   }
   ageTimer = setTimeout(()=>scheduleAges(true),60000-now%60000)
 }
+// Keep native clicks for opening chats and operating the row buttons. Once
+// dragging starts, keep the same DOM under the pointer across streaming updates.
+let cancelPinMove
+function bindPinMoves() {
+  const list=$('sessions')
+  list.addEventListener('pointerdown', e=>{
+    const row=e.target.closest('.pinned > .row')
+    if (!row || e.button!==0 || e.ctrlKey || e.target.closest('.menu,.pinChat') ||
+        cancelPinMove || row.parentElement.childElementCount<2) return
+    const pins=row.parentElement, id=e.pointerId
+    let target, after, active=false, x=e.clientX, y=e.clientY, frame
+    const listeners=new AbortController()
+    const options={capture:true,signal:listeners.signal}
+    function aim() {
+      cancelAnimationFrame(frame)
+      const box=list.getBoundingClientRect(), area=pins.getBoundingClientRect()
+      const inside=x>=box.left && x<=box.right && y>=box.top-8 && y<=box.bottom+8
+      const hit=Math.max(area.top+1,Math.min(area.bottom-1,y))
+      const next=inside && Math.abs(hit-y)<12 ?
+        document.elementFromPoint(box.left+16,hit)?.closest('.pinned > .row') : null
+      if (next!==target) {
+        target?.classList.remove('pinBefore','pinAfter')
+        target=next
+        if (target && target!==row) {
+          after=!!(row.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING)
+          target.classList.add(after?'pinAfter':'pinBefore')
+        }
+      }
+      const step=y<box.top+20 && list.scrollTop>0 ? -6 :
+        y>box.bottom-20 && area.bottom>box.bottom ? 6 : 0
+      if (inside && step) frame=requestAnimationFrame(()=>{ list.scrollTop+=step; aim() })
+    }
+    function finish(drop) {
+      listeners.abort()
+      cancelAnimationFrame(frame)
+      cancelPinMove=null
+      if (!active) return
+      if (list.hasPointerCapture(id)) list.releasePointerCapture(id)
+      const commit=drop && target && target!==row
+      if (commit) {
+        if (after) target.after(row)
+        else target.before(row)
+      }
+      target?.classList.remove('pinBefore','pinAfter')
+      row.classList.remove('movingPin')
+      pins.classList.remove('sorting')
+      // A pointer-up can be followed by a click on the original title.
+      const swallow=event=>{ event.preventDefault(); event.stopImmediatePropagation() }
+      list.addEventListener('click',swallow,true)
+      setTimeout(()=>list.removeEventListener('click',swallow,true),0)
+      if (!commit) return renderSessions()
+      api('movePin',{id:row.dataset.id,target:target.dataset.id,after})
+        .catch(report).finally(()=>refreshSoon(0))
+    }
+    const cancel=()=>finish(false)
+    window.addEventListener('pointermove',event=>{
+      if (event.pointerId!==id) return
+      x=event.clientX; y=event.clientY
+      if (!active) {
+        if (Math.abs(y-e.clientY)<4) return
+        if (!row.isConnected) return cancel()
+        active=true
+        cancelPinMove=cancel
+        try { list.setPointerCapture(id) } catch {}
+        row.classList.add('movingPin')
+        pins.classList.add('sorting')
+      }
+      event.preventDefault()
+      aim()
+    },options)
+    window.addEventListener('pointerup',event=>{
+      if (event.pointerId!==id) return
+      if (active) { x=event.clientX; y=event.clientY; aim() }
+      finish(true)
+    },options)
+    window.addEventListener('pointercancel',event=>{ if (event.pointerId===id) cancel() },options)
+    list.addEventListener('lostpointercapture',event=>{ if (event.target===list && event.pointerId===id) cancel() },options)
+    window.addEventListener('blur',cancel,{signal:listeners.signal})
+    window.addEventListener('keydown',event=>{ if (event.key==='Escape') cancel() },options)
+  })
+}
 function renderSessions() {
+  if (cancelPinMove) return
   const now = Date.now()/1000
   const list = $('sessions')
   const sections = new Map()
@@ -274,6 +403,13 @@ function renderSessions() {
     const group = sections.get('g'+s.groupId) || section(s.cwd,folderLabel(s.cwd),'folder')
     group.items.push(s)
   }
+  // Keep projects visible before their first conversation, including projects
+  // created on another client. Search results stay limited to matching chats.
+  if (!$('search').value.trim()) {
+    for (const path of [defaultDirectory,...directories]) {
+      if (path && (!isRemoteHost() || !groups.some(g=>g.cwd===path))) section(path,folderLabel(path),'folder')
+    }
+  }
   if (recent.length && !$('search').value.trim()) section('recent',t('Recent','最近会话'),'history').items = recent
   const archived = sessions.filter(s => s.archived)
   if (archived.length) section('archived',t('Archived','归档'),'archive').items = archived
@@ -283,6 +419,7 @@ function renderSessions() {
     let rows = body
     if (key === 'pinned') {
       if (!items.length) continue
+      items.sort((a,b)=>(a.pinRank??Infinity)-(b.pinRank??Infinity))
       rows = el('div','pinned')
       rows.setAttribute('role','group')
       rows.setAttribute('aria-label',title)
@@ -310,13 +447,13 @@ function renderSessions() {
           collapsed.delete(key)
           // A named group can span several working folders. Do not guess between them.
           const folders = group && !$('search').value.trim() ? new Set(items.map(s=>s.cwd)) : null
-          const folder = group ? (folders?.size === 1 ? items[0].cwd : defaultDirectory) : key
+          const folder = group?.cwd || (group ? (folders?.size === 1 ? items[0].cwd : defaultDirectory) : key)
           newSession(folder || defaultDirectory,group?.id)
         })
         add.className = 'menu addChat'
         head.append(add)
       }
-      if (group) {
+      if (group && !isRemoteHost()) {
         const actions = button('menu',word('rename'),() => menu(actions,[
           ['edit',word('rename'),() => editGroup(group)],
           ['del',word('del'),() => ask(word('del'),'',async () => {
@@ -387,8 +524,15 @@ function renderSessions() {
   scheduleAges()
 }
 
-// The percentage beside the harness is CPU. Only the bars below it represent quota.
-function showMetricInfo(group,p,cpu,memory) {
+let monitorCollapsed=false, quotaExpiry
+function activeQuotas(p) {
+  const now=Date.now()
+  return (p.quotas||[]).filter(q=>Number.isFinite(q.remaining) && (!q.reset || q.reset*1000>now))
+}
+function balance(quotas) {
+  return quotas.length ? Math.round(Math.max(0,Math.min(100,...quotas.map(q=>q.remaining))))+'%' : '—'
+}
+function showMetricInfo(group,p) {
   const info = $('metricInfo')
   info.replaceChildren(el('strong','',p.name))
   const pair = (name,value,cls='') => {
@@ -396,11 +540,15 @@ function showMetricInfo(group,p,cpu,memory) {
     line.append(el('span','',name),el('b','',value))
     info.append(line)
   }
-  pair(t('CPU usage','CPU 使用率'),cpu)
-  pair(t('Resident memory','驻留内存'),memory)
-  info.append(el('small','',t('Only CLI processes started by AI Hub. One fully used core is 100%.',
-    '仅统计 AI Hub 启动的 CLI 进程。单个核心满载为 100%。')))
-  const quotas = (p.quotas||[]).filter(item => !item.reset || item.reset*1000 > Date.now())
+  if (isRemoteHost()) {
+    pair(t('Models','模型数'),String(p.models?.length || 0))
+  } else {
+    pair(t('CPU usage','CPU 使用率'),p.cpu == null ? '—' : p.cpu.toFixed(1)+'%')
+    pair(t('Resident memory','驻留内存'),p.memory == null ? '—' : Math.round(p.memory/1048576)+' MiB')
+    info.append(el('small','',t('Only CLI processes started by AI Hub. One fully used core is 100%.',
+      '仅统计 AI Hub 启动的 CLI 进程。单个核心满载为 100%。')))
+  }
+  const quotas = activeQuotas(p)
   if (quotas.length) {
     info.append(el('strong','quotaTitle',t('Quota · bars show remaining','额度 · 进度条表示剩余')))
     for (const item of quotas) {
@@ -412,15 +560,18 @@ function showMetricInfo(group,p,cpu,memory) {
         info.append(el('small','',t('Resets ','重置时间 ')+when+t(' (local)','（本地）')))
       }
     }
-  } else info.append(el('small','quotaTitle',p.id === 'antigravity'
+  } else info.append(el('small','quotaTitle',!isRemoteHost() && p.id === 'antigravity'
     ? t('Quota unavailable. Sign in with agy 1.5.22 or later and refresh.','额度不可用。请使用 agy 1.5.22 或更高版本登录后刷新。')
     : t('No quota data reported','未提供额度数据')))
   if (p.reason) info.append(el('small','',p.reason))
   info.hidden = false
   const box = group.getBoundingClientRect(), w = info.offsetWidth, h = info.offsetHeight
-  const beside = box.right+w+22 <= innerWidth
-  info.style.left = (beside ? box.right+14 : Math.max(8,Math.min(box.left,innerWidth-w-8)))+'px'
-  info.style.top = Math.max(8,Math.min(innerHeight-h-8,beside ? box.bottom-h : box.top-h-6))+'px'
+  // Keep all compact targets reachable and visible while moving between them.
+  const anchor=monitorCollapsed ? $('monitor').getBoundingClientRect() : box
+  const right=anchor.right+(monitorCollapsed?6:14)
+  const beside = right+w+8 <= innerWidth
+  info.style.left = (beside ? right : Math.max(8,Math.min(box.left,innerWidth-w-8)))+'px'
+  info.style.top = Math.max(8,Math.min(innerHeight-h-8,beside ? box.bottom-h : anchor.top-h-6))+'px'
   info.dataset.provider = p.id
 }
 function hideMetricInfo() {
@@ -431,8 +582,21 @@ function renderStats() {
   const info = $('metricInfo')
   const shown = !info.hidden && info.dataset.provider
   hideMetricInfo()
-  if (!providers.length) stats.replaceChildren(el('div','note',t('No local harnesses found','未检测到本机智能体')))
-  providers.forEach((p,i) => {
+  harnessPrefs.render()
+  clearTimeout(quotaExpiry)
+  let earliest=Infinity
+  stats.classList.toggle('compact',monitorCollapsed)
+  const toggle=$('toggleMonitor')
+  toggle.setAttribute('aria-expanded',String(!monitorCollapsed))
+  toggle.title=monitorCollapsed ? t('Expand · Lowest remaining quota shown','展开 · 当前显示最低剩余额度') : t('Collapse','折叠')
+  const shownProviders=providers.filter(harnessPrefs.displayed)
+  if (!shownProviders.length) {
+    stats.replaceChildren(el('div','note',providers.length ? t('All hidden','全部已隐藏') :
+      t('No harnesses detected','未检测到智能体')))
+    clearTimeout(statsTimer)
+    return
+  }
+  shownProviders.forEach((p,i) => {
     let group = stats.children[i]
     if (group?.dataset.provider !== p.id) {
       const next = el('div','metricGroup')
@@ -445,30 +609,41 @@ function renderStats() {
       else stats.append(next)
       group = next
     }
-    const row = el('div','metrics ready')
-    const cpu = p.cpu == null ? '—' : p.cpu.toFixed(1)+'%'
-    const memory = p.memory == null ? '—' : Math.round(p.memory/1048576)+' MiB'
-    row.append(el('i','dot'),el('b','',p.name),el('span','',cpu),el('span','',memory))
-    group.replaceChildren(row)
-    for (const item of p.quotas||[]) {
-      if (item.reset && item.reset*1000 <= Date.now()) continue
-      const line = el('div','quota')
+    const quotas=activeQuotas(p)
+    for (const q of quotas) if (q.reset) earliest=Math.min(earliest,q.reset*1000)
+    group.onmouseenter = group.onfocus = () => showMetricInfo(group,p)
+    group.onmouseleave = group.onblur = hideMetricInfo
+    if (monitorCollapsed) {
+      const mark=icon(Object.hasOwn(paths,p.id) ? p.id : 'chip')
+      mark.dataset.harness=p.id
+      const left=balance(quotas)
+      group.setAttribute('aria-label',p.name+' · '+(left==='—' ? t('No quota data reported','未提供额度数据') :
+        t(left+' remaining','剩余 '+left)))
+      group.replaceChildren(mark,el('span',left==='—'?'unknown':'',left))
+      return
+    }
+    group.setAttribute('aria-label',p.name)
+    const row = el('div','metrics'+(p.available ? ' ready' : ''))
+    const windows = el('div',quotas.length ? 'quotaWindows' : 'quotaWindows unknown')
+    row.append(el('i','dot'),el('b','',p.name),windows)
+    if (!quotas.length) windows.textContent='—'
+    for (const item of quotas) {
+      const line = el('div',item.label?.length>4 ? 'quota long' : 'quota')
       const track = el('div','track')
       const fill = el('div')
       fill.style.width = Math.max(0,Math.min(100,item.remaining))+'%'
       track.append(fill)
       const label = el('span','',item.label)
-      label.title = item.label
       line.append(label,track,el('span','',Math.round(item.remaining)+'%'))
-      group.append(line)
+      windows.append(line)
     }
-    group.onmouseenter = group.onfocus = () => showMetricInfo(group,p,cpu,memory)
-    group.onmouseleave = group.onblur = hideMetricInfo
+    group.replaceChildren(row)
   })
-  while (stats.children.length > Math.max(1,providers.length)) stats.lastElementChild.remove()
+  if (visible && Number.isFinite(earliest)) quotaExpiry=setTimeout(renderStats,Math.min(2147483647,Math.max(1,earliest-Date.now()+1)))
+  while (stats.children.length > shownProviders.length) stats.lastElementChild.remove()
   if (shown) Array.from(stats.children).find(g=>g.dataset.provider===shown)?.onmouseenter()
   clearTimeout(statsTimer)
-  if (visible && (busy(current) || sessions.some(busy))) statsTimer = setTimeout(attempt(refreshStats),8000)
+  if (!isRemoteHost() && visible && (busy(current) || sessions.some(busy))) statsTimer = setTimeout(attempt(refreshStats),8000)
 }
 // Qoder advertises levels for just one model per ACP session. Discover
 // selected models lazily, including those used by saved and temporary agents.
@@ -482,13 +657,13 @@ function loadEfforts(p,model) {
   }).catch(()=>effortLookups.delete(model))
 }
 async function refreshStats(manual = false) {
-  if (!visible || $('refresh').disabled) return
+  if (!visible || !hostOnline || $('refresh').disabled) return
   $('refresh').disabled = true
   try {
     const result = await api('stats',manual ? {refresh:true} : {})
     providers = result.providers
     $('teamDialog').redraw?.()
-    $('settingsContent').redraw?.()
+    if ($('manageService').getAttribute('aria-pressed') !== 'true') $('settingsContent').redraw?.()
     if (manual) {
       effortLookups.clear()
       await crew.load()
@@ -506,9 +681,12 @@ function usage() {
       ' tokens\n'+t('Remaining ','剩余 ')+Math.max(0,size-used).toLocaleString()+' tokens'
     : t('No context usage reported','未报告上下文用量')
   const ring = $('usage')
+  const compacting = busy(current) && current.compacting === true
+  const detail = compacting ? t('Compacting context…','正在压缩上下文…')+'\n'+label : label
+  ring.classList.toggle('compacting',compacting)
   ring.style.setProperty('--fill',percent+'%')
-  ring.setAttribute('aria-label',label)
-  ring.firstElementChild.textContent = label
+  ring.setAttribute('aria-label',detail)
+  ring.firstElementChild.textContent = detail
 }
 function choose(key, rows, disabled) {
   const select = $(key)
@@ -539,6 +717,8 @@ let progressTimer, activity
 function updateProgress() {
   const bar = $('progress'), running = busy(current)
   bar.hidden = !running
+  const compacting = running && current.compacting === true && current.status!=='waiting'
+  bar.classList.toggle('compacting',compacting)
   clearTimeout(progressTimer)
   if (!visible || !running) return
   const elapsed = Math.max(0,Math.floor(Date.now()/1000 - current.updated)) || 0
@@ -546,6 +726,7 @@ function updateProgress() {
   const stage = current.status === 'waiting' ? 'waiting' : activity?.stage
   const label = stage === 'waiting' ? (permission?.kind==='question' ?
     t('Waiting for your reply','等待你回答') : t('Waiting for approval','等待授权')) :
+    compacting ? t('Compacting context…','正在压缩上下文…') :
     stage === 'thinking' ? t('Thinking…','正在思考…') :
     stage === 'tool' ? t('Running tools…','正在执行工具…') :
     stage === 'output' ? t('Receiving output','正在接收输出')+' · '+Math.ceil(activity.bytes/1024)+' KB' :
@@ -558,12 +739,13 @@ function updateProgress() {
 function controls() {
   // Only new conversations can change harness. Keep a missing harness's
   // history readable without accidentally showing or sending to another CLI.
-  if (!current && !selectedProvider()) {
+  if (!current && !selectedProvider() && !selected.leadAgent) {
     selected = {cwd:selected.cwd,groupId:selected.groupId,provider:providers[0]?.id}
   }
   const p = selectedProvider()
-  const lock = submitting || loading
+  const lock = submitting || loading || !hostOnline
   const running = busy(current)
+  harnessPrefs.apply(p)
   if (!running && !lock) loadEfforts(p,selected.model)
   if (!current && p && selected.mode == null) selected.mode = p.defaultChatMode || ''
   const dirs = [...new Set([defaultDirectory,selected.cwd,...directories].filter(Boolean))]
@@ -572,7 +754,7 @@ function controls() {
   choose('provider',agents,!!current || lock || !p)
   choose('cwd',[
     ...(!selected.cwd ? [['',t('Choose folder','选择目录'),'',true]]:[]),
-    ...dirs.map(dir => [dir,dir === defaultDirectory ? 'default' : dir,folderLabel(dir)]),['+',t('Add directory…','新增目录…')]
+    ...dirs.map(dir => [dir,!isRemoteHost() && dir === defaultDirectory ? 'default' : dir,folderLabel(dir)]),['+',t('Add directory…','新增目录…')]
   ],!!current || lock)
   for (const key of ['model','effort','mode']) {
     const opts = key === 'mode' ? p?.chatModes || p?.modes : key === 'effort' ? p?.modelEfforts?.[selected.model || p?.preferredModel] || p?.efforts : p?.[key+'s']
@@ -585,7 +767,9 @@ function controls() {
     const preferred = key === 'model' ? p?.modelLabels?.[p?.preferredModel] :
       key === 'effort' && (!selected.model || selected.model === p?.preferredModel) ? p?.preferredEffort : ''
     const label = key === 'mode' ? t('Harness default','智能体默认模式') : t('Default ','默认')+word(key)+(preferred ? ' · '+preferred : '')
-    choose(key,[['',label,preferred || word(key)],...rows],lock || running || !opts?.length)
+    const explicitMode = isRemoteHost() && key === 'mode' && opts?.includes(p.defaultChatMode)
+    if (explicitMode && !selected.mode) selected.mode = p.defaultChatMode
+    choose(key,explicitMode ? rows : [['',label,preferred || word(key)],...rows],lock || running || !opts?.length)
     if (!opts?.length) {
       const qoder = key==='effort' && p?.id==='qoder'
       $(key).parentElement.title = p?.discovering ? t('Loading options…','正在加载选项…') :
@@ -608,13 +792,14 @@ function controls() {
   const login = $('signIn')
   // A restored chat can render before the initial discovery request starts.
   const checkingLogin = p?.signedIn == null && ($('reconnect').disabled || p?.checkingLogin)
-  login.hidden = !loginAction(p) || !p.available || p.signedIn === true || !!checkingLogin
+  login.hidden = isRemoteHost() || !loginAction(p) || !p.available || p.signedIn === true || !!checkingLogin
   login.disabled = lock || running || !!p?.signingIn
   login.textContent = p?.signingIn ? t('Signing in…','等待授权…') : t('Sign in to ','连接 ')+(p?.name || '')
   tip(login,p?.id === 'antigravity' ? t('Continue with Google in your browser','在浏览器中使用 Google 账号授权')
     : t('Authorize Qoder in your browser','在浏览器中授权 Qoder'))
   $('export').disabled = !current || lock
   $('prompt').disabled = lock
+  $('harnessConfig').disabled = $('hubSchedules').disabled = $('hubSettings').disabled = !hostOnline
   $('contexts').inert = lock
   $('context').disabled = $('attachFiles').disabled = lock
   if (attachments.length) updateAttachmentLabels()
@@ -624,7 +809,7 @@ function controls() {
   $('stopTurn').disabled = lock
   tip($('send'),running ? t('Steer current task','追加指令') : word('send'))
   const native = p?.id === 'codex' || p?.steering
-  $('hint').textContent = permission?.kind==='question' ? t('⌘ Enter to submit answers','⌘ 回车提交回答')
+  $('hint').textContent = !hostOnline ? '' : permission?.kind==='question' ? t('⌘ Enter to submit answers','⌘ 回车提交回答')
     : current?.status === 'waiting' ? t('Handle the approval before sending','请先处理授权请求，再发送消息')
     : running ? native ? t('Enter to steer the current task','回车追加指令，继续当前任务')
       : t('Enter to interrupt this response and continue in the same chat','回车追加指令，将中断本轮回复并在原会话继续')
@@ -641,19 +826,22 @@ function controls() {
 function canSend() {
   const empty = !attachments.length && !$('prompt').value.trim()
   $('send').hidden = busy(current) && empty
-  $('send').disabled = submitting || loading || empty || current?.status === 'waiting' ||
+  $('send').disabled = !hostOnline || (!current && crew.staleLead()) || submitting || loading || empty || current?.status === 'waiting' ||
     (!busy(current) && (!selectedProvider()?.available || selectedProvider()?.signingIn || !selected.cwd))
 }
 async function refresh() {
-  if (!visible) return
+  if (!visible || !hostOnline) return
   const request = ++stateRequest
   const state = await api('state',{query:$('search').value.trim()})
   if (request !== stateRequest) return
+  harnessPrefs.receive(state.harnessSettings)
   ;({groups,sessions,providers,directories} = state)
+  profileSupport = !isRemoteHost() || !!state.agentProfiles
   defaultDirectory = state.defaultDirectory || ''
+  if (!current && isRemoteHost() && selected.cwd && !directories.includes(selected.cwd)) selected.cwd = defaultDirectory
   if (!current && selected.groupId && !groups.some(g=>g.id===selected.groupId)) selected.groupId = ''
   $('teamDialog').redraw?.()
-  $('settingsContent').redraw?.()
+  if ($('manageService').getAttribute('aria-pressed') !== 'true') $('settingsContent').redraw?.()
   if (!selected.cwd) selected.cwd = defaultDirectory || state.project || directories[0] || ''
   const session = current && sessions.find(s => s.id === current.id)
   if (session) {
@@ -665,6 +853,7 @@ async function refresh() {
         branchMarker(row)
       }
     }
+    syncOptions(session)
     Object.assign(current,session)
     if (permission && session.status !== 'waiting' && permission.blocking!==false) {
       permission = null
@@ -682,7 +871,7 @@ function refreshSoon(delay = 90) {
 }
 
 function actions(text,ops = ['copy','insert','diff']) {
-  return ops.map(op => button(op === 'insert'?'tabs':op,word(op),async () => {
+  return ops.filter(op=>op !== 'diff' || !isRemoteHost()).map(op => button(op === 'insert'?'tabs':op,word(op),async () => {
     await api(op,op === 'diff' ? {text,id:current?.id} : {text})
     if (op === 'copy') notify(t('Copied','已复制'))
   }))
@@ -699,7 +888,7 @@ function memoryAction(text,kind) {
 }
 const openWeb = attempt(url => api('openWebLink',{url}))
 function rich(text, base = '', memoryAction) {
-  return markdown(text,{actions,base,memoryAction,openWeb,
+  return markdown(text,{actions,base,memoryAction:isRemoteHost()?undefined:memoryAction,openWeb,
     open:attempt((path,alt) => openFile(path,false,alt || !!base))})
 }
 function toolLabel(text) {
@@ -816,7 +1005,7 @@ function decorate() {
       tools.append(...actions(text))
       node.append(tools)
     }
-    if (forkable && !tools.querySelector('.fork')) {
+    if (!isRemoteHost() && forkable && !tools.querySelector('.fork')) {
       const fork = button('fork',word('fork'),() => forkChat(seq))
       fork.className = 'fork'
       tools.classList.add('replyActions')
@@ -838,7 +1027,10 @@ function decorate() {
   }
 }
 function merge(page, replace = false) {
-  if (replace) activity = page.activity
+  if (replace) {
+    activity = page.activity
+    current.compacting = page.compacting===true
+  }
   const body = document.createDocumentFragment()
   const data = new Map()
   for (const m of page.messages) {
@@ -981,13 +1173,14 @@ function promptText() {
   return [$('prompt').value,...attachments.map(a => a.text)].join('\n\n')
 }
 function tooLarge(text) { return text.length > 524288 || new TextEncoder().encode(text).length > 524288 }
+const draftOptions = () => ({...edited(),autoModel:selected.autoModel!==false,autoEffort:selected.autoEffort!==false})
 function remember() {
-  if (loading) return
-  api('remember',{...edited(),id:current?.id||'',draft:promptText()}).catch(report)
+  if (loading || !hostOnline) return
+  api('remember',{...draftOptions(),id:current?.id||'',draft:promptText()}).catch(report)
 }
 function save() {
   clearTimeout(draftTimer)
-  if (loading) return
+  if (loading || !hostOnline) return
   remember()
   if (tooLarge(promptText())) notify(word('DRAFT_TOO_LARGE'))
   else if (current) api('update',{id:current.id,draft:promptText()}).catch(report)
@@ -998,10 +1191,13 @@ function editedDraft() {
   draftTimer = setTimeout(save,500)
 }
 function reset(cwd = defaultDirectory,groupId = '') {
+  schedules.close()
   picker.close()
   ++generation
   clearTimeout(draftTimer)
   current = permission = activity = null
+  delete selected.leadAgent
+  harnessPrefs.fresh()
   if (cwd) selected.cwd = cwd
   selected.groupId = groupId
   selected.mode = undefined
@@ -1036,7 +1232,7 @@ function newSession(cwd,groupId) {
 // Only acknowledge the exact completion that has been rendered. History
 // queries for export, pagination and hidden tabs never consume an unread reply.
 function viewed(explicit = false) {
-  if (!visible || !current?.unread || !messages.has(current.unread)) return
+  if (!visible || schedules.isOpen() || !current?.unread || !messages.has(current.unread)) return
   if (!explicit && (!document.hasFocus() || document.hidden || !bottom())) return
   const {id,unread} = current
   current.unread = 0
@@ -1048,7 +1244,9 @@ function viewed(explicit = false) {
   api('markRead',{id,through:unread}).catch(error => { refreshSoon(); report(error) })
 }
 async function openSession(id, restore = null) {
-  if (submitting || loading) return
+  if (submitting || loading || !hostOnline) return
+  schedules.close()
+  const epoch = hostEpoch
   if (id === current?.id) {
     if (current.unread) { scrollLatest(); viewed(true) }
     if (narrow()) toggleSidebar(false)
@@ -1065,7 +1263,7 @@ async function openSession(id, restore = null) {
     $('welcome').hidden = true
     current = page.session
     selected = {provider:current.provider,cwd:current.cwd}
-    for (const key of ['model','effort','mode']) selected[key] = restore?.[key] ?? current[key]
+    for (const key of ['model','effort','mode']) selected[key] = current[key]
     if (selected.mode && selected.mode === page.provider?.fullAccessMode) selected.mode = 'full-access'
     patchProvider(page.provider)
     $('prompt').value = restore?.draft ?? current.draft ?? ''
@@ -1075,6 +1273,7 @@ async function openSession(id, restore = null) {
     renderSessions()
     resizePrompt()
   } finally {
+    if (hostEpoch !== epoch) return
     loading = false
     controls()
     if (queuedCompose) attempt(compose)()
@@ -1094,6 +1293,7 @@ async function reconcile() {
   const page = await api('history',{id:current.id})
   if (token !== generation) return
   const follow = bottom()
+  syncOptions(page.session)
   current = page.session
   patchProvider(page.provider)
   permission = page.permission
@@ -1104,12 +1304,14 @@ async function reconcile() {
   viewed()
 }
 async function send(retry) {
-  if (loading || submitting) return
+  if (loading || submitting || !hostOnline) return
+  if (!current && crew.staleLead()) return notify(word('AI_HOST_PROFILE_CHANGED'))
+  const epoch = hostEpoch
   const steer = busy(current)
   if (steer && (retry || current.status === 'waiting')) return
   const text = retry || promptText()
   const images = retry ? [] : attachments.filter(a=>a.kind==='image').map(({data,mimeType})=>({data,mimeType}))
-  if (!steer && !retry && !attachments.length && crew.command(text)) return
+  if (!isRemoteHost() && !steer && !retry && !attachments.length && crew.command(text)) return
   if (!text.trim() || (!steer && (!selectedProvider()?.available || selectedProvider()?.signingIn || !selected.cwd))) return
   if (tooLarge(text)) throw Error('DRAFT_TOO_LARGE')
   submitting = true
@@ -1139,6 +1341,7 @@ async function send(retry) {
     save()
     scrollLatest()
   } catch (error) {
+    if (hostEpoch !== epoch) return
     if (current) {
       if (!steer) current.status = 'error'
       else save()
@@ -1146,6 +1349,7 @@ async function send(retry) {
     }
     throw error
   } finally {
+    if (hostEpoch !== epoch) return
     submitting = false
     controls()
     if (queuedCompose) attempt(compose)()
@@ -1244,6 +1448,7 @@ function contextMenu(index) {
   atIndex = index
 }
 async function compose() {
+  if (isRemoteHost()) return
   // The editor can request a draft while a history page or a send acknowledgement is in flight.
   if (loading || submitting) {
     if (!queuedCompose) queuedCompose = true
@@ -1253,6 +1458,7 @@ async function compose() {
   queuedCompose = false
   const pending = deferred?.text ? deferred : await api('pending')
   if (!pending.text) return
+  schedules.close()
   if (loading || submitting) {
     queuedCompose = pending
     return
@@ -1475,6 +1681,7 @@ function renderFile() {
   body.scrollTop = 0
 }
 async function openFile(path,back = false,preferPanel = false) {
+  if (isRemoteHost()) return notify(t('This path is on the remote host.','此路径位于远端 Host。'))
   if (!current) return
   const token = ++previewCounter, id = current.id
   const result = await api(back ? 'preview' : 'openDocument',{id,path,preferPanel})
@@ -1488,6 +1695,9 @@ async function openFile(path,back = false,preferPanel = false) {
 function language() {
   document.documentElement.lang = LT.locale
   crew.language()
+  hosts.language()
+  schedules.language()
+  harnessPrefs.language()
   for (const node of document.querySelectorAll('[data-label]')) {
     node.textContent = word(node.dataset.label)
     if (node.dataset.icon) node.prepend(icon(node.dataset.icon))
@@ -1495,7 +1705,8 @@ function language() {
   for (const node of document.querySelectorAll('[data-tip]')) tip(node,word(node.dataset.tip))
   $('search').placeholder = word('search')
   $('search').setAttribute('aria-label',word('search'))
-  $('prompt').placeholder = t('Ask anything, or type @ for context','输入问题，或用 @ 添加上下文')
+  $('monitor').querySelector('[data-label]').textContent = isRemoteHost() ? t('Harnesses','远端智能体') : word('resources')
+  $('prompt').placeholder = isRemoteHost() ? t('Ask anything','输入问题') : t('Ask anything, or type @ for context','输入问题，或用 @ 添加上下文')
   const shortcuts = [
     ['file',t('Explain file','解读当前文件'),t('Explain the current file.','请解读当前文件。')],
     ['selection',t('Review selection','检查选中内容'),t('Review this selection.','请检查选中内容。')],
@@ -1524,7 +1735,17 @@ function language() {
   decorate()
 }
 async function eventReceived(event) {
+  if (event.type === 'serviceClosed') {
+    cacheHostDraft()
+    hostOnline = false
+    ++hostEpoch
+    schedules.close()
+    controls()
+    return hostError(Error('SERVICE_CLOSED'))
+  }
+  if (event.type === 'hosts') return hosts.event(event)
   if (event.type === 'fonts') return applyFonts(event.fonts)
+  if (event.type !== 'visibility' && (event._host || 'local') !== pageHost) return
   if (event.type === 'qoderLogin' || event.type === 'antigravityLogin') {
     const name = event.type === 'qoderLogin' ? 'Qoder' : 'Antigravity'
     notify(event.success ? t('Signed in to '+name+'. Model access depends on your account.',name+' 已授权，可用模型取决于账号权限。')
@@ -1536,27 +1757,39 @@ async function eventReceived(event) {
     visible = event.visible
     updateProgress()
     if (!visible) {
+      cancelPinMove?.()
       clearTimeout(statsTimer)
+      clearTimeout(quotaExpiry)
       clearTimeout(ageTimer)
       hideMetricInfo()
       save()
     } else {
-      if (!$('startupError').hidden) return initialize()
+      const prior = hostEpoch
+      await hosts.refresh()
+      if (prior !== hostEpoch) return
+      if (!initialized || !hostOnline || !$('startupError').hidden) return initialize()
       await refresh()
       await crew.load()
       await reconcile()
+      if (schedules.isOpen()) schedules.event({type:'schedules'})
       if (memoryMode && !$('preview').hidden) await loadMemory()
       await compose()
     }
     return
   }
-  if (!visible) return
+  if (!visible || !hostOnline) return
+  if (event.type === 'schedules') return schedules.event(event)
   crew.event(event)
   if (event.type === 'agents') return crew.load()
   if (event.type === 'compose') return compose()
   if (event.type === 'state') return refreshSoon()
   if (!current || event.id !== current.id) return
   switch (event.type) {
+    case 'compaction':
+      current.compacting = event.active===true
+      updateProgress()
+      usage()
+      break
     case 'activity':
       activity = event
       updateProgress()
@@ -1581,6 +1814,8 @@ async function eventReceived(event) {
       controls()
       break
     case 'done':
+      current.compacting = false
+      activity = null
       current.status = event.status
       current.unread = event.unread
       if (event.timing && messages.has(event.timing.seq)) Object.assign(messages.get(event.timing.seq),event.timing)
@@ -1596,16 +1831,29 @@ async function eventReceived(event) {
 }
 
 function bind() {
+  bindPinMoves()
   document.querySelectorAll('.splitter').forEach(bindSplitter)
   for (const node of document.querySelectorAll('[data-icon]')) node.prepend(icon(node.dataset.icon))
   crew.bind()
+  hosts.bind()
+  schedules.bind()
+  harnessPrefs.bind()
   $('newSession').onclick = $('compactNew').onclick = () => newSession()
   $('addGroup').onclick = () => editGroup()
   $('toggleSearch').onclick = () => toggleSearch($('searchBox').hidden)
   $('search').oninput = () => refreshSoon(200)
   $('refresh').onclick = attempt(() => refreshStats(true))
+  $('toggleMonitor').onclick = () => {
+    hideMetricInfo()
+    monitorCollapsed=!monitorCollapsed
+    renderStats()
+    api('usageCollapsed',{collapsed:monitorCollapsed}).catch(report)
+  }
   $('monitor').onscroll = hideMetricInfo
-  $('reconnect').onclick = initialize
+  $('reconnect').onclick = attempt(async () => {
+    if (isRemoteHost() && !hostOnline) await api('hostReconnect',{id:pageHost})
+    else await initialize()
+  })
   $('toggleSidebar').onclick = () => toggleSidebar($('sidebar').hidden)
   $('export').onclick = attempt(exportChat)
   $('togglePreview').onclick = () => togglePreview($('preview').hidden)
@@ -1663,6 +1911,7 @@ function bind() {
   $('prompt').oninput = e => {
     editedDraft()
     if (inComposition(e)) return
+    if (isRemoteHost()) return
     if (crew.suggest()) return
     if (e.data === '@' && /(?:^|\s)@$/.test($('prompt').value.slice(Math.max(0,$('prompt').selectionStart-2),$('prompt').selectionStart))) {
       contextMenu($('prompt').selectionStart-1)
@@ -1670,9 +1919,9 @@ function bind() {
     else closeMenu()
   }
   picker.bind()
-  for (const key of settings) $(key).onchange = attempt(async () => {
+  // Capture the value before asynchronous capability updates redraw the form.
+  const changeSetting = attempt(async (key,value) => {
     if ($(key).disabled) { controls(); return }
-    let value = $(key).value
     if (key === 'mode' && value === 'full-access') {
       const token = generation, provider = selectedProvider()
       controls()
@@ -1680,7 +1929,7 @@ function bind() {
         if (token !== generation || selected.provider !== provider.id || busy(current) || submitting || loading) return
         selected.mode = value
         controls()
-        remember()
+        saveOptions()
       },t('This harness may run commands, change files outside the working directory and access the network without approval. This choice applies to this chat until you change it.',
           '智能体可能无需逐次确认就执行命令、修改工作目录外的文件及访问网络。仅对本会话生效，直到你切换模式。'),false,t('Allow Full Access','允许完全访问'))
       return
@@ -1688,17 +1937,33 @@ function bind() {
     if (key === 'cwd' && value === '+') {
       $(key).value = selected.cwd
       const token = generation
+      if (isRemoteHost()) {
+        return ask(t('Add a project on this Host','在此 Host 添加项目'),'',async path => {
+          const result = await api('addDirectory',{path})
+          if (token !== generation || current) return
+          selected.cwd = result.path
+          selected.groupId = ''
+          await refresh()
+          remember()
+        })
+      }
       const result = await api('pickDirectory')
       if (!result.path || token !== generation || current) return
       value = result.path
-      directories.unshift(value)
+      if (!directories.includes(value)) directories.unshift(value)
     }
     selected[key] = value
-    if (key === 'provider') Object.assign(selected,{model:'',effort:'',mode:undefined})
-    if (key === 'model') selected.effort = ''
+    if (key === 'cwd' && isRemoteHost()) selected.groupId = groups.find(g=>g.cwd===value)?.id || ''
+    if (key === 'provider') {
+      Object.assign(selected,{leadAgent:undefined,mode:undefined})
+      harnessPrefs.fresh()
+    }
+    if (key === 'model') harnessPrefs.pick(selectedProvider(),value)
+    if (key === 'effort') selected.autoEffort=false
     controls()
-    remember()
+    saveOptions()
   })
+  for (const key of settings) $(key).onchange = () => changeSetting(key,$(key).value)
   document.addEventListener('pointerdown',e => {
     if (!e.target.closest('#menu')) closeMenu()
     if (!e.target.closest('#picker,.option')) picker.close()
@@ -1758,16 +2023,93 @@ function bind() {
   LT.on('projectChanged',() => refreshSoon())
   LT.ai.on(attempt(eventReceived))
 }
+function cacheHostDraft() {
+  if (!hostOnline || loading || submitting) return
+  hostDrafts.set(pageHost,{...draftOptions(),id:current?.id||'',draft:$('prompt').value,attachments})
+}
+async function prepareHostSwitch() {
+  if (submitting) throw Error('AI_BUSY')
+  cacheHostDraft()
+  if (current && hostOnline && !loading && !isRemoteHost() && !tooLarge(promptText())) {
+    await api('update',{id:current.id,draft:promptText()})
+  }
+  return true
+}
+function hostError(error) {
+  $('startupError').firstElementChild.textContent = word(error.message || String(error))
+  $('startupError').hidden = false
+}
 async function initialize() {
   if ($('reconnect').disabled) return
   $('reconnect').disabled = true
   try {
-    const {paneWidths:sizes,...restore} = await api('recall')
+    await hosts.refresh()
+    const {paneWidths:sizes,usageCollapsed,...restore} = await api('recall')
+    monitorCollapsed=usageCollapsed===true
     paneWidths = sizes || {}
     layoutPanes()
-    if (restore.provider) selected = {...restore}
+    if (!initialized) hostDrafts.set(restore._host || 'local',restore)
+    initialized = true
+    await applyHost(true)
+  } catch (error) {
+    hostError(error)
+  } finally { $('reconnect').disabled = false }
+}
+function hostsChanged(rows) {
+  for (const id of hostDrafts.keys()) if (!rows.some(h=>h.id===id)) hostDrafts.delete(id)
+  if (initialized) void applyHost().catch(report)
+}
+async function applyHost(force = false) {
+  const online = !!hosts.current()?.connected
+  if (!force && hosts.active() === pageHost && (hostOnline === online || !visible && !hostOnline)) return
+  cancelPinMove?.()
+  const reopenSchedules = schedules.isOpen()
+  cacheHostDraft()
+  const epoch = ++hostEpoch
+  pageHost = hosts.active()
+  hostOnline = online
+  profileSupport = !isRemoteHost()
+  ++stateRequest
+  ++memoryRequest
+  ++previewCounter
+  clearTimeout(stateTimer)
+  clearTimeout(statsTimer)
+  for (const dialog of document.querySelectorAll('dialog[open]:not(#hostDialog)')) dialog.close()
+  closeMenu()
+  $('notice').hidden = true
+  $('settingsContent').replaceChildren()
+  $('settingsContent').redraw = null
+  $('memoryList').replaceChildren()
+  memoryFile = tree = null
+  loading = submitting = permissionBusy = queuedCompose = false
+  pendingOptions = 0
+  selected = {}
+  defaultDirectory = ''
+  sessions = []; groups = []; providers = []; directories = []
+  collapsed.clear()
+  collapsed.add('archived')
+  collapsed.add('recent')
+  effortLookups.clear()
+  document.body.classList.toggle('remoteHost',isRemoteHost())
+  crew.hostChanged()
+  harnessPrefs.reset()
+  reset()
+  language()
+  if (!online) {
+    hostError(Error('AI_HOST_OFFLINE'))
+    return
+  }
+  const restore = hostDrafts.get(pageHost) || {}
+  try {
+    if (!visible) { hostOnline = false; return }
+    if (restore.provider) {
+      const {attachments,draft,...options} = restore
+      selected = options
+    }
     await refresh()
+    if (epoch !== hostEpoch) return
     await crew.load()
+    if (epoch !== hostEpoch) return
     $('startupError').hidden = true
     if (restore.id && sessions.some(s => s.id === restore.id)) await openSession(restore.id,restore)
     else if (restore.id) reset()
@@ -1779,15 +2121,22 @@ async function initialize() {
         || sessions.find(s => s.status === 'waiting') || sessions.find(s => busy(s) || s.jobs)
       if (live) await openSession(live.id)
     }
+    if (epoch !== hostEpoch) return
+    if (restore.attachments && (!restore.id || current?.id===restore.id)) {
+      attachments = restore.attachments
+      renderContexts()
+    }
     await compose()
+    if (epoch !== hostEpoch) return
     resizePrompt()
-    $('prompt').focus()
+    if (reopenSchedules) await schedules.open()
+    else if (!$('hostDialog').open) $('prompt').focus()
+    if (isRemoteHost()) return
     // Show cached choices first. Replies arrive through ordinary state events.
     void api('stats',{refresh:true,automatic:true}).catch(report).finally(() => refreshSoon())
   } catch (error) {
-    $('startupError').firstElementChild.textContent = word(error.message || String(error))
-    $('startupError').hidden = false
-  } finally { $('reconnect').disabled = false }
+    if (epoch === hostEpoch) hostError(error)
+  }
 }
 LT.register({
   async open() {

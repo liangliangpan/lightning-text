@@ -7,6 +7,9 @@
   <link rel="stylesheet" href="style.css">
   <script defer src="markdown.js"></script>
   <script defer src="agents.js"></script>
+  <script defer src="hosts.js"></script>
+  <script defer src="schedules.js"></script>
+  <script defer src="harnesses.js"></script>
   <script defer src="picker.js"></script>
   <script defer src="questions.js"></script>
   <script defer src="app.js"></script>
@@ -22,13 +25,24 @@
     <label id="searchBox" class="search" data-icon="search" hidden><input id="search" type="search" autocomplete="off"></label>
     <nav id="sessions"></nav>
     <section id="monitor">
-      <div class="heading"><span data-label="resources"></span>
+      <div class="heading">
+        <button id="toggleMonitor" data-icon="next" aria-expanded="true" aria-controls="stats"><span data-label="resources"></span></button>
         <button id="refresh" data-icon="refresh" data-tip="refresh"></button>
+        <button id="harnessConfig" data-icon="sliders" aria-haspopup="dialog" aria-controls="harnessDialog"></button>
       </div>
       <div id="stats"></div>
       <div id="metricInfo" role="tooltip" hidden></div>
     </section>
-    <button id="hubSettings" data-icon="settings"><span></span><small></small></button>
+    <section id="hubToolbar">
+      <button id="hubSettings" data-icon="settings" aria-haspopup="dialog" aria-controls="agentSettings"></button>
+      <button id="hubHosts" aria-haspopup="dialog" aria-controls="hostDialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14q2 0 2 2v3q0 2-2 2H5q-2 0-2-2V6q0-2 2-2Zm0 9h14q2 0 2 2v3q0 2-2 2H5q-2 0-2-2v-3q0-2 2-2ZM7 7.5h.5M7 16.5h.5"/></svg>
+      </button>
+      <button id="hubSchedules" aria-controls="scheduleView" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7V3M7 7V3M3 10h18M9 21H5q-2 0-2-2V7q0-2 2-2h14q2 0 2 2v4M22 17a5 5 0 1 1-10 0 5 5 0 0 1 10 0M17 14.5V17l2 1"/></svg>
+      </button>
+      <button id="activeHost" aria-controls="hostDialog" aria-haspopup="dialog"><i class="dot"></i><span></span></button>
+    </section>
   </aside>
   <main>
     <header class="bar">
@@ -36,6 +50,7 @@
       <strong id="title"></strong>
       <button id="compactNew" data-icon="add" data-tip="start"></button>
       <button id="signIn" class="link" hidden></button>
+      <button id="remoteIndicator" data-icon="phone" hidden></button>
       <button id="openMemory" data-icon="book" data-tip="openMemory"></button>
       <button id="export" data-icon="export" data-tip="export"></button>
       <button id="togglePreview" data-icon="right" data-tip="preview"></button>
@@ -78,6 +93,7 @@
         </div>
       </div>
       <div id="collaboration">
+        <button id="leadAgent" data-icon="star" aria-haspopup="menu"><span></span></button>
         <label><input type="checkbox" id="useTeam"><span></span></label>
         <button id="teamPick"></button><button id="jobStatus" hidden></button>
         <div id="hint"></div>
@@ -111,6 +127,86 @@
     </div>
     <div id="previewBody"></div>
   </aside>
+  <section id="scheduleView" hidden aria-labelledby="scheduleTitle">
+    <header class="bar">
+      <button id="scheduleClose" data-icon="back"></button>
+      <strong id="scheduleTitle" data-schedule="title"></strong>
+      <button id="scheduleRefresh" data-icon="refresh"></button>
+      <button id="scheduleAdd" class="schedulePrimary" data-icon="add" disabled><span data-schedule="add"></span></button>
+    </header>
+    <section id="scheduleBody">
+      <section id="scheduleFilters">
+        <nav id="scheduleHarnesses"></nav>
+        <label data-icon="search"><input type="search" id="scheduleFilter"></label>
+        <select id="scheduleStatus">
+          <option value="" data-schedule="statuses"></option>
+          <option value="active" data-schedule="active"></option>
+          <option value="paused" data-schedule="paused"></option>
+          <option value="completed" data-schedule="completed"></option>
+        </select>
+      </section>
+      <p id="scheduleInfo" role="status"></p>
+      <section id="scheduleList"></section>
+      <p id="scheduleHint" data-schedule="hint"></p>
+    </section>
+  </section>
+  <dialog id="scheduleDialog" aria-labelledby="scheduleHeading">
+    <form id="scheduleForm" autocomplete="off" novalidate>
+      <header class="bar">
+        <strong id="scheduleHeading"></strong>
+        <span id="scheduleBadge"></span>
+        <button type="button" id="scheduleDismiss" data-icon="close" data-tip="close"></button>
+      </header>
+      <section id="scheduleDetails">
+        <fieldset id="scheduleFields">
+          <label><span data-schedule="name"></span><input id="scheduleName"></label>
+          <label><span data-schedule="prompt"></span><textarea id="schedulePrompt" rows="3" required></textarea></label>
+          <section class="scheduleGrid">
+            <label><span data-schedule="target"></span><select id="scheduleTarget">
+              <option value="new-agent" data-schedule="newChat"></option>
+              <option value="agent" data-schedule="chat"></option>
+            </select></label>
+            <label><span data-schedule="chat"></span><select id="scheduleSession"></select></label>
+            <label><span>Harness</span><select id="scheduleProvider"></select></label>
+          </section>
+          <section id="scheduleConfig">
+            <label><span data-label="cwd"></span><select id="scheduleCwd"></select></label>
+            <section class="scheduleGrid">
+              <label><span data-label="model"></span><select id="scheduleModel"></select></label>
+              <label><span data-label="effort"></span><select id="scheduleEffort"></select></label>
+              <label><span data-label="mode"></span><select id="scheduleMode"></select></label>
+            </section>
+            <label class="scheduleCheck"><input type="checkbox" id="scheduleArchive"><span data-schedule="archive"></span></label>
+          </section>
+          <p id="scheduleAccess"></p>
+          <p id="scheduleAdvanced" hidden></p>
+          <section class="scheduleGrid">
+            <label><span data-schedule="repeat"></span><select id="scheduleCadence">
+              <option value="every" data-schedule="every"></option><option value="cron">Cron</option>
+            </select></label>
+            <label><span data-schedule="minutes"></span><input id="scheduleEvery" type="number" min="1" step="any"></label>
+            <label><span data-schedule="cron"></span><input id="scheduleCron" placeholder="0 9 * * 1-5" spellcheck="false"></label>
+            <label><span data-schedule="timezone"></span><input id="scheduleTimezone" placeholder="UTC" spellcheck="false"></label>
+          </section>
+          <p id="scheduleCronHelp" data-schedule="cronHelp"></p>
+          <section class="scheduleGrid">
+            <label><span data-schedule="maxRuns"></span><input id="scheduleMaxRuns" type="number" min="1" step="1"></label>
+            <label><span data-schedule="expires"></span><input id="scheduleExpires" type="datetime-local"></label>
+          </section>
+        </fieldset>
+        <section id="scheduleRuns"></section>
+      </section>
+      <p id="scheduleRemove" hidden></p>
+      <p id="scheduleError" role="alert" hidden></p>
+      <section class="scheduleActions">
+        <button id="scheduleDelete" type="button" data-icon="del" data-tip="del"></button>
+        <button id="scheduleToggle" type="button"></button>
+        <button id="scheduleCancel" type="button" data-label="cancel"></button>
+        <button id="scheduleConfirm" type="button" data-label="del" hidden></button>
+        <button id="scheduleSave" type="submit" class="schedulePrimary" data-label="ok"></button>
+      </section>
+    </form>
+  </dialog>
   <dialog id="teamDialog" aria-labelledby="teamTitle">
     <strong id="teamTitle"></strong>
     <section id="teamTools">
@@ -134,10 +230,57 @@
       <button id="teamOK" class="primary"></button>
     </section>
   </dialog>
+  <dialog id="hostDialog" aria-labelledby="hostTitle">
+    <header class="bar">
+      <button id="hostAdd" data-icon="add"></button>
+      <button id="hostBack" data-icon="back" hidden></button>
+      <strong id="hostTitle"></strong>
+      <button id="hostClose" data-icon="close" data-tip="close"></button>
+    </header>
+    <section id="hostOverview">
+      <section id="hostList" role="list"></section>
+      <p id="hostHint"></p>
+    </section>
+    <form id="hostForm" hidden autocomplete="off">
+      <label><span></span><input id="hostName" autocomplete="off" spellcheck="false"></label>
+      <section id="hostPairing">
+        <label><span></span><textarea id="hostAddress" rows="3" spellcheck="false" autocomplete="off" autocapitalize="off" dir="ltr" placeholder="https://app.paseo.sh/#offer=…"></textarea></label>
+        <p id="hostAddressHint"></p>
+        <label><span></span><input id="hostPassword" type="password" autocomplete="off" spellcheck="false" dir="ltr"></label>
+        <p id="hostPrivacy"></p>
+      </section>
+      <p id="hostRemove" hidden></p>
+      <section class="hostActions">
+        <button id="hostCancel" type="button" data-label="cancel"></button>
+        <button id="hostSave" type="submit"></button>
+      </section>
+    </form>
+    <p id="hostError" hidden role="alert"></p>
+  </dialog>
+  <dialog id="harnessDialog" aria-labelledby="harnessTitle" aria-describedby="harnessHelp">
+    <header class="bar">
+      <strong id="harnessTitle"></strong><span id="harnessHost"></span>
+      <button id="harnessClose" data-icon="close" data-tip="close"></button>
+    </header>
+    <p id="harnessHelp"></p>
+    <section id="harnessList"></section>
+    <p id="harnessError" role="alert" hidden></p>
+    <footer>
+      <button id="harnessRestore"></button>
+      <button id="harnessCancel"></button>
+      <button id="harnessSave" class="schedulePrimary"></button>
+    </footer>
+  </dialog>
   <dialog id="agentSettings" aria-labelledby="settingsTitle">
     <header class="bar"><strong id="settingsTitle"></strong><button id="exitSettings" data-icon="close" data-tip="close"></button></header>
     <section id="settingsPage">
-      <nav><button id="manageAgents" data-icon="team"></button><button id="manageLimits" data-icon="sliders"></button></nav>
+      <nav>
+        <button id="manageAgents" data-icon="team"></button>
+        <button id="manageLimits" data-icon="sliders"></button>
+        <button id="manageService" data-icon="settings"></button>
+        <button id="manageRemote" data-icon="phone"></button>
+        <button id="manageArchives" data-icon="archive"></button>
+      </nav>
       <section id="settingsContent"></section>
     </section>
     <p id="agentError" role="alert" hidden></p>

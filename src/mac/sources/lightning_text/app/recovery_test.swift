@@ -86,6 +86,20 @@ enum RecoveryTest {
             try store.flush(state)
             check(try EditorSession.read(from: periodic).active == 0 && DiskStamp(periodic) != baseline,
                   "session metadata changes are persisted")
+            try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: periodic.path)
+            try RecoveryStore(url: periodic).flush(state)
+            let repaired = try fm.attributesOfItem(atPath: periodic.path)[.posixPermissions] as? NSNumber
+            check(repaired?.intValue == 0o600, "replace an existing non-private checkpoint")
+            let blocked = directory.appendingPathComponent("blocked")
+            try fm.createDirectory(at: blocked, withIntermediateDirectories: false)
+            do {
+                try RecoveryStore(url: blocked).flush(state)
+                check(false, "reject a directory as a checkpoint")
+            } catch {
+                let names = try fm.contentsOfDirectory(atPath: directory.path)
+                check(names.contains("blocked") && !names.contains { $0.hasPrefix(".recovery-") },
+                      "failed replacement preserves destination and removes staging file")
+            }
             try fm.removeItem(at: periodic)
             try store.flush(state)
             check(fm.fileExists(atPath: periodic.path), "missing recovery file is recreated")

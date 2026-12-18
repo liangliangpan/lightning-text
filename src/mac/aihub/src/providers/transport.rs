@@ -1,0 +1,442 @@
+use super::*;
+use std::{ffi::CString, os::unix::ffi::OsStrExt, process::Stdio};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::Command,
+    sync::{mpsc, oneshot},
+};
+
+pub(super) struct Entry {
+    exe: PathBuf,
+    args: Vec<String>,
+    pub(super) electron: bool,
+}
+fn paths() -> &'static [PathBuf] {
+    // Cache the search path only. Installations can change during the service lifetime.
+    static DIRS: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
+    DIRS.get_or_init(|| {
+        let mut dirs = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .filter(|p| p.is_absolute())
+            .collect::<Vec<_>>();
+        dirs.extend(
+            [".local/bin", ".qoder/bin", ".npm-global/bin", ".bun/bin"].map(|s| home().join(s)),
+        );
+        dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].map(PathBuf::from));
+        dirs
+    })
+}
+fn regular(path: &Path, execute: bool) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    let access = libc::R_OK | if execute { libc::X_OK } else { 0 };
+    unsafe { libc::access(path.as_ptr(), access) == 0 }
+}
+impl Harness {
+    pub(super) fn entry(self) -> Option<Entry> {
+        let args = vec![match self {
+            Codex => "app-server",
+            Qoder => "--acp",
+            _ => "acp",
+        }
+        .to_owned()];
+        let direct = |exe| Entry {
+            exe,
+            args: args.clone(),
+            electron: false,
+        };
+        let electron = |exe, script: PathBuf| Entry {
+            exe,
+            args: vec![script.to_string_lossy().into_owned(), args[0].clone()],
+            electron: true,
+        };
+        let roots = [home().join("Applications"), PathBuf::from("/Applications")];
+        if self == Agy {
+            let mut candidates = paths()
+                .iter()
+                .map(|dir| dir.join("agy"))
+                .collect::<Vec<_>>();
+            candidates.push(home().join(".gemini/bin/agy"));
+            for root in &roots {
+                for package in ["Antigravity", "Antigravity IDE", "Gemini"] {
+                    let root = root.join(format!("{package}.app/Contents"));
+                    if !root.is_dir() {
+                        continue;
+                    }
+                    for file in [
+                        "Resources/bin/agy",
+                        "Helpers/agy",
+                        "Resources/app/bin/agy",
+                        "Resources/app/extensions/antigravity/bin/agy",
+                        "Resources/app/extensions/agy/bin/agy",
+                        "MacOS/agy",
+                        "Resources/agy",
+                    ] {
+                        candidates.push(root.join(file));
+                    }
+                }
+            }
+            return candidates
+                .into_iter()
+                .find(|p| {
+                    if !regular(p, true) {
+                        return false;
+                    }
+                    let Ok(real) = p.canonicalize() else {
+                        return false;
+                    };
+                    let real = real.as_os_str().as_bytes();
+                    !real.ends_with(b".app/Contents/Resources/app/bin/antigravity")
+                        && !real.ends_with(b".app/Contents/Resources/app/bin/antigravity-ide")
+                })
+                .map(direct);
+        }
+        if self == Dsh {
+            for product in ["DeepSeek Harness", "DSH Desktop"] {
+                for root in &roots {
+                    let base = root.join(format!("{product}.app/Contents"));
+                    let resources = base.join("Resources");
+                    let wrapper = resources.join("runtime/cli/bin/dsh");
+                    if regular(&wrapper, true) {
+                        return Some(direct(wrapper));
+                    }
+                    if product != "DSH Desktop" {
+                        continue;
+                    }
+                    let helper = base.join(
+                        "Frameworks/DSH Desktop Helper.app/Contents/MacOS/DSH Desktop Helper",
+                    );
+                    let exe = if regular(&helper, true) {
+                        helper
+                    } else {
+                        base.join("MacOS/DSH Desktop")
+                    };
+                    if !regular(&exe, true) {
+                        continue;
+                    }
+                    for folder in ["host", "app", "app.asar.unpacked", "app.asar"] {
+                        let package = resources.join(folder);
+                        let script = package.join("node_modules/@deepseek-ai/dsh/lib/bin.js");
+                        if if folder == "app.asar" {
+                            desktop::archive_cli(&package)
+                        } else {
+                            regular(&script, false)
+                        } {
+                            return Some(electron(exe, script));
+                        }
+                    }
+                }
+            }
+        }
+        let mut candidates = vec![];
+        for dir in paths() {
+            if self == Qoder {
+                candidates.push(dir.join("qodercli"))
+            }
+            candidates.push(dir.join(self.id()));
+        }
+        if self == Codex {
+            candidates.extend(
+                [
+                    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+                    "/Applications/Codex.app/Contents/Resources/codex",
+                ]
+                .map(PathBuf::from),
+            );
+        }
+        if let Some(exe) = candidates.into_iter().find(|p| regular(p, true)) {
+            return Some(direct(exe));
+        }
+        if self == Qoder {
+            let base = Path::new("/Applications/Qoder.app/Contents");
+            let exe = base.join("MacOS/Qoder");
+            let script=base.join("Resources/app.asar.unpacked/node_modules/@qoder-ai/qoder-agent-sdk/dist/_worker/qoder-worker-runtime.obf.mjs");
+            if regular(&exe, true) && regular(&script, false) {
+                return Some(electron(exe, script));
+            }
+        }
+        None
+    }
+}
+impl Entry {
+    fn command(&self, cwd: &Path, read_only: bool) -> Res<Command> {
+        let mut cmd = if read_only {
+            let mut cmd = Command::new("/usr/bin/sandbox-exec");
+            let path = cwd.canonicalize().map_err(|_| "AI_DIRECTORY_REQUIRED")?;
+            cmd.arg("-D")
+                .arg(format!("WORK={}", path.display()))
+                .arg("-p")
+                .arg(r#"(version 1)(allow default)(deny file-write* (subpath (param "WORK")))"#)
+                .arg(&self.exe);
+            cmd
+        } else {
+            Command::new(&self.exe)
+        };
+        cmd.current_dir(cwd)
+            .env(
+                "PATH",
+                std::env::join_paths(paths()).map_err(|_| UNAVAILABLE)?,
+            )
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        for key in ["AIHUB_HOME", "AIHUB_INPUT", "AIHUB_GRANT"] {
+            cmd.env_remove(key);
+        }
+        if self.electron {
+            cmd.env("ELECTRON_RUN_AS_NODE", "1");
+        }
+        Ok(cmd)
+    }
+    pub(super) fn account(&self, h: Harness, login: bool) -> Res<Command> {
+        let mut cmd = self.command(if login { home() } else { Path::new("/") }, false)?;
+        cmd.args(&self.args[..self.args.len() - 1]);
+        if login {
+            cmd.arg("login").stdout(Stdio::null());
+        } else if h == Qoder {
+            cmd.args(["status", "-o", "json"]);
+        } else {
+            cmd.args(["usage", "--json"]);
+        }
+        Ok(cmd)
+    }
+}
+
+pub(super) struct Transport {
+    tx: Option<mpsc::Sender<Vec<u8>>>,
+    stop: Option<oneshot::Sender<bool>>,
+    pid: i32,
+    sample: Cell<Option<(Instant, u64)>>,
+    pub(super) overlay: Option<desktop::Overlay>,
+    client: WeakClient,
+}
+
+impl Transport {
+    pub(super) fn open(
+        owner: &Providers,
+        launch: &Launch,
+        session: &V,
+        policy: Option<&str>,
+        desktop: Option<&Desktop>,
+    ) -> Res<Self> {
+        let h = launch.h;
+        let entry = h.entry().ok_or(UNAVAILABLE)?;
+        let mut cmd = entry.command(
+            Path::new(&launch.cwd),
+            session["childAccess"] == "read-only",
+        )?;
+        cmd.args(&entry.args);
+        if h == Qoder {
+            if !launch.model.is_empty() {
+                cmd.args(["--model", &launch.model]);
+            }
+            if entry.electron {
+                if let Some(policy) = policy {
+                    cmd.args(["--append-system-prompt", policy]);
+                }
+            }
+        }
+        if h == Agy && launch.full {
+            cmd.arg("--dangerously-skip-permissions");
+        }
+        if h == Dsh {
+            if launch.full {
+                cmd.env("DSH_PERMISSION_MODE", "danger-full-access");
+            } else {
+                cmd.env_remove("DSH_PERMISSION_MODE");
+            }
+        }
+        let overlay = desktop
+            .map(Desktop::overlay)
+            .transpose()
+            .map_err(|_| UNAVAILABLE)?;
+        if let Some(layer) = &overlay {
+            cmd.arg("--patch").arg(&layer.0);
+        }
+        let exe = std::env::current_exe().map_err(|_| UNAVAILABLE)?;
+        let dir = exe.parent().ok_or(UNAVAILABLE)?;
+        if h == Codex && !s(&session["nativeId"]).is_empty() && !launch.collab.is_empty() {
+            // Only validated collaboration tags and the CLI path belong in argv, never the token.
+            let path = json!(dir.join("aihub").to_string_lossy());
+            let tag = json!(&launch.collab);
+            cmd.arg("-c").arg(format!(r#"mcp_servers.lightningtext_aihub={{command={path},args=["--codex-tools",{tag}],env_vars=["AIHUB_HOME","AIHUB_GRANT"],tool_timeout_sec=7205}}"#));
+        }
+        if launch.grant.is_some() || launch.input_grant.is_some() {
+            let env_paths = std::iter::once(dir).chain(paths().iter().map(PathBuf::as_path));
+            cmd.env(
+                "PATH",
+                std::env::join_paths(env_paths).map_err(|_| UNAVAILABLE)?,
+            )
+            .env("AIHUB_HOME", &owner.0.home);
+        }
+        if let Some(input) = &launch.input_grant {
+            cmd.env("AIHUB_INPUT", input);
+        }
+        if let Some(grant) = &launch.grant {
+            cmd.env("AIHUB_GRANT", grant);
+        }
+        let mut child = cmd.stdin(Stdio::piped()).spawn().map_err(|_| UNAVAILABLE)?;
+        let pid = child.id().ok_or(UNAVAILABLE)? as i32;
+        launch.tracking.pid.set(pid);
+        let mut output = child.stdout.take().ok_or(UNAVAILABLE)?;
+        let mut input = child.stdin.take().ok_or(UNAVAILABLE)?;
+        let (tx, mut rx) = mpsc::channel::<Vec<u8>>(64);
+        let (stop, end) = oneshot::channel::<bool>();
+        let handle = launch.tracking.clone();
+        let writer = spawn_local(async move {
+            while let Some(data) = rx.recv().await {
+                if input.write_all(&data).await.is_err() {
+                    handle.abort("CLI input closed");
+                    return;
+                }
+            }
+        });
+        let handle = launch.tracking.clone();
+        let mut reader = spawn_local(async move {
+            let mut line = vec![];
+            let mut bytes = [0; 32768];
+            // Process a bounded block per iteration, then yield to cancellation and IPC.
+            loop {
+                let Ok(n) = output.read(&mut bytes).await else {
+                    break;
+                };
+                if n == 0 {
+                    break;
+                }
+                for part in bytes[..n].split_inclusive(|b| *b == b'\n') {
+                    line.extend_from_slice(part);
+                    if line.len() > 16 * 1024 * 1024 + 1 {
+                        handle.abort("CLI message exceeds 16 MiB");
+                        return;
+                    }
+                    if part.last() == Some(&b'\n') {
+                        if let Ok(message) = serde_json::from_slice::<V>(&line) {
+                            let Some(rc) = handle.client() else { return };
+                            let mut client = rc.borrow_mut();
+                            if client.closed {
+                                return;
+                            }
+                            client.receive(message);
+                        }
+                        if line.capacity() > 65536 {
+                            line = vec![];
+                        } else {
+                            line.clear();
+                        }
+                    }
+                }
+                tokio::task::yield_now().await;
+            }
+            handle.abort("CLI disconnected. Check its installation and sign in from Terminal.");
+        });
+        let handle = launch.tracking.clone();
+        spawn_local(async move {
+            tokio::select! {
+                _ = child.wait() => {}
+                graceful = end => {
+                    if !graceful.unwrap_or(false)
+                        || timeout(Duration::from_millis(400), child.wait()).await.is_err()
+                    {
+                        // The child is still owned and unreaped. Signal it only.
+                        unsafe { libc::kill(pid, libc::SIGTERM); }
+                        if timeout(Duration::from_millis(650), child.wait()).await.is_err() {
+                            let _ = child.kill().await;
+                        }
+                    }
+                }
+            }
+            handle.pid.set(0);
+            writer.abort();
+            // Flush buffered output, but do not keep a client or its pipes alive
+            // indefinitely if the CLI's descendants inherited a descriptor.
+            if timeout(Duration::from_secs(1), &mut reader).await.is_err() {
+                reader.abort();
+                handle.abort("CLI exited without closing its output.");
+            }
+        });
+        let io = Self {
+            tx: Some(tx),
+            stop: Some(stop),
+            pid,
+            sample: Cell::new(None),
+            overlay,
+            client: launch.tracking.clone(),
+        };
+        io.sample();
+        Ok(io)
+    }
+    pub(super) fn write(&self, msg: V) {
+        let Some(tx) = &self.tx else { return };
+        let Ok(mut bytes) = serde_json::to_vec(&msg) else {
+            return;
+        };
+        bytes.push(b'\n');
+        if tx.try_send(bytes).is_err() {
+            let client = self.client.clone();
+            tokio::task::spawn_local(async move {
+                client.abort("CLI input queue full");
+            });
+        }
+    }
+    pub(super) fn close(&mut self, graceful: bool) {
+        self.overlay.take();
+        self.tx.take();
+        if let Some(tx) = self.stop.take() {
+            let _ = tx.send(graceful);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    pub(super) fn sample(&self) -> (u64, f64) {
+        if self.client.pid.get() == 0 {
+            return (0, 0.);
+        }
+        let mut task: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of_val(&task) as i32;
+        if unsafe {
+            libc::proc_pidinfo(
+                self.pid,
+                libc::PROC_PIDTASKINFO,
+                0,
+                &mut task as *mut _ as *mut _,
+                size,
+            )
+        } != size
+        {
+            return (0, 0.);
+        }
+        let now = Instant::now();
+        let ticks = task.pti_total_user.saturating_add(task.pti_total_system);
+        let cpu = match self.sample.replace(Some((now, ticks))) {
+            Some((last, prior)) if now > last => {
+                ticks.saturating_sub(prior) as f64 * nanos_per_tick()
+                    / 1e7
+                    / now.duration_since(last).as_secs_f64()
+            }
+            _ => 0.,
+        };
+        (task.pti_resident_size, cpu)
+    }
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn sample(&self) -> (u64, f64) {
+        (0, 0.)
+    }
+}
+
+// libSystem's timebase is constant for this machine. The libc crate deprecated
+// its binding in favor of mach2, but macOS continues to supply the underlying API.
+#[cfg(target_os = "macos")]
+#[allow(deprecated)]
+fn nanos_per_tick() -> f64 {
+    static SCALE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *SCALE.get_or_init(|| {
+        let mut ratio = libc::mach_timebase_info_data_t { numer: 1, denom: 1 };
+        unsafe {
+            libc::mach_timebase_info(&mut ratio);
+        }
+        ratio.numer as f64 / ratio.denom.max(1) as f64
+    })
+}

@@ -738,7 +738,7 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 - 打开、刷新、保存或发送时检查索引。移除最后一个引用后，仅将身份未变、曾被跟踪的对应文档移至系统废纸篓。索引缺失时不执行批量清理。可在「全局记忆」中用铅笔编辑主文件，保存一条相对链接后刷新，再点开该文档并用 **@** 引用。
 - 会话执行或等待授权时显示旋转图标，未读结果显示圆点。会话字段 `unread` 为最后一条未读消息的序号，已读时为零。页面显示结果后调用 `markRead`，传入 `{id,through}`。旧的已读通知、翻页和导出均不会清除新回复的未读状态。
 
-同一窗口只保留一个 AI Hub 标签。相同用户和配置目录下的多个 LightningText 进程通过本机 Unix 域套接字连接同一助手。文件锁覆盖助手的整个生命周期。请求按连接返回，会话事件在各个客户端同步。关闭标签不会取消执行中或等待授权的回合。新标签会优先恢复本窗口上次使用的活动会话，其次是等待授权或其他运行中的会话。最后一个客户端断开且所有任务结束后，助手和受管 CLI 自动退出。第三方插件没有套接字或新的 SDK 权限。
+同一窗口只保留一个 AI Hub 标签。相同用户和配置目录下的多个 LightningText 进程通过本机 Unix 域套接字连接同一助手。文件锁覆盖助手的整个生命周期。请求按连接返回，会话事件在各个客户端同步。关闭标签不会取消执行中或等待授权的回合。新标签会优先恢复本窗口上次使用的活动会话，其次是等待授权或其他运行中的会话。默认情况下，所有客户端断开、任务结束且手机共享停止后，助手和受管 CLI 自动退出。第三方插件没有套接字或新的 SDK 权限。
 
 ### 11.2 AI Hub 1.4 协作接口
 
@@ -771,9 +771,10 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 沿用 API 2 清单、SDK 和权限。以下字段和操作仅限内置 AI Hub，不向第三方插件开放。
 
 - 新建对话时，目录菜单首项为 `default`。私有 `state.defaultDirectory` 返回 `~/Documents/aihub/` 的绝对路径。`create` 省略 `cwd` 时使用此目录，首次使用时才创建。目录不可用时返回 `AI_DEFAULT_DIRECTORY`，可在菜单中另选目录。已有会话的 `cwd` 保持不变。
-- 置顶后，同一会话 ID 同时出现在顶部和原工作区或分组中。折叠分组不影响顶部入口，取消置顶只移除顶部入口。
+- 置顶后，同一会话 ID 同时出现在顶部和原工作区或分组中。折叠分组不影响顶部入口，取消置顶只移除顶部入口。内置 AI Hub 可用 `LT.ai.request('movePin',{_host:active,id,target,after:false})` 将置顶的 `id` 移至同一 Host 的已置顶 `target` 之前，传 `after:true` 移到之后。成功返回 `{}`。`state.sessions` 中的可选 `pinRank` 从 0 开始，数值小的排在前面。顺序按 Host 保存在本机，拖动不改变分组、最近会话或更新时间。参数无效或两 ID 相同返回 `AI_INVALID_REQUEST`，缺失置顶项返回 `AI_NOT_FOUND`，Host 切换或掉线时返回 `AI_HOST_CHANGED` 或 `AI_HOST_OFFLINE`。旧版无排序字段时沿用原顺序，第三方插件权限不变。
 - 向智能体提问两次，在第一条已完成回复下点击「从此处分支对话」。新会话只显示截至该回复的历史，点击分支来源可以返回。成功完成时，`done.forkableSeq` 标记可分支的最终回复，历史记录中对应消息含 `forkable`。调用 `fork` 并传入 `{id,seq,title}`，返回 `{id,resetAccess}`。无效的分支点返回 `AI_INVALID_REQUEST`。新会话的 `forkSource` 和 `forkSeq` 分别表示来源会话和分支内的本地分界序号。
 - 分支保留目录、分组、智能体、模型和思考强度，旧记录采用原会话最后保存的配置。完全访问权限和协作授权需重新确认。创建分支不发送请求。首次续聊时，Codex 优先使用经校验的原生分支，无法验证分界或使用其他智能体时，在新会话中将此前记录作为引用上下文提供。引用超过 16 MiB 时返回 `AI_BRANCH_TOO_LARGE`，本地历史仍可查看。
+- 点击「资源与额度」标题或箭头可切换紧凑视图。内置 AI Hub 通过 `LT.ai.request('usageCollapsed',{collapsed:true})` 保存本机布局，`recall` 返回 `usageCollapsed`。默认展开。无效参数返回 `AI_INVALID_REQUEST`。折叠时显示最少的有效剩余额度，缺失时显示短横线。
 - 拖动侧栏或预览面板的分隔线，松开后通过私有操作 `paneWidth` 保存 `{pane,width}`。仅接受 `sidebar` 或 `preview`，宽度为 0 到 65535 的整数，0 恢复默认值。非法参数返回 `AI_INVALID_REQUEST`。`recall.paneWidths` 返回保存的宽度，配置保存在本机应用偏好中。
 - 悬停智能体可查看 CPU 使用率、驻留内存和已上报的额度详情。进度条显示 `quotas[].remaining`，重置时间使用本地时间。DSH 先在用户和系统「应用程序」中查找 DeepSeek Harness.app 的 `Contents/Resources/runtime/cli/bin/dsh`，再检查 DSH Desktop.app 中的启动脚本或 Electron 运行时和 `@deepseek-ai/dsh/lib/bin.js`，最后查找全局命令。都不可用时隐藏 DSH。
 - 点击回复中的本地文档链接时，私有 `openDocument` 接受 `{id,path,preferPanel}`。Markdown 默认在 LightningText 窗口中预览，按 Option 点击可在工作目录内使用右侧预览。HTML 交给系统默认浏览器。其他本地文件在目录内沿用 `preview`，目录外由原生窗口打开。独立打开仅返回 `{opened:true}`，不向页面返回文件内容。远程地址和无效目标返回 `PERMISSION_DENIED` 或 `READ_FAILED`，启动失败返回 `OPEN_FAILED`。原有读取、附加上下文与对比权限保持不变。
@@ -829,3 +830,49 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 - 在回复中点击 `[示例](https://example.org/guide?q=1#intro)` 的标题，或聚焦链接后按回车。内置 AI Hub 调用 `LT.ai.request('openWebLink',{url:'https://example.org/guide?q=1#intro'})`，交给系统默认浏览器打开。会话页面保持原位，不从网页读取内容。
 - 此操作仅限当前启用且处于活动状态的内置 AI Hub。仅接受带主机名、无账号和密码的 HTTP 或 HTTPS 地址，上限为 8192 个 UTF-8 字节。成功返回 `{opened:true}`。地址或权限无效返回 `PERMISSION_DENIED`，浏览器无法打开时返回 `OPEN_FAILED`。
 - API 2 清单、公共 SDK 和第三方插件权限保持不变。`preview` 和 `openDocument` 仍只处理本地文件。代码、远程图片和原始 HTML 保持为文本。
+
+### 11.12 AI Hub 后台服务与自动睡眠
+
+仅内置 AI Hub 可调用这些私有操作。API 2 清单、公共 SDK 和第三方权限不变。
+
+- 在「AI Hub → 设置 → 后台服务」选择「执行任务或开启手机共享时」，页面发送 `LT.ai.request('serviceSettings',{sleepMode:'sharing'})`。传入空对象读取当前值。支持 `off`（默认）、`tasks`（执行任务）、`sharing`（执行任务或手机共享开启，包括等待重连）、`always`（服务运行期间）。`acOnly` 为布尔值，默认开启。使用电池、备用电源或无法确认供电状态时，开启此限制的服务允许系统自动睡眠。
+- 独立发送 `{keepAlive:true}` 可让服务随应用启动并在应用退出后继续运行。默认关闭。防睡眠策略不会自行启动服务。后台常驻关闭时，最后一个客户端断开、手机共享停止且任务结束后，服务自动退出。
+- 返回 `{keepAlive,sleepMode,acOnly,sleepStatus}`，变更事件另带 `type:'serviceSettings'`。`sleepStatus` 为 `idle`、`active`、`battery` 或 `error`。仅 `active` 表示服务已请求阻止空闲睡眠，屏幕仍可关闭或锁定。策略值无效或同一请求混合修改常驻和电源策略时返回 `AI_INVALID_REQUEST`，写入失败可返回 `AI_STORAGE_ERROR`。旧服务未提供 `sleepMode` 时页面禁用该选项。
+
+### 11.13 AI Hub 1.11 主智能体和 Paseo Host
+
+以下操作仅限内置 AI Hub。API 2 清单和第三方权限保持不变。旧版后台不支持 Host 切换，升级时需一起重启后台。
+
+- 在「设置 → 智能体管理」创建角色，点击角色旁的加号，或在输入框下方选择主智能体。`agentSave` 接受 `profileMode`，`create` 接受 `leadAgent` 和可选的 `profileRevision`。已有会话保留 `profileName` 和创建时的角色指令。角色指令不随历史返回。允许 Full Access 的共享支持双向同步已启用的 Paseo Agent Profiles。
+- `LT.ai.request('hostList',{})` 返回 `{active,hosts}`，变动事件为 `{type:'hosts',active,hosts}`。每项含 `id,name,status,connected,latencyMs` 和可选错误码。状态为 `connected`、`connecting`、`offline` 或 `auth`。未连接时延迟为空。本机 ID 为 `local`。
+- 例如使用 `hostAdd` 和 `{name:'Demo',address:'ws://127.0.0.1:6767'}` 登记本机上的 Paseo 服务，按需传入 `password`。支持受保护的 v2 配对链接、二维码文字、WSS 及回环 WS。连接信息保存在用户私有文件中，未加密，列表和事件不含地址和密码。最多登记 16 个远端。`hostEdit` 另传 `id` 并重新输入连接信息。`hostRename` 接受 `{id,name}`。`hostReconnect`、`hostDelete`、`hostSwitch` 接受 `{id}`。只能选择已连接项，移除前须先切换到其他项。
+- 切换后给 `state`、`history`、`create`、`send`、`agentList` 等操作传入 `_host:active`。远端会话事件带相同字段。旧请求省略该字段时仍使用本机。远端新增项目用 `addDirectory` 和 `{_host:active,path:'/srv/project'}`，本机仍使用 `pickDirectory`。远端配置、历史和记忆由目标服务管理。远端无法访问本机文件接口。
+- 连接信息错误可能返回 `AI_HOST_ADDRESS`、`AI_HOST_AUTH`、`AI_HOST_SECURITY` 或 `AI_HOST_PROTOCOL`。重名或重复地址返回 `AI_HOST_DUPLICATE`，无效名称返回 `AI_HOST_NAME`。其他错误包括 `AI_HOST_ACTIVE`、`AI_HOST_OFFLINE`、`AI_HOST_TIMEOUT`、`AI_HOST_CHANGED`、`AI_HOST_PROFILE_CHANGED`、`AI_HOST_UNSUPPORTED`、`AI_LIMIT` 和 `AI_STORAGE_ERROR`。掉线时暂停发送，不自动重发。
+
+### 11.14 AI Hub 定时任务
+
+- 在内置 AI Hub 的「定时任务」页面选择任务。列表调用 `LT.ai.request('schedule',{_host:'local',op:'list'})`，返回 `{schedules}`。远端使用当前 Host ID，沿用第 11.13 节的访问限制。API 2、第三方权限和清单不变。
+- `op` 可为 `list`、`inspect`、`logs`、`create`、`update`、`pause`、`resume` 或 `delete`。除列举和创建外均传 `scheduleId`。状态为 `active`、`paused` 或 `completed`。详情和编辑结果的 `schedule` 包含 `runs`，日志返回 `{runs}`，删除返回 `{scheduleId}`。保存、启停和删除可附 `expectedUpdatedAt`。本机在写入时校验，旧版远端先查询再比较。收到 `{type:'schedules'}` 时可刷新列表。
+- 创建时传入非空 `prompt` 和 `target`，例如 `{type:'agent',agentId:session.id}`。也可使用 `{type:'new-agent',config:{provider:'codex',cwd:state.defaultDirectory,modeId:'read-only',archiveOnFinish:false}}`。工作目录须已登记。目标类型和已有会话不可更换。修改新会话配置时仅传 `newAgentConfig` 中有变化的字段。
+- `cadence` 可取 `{type:'every',everyMs:3600000}` 或 `{type:'cron',expression:'0 9 * * 1-5',timezone:'Asia/Shanghai'}`。间隔至少一分钟，Cron 缺省时区为 UTC。可选 `name`、`maxRuns` 和 RFC 3339 格式的 `expiresAt`。页面使用 `runOnCreate:false`。本机最多保存 100 个任务，每个保留最近 20 条运行记录。
+- 联系不到服务器或不支持时不会转到本机。任务错误包括 `AI_SCHEDULE_CADENCE`、`AI_SCHEDULE_TIMEZONE`、`AI_SCHEDULE_TARGET`、`AI_SCHEDULE_EXPIRED`、`AI_SCHEDULE_CONFLICT`、`AI_SCHEDULE_NOT_FOUND` 和 `AI_BUSY`。本机暂停保留当前运行，运行中不能编辑或删除。手机访问需要完全访问共享。
+
+### 11.15 AI Hub 1.12 的 Harness 偏好与压缩状态
+
+仅内置 AI Hub 可调用，清单 API 2、第三方权限和 SDK 保持兼容。使用 `hostList` 返回的当前 Host ID。以下示例把该 Host 的第一项 Harness 的用量从侧栏隐藏，保留原有模型偏好。
+
+```js
+const {active} = await LT.ai.request('hostList', {})
+const state = await LT.ai.request('state', {_host: active})
+const {items, revision} = state.harnessSettings
+const first = state.providers[0]
+if (first) {
+  const old = items[first.id] ?? {model:'', byModel:{}}
+  items[first.id] = {...old, hidden:true}
+  await LT.ai.request('harnessSettings', {_host:active, revision, items})
+}
+```
+
+- `items` 按 Harness ID 索引，值为 `{hidden,model,byModel}`，空模型表示跟随 Harness。`byModel` 按模型 ID 保存可选 `effort`、`context` 和 `compact`。后两项只用于本机的明确模型。本机 Codex 接受正整数 Token 数，分别为窗口和自动压缩阈值。ACP 仅接受模型提供的选项值或实际布尔开关。通过 `providers[].modelControls[model]` 查看已上报的选项。
+- 保存时全量替换当前 Host 在本机的偏好，返回更新后的 `{items,revision}` 并发送 `state` 事件。偏好不会上传到远端。并发修改返回 `AI_DEFAULTS_CHANGED`，需重新读取。其他错误包括 `AI_INVALID_REQUEST`、`AI_LIMIT`、`AI_HOST_CHANGED`、`AI_HOST_OFFLINE`、`AI_STORAGE_ERROR`。旧版没有该字段时保留 Harness 默认行为。
+- 桌面端在新建普通对话时明确传入模型和思考强度，本机会话保存当前模型的上下文配置快照。压缩事件为 `{type:'compaction',id,active}`。重新进入运行中的对话时，读取 `history` 的可选 `compacting`。结束时清除指示。压缩摘要不进入对话。

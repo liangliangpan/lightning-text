@@ -1,0 +1,135 @@
+# AI Hub native helper
+
+The macOS build compiles this crate and signs the result as
+`Contents/Helpers/LightningTextAI`. The `aihub` CLI is a symlink to that binary.
+The editor starts the service on demand by default.
+
+Use Apple Command Line Tools, Python 3 and a current stable Rust toolchain
+(tested on arm64 with Rust 1.100.1). Cargo needs access to its registry for
+the initial fetch. The installed app uses macOS SQLite and TLS frameworks.
+It does not bundle a Rust toolchain, Node, Paseo or any model CLI.
+
+## Boundaries
+
+- The existing Swift editor opens the profile directory, obtains the lock and
+  passes the locked descriptor on stdin to the first helper. Peers share the
+  same per-profile Unix socket. CLI operations also require a per-turn grant.
+- One Tokio event loop owns the workspace and SQLite. Sessions and memory use
+  the existing AI Hub directory. The CLI of each provider owns its native thread.
+  On restart unfinished turns become interrupted. Killing the helper stops
+  active work.
+- The phone connection is opt-in. It makes outbound WebSocket connections to the
+  Paseo v2 relay, requires protected Noise NK records and asks for a separate
+  password inside the encrypted channel. The relay endpoint can be overridden
+  only with a loopback socket address for local testing.
+- Desktop and mobile share the local AI Hub directory registry. The phone
+  shows the built-in default and registered projects. It can add existing
+  folders, create folders and open multiple workspaces per project. A leading
+  `~` denotes the Mac user's home. Workspace identities and chat bindings
+  persist in SQLite. Removing a project archives its chats and keeps its files.
+  The built-in default and projects with running turns cannot be removed.
+  Full Access is selected by default in the desktop sharing dialog. Clear it
+  to block that mode and exclude elevated and team chats. These filters do
+  not sandbox the provider or prevent access to global memory.
+- The sidebar workspace title and each agent's chat title are independent.
+  Clearing the workspace title restores the generated display name.
+- Workspace archive, undo, list and recovery operate on workspace IDs, including
+  the implicit directory workspace. The archive and its chat membership are
+  saved atomically. Undo skips previously archived and deleted chats. The
+  mobile SDK has no separate workspace delete RPC. The **Archived workspaces**
+  page on the Mac removes the archive and workspace metadata after confirmation.
+  The original project, files and archived chat history are kept.
+- Single chats support archive, batch close, archived history filters, refresh
+  to restore and deletion. Running tasks and out-of-scope sessions block
+  mutations. A failed batch rolls back all changes. Chat deletion uses the
+  desktop deletion path and leaves the harness's native records intact.
+- Anyone with the QR code and password can connect. Credentials are temporary
+  by default. **Remember pairing** stores the server identity, Noise keys and
+  password in a private, unencrypted `paseo-*.bin` file inside the AI Hub
+  directory. The directory uses mode 0700 and the file uses mode 0600.
+  The profile directory, permission and relay determine which grant applies.
+  The helper rejects linked, damaged or overly permissive files.
+  SQLite records the relay and grant for automatic reconnect. On startup the
+  helper reads the matching file without creating new credentials.
+  **Stop sharing** disconnects all phones and disables automatic reconnect.
+  **Forget pairing** deletes the saved grant while sharing is off.
+- **Background service** is off by default. Its optional empty marker file
+  `aihub/keep-alive.enabled` lets the editor start the helper without an open
+  AI Hub tab. The helper then survives editor exit. Sharing normally stops
+  after ten minutes without a phone. Remembered pairings stay reachable while
+  background service and sharing are both enabled.
+- The optional idle sleep policy is stored in SQLite. The helper owns at most
+  one IOKit PreventUserIdleSystemSleep assertion. It never holds a display
+  assertion or changes global power settings. The AC-only option uses Darwin
+  power source notifications only while protection is requested. It releases
+  on battery, UPS or unknown power. Phone sharing includes relay retries and
+  waiting for a device. The policy does not extend helper lifetime.
+- The adapter targets [Paseo 0.21.5](https://github.com/getpaseo/paseo/tree/v0.21.5).
+  It covers chat, discovery, history, live updates, questions, approvals,
+  steering, cancellation and chat settings. Retry identifiers for the last 512
+  sends and creations are kept only for the life of that share. A new connection
+  reloads the timeline with a new epoch. Unsupported RPCs return an error.
+  The adapter does not implement remote shell, filesystem, Git, worktree,
+  audio, attachment uploads or Paseo account management.
+
+## Outbound Paseo connections
+
+`hosts.rs` lazily manages one socket per saved host while the editor is connected. A private atomic JSON file stores the selected UUID, names, pairing links and passwords. The permanent `local` item is implicit. Only public summaries reach WebKit. Protected v2 offers bind the Noise peer to its key and server ID. Direct network addresses require WSS except on loopback. A session ping measures RTT and detects a lost link. Retryable disconnects back off from two seconds to one minute.
+
+The editor tags workspace calls with `_host`. The manager checks this against the current selection and routes remote calls to that connection’s adapter. Independent subscriptions keep projects, workspaces, agents, permissions and timeline data in memory. Remote events never enter the local phone server. The editor invalidates pending replies when switching connections. A disconnected host cannot silently submit a prompt locally.
+
+Paseo Agents are conversations. Agent Profiles are reusable roles and only shared in Full Access mode. The local store preserves profile keys, delegation settings and per-chat prompt snapshots. Mobile and desktop messages share the same memory loader on the executing host.
+
+## Scheduled prompts
+
+Local schedules use the same SQLite store and turn pipeline as interactive requests. The helper arms a single timer for the earliest enabled schedule, checking wall time at most once a minute between deadlines. With no active timers it awaits a notification. Closing the editor follows the existing background preference. Restart skips missed deadlines and records interrupted runs without resending their prompts. A durable in-flight marker prevents overlap. Only the latest 20 runs per task are kept, with a separate total for run limits.
+
+Paseo schedule RPCs are available to Full Access shares. Both the server and client support rolling intervals and five-field cron expressions. The UI always disables immediate execution on creation. Attached chats inherit the target permissions. New local chats use the selected harness mode or its ordinary default. The helper rejects worktree and external MCP configuration for local schedules. The client preserves existing settings on an official daemon. AI Hub peers check the last update timestamp during mutation. For other servers a fresh inspection detects a stale form before sending the update.
+
+## Harness preferences and compaction
+
+The local SQLite registry keys desktop preferences by host. A revision check protects concurrent edits. Filtering usage rows leaves the provider catalog intact. A new desktop chat snapshots supported local context overrides for its initial model. Explicit roles, scheduled jobs and separate phone chats keep their own settings.
+
+ACP follows [session config options](https://agentclientprotocol.com/protocol/v1/session-config-options). Only recognized choice IDs and boolean switches returned for that model are offered. Verify every override against the refreshed options before sending. Codex uses thread-local [configuration](https://developers.openai.com/codex/config-reference/) and never edits the user's CLI settings.
+
+Compaction status is transient. The [Codex app-server](https://developers.openai.com/codex/app-server/) reports the contextCompaction item lifecycle. ACP can send compaction_update and compaction_summary_chunk when the client advertises session.compaction. AI Hub tracks active IDs per turn, omits internal summaries and forwards Paseo loading/completed status without consuming a message cursor. History requests include live state so an editor can reattach.
+
+## Local verification
+
+Run from the repository root.
+
+```sh
+export CARGO_TARGET_DIR="$PWD/.build/aihub"
+cargo test --manifest-path src/mac/aihub/Cargo.toml --locked
+./src/build.sh release
+python3 src/mac/tools/regression.py
+```
+
+The optional client interoperability test needs Node 24 and the Paseo SDK
+only on the developer machine. It uses a loopback relay, temporary profile
+and local fixtures for all four harnesses. Package installation is the only network step.
+
+```sh
+(
+  set -eu
+  testdir="$(mktemp -d "${TMPDIR:-/tmp}/lt-paseo.XXXXXXXX")"
+  trap 'rm -rf -- "$testdir"' EXIT
+  npm install --prefix "$testdir" --ignore-scripts --no-audit --no-fund \
+    @getpaseo/client@0.21.5 @getpaseo/protocol@0.21.5 @getpaseo/relay@0.21.5 ws@8
+  cp src/mac/tools/ai_paseo_test.mjs "$testdir/"
+  TMPDIR="$testdir" node "$testdir/ai_paseo_test.mjs" \
+    build/mac/LightningText.app/Contents/Helpers/LightningTextAI \
+    src/mac/tools/ai_service_test.py
+)
+```
+
+The test uses a temporary profile and a loopback relay. It checks local
+credential permissions, automatic reconnect, grant separation, revocation,
+corruption and missing files. Both the credentials and profile are disposable.
+
+For a phone trial, quit other LightningText builds using the same profile.
+Open the app under `build/mac`, then AI Hub settings and **Phone pairing**.
+Use a disposable profile and uncheck Full Access. Scan with Paseo,
+enter the password and check the host, chat list, streamed text and reconnect.
+Stop sharing after testing. This step contacts the configured relay and running
+a real agent can consume quota.
