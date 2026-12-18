@@ -189,7 +189,7 @@ impl Workspace {
                 )?;
             }
             for (handle, a) in handles.iter().zip(&agents) {
-                let mode = if a["provider"] == "codex" {
+                let mode = if a["provider"] == "codex" || a["access"] == "full-access" {
                     a["access"].as_str().unwrap_or("read-only")
                 } else {
                     a["mode"].as_str().unwrap_or("")

@@ -35,6 +35,15 @@ fn regular(path: &Path, execute: bool) -> bool {
     let access = libc::R_OK | if execute { libc::X_OK } else { 0 };
     unsafe { libc::access(path.as_ptr(), access) == 0 }
 }
+// A PATH symlink to a desktop app's private runtime is not a global dsh.
+fn dsh_executable(file: &Path) -> bool {
+    regular(file, true)
+        && file.canonicalize().is_ok_and(|path| {
+            path.ancestors()
+                .find(|p| p.extension().is_some_and(|ext| ext == "app"))
+                .is_none_or(|app| app.ends_with("DeepSeek Harness.app"))
+        })
+}
 impl Harness {
     pub(super) fn entry(self) -> Option<Entry> {
         let args = vec![match self {
@@ -94,17 +103,13 @@ impl Harness {
                 })
                 .map(direct);
         }
-        if self.is_dsh() {
-            let product = self.name();
-            for root in &roots {
-                let base = root.join(format!("{product}.app/Contents"));
+        if self == DshDesktop {
+            let locate = |bundle: &Path| {
+                let base = bundle.join("Contents");
                 let resources = base.join("Resources");
                 let wrapper = resources.join("runtime/cli/bin/dsh");
                 if regular(&wrapper, true) {
                     return Some(direct(wrapper));
-                }
-                if self != DshDesktop {
-                    continue;
                 }
                 let helper = base
                     .join("Frameworks/DSH Desktop Helper.app/Contents/MacOS/DSH Desktop Helper");
@@ -114,22 +119,34 @@ impl Harness {
                     base.join("MacOS/DSH Desktop")
                 };
                 if !regular(&exe, true) {
-                    continue;
+                    return None;
                 }
                 for folder in ["host", "app", "app.asar.unpacked", "app.asar"] {
                     let package = resources.join(folder);
                     let script = package.join("node_modules/@deepseek-ai/dsh/lib/bin.js");
-                    if if folder == "app.asar" {
+                    let present = if folder == "app.asar" {
                         desktop::archive_cli(&package)
                     } else {
                         regular(&script, false)
-                    } {
+                    };
+                    if present {
                         return Some(electron(exe, script));
                     }
                 }
-            }
-            if self == DshDesktop {
-                return None; // Never treat an unrelated PATH program as this desktop app.
+                None
+            };
+            return roots
+                .iter()
+                .find_map(|root| locate(&root.join("DSH Desktop.app")))
+                .or_else(|| desktop::registered_install(locate));
+        }
+        if self == Dsh {
+            for root in &roots {
+                let wrapper =
+                    root.join("DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh");
+                if dsh_executable(&wrapper) {
+                    return Some(direct(wrapper));
+                }
             }
         }
         let mut candidates = vec![];
@@ -148,7 +165,13 @@ impl Harness {
                 .map(PathBuf::from),
             );
         }
-        if let Some(exe) = candidates.into_iter().find(|p| regular(p, true)) {
+        if let Some(exe) = candidates.into_iter().find(|p| {
+            if self == Dsh {
+                dsh_executable(p)
+            } else {
+                regular(p, true)
+            }
+        }) {
             return Some(direct(exe));
         }
         if self == Qoder {
@@ -225,18 +248,8 @@ impl Transport {
         desktop: Option<&Desktop>,
     ) -> Res<Self> {
         let h = launch.h;
-        // Old releases could run a dsh session via Desktop's bundled CLI.
-        // Resume those with the original .dsh profile if no upstream CLI exists.
-        let entry = h
-            .entry()
-            .or_else(|| {
-                if h == Dsh && !s(&session["nativeId"]).is_empty() {
-                    DshDesktop.entry()
-                } else {
-                    None
-                }
-            })
-            .ok_or(UNAVAILABLE)?;
+        // A resumed session must use the same harness as a new one.
+        let entry = h.entry().ok_or(UNAVAILABLE)?;
         let mut cmd = entry.command(
             Path::new(&launch.cwd),
             session["childAccess"] == "read-only",

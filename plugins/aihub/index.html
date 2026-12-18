@@ -276,9 +276,11 @@
   <dialog id="harnessDialog" aria-labelledby="harnessTitle" aria-describedby="harnessHelp">
     <header class="bar">
       <strong id="harnessTitle"></strong><span id="harnessHost"></span>
+      <button id="harnessRefresh" data-icon="refresh" aria-controls="harnessList"></button>
       <button id="harnessClose" data-icon="close" data-tip="close"></button>
     </header>
     <p id="harnessHelp"></p>
+    <p id="harnessStatus" role="status" hidden></p>
     <section id="harnessList"></section>
     <p id="harnessError" role="alert" hidden></p>
     <footer>

@@ -315,6 +315,10 @@ impl Providers {
             .collect()
     }
     pub fn refresh(&self, automatic: bool) {
+        if !automatic {
+            desktop::invalidate();
+            self.0.desktop.borrow_mut().clear();
+        }
         for h in ALL {
             if h.entry().is_some() {
                 self.enqueue(h, if automatic { 60 } else { 2 })

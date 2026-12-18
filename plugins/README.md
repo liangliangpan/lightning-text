@@ -747,7 +747,7 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 
 仅限随应用签名的 `org.lightningtext.ai`。清单继续使用 API 2、`permissions: []` 和 `defaultEnabled: true`，不向第三方插件公开 `LT.ai` 或后台连接。新会话默认关闭协作，升级保留已有会话的协作设置。SQLite 在原库内增加智能体、限制、任务快照与会话关联，子会话默认不出现在主列表。
 
-- 页面通过 `LT.ai.request` 调用 `agentList`、`agentSave`、`agentDelete`、`agentLimits`。保存字段为可选的 `id`、唯一的 `name`、`description`、`prompt`、`provider`、`model`、`effort`、`access`（`read-only` 或 `workspace-write`）和 `enabled`。模型、强度和 Prompt 可为空字符串。限制字段为 `parallel`、`global`、`perTurn`、`timeout`（秒）。
+- 页面通过 `LT.ai.request` 调用 `agentList`、`agentSave`、`agentDelete`、`agentLimits`。保存字段为可选的 `id`、唯一的 `name`、`description`、`prompt`、`provider`、`model`、`effort`、`access`（`read-only`、`workspace-write` 或 `full-access`）和 `enabled`。新建本机角色默认使用 `full-access`，编辑时省略权限则保留原值。模型、强度和 Prompt 可为空字符串。限制字段为 `parallel`、`global`、`perTurn`、`timeout`（秒）。
 - `create` 可带 `agents` ID 数组。`team` 用 `{id,agents}` 更新会话，两类列表都为空时禁止新委派。`agentRun` 用 `{id,agents,query}` 提交用户确认的任务，返回 `ids`。`taskList` 按父会话 ID 返回最近 512 项。按子会话 ID 使用 `history`、`approve`、`cancel` 或 `promoteTask`。新增 `agents`、`task`、`taskFinished` 事件，沿用消息和授权事件。进程异常终止时，重启将未完成任务标记为中断，不重发。
 - 可在设置中建立 `Review` 角色，选择工作目录后输入 `/Review 审查改动`，确认后在右侧查看结果。勾选协作后，主智能体可在获准执行命令的环境中运行 `aihub run Review '审查改动'`。支持 `--stdin`、`--async`、`--timeout`、`--json`，`--cwd` 必须指向当前工作目录。`agents`、`tasks` 列出允许范围，`status ID`、`wait ID`、`result ID`、`cancel ID` 操作本会话任务。CLI 不安装到系统 PATH，普通终端没有会话授权。
 - 仅持有当前主进程会话凭据的活动轮次可调用受限接口。Codex 新线程支持动态工具，旧线程按需连接本地标准输入输出适配器。ACP 通过上下文块携带协作指令。任务接收角色 Prompt、任务内容、工作目录及全局记忆，可能跨服务商耗费额度。只读保护约束子进程在本地工作目录的直接写入，不承诺隔离外部服务。无权委派返回 `AI_COLLAB_DENIED`，重名返回 `AI_AGENT_EXISTS`，等待超时返回 `AI_TIMEOUT`。队列与每轮上限沿用 `AI_LIMIT`。
@@ -756,7 +756,7 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 
 从构建号 28 起，AI Hub 默认启用并固定图标。流程图和脑图均使用 `defaultEnabled: true`、`defaultPinned: false`。已保存的显式偏好优先。主应用按需启动 AI Hub，公共 SDK、插件权限与第三方接口保持不变。
 
-- `create` 和 `team` 可在 `agents` 数组之外传入 `temporary` 和 `access`。例如在已安装 DSH 的配置中使用 `{id, agents:[], temporary:[{provider:"dsh",model:"",effort:""}], access:"read-only"}`。空字符串跟随默认值，显式组合必须可用。每个 Harness 的每个模型仅选一种强度，最多选择 64 个临时组合。临时组合不写入预定义角色。权限还可选 `workspace-write`。仅当所有已选提供方均返回 `fullAccessMode` 时，才可显式使用 `full-access`，允许在工作区外写入及免确认执行命令。
+- `create` 和 `team` 可在 `agents` 数组之外传入 `temporary` 和 `access`。例如在已安装 DSH 的配置中使用 `{id, agents:[], temporary:[{provider:"dsh",model:"",effort:""}], access:"read-only"}`。空字符串跟随默认值，显式组合必须可用。每个 Harness 的每个模型仅选一种强度，最多选择 64 个临时组合。临时组合不写入预定义角色。权限还可选 `workspace-write`。从构建号 45 起，省略权限时，新草稿和完全访问的主会话默认为 `full-access`，其余主会话默认为 `read-only`。CLI 和内置工具使用已确认的角色或团队权限，续接须匹配原有授权。仅当所有已选提供方均返回 `fullAccessMode` 时，才可显式使用 `full-access`，允许在工作区外写入及免确认执行命令。
 - `team` 的空 `id` 仅保存草稿选择偏好。`agentList.recent` 供下次打开面板时确认。`taskList` 同时返回当前 `team` 和 `temporary`。临时编号如 `t1` 仅在主会话内有效。取消授权会阻止新任务。模型消失或强度不可用时返回 `AI_PROVIDER_UNAVAILABLE`。
 - 在已授权的主会话内运行 `aihub agents` 查看可用项。选择 DSH 默认模型后，可使用 `aihub run --harness dsh --title '审查' --json '检查改动'`。显式组合加上 `--model ID --effort LEVEL`，也可直接用 `aihub run --temp t1 '检查改动'`。角色名、编号、完整组合与续聊参数互斥，不能通过命令覆盖权限。错误组合或越权返回 `AI_COLLAB_DENIED`，冲突参数返回用法错误或 `AI_INVALID_REQUEST`。
 - 同步与异步调用都返回每轮的 `taskId` 和跨轮稳定的 `sessionId`。通过 `tasks` 或 `status ID` 找回编号，再运行 `aihub run --resume-session-id SESSION_ID '按刚才的建议修改'`。也支持 `--resumeSessionId`。内置工具使用 `{op:"run",resumeSessionId:"SESSION_ID",query:"继续修改"}`。仅允许同一主会话、同一工作目录、原角色与授权配置恢复。上一轮仍在执行时返回 `AI_BUSY`，不支持恢复时返回 `AI_RESUME_UNAVAILABLE`。历史任务独立保留，仅最近一轮可以移为独立会话。移出后主会话失去续聊权。
@@ -780,7 +780,8 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 - 点击「资源与额度」标题或箭头可切换紧凑视图。内置 AI Hub 通过 `LT.ai.request('usageCollapsed',{collapsed:true})` 保存本机布局，`recall` 返回 `usageCollapsed`。默认展开。无效参数返回 `AI_INVALID_REQUEST`。折叠时显示最少的有效剩余额度，缺失时显示短横线。
 - 拖动侧栏或预览面板的分隔线，松开后通过私有操作 `paneWidth` 保存 `{pane,width}`。仅接受 `sidebar` 或 `preview`，宽度为 0 到 65535 的整数，0 恢复默认值。非法参数返回 `AI_INVALID_REQUEST`。`recall.paneWidths` 返回保存的宽度，配置保存在本机应用偏好中。
 - 悬停智能体可查看 CPU 使用率、驻留内存和已上报的额度详情。进度条显示 `quotas[].remaining`，重置时间使用本地时间。
-- `dsh` 依次查找用户和系统应用目录下 DeepSeek Harness.app 的内置命令及全局 `dsh`。`dsh-desktop` 单独检测 DSH Desktop.app 内置命令或带有 `@deepseek-ai/dsh/lib/bin.js` 的 Electron 运行时，使用该产品的 `~/Library/Application Support/dsh-desktop/harness/`。两者独立保存模型默认值，共用 DSH 的启动参数、提问和压缩事件。可在 `create` 中使用 `{provider:"dsh-desktop",cwd:directory}`，其中 `directory` 为已登记目录。未安装时不列出，创建会话返回 `AI_PROVIDER_UNAVAILABLE`。
+- 从构建号 45 起，`LT.ai.request('stats',{refresh:true})` 在本机手动刷新时清空安装路径和归档检测缓存，返回已检测的提供方和 `rescanned:true`，并异步探测模型。旧服务可能不返回该字段。远端刷新沿用所选主机的列表。清单和权限不变。
+- `dsh` 依次查找用户和系统应用目录下 DeepSeek Harness.app 的内置命令及全局 `dsh`。续接会话时采用同一规则，不回退到 DSH Desktop。`dsh-desktop` 单独检测 DSH Desktop.app 内置命令或带有 `@deepseek-ai/dsh/lib/bin.js` 的 Electron 运行时，使用该产品的 `~/Library/Application Support/dsh-desktop/harness/`。两者独立保存模型默认值，共用 DSH 的启动参数、提问和压缩事件。可在 `create` 中使用 `{provider:"dsh-desktop",cwd:directory}`，其中 `directory` 为已登记目录。未安装时不列出，创建会话返回 `AI_PROVIDER_UNAVAILABLE`。
 - 点击回复中的本地文档链接时，私有 `openDocument` 接受 `{id,path,preferPanel}`。Markdown 默认在 LightningText 窗口中预览，按 Option 点击可在工作目录内使用右侧预览。HTML 交给系统默认浏览器。其他本地文件在目录内沿用 `preview`，目录外由原生窗口打开。独立打开仅返回 `{opened:true}`，不向页面返回文件内容。远程地址和无效目标返回 `PERMISSION_DENIED` 或 `READ_FAILED`，启动失败返回 `OPEN_FAILED`。原有读取、附加上下文与对比权限保持不变。
 - 从构建号 31 起，新建主会话预选 `defaultChatMode`。省略 `create.mode` 时使用 `full-access`，可无需逐次确认执行命令、联网和跨目录写入。明确传入空字符串可选用智能体默认模式。现有会话、分支和子任务均不自动提权。Qoder 未提供兼容模式时停止发送并显示原因。
 - 仅内置 AI Hub 的 `LT.ai.fonts` 提供只读的 `{editor,ui}`。界面字号或编辑器字号变化时，`LT.ai.on` 收到 `{type:"fonts",fonts}`。输入框中按 ⌘+、⌘− 或 ⌘0 可调用原生字号命令。私有 `adjustFont` 仅接受当前 AI Hub 的 `step` 参数 `larger`、`smaller` 或 `reset`，非法值返回 `AI_INVALID_REQUEST`。第三方插件权限不变。

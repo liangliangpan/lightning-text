@@ -196,7 +196,7 @@ enum AIWorkspaceTest {
                             assert (p.returncode==0)==success,(args,p.stderr,p.stdout)
                             return json.loads(p.stdout)
                         roster=invoke('agents')['agents']
-                        assert len(roster)==2 and all('name' not in x for x in roster)
+                        assert len(roster)==2 and all('name' not in x and x['access']=='full-access' for x in roster)
                         assert invoke('run','--temp','t8','unknown',success=False)['error']=='AI_COLLAB_DENIED'
                         assert invoke('run','t1','unknown',success=False)['error']=='AI_COLLAB_DENIED'
                         assert invoke('run','--harness','dsh','--model','alpha','--effort','low','no',success=False)['error']=='AI_COLLAB_DENIED'
@@ -271,6 +271,7 @@ enum AIWorkspaceTest {
                         continue
                     elif user['text'] in ('审核','temp-first','temp-follow'):
                         assert ('child-role' in context['text'])==(user['text']=='审核') and 'AIHUB_GRANT' not in os.environ
+                        assert os.environ.get('DSH_PERMISSION_MODE')=='danger-full-access'
                         assert resumed==(user['text']=='temp-follow')
                         time.sleep(.75 if resumed else .15)
                         answer={'stopReason':'end_turn'}
@@ -534,6 +535,22 @@ enum AIWorkspaceTest {
             expect("!elById('harnessDialog').open && !elById('stats').querySelector('.metrics') && elById('harnessConfig').offsetWidth>0 && elById('provider').options.length===5", "all usage rows hidden, configuration remains accessible")
             js("elById('harnessConfig').click();elById('harnessRestore').click();elById('harnessSave').click()")
             expect("!elById('harnessDialog').open && elById('stats').querySelectorAll('.metrics').length===5","restore all hidden rows")
+            js("""
+              elById('harnessConfig').click()
+              providers=providers.filter(p=>p.id!=='dsh-desktop')
+              renderStats()
+              hToggle('dsh').click()
+              hPick(hField('dsh','model'),'alpha')
+              elById('harnessRefresh').click()
+            """)
+            expect("""
+              elById('harnessDialog').open && elById('harnessRefresh').title &&
+              !elById('harnessRefresh').disabled && elById('harnessStatus').innerText.includes('DSH Desktop') &&
+              hToggle('dsh-desktop')?.checked && !hToggle('dsh').checked && hField('dsh','model').value==='alpha' &&
+              elById('provider').querySelector('option[value="dsh-desktop"]')
+            """, "rescan the live catalog without losing harness preference edits")
+            screenshot("-rescan")
+            js("elById('harnessCancel').click()")
             js("hPick(elById('provider'),'codex')")
             // A refused loopback connection exercises the real host registry without a running Paseo server.
             expect("""
@@ -1479,14 +1496,14 @@ enum AIWorkspaceTest {
             js("window.q=id=>document.getElementById(id);q('newSession').click()")
             expect("!q('provider').disabled && !q('useTeam').checked","collaboration defaults off")
             js("q('provider').value='dsh';q('provider').dispatchEvent(new Event('change'));q('teamPick').click()")
-            expect("q('teamDialog').open && q('namedLabel').hidden && q('tempAccess').value==='read-only'","empty registry picker")
+            expect("q('teamDialog').open && q('namedLabel').hidden && q('tempAccess').value==='full-access'","empty registry picker")
             js("q('teamDefaults').click()")
             expect("!document.querySelector('[data-provider=dsh] input:checked') && document.querySelector('#temporaryRows input:checked')","defaults exclude lead")
             js("q('teamClear').click();q('teamSearch').value='alpha';q('teamSearch').dispatchEvent(new Event('input'))")
             expect("q('temporaryRows').querySelectorAll('.tempRow').length===2 && ['dsh','dsh-desktop'].every(id=>q('temporaryRows').querySelector('[data-provider='+id+'] input'))","search both DSH catalogs by cached model")
             js("q('temporaryRows').querySelector('input').click();window.eff=()=>q('temporaryRows').querySelector('select');eff().value='high';eff().dispatchEvent(new Event('change'));q('teamSearch').value='';q('teamSearch').dispatchEvent(new Event('input'))")
             js("document.querySelector('#temporaryRows [data-provider=dsh] input').click()")
-            expect("q('temporaryRows').querySelectorAll('input:checked').length===2 && q('tempAccess').lastChild.disabled","multi-model selection and unsupported access")
+            expect("q('temporaryRows').querySelectorAll('input:checked').length===2 && !q('tempAccess').lastChild.disabled && q('teamWarning').classList.contains('danger') && !q('teamOK').disabled","multi-model selection supports full access via launch options")
             screenshot("-temporary")
             js("q('teamOK').click()")
             expect("!q('teamDialog').open && q('useTeam').checked && q('teamPick').innerText.includes('2')","confirmed temporary team")
@@ -1582,7 +1599,7 @@ enum AIWorkspaceTest {
             expect("window.receivedAction==='deleteWorkspace/wks_test' && !q('archiveList').querySelector('button')","confirmed workspace deletion")
             js("api=window.realHubAPI;q('manageAgents').click()")
             js("document.querySelector('#settingsContent .primary').click()")
-            expect("q('agentName') && q('agentPrompt').value==='' && q('agentAccess').value==='read-only'","new role defaults")
+            expect("q('agentName') && q('agentPrompt').value==='' && q('agentAccess').value==='full-access'","new role defaults")
             js("q('agentName').value='Review';q('agentDesc').value='Review the patch';q('agentPrompt').value='child-role';q('agentProvider').value='dsh';q('agentProvider').dispatchEvent(new Event('change'))")
             screenshot("-edit-agent")
             js("document.querySelector('#settingsContent .primary').click()")

@@ -815,19 +815,18 @@ function loadEfforts(p,model) {
 }
 async function refreshStats(manual = false) {
   if (!visible || !hostOnline || $('refresh').disabled) return
-  $('refresh').disabled = true
+  $('harnessRefresh').disabled = $('refresh').disabled = true
   try {
     const result = await api('stats',manual ? {refresh:true} : {})
     providers = result.providers
     $('teamDialog').redraw?.()
     if ($('manageService').getAttribute('aria-pressed') !== 'true') $('settingsContent').redraw?.()
-    if (manual) {
-      effortLookups.clear()
-      await crew.load()
-    }
+    if (manual) effortLookups.clear()
     renderStats()
     controls()
-  } finally { $('refresh').disabled = false }
+    if (manual) await crew.load()
+    return result
+  } finally { $('harnessRefresh').disabled = $('refresh').disabled = false }
 }
 function usage() {
   const {used,size} = current || {}

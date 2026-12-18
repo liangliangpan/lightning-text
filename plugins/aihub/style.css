@@ -782,6 +782,8 @@ footer:has(.asking) #contexts {max-height:7vh}
 #harnessDialog[open] {display:flex;flex-direction:column}
 #harnessDialog .bar {padding-inline:15px;flex:none}
 #harnessDialog .bar button {padding:5px;border:0}
+#harnessRefresh[aria-busy=true] svg {animation:turn .8s linear infinite;color:var(--accent)}
+#harnessStatus {font-size:var(--small);color:var(--accent);margin:-4px 19px 12px;overflow-wrap:anywhere}
 #harnessHost {color:var(--sub);background:var(--field);font-size:var(--caption);border-radius:12px;padding:2px 9px;
   min-width:0;max-width:43%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #harnessHelp,#harnessError {font-size:var(--small);color:var(--sub);margin:0;padding:12px 19px}

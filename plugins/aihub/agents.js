@@ -88,7 +88,7 @@ const crew = (() => {
       info.className = 'agentInfo'
       info.append(el('strong','',a.name),el('span','',a.description),el('small','',[
         p?.name || a.provider,p?.modelLabels?.[a.model] || a.model,a.effort,
-        isRemoteHost() ? a.profileMode : a.access === 'read-only' ? t('Read only','只读') : t('Write','可写'),
+        isRemoteHost() ? a.profileMode : accessName(a.access),
         !a.available && t('Unavailable','未安装'),!a.enabled && t('Disabled','已停用')
       ].filter(Boolean).join(' · ')))
       const toggle = el('input')
@@ -161,7 +161,7 @@ const crew = (() => {
     }))
     const prompt = field(body,t('Prompt · optional','Prompt · 可选'),'agentPrompt',a.prompt,'textarea')
     const access = field(body,t('Permissions when delegated a task','作为子智能体时的工作区权限'),'agentAccess','','select')
-    options(access,[['read-only',t('Read only','只读')],['workspace-write',t('Allow edits · harness permissions apply','允许修改 · 遵循 Harness 权限')]],a.access)
+    options(access,[['full-access',t('Full Access','完全访问 (Full Access)')],['read-only',t('Read only','只读')],['workspace-write',t('Allow edits · harness permissions apply','允许修改 · 遵循 Harness 权限')]],a.access)
     access.parentElement.hidden = isRemoteHost()
     const enabled = el('input')
     enabled.type = 'checkbox'
@@ -653,12 +653,12 @@ const crew = (() => {
       if (document.hidden && codePart) hideCode()
     })
   }
-  const emptyTeam = () => ({agents:[],temporary:[],access:'read-only'})
+  const emptyTeam = () => ({agents:[],temporary:[],access:'full-access'})
   let draftTeam = emptyTeam(), tasks = [], selectedId = '', pending, request = 0, detail = 0, clock
   const active = job => ['running','queued','waiting'].includes(job.status)
   const decode = s => ({
     agents:(s.team || '').split(',').filter(id=>id && !/^t\d+$/.test(id)),
-    temporary:s.temporary || [], access:s.temporary?.[0]?.access || 'read-only'
+    temporary:s.temporary || [], access:s.temporary?.[0]?.access || 'full-access'
   })
   const selection = () => current ? decode(current) : draftTeam
   const total = s => s.agents.length + s.temporary.length
@@ -779,16 +779,17 @@ const crew = (() => {
       })
       const unsupported = selected.filter(a=>!providers.find(p=>p.id===a.provider)?.fullAccessMode)
       const full = selected.length && scope.value==='full-access'
+      const warn = full || checked().some(id=>agents.some(a=>a.id===id && a.access==='full-access'))
       $('teamScope').hidden = !selected.length
       scope.querySelector('[value="full-access"]').disabled = !!unsupported.length && !full
       $('teamOK').textContent = t('Done','完成')+' ('+n+')'
       $('teamOK').disabled = !!missing.length || !!(full && unsupported.length) || selected.length>64
       $('teamWarning').textContent = t('Selected harnesses can receive tasks, shared memory and the workspace path. Usage may incur charges.',
         '所选服务可收到任务、全局记忆和工作目录路径，可能消耗额度。') +
-        (full ? t(' Full Access can edit outside the workspace and run commands without asking.',
+        (warn ? t(' Full Access can edit outside the workspace and run commands without asking.',
                   '完全访问可在工作区外修改文件，无需逐次确认即可执行命令。') :
           selected.length && scope.value==='workspace-write' ? t(' Editing follows each harness’s own permissions.','写入范围受各 Harness 自身权限控制。') : '')
-      $('teamWarning').classList.toggle('danger',!!full)
+      $('teamWarning').classList.toggle('danger',!!warn)
       showError(missing.length ? t('Unavailable. Deselect or refresh. ','组合不可用，请取消勾选或刷新。')+missing.map(taskLabel).join(', ') :
         full && unsupported.length ? t('Full Access unsupported by ','以下服务不支持完全访问 ')+[...new Set(unsupported.map(a=>a.provider))].join(', ') :
         selected.length>64 ? t('Choose up to 64 temporary agents.','最多选择 64 个临时智能体。') : '')
@@ -954,7 +955,11 @@ const crew = (() => {
     const id = session?.id
     const live = id && id !== current?.id ? decode(await api('taskList',{id})) : selection()
     const recent = (await api('agentList')).recent
-    const initial = total(live) ? live : recent?.agents ? recent : emptyTeam()
+    const mode = session?.id && session.id!==current?.id ? session.mode : selected.mode
+    const access = mode===undefined || mode==='full-access' ? 'full-access' : 'read-only'
+    // Reuse the roster, but show the new chat's permissions before confirmation.
+    const roster = total(live) ? live : recent?.agents ? recent : emptyTeam()
+    const initial = live.temporary.length ? live : {...roster,access}
     confirmAgents(initial.agents,null,chosen=>applyTeam(id,chosen),initial,session?.provider || selected.provider)
   }
   function suggest() {

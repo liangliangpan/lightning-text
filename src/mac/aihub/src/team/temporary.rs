@@ -13,8 +13,14 @@ fn valid_combination(row: &V, providers: &[V]) -> bool {
     let (Some(model), Some(effort)) = (row["model"].as_str(), row["effort"].as_str()) else {
         return false;
     };
-    if row["access"] == "full-access" && full_access_mode(p).as_deref() != row["mode"].as_str() {
-        return false;
+    if row["access"] == "full-access" {
+        // A grant made before discovery uses the generic Full Access name.
+        let Some(mode) = full_access_mode(p) else {
+            return false;
+        };
+        if row["mode"] != "full-access" && row["mode"] != mode {
+            return false;
+        }
     }
     if !model.is_empty()
         && !p["models"]
@@ -79,7 +85,15 @@ impl Workspace {
     // Part of the caller's transaction for session creation or team selection.
     pub fn save_team(&self, session: &V, options: &V) -> Res<String> {
         let parent = string(session, "id", None, 256)?;
-        let access = string(options, "access", Some("read-only"), 256)?;
+        let default = if session["mode"]
+            .as_str()
+            .is_none_or(|m| crate::workspace::ELEVATED_MODES.contains(&m))
+        {
+            "full-access"
+        } else {
+            "read-only"
+        };
+        let access = string(options, "access", Some(default), 256)?;
         let items = match options.get("temporary") {
             None => &[][..],
             Some(v) => v.as_array().ok_or(INVALID)?.as_slice(),
@@ -128,7 +142,8 @@ impl Workspace {
             }
             let prior = self.store.run(
                 "SELECT number FROM temporary_agents WHERE parent=? AND provider=? AND model=?
-                    AND effort=? AND access=? AND mode=?",
+                    AND effort=? AND access=? AND (mode=? OR (access='full-access' AND mode='full-access'))
+                    ORDER BY number LIMIT 1",
                 params![parent, provider, model, effort, access, mode],
             )?;
             let number = match prior.first().and_then(|row| row["number"].as_i64()) {
@@ -246,6 +261,27 @@ pub(super) fn resolve_agent(o: &V, team: &[V], prior: Option<&V>) -> Res<V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn full_access_uses_launch_flags_and_validates_acp_grants() {
+        for id in ["dsh", "dsh-desktop", "antigravity"] {
+            assert_eq!(
+                full_access_mode(&json!({"id":id,"modes":["ask"]})).as_deref(),
+                Some("full-access")
+            );
+        }
+        let mut row = json!({"provider":"qoder","model":"","effort":"","mode":"full-access","access":"full-access"});
+        let qoder = [json!({"id":"qoder","modes":["plan","yolo"]})];
+        assert!(valid_combination(&row, &qoder));
+        assert!(!valid_combination(
+            &row,
+            &[json!({"id":"qoder","modes":["ask"]})]
+        ));
+        row["mode"] = json!("yolo");
+        assert!(valid_combination(&row, &qoder));
+        row["mode"] = json!("ask");
+        assert!(!valid_combination(&row, &qoder));
+    }
+
     #[test]
     fn resume_requires_same_role_and_access() {
         let original = json!({"id":"t1","name":"t1","temporary":true,"access":"read-only","provider":"codex","model":"test","effort":"low","mode":"","prompt":""});
