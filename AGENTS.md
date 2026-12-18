@@ -1,3 +1,8 @@
+# Branch naming
+
+In this project, developers use `master` to mean `main`. Always use `main`
+for those requests. Never create a separate `master` branch.
+
 # Performance is the primary architectural constraint
 
 Keep cold launch fast, editing responsive, memory use low and idle CPU near zero. Preserve

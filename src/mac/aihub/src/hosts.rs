@@ -1,0 +1,381 @@
+//! One outgoing Paseo connection per saved host, shared across editor windows.
+//! This is deliberately separate from the server's local Workspace. A request
+//! carrying a stale destination must never run against a different host.
+mod adapter;
+mod storage;
+mod transport;
+
+use crate::{publish, Res, V};
+use adapter::Adapter;
+use serde_json::json;
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+use storage::Storage;
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::{spawn_local, JoinHandle},
+    time::{sleep, timeout},
+};
+use transport::Transport;
+use uuid::Uuid;
+
+const OFFLINE: &str = "AI_HOST_OFFLINE";
+const CHANGED: &str = "AI_HOST_CHANGED";
+const INVALID: &str = "AI_INVALID_REQUEST";
+const LOCAL: &str = "local";
+const RPC_LIMIT: Duration = Duration::from_secs(12);
+
+struct Inner {
+    id: String,
+    info: V,
+    outgoing: mpsc::Sender<V>,
+    replies: RefCell<HashMap<String, oneshot::Sender<Res<V>>>>,
+}
+#[derive(Clone)]
+struct Client(Rc<Inner>);
+
+impl Client {
+    fn info(&self) -> V {
+        self.0.info.clone()
+    }
+    fn emit(&self, mut event: V) {
+        // A previous connection can still finish work after a reconnect.
+        let current = HOSTS.with(|m| {
+            let slot = m.borrow();
+            let Some(h) = slot.as_ref() else { return false };
+            h.config["active"] == self.0.id
+                && h.links
+                    .get(&self.0.id)
+                    .and_then(|l| l.client.as_ref())
+                    .is_some_and(|c| Rc::ptr_eq(&c.0, &self.0))
+        });
+        if current {
+            event["_host"] = self.0.id.as_str().into();
+            publish(event)
+        }
+    }
+    async fn notify(&self, message: V) -> Res<()> {
+        self.0.outgoing.try_send(message).map_err(|e| match e {
+            mpsc::error::TrySendError::Full(_) => "AI_BUSY".into(),
+            mpsc::error::TrySendError::Closed(_) => OFFLINE.into(),
+        })
+    }
+    async fn rpc(&self, mut message: V) -> Res<V> {
+        let key = Uuid::new_v4().to_string();
+        message["requestId"] = json!(key);
+        let (send, recv) = oneshot::channel();
+        self.notify(message).await?;
+        // Removing an editor can cancel RPC futures before their timeout.
+        self.0
+            .replies
+            .borrow_mut()
+            .retain(|_, reply| !reply.is_closed());
+        self.0.replies.borrow_mut().insert(key.clone(), send);
+        let result = timeout(RPC_LIMIT, recv).await;
+        self.0.replies.borrow_mut().remove(&key);
+        result
+            .map_err(|_| "AI_HOST_TIMEOUT")?
+            .map_err(|_| OFFLINE)?
+    }
+    fn receive(&self, adapter: &Adapter, mut msg: V) {
+        if let Some(key) = msg["payload"]["requestId"].as_str() {
+            let reply = self.0.replies.borrow_mut().remove(key);
+            if let Some(reply) = reply {
+                let payload = msg["payload"].take();
+                let result = if msg["type"] == "rpc_error"
+                    || payload["status"] == "agent_create_failed"
+                    || payload["error"].is_string()
+                    || payload["accepted"] == false
+                {
+                    let error = payload["error"].as_str().unwrap_or("AI_HOST_PROTOCOL");
+                    Err(error.chars().take(256).collect())
+                } else {
+                    Ok(payload)
+                };
+                let _ = reply.send(result);
+                return;
+            }
+        }
+        adapter.event(&msg);
+    }
+    async fn heartbeat(&self) -> Res<()> {
+        loop {
+            let start = Instant::now();
+            let sent = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            self.rpc(json!({"type":"ping","clientSentAt":sent})).await?;
+            let ms = start.elapsed().as_millis().clamp(1, 999999) as u64;
+            update(&self.0.id, |link| {
+                link.latency = Some(ms);
+                link.status = "connected";
+            });
+            sleep(Duration::from_secs(30)).await;
+        }
+    }
+}
+
+struct Link {
+    task: JoinHandle<()>,
+    status: &'static str,
+    latency: Option<u64>,
+    error: Option<String>,
+    client: Option<Client>,
+    adapter: Option<Rc<Adapter>>,
+}
+impl Link {
+    fn disconnect(&mut self) {
+        if let Some(client) = self.client.take() {
+            client.0.replies.borrow_mut().clear();
+        }
+        self.adapter = None;
+        self.latency = None;
+    }
+}
+impl Drop for Link {
+    fn drop(&mut self) {
+        self.task.abort();
+        self.disconnect();
+    }
+}
+
+struct Hosts {
+    config: V,
+    storage: Storage,
+    links: HashMap<String, Link>,
+}
+thread_local! {
+    static HOSTS: RefCell<Option<Hosts>> = const {RefCell::new(None)};
+}
+fn update(id: &str, change: impl FnOnce(&mut Link)) {
+    HOSTS.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        if let Some(manager) = guard.as_mut() {
+            if let Some(link) = manager.links.get_mut(id) {
+                change(link);
+                manager.changed();
+            }
+        }
+    })
+}
+async fn connected(id: &str, mut socket: Transport, info: V) -> Res<()> {
+    let (outgoing, mut receiver) = mpsc::channel::<V>(64);
+    let client = Client(Rc::new(Inner {
+        id: id.into(),
+        info,
+        outgoing,
+        replies: RefCell::default(),
+    }));
+    let adapter = Rc::new(Adapter::new(client.clone()));
+    update(id, |l| {
+        l.client = Some(client.clone());
+        l.adapter = Some(adapter.clone());
+        l.error = None;
+    });
+    let drive = async {
+        loop {
+            tokio::select! {
+                data=socket.recv()=>client.receive(&adapter,data?),
+                message=receiver.recv()=>{
+                    let m=message.ok_or(OFFLINE)?;
+                    timeout(RPC_LIMIT,socket.send(&m)).await.map_err(|_|OFFLINE)??;
+                }
+            }
+        }
+    };
+    tokio::select! {res=drive=>res,res=client.heartbeat()=>res}
+}
+async fn supervise(id: String, address: String, password: String) {
+    let mut delay = 2;
+    loop {
+        let started = Instant::now();
+        let result = match transport::connect(&address, &password).await {
+            Ok((socket, info)) => connected(&id, socket, info).await,
+            Err(e) => Err(e),
+        };
+        let error = result.err().unwrap_or_else(|| OFFLINE.into());
+        let retry = matches!(error.as_str(), OFFLINE | "AI_HOST_TIMEOUT");
+        update(&id, |link| {
+            link.disconnect();
+            link.status = if error == "AI_HOST_AUTH" {
+                "auth"
+            } else {
+                "offline"
+            };
+            link.error = Some(error);
+        });
+        if !retry {
+            return;
+        }
+        if started.elapsed().as_secs() >= 30 {
+            delay = 2
+        }
+        sleep(Duration::from_secs(delay)).await;
+        delay = (delay * 2).min(60);
+        update(&id, |l| l.status = "connecting");
+    }
+}
+impl Hosts {
+    fn new(root: &str) -> Res<Self> {
+        let storage = Storage::open(root)?;
+        let config = storage.load()?;
+        let mut manager = Self {
+            config,
+            storage,
+            links: HashMap::new(),
+        };
+        for row in manager.config["hosts"].as_array().unwrap() {
+            Self::launch(&mut manager.links, row)
+        }
+        Ok(manager)
+    }
+    fn launch(links: &mut HashMap<String, Link>, row: &V) {
+        let id = row["id"].as_str().unwrap().to_owned();
+        let task = spawn_local(supervise(
+            id.clone(),
+            row["address"].as_str().unwrap().into(),
+            row["password"].as_str().unwrap().into(),
+        ));
+        links.insert(
+            id,
+            Link {
+                task,
+                status: "connecting",
+                latency: None,
+                error: None,
+                client: None,
+                adapter: None,
+            },
+        );
+    }
+    fn snapshot(&self) -> V {
+        let mut rows = vec![
+            json!({"id":LOCAL,"name":"Local","connected":true,"status":"connected","latencyMs":0}),
+        ];
+        for row in self.config["hosts"].as_array().unwrap() {
+            let id = row["id"].as_str().unwrap();
+            if let Some(link) = self.links.get(id) {
+                rows.push(
+                    json!({"id":id,"name":row["name"],"connected":link.status=="connected",
+                    "latencyMs":link.latency,"status":link.status,"error":link.error}),
+                );
+            }
+        }
+        json!({"active":self.config["active"],"hosts":rows})
+    }
+    fn changed(&self) {
+        let mut event = self.snapshot();
+        event["type"] = "hosts".into();
+        publish(event);
+    }
+    fn manage(&mut self, action: &str, o: &V) -> Res<V> {
+        if action == "hostList" {
+            return Ok(self.snapshot());
+        }
+        let mut next = self.config.clone();
+        let id = if action == "hostAdd" {
+            Uuid::new_v4().to_string()
+        } else {
+            o["id"].as_str().ok_or(INVALID)?.to_owned()
+        };
+        let mut launch = false;
+        let name = o["name"].as_str().unwrap_or("").trim();
+        let connection = || {
+            json!({"id":id,"name":name,"address":o["address"].as_str().unwrap_or("").trim(),
+            "password":o["password"].as_str().unwrap_or("")})
+        };
+        if action == "hostSwitch" {
+            if id != LOCAL && !self.links.get(&id).is_some_and(|l| l.status == "connected") {
+                return Err(OFFLINE.into());
+            }
+            next["active"] = json!(id);
+        } else {
+            let rows = next["hosts"].as_array_mut().unwrap();
+            if action == "hostAdd" {
+                rows.push(connection());
+                launch = true;
+            } else {
+                let index = rows.iter().position(|r| r["id"] == id).ok_or(INVALID)?;
+                match action {
+                    "hostDelete" => {
+                        if self.config["active"] == id {
+                            return Err("AI_HOST_ACTIVE".into());
+                        }
+                        rows.remove(index);
+                    }
+                    "hostRename" => rows[index]["name"] = name.into(),
+                    "hostEdit" => {
+                        rows[index] = connection();
+                        launch = true;
+                    }
+                    "hostReconnect" => launch = true,
+                    _ => return Err(INVALID.into()),
+                }
+            }
+        }
+        if next != self.config {
+            self.storage.save(&next)?;
+            self.config = next;
+        }
+        if action == "hostDelete" {
+            self.links.remove(&id);
+        }
+        if launch {
+            let row = self.config["hosts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|a| a["id"] == id)
+                .ok_or(INVALID)?;
+            Self::launch(&mut self.links, row);
+        }
+        self.changed();
+        Ok(self.snapshot())
+    }
+}
+
+pub fn close() {
+    HOSTS.with(|slot| slot.take());
+}
+pub fn manage(action: &str, o: &V) -> Res<V> {
+    HOSTS.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        if guard.is_none() {
+            let root = crate::with_hub(|_| {
+                std::env::args()
+                    .nth(1)
+                    .ok_or_else(|| "AI_STORAGE_ERROR".into())
+            })?;
+            *guard = Some(Hosts::new(&root)?);
+        }
+        guard.as_mut().unwrap().manage(action, o)
+    })
+}
+
+pub fn destination(opts: &V) -> Res<Option<Rc<Adapter>>> {
+    let Some(host) = opts.get("_host") else {
+        return Ok(None);
+    };
+    let id = host.as_str().ok_or(INVALID)?;
+    HOSTS.with(|slot| {
+        let guard = slot.borrow();
+        let manager = guard.as_ref().ok_or(CHANGED)?;
+        if manager.config["active"] != id {
+            return Err(CHANGED.into());
+        }
+        if id == LOCAL {
+            return Ok(None);
+        }
+        let link = manager
+            .links
+            .get(id)
+            .filter(|l| l.status == "connected")
+            .ok_or(OFFLINE)?;
+        Ok(Some(link.adapter.clone().ok_or(OFFLINE)?))
+    })
+}

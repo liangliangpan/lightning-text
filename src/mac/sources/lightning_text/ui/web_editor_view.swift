@@ -100,6 +100,7 @@ final class WebEditorView: NSView {
 
     var chatForRecovery: String? {
         guard buffer.plugin.isAI else { return nil }
+        if let id = aiDraft?["_host"] as? String, id != "local" { return "" }
         return (aiDraft?["id"] as? String).flatMap(UUID.init(uuidString:))?.uuidString ?? ""
     }
 
@@ -444,14 +445,15 @@ final class WebEditorView: NSView {
             guard view === webView, environment != nil, buffer.plugin.isAI,
                   let plugin = registered, plugin.isAI, plugin.canOpen, let host,
                   let action = request["action"] as? String, let options = request["options"] as? [String: Any],
-                  window != nil || action == "remember" || (action == "update" && Set(options.keys) == ["id", "draft"])
+                  window != nil || action == "remember" || (action == "update" && Set(options.keys).subtracting(["_host"]) == ["id", "draft"])
             else { reply(nil, "PERMISSION_DENIED"); return }
             if action == "remember" {
                 aiDraft = options
-                host.aiLastSession = options["id"] as? String
+                if (options["_host"] as? String ?? "local") == "local" { host.aiLastSession = options["id"] as? String }
                 reply("{}", nil)
             } else if action == "recall" {
                 var state = aiDraft ?? ["resume": host.aiLastSession ?? ""]
+                state["usageCollapsed"] = UserDefaults.standard.bool(forKey: "aihub.usageCollapsed")
                 state["paneWidths"] = UserDefaults.standard.dictionary(forKey: "aihub.paneWidths") ?? [:]
                 AIWorkspace.respond(state, reply)
             } else if action == "adjustFont" {
@@ -462,6 +464,10 @@ final class WebEditorView: NSView {
                 case "reset": host.resetFontSize(nil)
                 default: reply(nil, "AI_INVALID_REQUEST"); return
                 }
+                reply("{}", nil)
+            } else if action == "usageCollapsed" {
+                guard let collapsed = options["collapsed"] as? Bool else { reply(nil, "AI_INVALID_REQUEST"); return }
+                UserDefaults.standard.set(collapsed, forKey: "aihub.usageCollapsed")
                 reply("{}", nil)
             } else if action == "paneWidth" {
                 guard let pane = options["pane"] as? String, pane == "sidebar" || pane == "preview",

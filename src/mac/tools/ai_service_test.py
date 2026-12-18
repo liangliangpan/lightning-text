@@ -81,6 +81,9 @@ def fake_codex():
             wrong = (Path(os.environ['HOME']) / 'old-cli').exists()
             result = dict(data=[dict(id='later' if wrong else '1',status='completed')])
         elif method in ('thread/start', 'thread/resume'):
+            if (Path(os.environ['HOME'])/'model-controls').exists():
+                assert request['params']['config']==dict(model_context_window=65536,model_auto_compact_token_limit=48000)
+                assert request['params']['model']=='configured'
             assert Path(request['params']['cwd']).samefile(Path.cwd())
             assert 'AI Hub' in request['params']['developerInstructions']
             policy = request['params']['developerInstructions']
@@ -106,6 +109,26 @@ def fake_codex():
                 complete('completed')
                 continue
             prompt = check_prompt(blocks,'codex')
+            if prompt in ('compact-stop','compact-error'):
+                notify('item/started',turnId=turn,item=dict(type='contextCompaction',id='auto'))
+                if prompt=='compact-error':
+                    complete('failed')
+                continue
+            if prompt=='compact-test':
+                item=dict(type='contextCompaction',id='c1')
+                notify('item/started',turnId='stale',item=item)
+                notify('item/started',turnId=turn,item=item)
+                notify('item/started',turnId=turn,item=item)
+                notify('item/started',turnId=turn,item=dict(type='reasoning',id='think'))
+                time.sleep(.75)
+                notify('item/completed',turnId=turn,item=item)
+                notify('thread/compacted',turnId=turn)
+                notify('thread/tokenUsage/updated',turnId=turn,tokenUsage=dict(last=dict(totalTokens=1024),modelContextWindow=65536))
+            if prompt.startswith('profile-memory'):
+                expected = (Path(os.environ['HOME']) / 'memory-probe').read_text()
+                assert 'profile-role-unique' in policy and 'profile-role-unique' in blocks[0]['text']
+                assert 'profile-replacement' not in policy
+                assert expected in blocks[0]['text'] and 'profile-reference-unique' in blocks[0]['text']
             if prompt.startswith('ask-'):
                 assert experimental
                 item = dict(threadId=thread,turnId=turn,itemId='abc')
@@ -285,7 +308,12 @@ def fake_acp(agy=False):
                                             options=[dict(value='low'), dict(value='high')]),
                                        dict(id='mode', type='select', currentValue=selected['mode'],
                                             options=[dict(value='default'), dict(value='plan')])])
-        return dict(configOptions=[
+        controls = []
+        if (home/'model-controls').exists():
+            controls = [dict(id='context_size', type='select', category='model_config',
+                             options=[dict(value=x) for x in ('32k','64k')], currentValue=selected.get('context_size','32k')),
+                        dict(id='auto_compact', type='boolean', category='model_config', currentValue=selected.get('auto_compact',True))]
+        return dict(configOptions=controls+[
             dict(id='model', category='model', type='select', currentValue=selected['model'],
                  options=[dict(group='g', options=[dict(value='small'), dict(value=model)])]),
             dict(id='reasoning_effort', category='thought_level', type='select',
@@ -299,6 +327,8 @@ def fake_acp(agy=False):
         if method == 'initialize':
             assert params['protocolVersion'] == 1
             caps = dict(sessionCapabilities=dict(resume={})) if modern else dict(loadSession=True)
+            if (home/'model-controls').exists():
+                assert params['clientCapabilities']['session']['configOptions']['boolean']=={}
             forms = request['params']['clientCapabilities'].get('elicitation')
             vision = agy or not modern or (home/'native-steering').exists()
             caps['promptCapabilities'] = dict(image=vision)
@@ -338,6 +368,8 @@ def fake_acp(agy=False):
                 result['sessionId'] = sid
         elif method == 'session/set_config_option':
             assert modern and params['sessionId'] == sid
+            if params['configId']=='auto_compact':
+                assert params['type']=='boolean' and params['value'] is False
             selected[params['configId']] = params['value']
             result = config()
         elif method in ('session/set_model', 'session/set_mode'):
@@ -350,7 +382,21 @@ def fake_acp(agy=False):
                 emit(id=key, error=dict(code=-32000, message='Authentication required'))
                 continue
             assert params['sessionId'] == sid and selected['model'] == model
+            if (home/'model-controls').exists():
+                assert selected['context_size']=='64k' and selected['auto_compact'] is False
+                assert selected['reasoning_effort']=='high'
             prompt = check_prompt(params['prompt'],vision)
+            if prompt=='compact-test':
+                assert params['sessionId']==sid
+                update('compaction_summary_chunk',compactionId='s1',content=dict(type='text',text='private compact summary'))
+                update('compaction_update',compactionId='s2',status='in_progress')
+                update('compaction_update',compactionId='s1',status='completed')
+                time.sleep(.5)
+                update('compaction_update',compactionId='s2',status='cancelled')
+                update('compaction_summary_chunk',compactionId='s1',content=dict(type='text',text='late'))
+                chunk('resumed')
+                emit(id=key,result=dict(stopReason='end_turn'))
+                continue
             if prompt.startswith('ask-'):
                 assert forms==dict(form={})
                 pending=key
@@ -1228,7 +1274,73 @@ def check_steering(binary, root, path):
             (root/'native-steering').unlink()
 
 
+def check_model_defaults(binary):
+    with tempfile.TemporaryDirectory(prefix='lt-model-config-') as d:
+        root = Path(d).resolve()
+        install_acp(root)
+        cli = root / 'codex'
+        cli.write_text('#!/bin/sh\nexec ' + shlex.join([sys.executable, str(Path(__file__).resolve()), '--fake']) + ' "$@"\n')
+        cli.chmod(0o700)
+        (root/'model-controls').touch()
+        items = dict(dsh=dict(hidden=True, model='large', byModel=dict(large=dict(effort='high',context='64k',compact=False))),
+                     codex=dict(hidden=False,model='configured',byModel=dict(configured=dict(context=65536,compact=48000))))
+        def turn(client,sid):
+            client.call('send',id=sid,text='revert')
+            assert client.event('done')['status']=='idle',client.call('history',id=sid)['messages'][-1]
+        with Service(binary,root) as client:
+            call=client.call
+            call('hostList')
+            path=call('addDirectory',path=str(root))['path']
+            call('stats',refresh=True)
+            def dsh():
+                for _ in range(120):
+                    p=next(p for p in call('stats')['providers'] if p['id']=='dsh')
+                    if not p.get('discovering'):
+                        return p
+                    time.sleep(.05)
+                raise AssertionError('model controls timeout')
+            assert dsh()['modelControls']['small']['compact']['boolean']
+            assert not call('stats',controlProvider='dsh',controlModel='large')['deferred']
+            assert dsh()['modelControls']['large']['context']['options'][1]['value']=='64k'
+            saved=call('harnessSettings',_host='local',revision=0,items=items)
+            assert saved['items']==items
+            call('harnessSettings',_host='local',revision=0,items={},error='AI_DEFAULTS_CHANGED')
+            call('harnessSettings',_host='other',revision=0,items={},error='AI_HOST_CHANGED')
+            ids=[]
+            for provider,p in items.items():
+                chat=call('create',_host='local',cwd=path,provider=provider,model=p['model'],effort='high',mode='read-only' if provider=='codex' else '')
+                ids.append(chat['id'])
+                turn(client,chat['id'])
+                sid=chat['id']
+                call('send',id=sid,text='compact-test')
+                assert client.event('compaction')==dict(type='compaction',active=True,id=sid)
+                page=call('history',id=sid)
+                assert page.get('compacting') and 'private compact summary' not in str(page)
+                assert client.event('compaction')==dict(type='compaction',active=False,id=sid)
+                assert client.event('done')['status']=='idle'
+                assert not any(event['type']=='compaction' for event in client.events)
+                page=call('history',id=sid)
+                assert not page.get('compacting') and len(page['messages'])==4
+                assert 'private compact summary' not in str(page)
+        with Service(binary,root) as client:
+            client.call('hostList')
+            assert client.call('state',_host='local')['harnessSettings']==saved
+            client.call('harnessSettings',_host='local',revision=1,items={})
+            for sid in ids:
+                turn(client,sid)  # resumed chats keep their original model settings
+            for reason,status in [('stop','interrupted'),('error','error')]:
+                client.call('send',id=sid,text='compact-'+reason)
+                assert client.event('compaction')['active']
+                if reason=='stop':
+                    client.call('cancel',id=sid)
+                assert not client.event('compaction')['active']
+                assert client.event('done')['status']==status
+                assert not client.call('history',id=sid).get('compacting')
+        print('Model defaults, ACP select and boolean, Codex thread overrides and restart passed')
+
+
 def check(binary, root):
+    check_model_defaults(binary)
     # The helper looks up absolute PATH entries first. Keep both HOME and CWD isolated.
     install_acp(root)
     cli = root / 'codex'

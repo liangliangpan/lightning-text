@@ -16,7 +16,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
 <!-- /online-only -->
 
-Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 35**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
+Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 40**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
 
 ## Try it on a real request
 
@@ -35,7 +35,7 @@ Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch b
 
 The [1.0 DMG](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) targets **Apple silicon running macOS 13 or later**. Check its SHA-256 against the release page, open the image and drag LightningText to Applications. The app is ad hoc signed and has not been notarized by Apple. macOS may block the first launch.
 
-For a local build, install Xcode or the Command Line Tools with Swift 5.9 or later and Python 3. From the repository root run
+For a local build, install Xcode or the Command Line Tools with Swift 5.9 or later, Python 3 and a current stable Rust toolchain with Cargo. The first build downloads the locked Rust dependencies. The app runs without Rust installed. From the repository root run
 
 ```sh
 ./src/build.sh release
@@ -178,11 +178,11 @@ When a supported agent asks a structured question, choose an option or enter you
 
 While an agent is working, type an update and press **Enter** to steer it. **Shift + Enter** inserts a line break. The square button stops the task and keeps your draft. Codex and ACP agents with native steering accept updates within the current turn. Other ACP agents stop the current response and continue in the same session, which can interrupt a running tool. Resolve pending approvals before sending an update.
 
-Click the sparkle on the tab bar. **AI Hub** starts enabled and pinned. You can disable it in **Settings → Plug-ins**. Saved plug-in choices take precedence. The tool starts only when opened. It uses your local Codex, DeepSeek Harness, Qoder or Antigravity CLI, including supported desktop app installations. Each CLI needs its own sign-in or API configuration. Only use trusted directories and review tool permissions.
+Click the sparkle on the tab bar. **AI Hub** starts enabled and pinned. You can disable it in **Settings → Plug-ins**. Saved plug-in choices take precedence. By default, the service starts when you open AI Hub. It uses your local Codex, DeepSeek Harness, Qoder or Antigravity CLI, including supported desktop app installations. Each CLI needs its own sign-in or API configuration. Only use trusted directories and review tool permissions.
 
 1. Use the model picker below the composer to choose a harness and model together. Each entry shows an icon, the harness in parentheses and the model name. Type to search across harnesses. Choose a working folder next to the model. New chats start in **default** (`~/Documents/aihub/`). AI Hub creates it on first use. Existing chats keep their working folders. **Add directory…** remembers a folder for future chats. The harness and folder lock after the first message. You can still switch models within that harness. Model and reasoning choices follow the CLI's reported capabilities. Opening AI Hub loads cached models, then checks each installed CLI in the background. DSH combines its official catalog with supported custom models from DSH Desktop. Explicit ACP settings take precedence.
 2. Click **+** to attach images and files. Review or remove them before sending. Small text files include their contents. Images include a local path and, when supported, a scaled preview. **Path only** means the agent needs local read access. Reopened drafts and retries keep paths without image bytes. Right-click text and choose **Send to AI**, or type **@** to attach context. Review the draft before sending. Click a web link in a reply to open it in your default browser. Hover over the title to see the destination. Click a local Markdown link in a reply to open a separate preview window. Option-click a Markdown file in the working folder to preview it in the right panel. Local HTML links use the default browser. Other files outside the working folder open in a LightningText window. Compare suggestions in the native diff window or open them in a new tab.
-3. Hover over a chat title and click the pin to pin or unpin it. The chat menu also offers grouping, renaming and export. Pinned chats stay at the top and in their original workspace or group. Both entries open the same chat and share its unread status. The ring shows context usage when available. The resource panel covers CLI processes launched by AI Hub and shows quotas only when reported. History and working directories are stored locally in an unencrypted SQLite database under `~/.lightning-text/aihub/`. Deleting a local conversation keeps its original CLI session.
+3. Hover over a chat title and click the pin to pin or unpin it. The chat menu also offers grouping, renaming and export. Drag a pinned chat up or down to reorder the top list. AI Hub saves that order on this Mac for each host. Workspaces, groups and Recent keep the most recently active chats first. Both entries open the same chat and share its unread status. The ring shows context usage when available. The resource panel covers CLI processes launched by AI Hub and shows quotas only when reported. History and working directories are stored locally in an unencrypted SQLite database under `~/.lightning-text/aihub/`. Deleting a local conversation keeps its original CLI session.
 
 4. A spinner beside the chat title indicates work in progress. A dot marks an unread result. Open the chat to clear it.
 5. When Qoder needs authorization, click **Sign in to Qoder**. The button disappears once the CLI reports a connected account or a chat succeeds. Complete authorization on the browser page opened by the CLI. Access to a model depends on your account. Signing in never resends a message. To set reasoning effort, choose a supported [Qoder model](https://docs.qoder.com/cli/model) such as **Ultimate**. The menu shows the levels reported by the CLI. **Auto** manages reasoning automatically.
@@ -192,7 +192,7 @@ Chat search starts hidden. Click the magnifying glass beside **New group** or pr
 
 Hover over a workspace heading and click **+** to start a chat in that folder. A chat started from a named group stays in that group. Expand **Recent** below the workspaces to see the seven most recently active unarchived chats, newest first. Drag the right edge of the chat list or the left edge of the preview to resize them independently. Double-click a divider to reset its width. Use Tab and the arrow keys for keyboard adjustments.
 
-Hover over a harness in **Usage & quota** to see CPU usage, resident memory and quota details. Bars show the remaining allowance. The tooltip shows both used and remaining percentages, with local reset times when reported.
+In **Usage & quota**, each harness shows remaining percentages and progress bars next to its name. Hover or focus the row to see CPU usage, resident memory, used and remaining percentages, and local reset times when reported.
 
 AI Hub checks both Applications folders for **DeepSeek Harness.app** first, then **DSH Desktop.app**, then a global `dsh` executable. DSH stays hidden when no usable CLI is found.
 
@@ -206,7 +206,57 @@ Chat text, the composer and preview track the editor font size. Use **⌘+**, **
 
 During a turn, AI Hub streams replies, shows plans and groups tool calls. Click a group to see earlier actions. Scroll up to pause following the reply, then use the down arrow to return to the latest output.
 
-Quit with AI Hub selected to reopen it on the same conversation. Each window can have one AI Hub tab. LightningText processes using the same profile share one local connection manager. Closing the tab keeps running and pending turns alive. Reopen AI Hub to rejoin a live chat. The helper exits after the last client disconnects and the last task ends.
+Quit with AI Hub selected to reopen it on the same conversation. Each window can have one AI Hub tab. LightningText processes using the same profile share one local connection manager. Closing the tab keeps running and pending turns alive. Reopen AI Hub to rejoin a live chat. With background service off, the helper exits once sharing is off, all clients have disconnected and all tasks have ended.
+
+### Switch Paseo hosts (experimental)
+
+Choose **Hosts** in the lower left, then **+**. Enter a name, paste a pairing link or the text from a Paseo QR code, and enter the password if required. Direct connections accept a trusted `wss://` server or a loopback address such as `ws://127.0.0.1:6767`. Hover over a connected host and choose **Set as default**. A checkmark and the name at the bottom show the current host. The green dot indicates a connection and the number is the latest round-trip time. A gray dot means disconnected. **Local** starts selected and cannot be renamed or removed.
+
+All windows using the same profile switch projects, workspaces, models, agents and chats together. Running tasks stay on their original hosts. Sending pauses on disconnect. AI Hub retries the connection and you can always switch back to Local. Use paths on the server to add remote projects. Remote drafts last for the current connection. Local attachments, the memory panel, delegation, background settings and phone pairing are available on Local.
+
+AI Hub stores addresses and passwords unencrypted in `~/.lightning-text/aihub/hosts.json` with mode `0600`. Add only trusted hosts and keep this file private. Removing a host deletes the connection settings and leaves projects and chats on the server.
+
+### Harness preferences and context
+
+Click the **Usage & quota** heading or arrow to collapse or expand the panel. Each compact icon shows the lowest remaining percentage across active quota windows. A dash means no data. Hover or focus an icon to see all windows, reset times, CPU and memory. The app remembers the layout.
+
+Click the sliders beside Refresh in **Usage & quota**. Each host has separate preferences on this Mac. **Show in sidebar** controls the usage row only. The three buttons at the bottom open Settings, Hosts and Schedules. Hover for their names.
+
+Choose a model and a reasoning effort. Switch models to set other effort levels before saving. The last selected model becomes the default for that harness. New chats apply the saved effort for the selected model. Existing chats, agent profiles and scheduled jobs keep their own settings.
+
+**Context & compaction** shows the choices offered by local ACP agents. Local Codex accepts a context window and an automatic compaction threshold in tokens. Leave fields blank to use Codex defaults. Setting a larger number cannot increase a model’s actual capacity. Remote hosts manage their own context settings.
+
+When the agent reports compaction, AI Hub highlights the context ring and shows **Compacting context** in the progress line. The indicator clears on completion or interruption. A high token count alone never triggers the indicator.
+
+### Schedules
+
+Choose **Schedules** at the lower left to browse the selected host’s Paseo schedules. Filter by harness, status or keyword. Select a schedule to inspect recent runs, edit, pause, resume or confirm deletion. The back arrow returns to the chat. Automations kept privately by individual CLIs stay separate.
+
+Choose **New schedule** to send prompts into an existing chat or start a new chat on each run. Set an interval of at least one minute or a five-field cron expression and time zone. For example, `0 9 * * 1-5` in `Asia/Shanghai` runs on weekdays at 9 a.m. You can limit runs or specify an end date. Saving does not immediately start a run. An existing chat keeps its permissions. Check the prompt and folder before enabling Full Access.
+
+Local schedules run while this Mac is awake and the AI Hub service is running. Enable persistence under **Settings → Background service** to keep running after the editor quits. On restart the service skips missed times. A busy target chat causes a failed run and keeps its draft. Pausing leaves a running turn intact. Deleting removes the schedule and its run log and keeps existing chats. Other hosts must support Paseo schedules. Managing this Mac’s schedules from another device requires sharing with Full Access.
+
+### Chat with an agent
+
+Choose **Agent** below the composer or click **+** next to a role under **Settings → Agents**. A new chat keeps a snapshot of its role instructions. Subsequent edits apply to new chats. When phone sharing allows Full Access, enabled roles sync both ways with Paseo Agent Profiles. Each phone Agent has its own conversation. Messages sent through this Mac’s AI Hub load its latest `Agents.md` and explicitly referenced notes. Other servers handle their own memory.
+
+### Pair a phone (experimental)
+
+Open **AI Hub → Settings → Phone pairing** and click **Start sharing**. Add a server in Paseo, scan the QR code and enter the password shown separately on the Mac. Paseo and the desktop use the same AI Hub project registry, including the default folder. On the phone, `~` represents your Mac home directory. Add existing folders, create new ones or start multiple workspaces per project. Removing a project archives its chats and keeps its files. Terminal, file and Git services are unavailable.
+
+Sharing starts off. New phone chats default to Full Access. Uncheck **Allow Full Access** to disable it and hide elevated and team chats. The connection uses the [Paseo relay](https://paseo.sh/terms). Anyone with both codes can run agents. Agent tools can access other files under their own permissions.
+
+**Remember pairing** is off by default. Enable it to save the credentials in `~/.lightning-text/aihub/paseo-*.bin`. The file is unencrypted and readable and writable only by your account. Keep it private and exclude it from shared backups. If you used the previous test build, pair your phone once again. When AI Hub restarts it restores sharing with the saved permission so paired phones can reconnect. **Stop sharing** disconnects all phones and turns off automatic reconnect. To delete a saved pairing, stop sharing, select the corresponding permission and confirm **Forget pairing**.
+
+Under **AI Hub → Settings → Background service**, enable **Keep AI Hub running in the background** to start the service with LightningText and keep it running after quitting the app. Sharing normally stops after about ten minutes without a phone. With both options enabled, remembered phones can reconnect at any time while sharing is on.
+
+**Prevent automatic sleep** on the same page defaults to off. You can keep your Mac awake during tasks, during tasks or phone sharing, or whenever the service runs. Choose **While running tasks or sharing with a phone** to stay reachable between connections. By default this applies only on external power. The screen can still lock or turn off. Manual sleep or closing a laptop lid can interrupt work.
+
+Each registered folder has a default workspace on the phone. New desktop chats use that workspace. Mobile chats in the same workspace have independent histories. The desktop sidebar groups by folder or custom group, so multiple mobile workspaces for one folder can appear together.
+
+In Paseo, rename or archive a workspace from the sidebar. Restoring a workspace also restores the chats archived with it. Chats you archived earlier stay archived. A chat can be archived, restored or deleted individually. Deleting a chat removes its AI Hub history and leaves the provider's own records in place.
+
+Paseo 0.21.5 has no separate command for permanently deleting a workspace. To remove its entry, open **AI Hub → Settings → Archived workspaces** on the Mac. Deleting an archived workspace keeps its chats under **Archived** and leaves the project directory and files untouched.
 
 ### Multi-agent collaboration
 

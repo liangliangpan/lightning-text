@@ -35,7 +35,7 @@ final class AIConnection {
                 var peer: pid_t = 0
                 var size = socklen_t(MemoryLayout.size(ofValue: peer))
                 guard getsockopt(handle.fileDescriptor, SOL_LOCAL, LOCAL_PEERPID, &peer, &size) == 0,
-                      HubSocket.trusted(handle.fileDescriptor, peer: peer, executable: "LightningTextAI") else {
+                      HubSocket.trusted(handle.fileDescriptor, peer: peer) else {
                     throw CocoaError(.fileReadNoPermission)
                 }
                 stream = handle
