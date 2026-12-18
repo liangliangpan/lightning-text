@@ -16,6 +16,19 @@ import time
 PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 
 
+def check_memory_policy(text, harness):
+    policy = text.partition('Latest AI Hub snapshot')[0]
+    assert '/Agents.md' in policy and '/memory/' in policy
+    assert 'Active harness: ' + harness in policy
+    assert 'user explicitly asks to update global memory' in policy
+    assert 'edit the files directly' in policy and 'Do not edit files directly' not in policy
+    assert (policy.index('Update AI Hub first') < policy.index('fewer than 60 characters')
+            < policy.index('60 characters or more') < policy.index('[Topic](memory/name.md)')
+            < policy.index('when to use it') < policy.index("active harness's own global memory")
+            < policy.index('same length rule') < policy.index('aihub-note'))
+    assert 'private-marker' not in policy
+
+
 def check_prompt(blocks, vision=False):
     context, user, *images = blocks
     if (Path(os.environ['HOME'])/'with-image').exists() and user['text'] in ('steer-hold', '追加', 'race'):
@@ -31,6 +44,7 @@ def check_prompt(blocks, vision=False):
     assert 'AI Hub' in context['text'] and '/Agents.md' in context['text']
     if user['text'].startswith('check memory'):
         assert ('note-marker' in context['text']) == (user['text'] == 'check memory @memory/example.md')
+        assert ('长' * 60 in context['text']) == (user['text'] == 'check memory @memory/writing.md')
         path = Path(os.environ['HOME']) / 'data' / 'Agents.md'
         assert str(path).removeprefix('/private') in context['text']
         assert context['text'].endswith('User request follows:\n')
@@ -87,8 +101,7 @@ def fake_codex():
             assert Path(request['params']['cwd']).samefile(Path.cwd())
             assert 'AI Hub' in request['params']['developerInstructions']
             policy = request['params']['developerInstructions']
-            assert '/Agents.md' in policy and '/memory/' in policy and 'aihub-note' in policy
-            assert 'private-marker' not in policy
+            check_memory_policy(policy, 'Codex')
             resumed = method == 'thread/resume'
             if resumed:
                 thread = request['params']['threadId']
@@ -297,6 +310,8 @@ def fake_acp(agy=False):
         assert route['models'][0]['contextWindow'] == 4096
     launch_full = agy and sys.argv[2:] == ['acp', '--dangerously-skip-permissions']
     modern = overlay or launch_full or sys.argv[2:] == ['acp']
+    harness = ('Antigravity' if agy else 'Qoder' if not modern else
+               'DSH Desktop' if os.getenv('TEST_DESKTOP') or os.getenv('ELECTRON_RUN_AS_NODE') else 'DeepSeek Harness')
     if agy:
         assert launch_full or sys.argv[2:] == ['acp']
     assert modern or sys.argv[2:] == ['--acp'] or capture and sys.argv[2:] == ['--acp','--context-window','400000']
@@ -406,6 +421,7 @@ def fake_acp(agy=False):
             if (home/'model-controls').exists():
                 assert selected['context_size']=='64k' and selected['auto_compact'] is False
                 assert selected['reasoning_effort']=='high'
+            check_memory_policy(params['prompt'][0]['text'], harness)
             prompt = check_prompt(params['prompt'],vision)
             if prompt=='compact-test':
                 assert params['sessionId']==sid
@@ -487,6 +503,7 @@ def fake_acp(agy=False):
             assert (home/'native-steering').exists() and params['sessionId']==sid
             assert params['_meta']['steering']['idleBehavior']=='promptRequired'
             emit(id=key, result=dict(outcome='injected'))
+            check_memory_policy(params['prompt'][0]['text'], harness)
             chunk('after ' + check_prompt(params['prompt'],vision))
             emit(id=pending,result=dict(stopReason='end_turn'))
             continue
@@ -803,7 +820,8 @@ def check_memory(binary, root, path):
         call = client.call
         assert Path(call('memoryFile')['path']).samefile(memory)
         ids = [call('create', provider=p, cwd=path, **settings)['id'] for p, settings in (
-            ('codex', {}), ('dsh', dict(model='large', effort='high')), ('qoder', dict(model='large', mode='plan')),
+            ('codex', {}), ('dsh', dict(model='large', effort='high')), ('dsh-desktop', dict(model='large', effort='high')),
+            ('qoder', dict(model='large', mode='plan')),
             ('antigravity', dict(model='large', effort='high', mode='plan')))]
 
         def verify(sid, text='check memory', **options):
@@ -816,6 +834,18 @@ def check_memory(binary, root, path):
         memory.write_text('第一行 private-marker')
         for sid in ids:
             verify(sid)
+        # Simulate direct edits made between turns without invoking memorySave.
+        short, detail = '短' * 59, '长' * 60
+        (memory.parent / 'memory' / 'writing.md').write_text(detail)
+        memory.write_text(memory.read_text() + f'\n{short}\n撰写周报时参考 [写作](memory/writing.md)\n')
+        assert call('memoryTree')['linked'] == ['writing.md']
+        assert call('readMemory', key='memory/writing.md')['text'] == detail
+        for sid in ids:
+            verify(sid)
+            verify(sid, 'check memory @memory/writing.md')
+        # Keep the following manual-proposal tests independent of direct edits.
+        (memory.parent / 'memory' / 'writing.md').unlink()
+        memory.write_text('第一行 private-marker')
         assert call('memorySave', kind='memory', text='第二行')['saved']
         assert not call('memorySave', kind='memory', text='第二行')['saved']
         assert memory.read_text() == '第一行 private-marker\n第二行\n'

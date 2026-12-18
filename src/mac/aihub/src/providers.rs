@@ -566,6 +566,7 @@ impl Providers {
         if self.signing(h) {
             return Err(BUSY.into());
         }
+        let prompt = prompt.for_harness(h.name());
         self.preempt(h);
         let mut model = String::new();
         if h == Qoder
