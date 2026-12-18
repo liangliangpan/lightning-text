@@ -502,10 +502,15 @@ dialog button {padding:5px 16px;border:1px solid var(--line)}
 #manageRemote.sharing::after {content:'';width:6px;height:6px;background:var(--green);border-radius:50%}
 .pairActions {position:sticky;top:-16px;padding:10px 0;background:var(--bg);margin-top:-10px;flex-wrap:wrap}
 .pairActions strong {min-width:0}
-.pairActions #remoteAction {color:var(--red);border:1px solid var(--line);margin-left:auto}
+#paseoServer {display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px;flex-wrap:wrap}
+#paseoServer>div {display:block;flex:1 1 205px;min-width:0}
+#paseoServer .note {margin:5px 0 0;line-height:1.45}
+.serverTitle {display:flex;justify-content:flex-start;align-items:center;gap:7px;flex-wrap:wrap}
+#paseoServer button {margin-left:auto;flex:none}
+#paseoServer #stopPaseo,.pairActions #remoteAction {color:var(--red);border:1px solid var(--line);margin-left:auto}
 .pairState {font-size:var(--caption);border-radius:20px;background:var(--field);color:var(--sub);padding:3px 9px}
 .pairState.connected,.pairState.ready {color:var(--green)}
-.pairState.retrying {color:var(--amber)}
+.pairState.retrying,.pairState.failed {color:var(--amber)}
 .pairPath {display:block;overflow-wrap:anywhere;font-size:var(--small)}
 .pairFull {display:flex;align-items:center;margin:16px 0 3px -6px;cursor:pointer}
 .sleepPolicy {min-width:0;border:1px solid var(--line);border-radius:12px;margin:18px 0 6px;padding:6px 12px 9px}

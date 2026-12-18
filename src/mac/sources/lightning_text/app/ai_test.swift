@@ -1236,12 +1236,12 @@ enum AIWorkspaceTest {
             expect("""
                 window.pairingState==='off' && q('remoteIndicator').hidden &&
                 q('manageRemote').getAttribute('aria-pressed')==='true' && !q('remoteFolder') &&
-                q('remoteFull').checked && !q('remoteRemember').checked && q('agentSettings').innerText.includes('~/.lightning-text/aihub/') && !q('remoteForget').disabled && !q('remoteAction').disabled && !q('pairCode')
+                q('remoteFull').checked && q('remoteRemember').checked && q('agentSettings').innerText.includes('~/.lightning-text/aihub/') && !q('remoteForget').disabled && !q('remoteAction').disabled && !q('pairCode')
                 ""","phone sharing stays off and defaults to Full Access after explicit activation")
             js("q('remoteFull').click()")
             expect("!q('remoteFull').checked && !q('remoteAction').disabled && !q('pairCode')","project list does not depend on Full Access")
             js("q('remoteRemember').click();window.forgetLabel=q('remoteForget').textContent;q('remoteForget').click()")
-            expect("q('remoteRemember').checked && !q('remoteForget').disabled && q('remoteForget').textContent!==window.forgetLabel","remember is optional and forgetting requires confirmation")
+            expect("!q('remoteRemember').checked && !q('remoteForget').disabled && q('remoteForget').textContent!==window.forgetLabel","remember is optional and forgetting requires confirmation")
             js("q('remoteFull').click()")
             expect("q('remoteForget').textContent===window.forgetLabel && !q('pairCode')","changing scope cancels forget and does not start sharing")
             js("q('manageArchives').click()")
@@ -1462,7 +1462,13 @@ enum AIWorkspaceTest {
             expect("!document.querySelector('.sleepPolicy').disabled && !$('acOnly').checked","allow battery use explicitly")
             js("document.querySelector('.sleepPolicy input[value=always]').click()")
             expect("!document.querySelector('.sleepPolicy').disabled && $('sleepStatus').dataset.state==='active' && !$('keepAlive').checked","idle sleep assertion is independent of service lifetime")
+            expect("$('startPaseo')?.disabled===false && !$('stopPaseo') && $('remoteIndicator').hidden", "Paseo is independent and initially off")
             screenshot("-service")
+            js("$('startPaseo').click()")
+            expect("$('remoteRemember')?.checked && $('remoteFull')?.checked && !$('pairCode')", "first start requests explicit phone permissions")
+            js("$('manageService').click();void api('remoteStart',{scope:'allProjects',relay:'127.0.0.1:1',remember:true,fullAccess:false,publicOnly:true})")
+            expect("$('stopPaseo')?.disabled===false && !$('remoteIndicator').hidden && !$('keepAlive').checked && !$('pairCode')","stop available while reconnecting without keep-alive")
+            screenshot("-paseo-service")
             js("document.getElementById('keepAlive').click()")
             expect("!document.getElementById('keepAlive').disabled && document.getElementById('keepAlive').checked","enable background service")
             let persistent = AIWorkspace.shared.pidForTest
@@ -1477,10 +1483,41 @@ enum AIWorkspaceTest {
             js("document.getElementById('hubSettings').click();document.getElementById('manageService').click()")
             expect("document.getElementById('keepAlive')?.checked && !document.getElementById('keepAlive').disabled","service preference survived closing the page")
             expect("document.querySelector('.sleepPolicy input:checked')?.value==='always' && !$('acOnly').checked && $('sleepStatus').dataset.state==='active'","reconnect to same sleep policy")
+            expect("$('stopPaseo')?.disabled===false && !$('startPaseo')","Paseo survives the last editor disconnect")
+            js("$('stopPaseo').click()")
+            expect("$('startPaseo')?.disabled===false && $('remoteIndicator').hidden && $('keepAlive').checked","stopping Paseo leaves the background service running")
+            js("$('startPaseo').click()")
+            expect("$('stopPaseo')?.disabled===false && !$('remoteIndicator').hidden && $('keepAlive').checked && !$('pairCode')","one click starts saved server without exposing credentials")
+            js("void api('remoteStatus',{publicOnly:true}).then(r=>window.restoredGrant=r.reused && r.autoResume && !r.fullAccess && !r.qr && !r.password)")
+            expect("window.restoredGrant","restart keeps the original restricted grant")
+            js("$('stopPaseo').click()")
+            expect("$('startPaseo')?.disabled===false && $('remoteIndicator').hidden","stop saved server")
             js("document.querySelector('.sleepPolicy input[value=off]').click()")
             expect("!document.querySelector('.sleepPolicy').disabled && $('acOnly').disabled && $('sleepStatus').dataset.state==='idle' && $('keepAlive').checked","release sleep assertion without stopping service")
             js("document.getElementById('keepAlive').click()")
             expect("!document.getElementById('keepAlive').disabled && !document.getElementById('keepAlive').checked","restore idle shutdown")
+            js("$('startPaseo').click()")
+            expect("$('stopPaseo')?.disabled===false && !$('keepAlive').checked","Paseo alone can keep a helper running")
+            let serverPID = AIWorkspace.shared.pidForTest
+            controller.closeTab()
+            check(wait { AIWorkspace.shared.pidForTest == 0 }, "detach before simulating helper restart")
+            RunLoop.main.run(until: Date().addingTimeInterval(0.7))
+            guard serverPID > 0, serverPID == persistent, kill(serverPID, SIGTERM) == 0,
+                  wait({ kill(serverPID, 0) != 0 }) else { print("AI FAIL isolated Paseo process did not survive or exit"); return 1 }
+            AIWorkspace.resumeIfRequested()
+            var resumedPID: pid_t = 0
+            check(wait {
+                resumedPID = AIWorkspace.shared.pidForTest
+                return resumedPID > 0 && resumedPID != serverPID
+            }, "launch hint restarts Paseo without an AI Hub tab")
+            check(wait { AIWorkspace.shared.pidForTest == 0 }, "startup check releases the idle editor connection")
+            controller.newPlugin(ai)
+            expect("$('newSession') && !$('newSession').disabled && !$('remoteIndicator').hidden && document.querySelector('#sessions .row')", "restore phone sharing before opening settings")
+            check(resumedPID > 0 && AIWorkspace.shared.pidForTest == resumedPID, "reattach to automatically started server")
+            js("$('hubSettings').click();$('manageService').click()")
+            expect("$('stopPaseo')?.disabled===false && !$('keepAlive').checked","restarted Paseo does not enable keep-alive")
+            js("$('stopPaseo').click()")
+            expect("$('startPaseo')?.disabled===false && $('remoteIndicator').hidden","stop automatically started server")
             js("document.getElementById('exitSettings').click()")
             let finishing = beginHold("hold-unseen")
             js("void change(current,{pinned:true})")

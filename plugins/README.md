@@ -838,6 +838,9 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 - 在「AI Hub → 设置 → 后台服务」选择「执行任务或开启手机共享时」，页面发送 `LT.ai.request('serviceSettings',{sleepMode:'sharing'})`。传入空对象读取当前值。支持 `off`（默认）、`tasks`（执行任务）、`sharing`（执行任务或手机共享开启，包括等待重连）、`always`（服务运行期间）。`acOnly` 为布尔值，默认开启。使用电池、备用电源或无法确认供电状态时，开启此限制的服务允许系统自动睡眠。
 - 独立发送 `{keepAlive:true}` 可让服务随应用启动并在应用退出后继续运行。默认关闭。防睡眠策略不会自行启动服务。后台常驻关闭时，最后一个客户端断开、手机共享停止且任务结束后，服务自动退出。
 - 返回 `{keepAlive,sleepMode,acOnly,sleepStatus}`，变更事件另带 `type:'serviceSettings'`。`sleepStatus` 为 `idle`、`active`、`battery` 或 `error`。仅 `active` 表示服务已请求阻止空闲睡眠，屏幕仍可关闭或锁定。策略值无效或同一请求混合修改常驻和电源策略时返回 `AI_INVALID_REQUEST`，写入失败可返回 `AI_STORAGE_ERROR`。旧服务未提供 `sleepMode` 时页面禁用该选项。
+- 本机「后台服务 → Paseo Server」通过 `LT.ai.request('remoteStatus',{publicOnly:true})` 读取状态。响应不含配对码、链接或密码。`autoResume` 表示是否随应用或 AI Hub 重启恢复，`restoring` 表示正在读取凭据。收到 `remote` 事件时重新读取。服务启动后不会因手机空闲而停止。
+- 首次启动需在「手机配对」确认权限。`remoteStart` 使用 `{scope:'allProjects',fullAccess:false,remember:true}` 可记住受限配对。页面默认勾选记住配对，临时配对不跨进程保存。`remoteStop` 立即断开手机、取消恢复并禁用自动启动，保留配对和常驻偏好。
+- 停止后，若 `savedFullAccess` 是布尔值，可用 `{scope:'allProjects',resumeSaved:true,fullAccess:savedFullAccess,publicOnly:true}` 调用 `remoteStart` 复用原权限。权限不符返回 `AI_INVALID_REQUEST`，凭据缺失或损坏返回 `AI_PAIRING_MISSING` 或 `AI_PAIRING_INVALID`。并发修改可能返回 `AI_BUSY`。旧版无此字段时，请通过「手机配对」启动。`remoteForget` 仍需在停止后按对应权限单独确认。
 
 ### 11.13 AI Hub 1.11 主智能体和 Paseo Host
 

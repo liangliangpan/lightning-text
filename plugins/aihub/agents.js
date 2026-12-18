@@ -249,6 +249,41 @@ const crew = (() => {
     })
     body.redraw()
   }
+  function remoteBadge() {
+    const status = {off:t('Off','已关闭'),connecting:t('Connecting…','正在连接…'),retrying:t('Reconnecting…','正在重连…'),
+      ready:t('Waiting for phone','等待手机连接'),connected:t('Connected','已连接')+' · '+remote.connections}
+    const failed = remote.status === 'off' && remote.restoreError && !remote.restoring
+    const badge = el('span','pairState '+(failed ? 'failed' : remote.status),failed ? t('Restore failed','恢复失败') : remote.restoring
+      ? t('Restoring pairing…','正在恢复配对…') : status[remote.status])
+    badge.setAttribute('role','status')
+    return badge
+  }
+  function renderServer() {
+    const panel = $('paseoServer')
+    if (!panel || page !== 'service') return
+    const on = remote.status !== 'off' || remote.restoring || remote.autoResume
+    const saved = typeof remote.savedFullAccess === 'boolean'
+    const label = el('div','serverTitle')
+    label.append(el('strong','','Paseo Server'),remoteBadge())
+    const action = act(on ? t('Stop server','停止服务') : t('Start server','启动服务'),() => {
+      if (on) return syncRemote('remoteStop')
+      if (!saved) return openRemote()
+      return syncRemote('remoteStart',{scope:'allProjects',resumeSaved:true,fullAccess:remote.savedFullAccess,publicOnly:true})
+    },!on)
+    action.id = on ? 'stopPaseo' : 'startPaseo'
+    action.disabled = changing || !remoteKnown
+    const detail = remote.restoreError && !remote.restoring ? word(remote.restoreError)
+      : on ? remote.remembered === false
+        ? t('Temporary pairing. Stop to disconnect all phones.','本次为临时配对。停止服务会断开所有手机。')
+        : t('Stays on after quitting and restarts with LightningText. Stop to disconnect all phones.','退出应用后继续运行，重启后自动恢复。停止服务会断开所有手机。')
+      : saved ? (remote.savedFullAccess
+        ? t('Restart with the saved Full Access pairing.','启动后沿用已保存的完全访问配对。')
+        : t('Restart with the saved pairing. Full Access stays off.','启动后沿用已保存的配对，完全访问保持关闭。'))
+      : t('Choose permissions in Phone pairing to start.','首次启动请在「手机配对」中确认访问权限。')
+    const info = el('div')
+    info.append(label,el('p','note',detail))
+    panel.replaceChildren(info,action)
+  }
   function showService() {
     const {body} = view('service',serviceTitle())
     const label = el('label','pairFull')
@@ -258,8 +293,13 @@ const crew = (() => {
     box.disabled = true
     label.append(box,t('Keep AI Hub running in the background','让 AI Hub 后台服务一直运行'))
     body.append(label,el('p','note',t(
-      'AI Hub starts with LightningText and stays running after you quit. Remembered phones can reconnect at any time while sharing is on. When off, the idle service exits after tasks and sharing end.',
-      '开启后，AI Hub 随 LightningText 启动，退出应用后仍在后台运行。共享开启期间，已记住的手机可随时重连。关闭此选项后，任务和共享结束时空闲服务会退出。')))
+      'Start AI Hub with LightningText and keep it running even after tasks and phone sharing stop.',
+      '随 LightningText 启动。即使没有任务且已停止手机共享，AI Hub 也会在后台运行。')))
+    const server = el('section')
+    server.id = 'paseoServer'
+    body.append(server)
+    renderServer()
+    guarded(syncRemote)()
     const panel = el('fieldset','sleepPolicy')
     const status = el('span','pairState')
     status.id = 'sleepStatus'
@@ -328,7 +368,7 @@ const crew = (() => {
     return t('Phone pairing','手机配对')
   }
   function indicator() {
-    const active = remote.status !== 'off'
+    const active = remote.status !== 'off' || !!remote.restoring
     $('remoteIndicator').hidden = !active
     $('manageRemote').classList.toggle('sharing',active)
     tip($('remoteIndicator'),t('Phone sharing is on · Manage or stop','手机共享已开启 · 管理或停止'))
@@ -343,18 +383,20 @@ const crew = (() => {
     // Other editor windows and the toolbar need only the public status.
     if (!changing && !codePart) options.publicOnly = true
     if (changing) {
-      codePart = action === 'remoteStart' ? 'qr' : ''
+      codePart = action === 'remoteStart' && !options.publicOnly ? 'qr' : ''
+      const control = $('startPaseo') || $('stopPaseo')
+      if (control) control.disabled = true
       if ($('remoteAction')) $('remoteAction').disabled = true
       $('pairCode')?.remove()
     }
     try {
       const data = await api(action,options)
       if (request !== remoteVersion) return
-      const {status,fullAccess,connections,remembered,reused,restoring,restoreError} = data
+      const {status,fullAccess,connections,remembered,reused,restoring,restoreError,autoResume,savedFullAccess} = data
       if (action === 'remoteStart' && reused) codePart = ''
       if (status === 'off' && remote.status !== 'off') data.stopped = remote
       if (status === 'off' || (status === 'connected' && remote.connections !== connections)) codePart = ''
-      remote = {status,fullAccess,connections,remembered,reused,restoring,restoreError}
+      remote = {status,fullAccess,connections,remembered,reused,restoring,restoreError,autoResume,savedFullAccess}
       remoteKnown = visible
       indicator()
       if (visible && $('agentSettings').open && page === 'remote') showRemote(data)
@@ -368,6 +410,7 @@ const crew = (() => {
     } finally {
       if (request === remoteVersion) {
         changing = false
+        renderServer()
         if (refreshPending && visible) {
           refreshPending = false
           attempt(syncRemote)()
@@ -414,21 +457,17 @@ const crew = (() => {
     else $('pairCode')?.remove()
   }
   function showRemote(data) {
-    const full = $('remoteFull')?.checked ?? data?.stopped?.fullAccess
+    const full = $('remoteFull')?.checked ?? data?.stopped?.fullAccess ?? remote.savedFullAccess
     const remember = $('remoteRemember')?.checked ?? data?.stopped?.remembered
     const {body,bar} = view('remote',remoteTitle())
-    const active = remote.status !== 'off'
-    const status = {off:t('Off','已关闭'),connecting:t('Connecting…','正在连接…'),retrying:t('Reconnecting…','正在重连…'),
-      ready:t('Waiting for phone','等待手机连接'),connected:t('Connected','已连接')+' · '+remote.connections}
-    const badge = el('span','pairState '+remote.status,remote.restoring
-      ? t('Restoring pairing…','正在恢复配对…') : status[remote.status])
-    badge.setAttribute('role','status')
-    bar.append(badge)
+    const active = remote.status !== 'off' || remote.restoring
+    bar.append(remoteBadge())
     if (active) {
       bar.classList.add('pairActions')
       const stop = act(t('Stop sharing','停止共享'),() => syncRemote('remoteStop'))
       stop.id = 'remoteAction'
       bar.append(stop)
+      if (remote.restoring) return
       body.append(el('strong','pairPath',t('All AI Hub projects','全部 AI Hub 项目')),
         el('p','note',remote.fullAccess ? t('Full Access enabled','已启用完全访问') : t('Full Access and team chats excluded','已排除完全访问和多智能体协作会话')))
       if (remote.remembered) body.append(el('p','note',remote.reused
@@ -457,11 +496,11 @@ const crew = (() => {
       const save = el('input')
       save.id = 'remoteRemember'
       save.type = 'checkbox'
-      save.checked = remember ?? false
+      save.checked = remember ?? true
       const label = el('label','pairFull')
       label.append(save,t('Remember pairing on this Mac','在本机记住配对'))
-      body.append(label,el('p','note',t('Saves an unencrypted file in ~/.lightning-text/aihub/ for your user account. Sharing resumes on restart with this permission. Stop sharing to disable reconnect.',
-        '凭据保存在 ~/.lightning-text/aihub/ 下，仅当前用户可读写，文件未加密。重启后按此权限恢复共享。点击「停止共享」可关闭自动重连。')))
+      body.append(label,el('p','note',t('Restart automatically with this permission. Credentials are stored unencrypted in ~/.lightning-text/aihub/ for your account only. Uncheck for a temporary pairing.',
+        '重启后按此权限自动恢复。凭据保存在 ~/.lightning-text/aihub/ 下，文件未加密，仅当前用户可读写。取消勾选仅作临时配对。')))
       const warning = el('section','pairWarning')
       warning.append(icon('shield'),el('span','',t('Anyone with the code and password can run agents. They can see project history and may change files on this Mac.',
         '获得配对码和密码的人可以运行智能体。他们可以查看项目历史，智能体工具可能修改本机文件。')))
@@ -498,8 +537,8 @@ const crew = (() => {
       body.append(actions,result)
     }
     const notes = el('section','pairNotes')
-    notes.append(el('p','',t('For a new pairing, scan the code and enter the separate password. Sharing stops after about 10 minutes without a phone unless both Remember pairing and Keep AI Hub running are on. Stop to disconnect all phones. Forget to delete a saved pairing.',
-      '首次配对请扫码并输入独立密码。约 10 分钟无人连接后共享会停止。同时开启「记住配对」和后台常驻可持续等待手机连接。停止共享会断开所有手机。「忘记配对」会删除已保存的凭据。')))
+    notes.append(el('p','',t('Scan the code and enter the separate password. Stop sharing to disconnect all phones and disable automatic reconnect. Forget pairing to delete the saved credentials.',
+      '首次配对请扫码并输入独立密码。「停止共享」会断开所有手机并关闭自动重连。「忘记配对」会删除已保存的凭据。')))
     const terms = act(t('Paseo terms','Paseo 服务条款'),() => openWeb('https://paseo.sh/terms'))
     terms.className = 'link'
     notes.append(t('Uses the official encrypted Paseo relay. ','使用 Paseo 官方加密中继。'),terms)

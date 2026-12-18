@@ -19,6 +19,79 @@ impl Drop for Profile {
 }
 
 #[test]
+fn paseo_last_editor_restore_and_explicit_stop() {
+    use crate::{ipc::editor_left, paseo, with_hub, HUB};
+    use std::cell::Cell;
+    let profile = Profile::new();
+    let marker = profile.0.join("paseo-server.enabled");
+    let relay = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    tokio::task::LocalSet::new().block_on(&rt, async {
+        HUB.with(|h| h.replace(Some(Workspace::new(profile.path()).unwrap())));
+        let setting =
+            |on| with_hub(|ws| ws.request("serviceSettings", json!({"keepAlive":on}))).unwrap();
+        let status = || paseo::control("remoteStatus", json!({"publicOnly":true}));
+        setting(true);
+        editor_left(&Cell::new(1));
+        assert!(!paseo::active() && !marker.exists());
+        setting(false);
+        let grant = json!({"scope":"allProjects","fullAccess":false,
+                            "relay":relay.local_addr().unwrap().to_string(),"remember":true});
+        let start = paseo::control("remoteStart", grant.clone()).await.unwrap();
+        assert!(marker.exists());
+        // The old timer stopped a remembered server after ten idle minutes
+        // when the editor was not configured to stay in the background.
+        tokio::time::pause();
+        tokio::task::yield_now().await;
+        tokio::time::advance(std::time::Duration::from_secs(3600)).await;
+        tokio::task::yield_now().await;
+        assert!(paseo::active());
+        tokio::time::resume();
+        paseo::stop(); // No explicit opt-out, as on helper shutdown.
+        editor_left(&Cell::new(1));
+        assert!(!paseo::active());
+        setting(true);
+        assert!(paseo::active());
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while status().await.unwrap()["restoring"] == true {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let state = paseo::control("remoteStatus", json!({})).await.unwrap();
+        assert_eq!(state["password"], start["password"]);
+        assert_eq!(state["fullAccess"], false);
+        assert_eq!(state["reused"], true);
+        paseo::stop();
+        let clients = Cell::new(2);
+        editor_left(&clients);
+        assert!(!paseo::active());
+        editor_left(&clients);
+        assert_eq!(status().await.unwrap()["restoring"], true);
+        // Stop before the queued restore can run, then let the loop drain.
+        let off = paseo::control("remoteStop", json!({})).await.unwrap();
+        assert_eq!(off["savedFullAccess"], false);
+        assert_eq!(off["autoResume"], false);
+        assert!(!marker.exists());
+        setting(false);
+        setting(true);
+        editor_left(&Cell::new(1));
+        tokio::task::yield_now().await;
+        assert!(!paseo::active());
+        assert!(profile.0.join("keep-alive.enabled").exists());
+        let elevate = json!({"scope":"allProjects","fullAccess":true,"resumeSaved":true});
+        assert!(paseo::control("remoteStart", elevate).await.is_err());
+        paseo::control("remoteForget", grant).await.unwrap();
+        assert!(status().await.unwrap()["savedFullAccess"].is_null());
+        HUB.with(|h| h.take());
+    });
+}
+
+#[test]
 fn migrates_live_legacy_wal_and_recovers_only_the_copy() {
     let root = Profile::new();
     let ai = root.0.join("ai");

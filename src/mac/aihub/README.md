@@ -43,21 +43,26 @@ It does not bundle a Rust toolchain, Node, Paseo or any model CLI.
   to restore and deletion. Running tasks and out-of-scope sessions block
   mutations. A failed batch rolls back all changes. Chat deletion uses the
   desktop deletion path and leaves the harness's native records intact.
-- Anyone with the QR code and password can connect. Credentials are temporary
-  by default. **Remember pairing** stores the server identity, Noise keys and
+- Anyone with the QR code and password can connect. The default
+  **Remember pairing** stores the server identity, Noise keys and
   password in a private, unencrypted `paseo-*.bin` file inside the AI Hub
   directory. The directory uses mode 0700 and the file uses mode 0600.
   The profile directory, permission and relay determine which grant applies.
   The helper rejects linked, damaged or overly permissive files.
   SQLite records the relay and grant for automatic reconnect. On startup the
   helper reads the matching file without creating new credentials.
-  **Stop sharing** disconnects all phones and disables automatic reconnect.
-  **Forget pairing** deletes the saved grant while sharing is off.
-- **Background service** is off by default. Its optional empty marker file
-  `aihub/keep-alive.enabled` lets the editor start the helper without an open
-  AI Hub tab. The helper then survives editor exit. Sharing normally stops
-  after ten minutes without a phone. Remembered pairings stay reachable while
-  background service and sharing are both enabled.
+  **Stop server** and **Stop sharing** cancel pending restores, disconnect all
+  phones and move only the relay and access level to `paseo_stopped`. Starting
+  again loads that exact credential. **Forget pairing** deletes it while off.
+  An explicit temporary pairing stays in memory for this helper run only.
+- **Background service** is off by default. The optional empty marker files
+  `aihub/keep-alive.enabled` and `aihub/paseo-server.enabled` allow the editor
+  to start the helper without an open AI Hub tab. Neither grants access.
+  The first keeps the helper alive even with sharing off. The second requests
+  startup for a remembered server independently of that preference. Sharing
+  has no idle expiry. On background opt-in and last editor disconnect the
+  helper retries an outstanding saved grant if needed. A manual stop persists
+  across these transitions and helper restarts.
 - The optional idle sleep policy is stored in SQLite. The helper owns at most
   one IOKit PreventUserIdleSystemSleep assertion. It never holds a display
   assertion or changes global power settings. The AC-only option uses Darwin

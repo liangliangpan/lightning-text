@@ -16,7 +16,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
 <!-- /online-only -->
 
-Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 40**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
+Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 41**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
 
 ## Try it on a real request
 
@@ -246,9 +246,11 @@ Open **AI Hub → Settings → Phone pairing** and click **Start sharing**. Add 
 
 Sharing starts off. New phone chats default to Full Access. Uncheck **Allow Full Access** to disable it and hide elevated and team chats. The connection uses the [Paseo relay](https://paseo.sh/terms). Anyone with both codes can run agents. Agent tools can access other files under their own permissions.
 
-**Remember pairing** is off by default. Enable it to save the credentials in `~/.lightning-text/aihub/paseo-*.bin`. The file is unencrypted and readable and writable only by your account. Keep it private and exclude it from shared backups. If you used the previous test build, pair your phone once again. When AI Hub restarts it restores sharing with the saved permission so paired phones can reconnect. **Stop sharing** disconnects all phones and turns off automatic reconnect. To delete a saved pairing, stop sharing, select the corresponding permission and confirm **Forget pairing**.
+**Remember pairing** is selected by default. The credentials are stored unencrypted in `~/.lightning-text/aihub/paseo-*.bin`. Only your account can read and write the file. Keep it private and exclude it from shared backups. Uncheck this option for a temporary pairing that ends when the helper stops.
 
-Under **AI Hub → Settings → Background service**, enable **Keep AI Hub running in the background** to start the service with LightningText and keep it running after quitting the app. Sharing normally stops after about ten minutes without a phone. With both options enabled, remembered phones can reconnect at any time while sharing is on.
+Under **AI Hub → Settings → Background service**, use **Start server** or **Stop server** in the **Paseo Server** section. Confirm access in **Phone pairing** the first time. Once started, the server stays available after quitting the editor and while no phone is connected. Saved pairings resume with their original permissions when AI Hub or LightningText starts. Stopping disconnects all phones and turns off automatic reconnect. Start again to reuse the same pairing. To delete it, stop the server, select the permission in **Phone pairing** and confirm **Forget pairing**.
+
+**Keep AI Hub running in the background** also keeps AI Hub available when the server is stopped and all tasks are finished. Changing this preference preserves your choice to stop the server.
 
 **Prevent automatic sleep** on the same page defaults to off. You can keep your Mac awake during tasks, during tasks or phone sharing, or whenever the service runs. Choose **While running tasks or sharing with a phone** to stay reachable between connections. By default this applies only on external power. The screen can still lock or turn off. Manual sleep or closing a laptop lid can interrupt work.
 

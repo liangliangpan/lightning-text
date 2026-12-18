@@ -108,7 +108,7 @@ pub struct Workspace {
     follow_ups: HashMap<String, Vec<V>>,
     cached_choices: HashMap<String, V>,
     pub(crate) default_directory: String,
-    keep_alive_file: PathBuf,
+    pub(crate) profile_dir: String,
     pub keep_alive: bool,
     power: power::Power,
 }
@@ -186,7 +186,7 @@ impl Workspace {
             fs::symlink_metadata(&keep_alive_file).is_ok_and(|m| m.is_file() && m.len() == 0);
         let mut ws = Self {
             power: power::Power::load(&store),
-            keep_alive_file,
+            profile_dir: directory.to_owned(),
             keep_alive,
             store,
             memory,
@@ -202,6 +202,32 @@ impl Workspace {
         ws.load_limits()?;
         Ok(ws)
     }
+    // Empty launch hints only. A marker never grants access to a phone.
+    pub(crate) fn set_marker(&self, name: &str, enabled: bool) -> Res<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        const FAILURE: &str = "AI_STORAGE_ERROR";
+        let marker = Path::new(&self.profile_dir).join(name);
+        match fs::symlink_metadata(&marker) {
+            Ok(m) if m.is_file() && m.len() == 0 => {
+                if !enabled {
+                    fs::remove_file(marker).map_err(|_| FAILURE)?;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if enabled {
+                    fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .mode(0o600)
+                        .open(marker)
+                        .map_err(|_| FAILURE)?;
+                }
+            }
+            _ => return Err(FAILURE.into()),
+        }
+        Ok(())
+    }
+
     pub fn busy(&self) -> bool {
         self.has_tasks() || self.providers.signing_in()
     }
@@ -532,26 +558,11 @@ impl Workspace {
                 if let Some(value) = o.get("keepAlive") {
                     let enabled = value.as_bool().ok_or(INVALID)?;
                     if enabled != self.keep_alive {
-                        const FAILURE: &str = "AI_STORAGE_ERROR";
-                        if enabled {
-                            use std::os::unix::fs::OpenOptionsExt;
-                            fs::OpenOptions::new()
-                                .write(true)
-                                .create_new(true)
-                                .mode(0o600)
-                                .open(&self.keep_alive_file)
-                                .map_err(|_| FAILURE)?;
-                        } else {
-                            match fs::symlink_metadata(&self.keep_alive_file) {
-                                Ok(m) if m.is_file() && m.len() == 0 => {
-                                    fs::remove_file(&self.keep_alive_file).map_err(|_| FAILURE)?
-                                }
-                                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                                _ => return Err(FAILURE.into()),
-                            }
-                        }
+                        self.set_marker("keep-alive.enabled", enabled)?;
                         self.keep_alive = enabled;
-                        crate::paseo::policy_changed();
+                        if enabled {
+                            crate::paseo::resume(self);
+                        }
                         self.publish_service_settings();
                     }
                 }
