@@ -100,7 +100,7 @@ final class WebEditorView: NSView {
 
     var chatForRecovery: String? {
         guard buffer.plugin.isAI else { return nil }
-        if let id = aiDraft?["_host"] as? String, id != "local" { return "" }
+        if let id = aiDraft?["_host"] as? String, id != "local" { return nil }
         return (aiDraft?["id"] as? String).flatMap(UUID.init(uuidString:))?.uuidString ?? ""
     }
 
@@ -214,7 +214,8 @@ final class WebEditorView: NSView {
         let plugin = buffer.plugin
         guard let root = try? PluginLibrary.shared.verifiedFolder(plugin) else { failed(); return }
         var options: [String: Any] = ["pluginRoot": root.path, "entry": plugin.manifest.entry,
-                                      "embeddedEditor": plugin.isDrawIO, "compressedScripts": plugin.isSuperQ || plugin.isAI]
+                                      "embeddedEditor": plugin.isDrawIO, "aiHub": plugin.isAI,
+                                      "compressedScripts": plugin.isSuperQ || plugin.isAI]
         if plugin.manifest.needsApproval && !plugin.isBuiltIn {
             guard let hashes = plugin.hashes, !hashes.isEmpty else { failed(); return }
             options["hashes"] = hashes
@@ -448,11 +449,17 @@ final class WebEditorView: NSView {
                   window != nil || action == "remember" || (action == "update" && Set(options.keys).subtracting(["_host"]) == ["id", "draft"])
             else { reply(nil, "PERMISSION_DENIED"); return }
             if action == "remember" {
+                let server = options["_host"] as? String ?? "local"
+                if let id = options["id"] as? String,
+                   server != aiDraft?["_host"] as? String || id != aiDraft?["id"] as? String {
+                    AIWorkspace.rememberChat(id, on: server)
+                }
                 aiDraft = options
-                if (options["_host"] as? String ?? "local") == "local" { host.aiLastSession = options["id"] as? String }
+                if server == "local" { host.aiLastSession = options["id"] as? String }
                 reply("{}", nil)
             } else if action == "recall" {
                 var state = aiDraft ?? ["resume": host.aiLastSession ?? ""]
+                state["lastChats"] = AIWorkspace.lastChats
                 state["usageCollapsed"] = UserDefaults.standard.bool(forKey: "aihub.usageCollapsed")
                 state["paneWidths"] = UserDefaults.standard.dictionary(forKey: "aihub.paneWidths") ?? [:]
                 AIWorkspace.respond(state, reply)

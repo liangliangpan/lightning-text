@@ -46,6 +46,26 @@ pub fn now() -> f64 {
         .unwrap_or_default()
         .as_secs_f64()
 }
+
+// Only needed during search. The normal state already has one row per chat.
+pub(crate) fn task_sessions<'a>(rows: impl Iterator<Item = &'a V>) -> V {
+    let mut tasks = Vec::new();
+    for s in rows {
+        if s["archived"] == true || s["archived"] == 1 {
+            continue;
+        }
+        if s["asking"] == true
+            || matches!(s["status"].as_str(), Some("running" | "waiting" | "queued"))
+            || s["jobs"].as_u64().unwrap_or(0) > 0
+            || s["unread"].as_u64().unwrap_or(0) > 0
+        {
+            tasks.push(json!({"id":s["id"],"title":s["title"],"cwd":s["cwd"],"provider":s["provider"],
+                "groupId":s["groupId"],"updated":s["updated"],"status":s["status"],"asking":s["asking"],
+                "unread":s["unread"],"jobs":s["jobs"],"teamed":s["teamed"]}));
+        }
+    }
+    V::Array(tasks)
+}
 fn new_id() -> String {
     Uuid::new_v4().to_string().to_ascii_uppercase()
 }
@@ -588,12 +608,15 @@ impl Workspace {
                         state["project"] = path.into()
                     }
                 }
-                state["sessions"] = V::Array(self.mark_questions(self.store.sessions(&string(
-                    o,
-                    "query",
-                    Some(""),
-                    1024,
-                )?)?));
+                let query = string(o, "query", Some(""), 1024)?;
+                if !query.is_empty() && o["includeActivity"] == true {
+                    let all = self.mark_questions(
+                        self.store
+                            .activity_candidates(!self.follow_ups.is_empty())?,
+                    );
+                    state["taskSessions"] = task_sessions(all.iter());
+                }
+                state["sessions"] = V::Array(self.mark_questions(self.store.sessions(&query)?));
                 state["groups"] =
                     V::Array(self.store.run("SELECT * FROM groups ORDER BY rowid", [])?);
                 state["directories"] = json!(self.directories()?);

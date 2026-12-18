@@ -16,7 +16,7 @@ A native macOS text editor for inspecting large logs, comparing API responses an
 ![A Swift file with syntax highlighting, tabs, line numbers and a minimap](screenshots/editor.png)
 <!-- /online-only -->
 
-Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 41**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
+Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch between **Files**, **Search** and [**Git**](#stage-and-commit). This guide covers **1.0 Build 42**. Check **About LightningText** for your installed build. The [1.0 release page](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) links to the exact source revision of the current installer.
 
 ## Try it on a real request
 
@@ -137,6 +137,8 @@ Click a diagnostic such as `Sources/Store.swift:42:7` to jump to the source. Dra
 
 To edit two files side by side, right-click the second tab and choose **Open on Right**. **View → Split Editor** (⌘\) opens a live preview for Markdown, HTML and SVG. Drag the divider to change the widths or double-click it to return to equal panes. Drag the preview divider all the way left to hide the source and back to reveal it. Press ⌘\ again to merge.
 
+**Embedded diagrams**  Markdown preview and AI Hub render `mermaid` and `svg` code blocks offline, as well as embedded `<svg>…</svg>` drawings. Move the pointer over a diagram and click `</>` to see the source. Click a wide diagram to view it at its natural width. Invalid diagrams stay visible as text.
+
 In Markdown preview, the top-right button switches between reading width and full width when space permits. Drag the divider at the right edge of a column header to resize that column directly in the page or in full screen. Double-click to reset it. Both views remember their own column widths until the document is rendered again. These adjustments leave the Markdown source unchanged.
 
 Hover over a horizontally scrollable table and click its top-left button to expand it. The header stays in view and the horizontal scrollbar stays at the bottom of the window whenever columns overflow. Click the top-right button or press **Esc** to return to your place.
@@ -181,7 +183,7 @@ While an agent is working, type an update and press **Enter** to steer it. **Shi
 Click the sparkle on the tab bar. **AI Hub** starts enabled and pinned. You can disable it in **Settings → Plug-ins**. Saved plug-in choices take precedence. By default, the service starts when you open AI Hub. It uses your local Codex, DeepSeek Harness, Qoder or Antigravity CLI, including supported desktop app installations. Each CLI needs its own sign-in or API configuration. Only use trusted directories and review tool permissions.
 
 1. Use the model picker below the composer to choose a harness and model together. Each entry shows an icon, the harness in parentheses and the model name. Type to search across harnesses. Choose a working folder next to the model. New chats start in **default** (`~/Documents/aihub/`). AI Hub creates it on first use. Existing chats keep their working folders. **Add directory…** remembers a folder for future chats. The harness and folder lock after the first message. You can still switch models within that harness. Model and reasoning choices follow the CLI's reported capabilities. Opening AI Hub loads cached models, then checks each installed CLI in the background. DSH combines its official catalog with supported custom models from DSH Desktop. Explicit ACP settings take precedence.
-2. Click **+** to attach images and files. Review or remove them before sending. Small text files include their contents. Images include a local path and, when supported, a scaled preview. **Path only** means the agent needs local read access. Reopened drafts and retries keep paths without image bytes. Right-click text and choose **Send to AI**, or type **@** to attach context. Review the draft before sending. Click a web link in a reply to open it in your default browser. Hover over the title to see the destination. Click a local Markdown link in a reply to open a separate preview window. Option-click a Markdown file in the working folder to preview it in the right panel. Local HTML links use the default browser. Other files outside the working folder open in a LightningText window. Compare suggestions in the native diff window or open them in a new tab.
+2. Click **+** to attach images and files. Review or remove them before sending. Small text files include their contents. Images include a local path and, when supported, a scaled preview. **Path only** means the agent needs local read access. Reopened drafts and retries keep paths without image bytes. Right-click text and choose **Send to AI**, or type **@** to attach context. Review the draft before sending. Click a web link in a reply to open it in your default browser. Hover over the title to see the destination. Click a local Markdown link in a reply to open a separate preview window. Option-click a Markdown file in the working folder to preview it in the right panel. Local HTML links use the default browser. Other files outside the working folder open in a LightningText window. Compare suggestions in the native diff window. **Open in a new tab** below a completed reply opens a Markdown preview. Press Esc to edit the source. The same button on a code block opens its text directly for editing.
 3. Hover over a chat title and click the pin to pin or unpin it. The chat menu also offers grouping, renaming and export. Drag a pinned chat up or down to reorder the top list. AI Hub saves that order on this Mac for each host. Workspaces, groups and Recent keep the most recently active chats first. Both entries open the same chat and share its unread status. The ring shows context usage when available. The resource panel covers CLI processes launched by AI Hub and shows quotas only when reported. History and working directories are stored locally in an unencrypted SQLite database under `~/.lightning-text/aihub/`. Deleting a local conversation keeps its original CLI session.
 
 4. A spinner beside the chat title indicates work in progress. A dot marks an unread result. Open the chat to clear it.
@@ -212,6 +214,12 @@ Quit with AI Hub selected to reopen it on the same conversation. Each window can
 
 Choose **Hosts** in the lower left, then **+**. Enter a name, paste a pairing link or the text from a Paseo QR code, and enter the password if required. Direct connections accept a trusted `wss://` server or a loopback address such as `ws://127.0.0.1:6767`. Hover over a connected host and choose **Set as default**. A checkmark and the name at the bottom show the current host. The green dot indicates a connection and the number is the latest round-trip time. A gray dot means disconnected. **Local** starts selected and cannot be renamed or removed.
 
+Click the **host name** in the lower left to switch directly. The menu lists Local and connected hosts, with a checkmark beside the default. Use the arrow keys and Return to select a host, or Esc to close the menu. Selecting a host makes it the default and restores the last chat you viewed there. If you had no chat selected or that chat is gone, the conversation area opens empty.
+
+New remote chats prefer **Full Access** when the connected host offers that mode. In this mode the agent may run commands, use the network and modify files outside the project on the remote machine. You can choose a different mode before sending. Existing conversations and explicit agent modes keep their permissions.
+
+The counters below **New chat** show activity on the selected host. **Waiting** lists questions you can answer. **Running** includes ongoing work and tool approvals. **Review** lists unread replies from finished chats. Click a counter, then a title to open the conversation. Search, pins and Recent do not change the totals. Archived chats are excluded. The right edge of each row shows the harness icon or the team symbol for collaborative chats. On the left, a spinning ring indicates work in progress, a question mark indicates a pending question and a dot marks an unread reply.
+
 All windows using the same profile switch projects, workspaces, models, agents and chats together. Running tasks stay on their original hosts. Sending pauses on disconnect. AI Hub retries the connection and you can always switch back to Local. Use paths on the server to add remote projects. Remote drafts last for the current connection. Local attachments, the memory panel, delegation, background settings and phone pairing are available on Local.
 
 AI Hub stores addresses and passwords unencrypted in `~/.lightning-text/aihub/hosts.json` with mode `0600`. Add only trusted hosts and keep this file private. Removing a host deletes the connection settings and leaves projects and chats on the server.
@@ -224,7 +232,16 @@ Click the sliders beside Refresh in **Usage & quota**. Each host has separate pr
 
 Choose a model and a reasoning effort. Switch models to set other effort levels before saving. The last selected model becomes the default for that harness. New chats apply the saved effort for the selected model. Existing chats, agent profiles and scheduled jobs keep their own settings.
 
-**Context & compaction** shows the choices offered by local ACP agents. Local Codex accepts a context window and an automatic compaction threshold in tokens. Leave fields blank to use Codex defaults. Setting a larger number cannot increase a model’s actual capacity. Remote hosts manage their own context settings.
+Open **Context & compaction** under a specific local model. AI Hub uses controls offered by the agent and supports these additional settings. Leave fields blank to follow the harness.
+
+| Harness | Settings for new chats |
+| --- | --- |
+| Codex | Context window and auto-compaction threshold in tokens |
+| DeepSeek Harness | Context window for official, account and imported Desktop models, automatic compaction on or off, threshold from 17% to 99% |
+| Qoder | 200K, 400K or 1M tokens where supported by the model and plan |
+| Antigravity | Auto-compaction threshold such as `80%`, `400000`, `800K` or `0.5M` with agy 1.5.32 or later |
+
+The initial model's settings stay with the chat on resume and do not apply to a different model. A larger value cannot increase model capacity. DSH can compact early to reserve space. A smaller window or higher threshold can reduce the available output and summary length. Remote hosts manage their own context settings.
 
 When the agent reports compaction, AI Hub highlights the context ring and shows **Compacting context** in the progress line. The indicator clears on completion or interruption. A high token count alone never triggers the indicator.
 

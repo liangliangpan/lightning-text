@@ -6,9 +6,11 @@ const hosts = (() => {
   const local = {id:'local',connected:true,latencyMs:0}
   let state = {active:local.id,hosts:[local]}, revision = 0, pending = false
   let page = 'list', target = null
+  let switchingTo = ''
   const current = () => state.hosts.find(h => h.id===state.active)
   const name = h => h.id==='local' ? t('Local','本机') : h.name
   const title = () => t('Hosts','Host 配置')
+  const switchTitle = () => t('Switch host','切换主机')
   const addTitle = () => t('Add a host','添加 Host')
   const editTitle = () => t('Update connection','重新配对')
   const removeTitle = () => t('Remove host','移除 Host')
@@ -45,7 +47,71 @@ const hosts = (() => {
     const label = h ? name(h) : t('Unknown host','未知主机')
     active.querySelector('span').textContent = label
     active.classList.toggle('connected',!!h?.connected)
-    tip(active,[title(),label,h && status(h),h?.connected && latency(h)].filter(Boolean).join(' · '))
+    tip(active,[switchTitle(),label,h && status(h),h?.connected && latency(h)].filter(Boolean).join(' · '))
+    if (!$('hostMenu').hidden) choices()
+  }
+  const selectable = h => h.id==='local' || h.connected && h.enabled!==false
+  function closeMenu(restoreFocus = false) {
+    if ($('hostMenu').hidden) return
+    $('hostMenu').hidden = true
+    $('activeHost').setAttribute('aria-expanded','false')
+    $('hostChoices').replaceChildren()
+    if (restoreFocus) $('activeHost').focus({preventScroll:true})
+  }
+  function choice(id) {
+    const b = button('', '', () => {
+      closeMenu(true)
+      if (id!==state.active && state.hosts.some(h=>h.id===id && selectable(h))) return run('hostSwitch',{id},true)
+    })
+    b.dataset.id = id
+    b.tabIndex = -1
+    b.setAttribute('role','menuitemradio')
+    const glyph = el('i')
+    glyph.append(id==='local' ? icon('computer') : $('hubHosts').querySelector('svg').cloneNode(true))
+    b.append(glyph,el('span'),el('small'),icon('check'))
+    return b
+  }
+  // Preserve the focused row across connection and latency notifications.
+  function choices() {
+    const box = $('hostChoices')
+    const focused = box.contains(document.activeElement)
+    const prior = new Map(Array.from(box.children,b=>[b.dataset.id,b]))
+    state.hosts.filter(selectable).forEach((h,i) => {
+      const b = prior.get(h.id) || choice(h.id)
+      prior.delete(h.id)
+      b.setAttribute('aria-checked',String(h.id===state.active))
+      b.querySelector('span').textContent = name(h)
+      b.querySelector('small').textContent = h.id==='local' ? '' : latency(h)
+      tip(b,[name(h),status(h),h.id!=='local' && latency(h)].filter(Boolean).join(' · '))
+      if (box.children[i]!==b) box.insertBefore(b,box.children[i] || null)
+    })
+    for (const b of prior.values()) b.remove()
+    if (focused && !box.contains(document.activeElement)) focusChoice()
+  }
+  function focusChoice() {
+    const box = $('hostChoices')
+    ;(box.querySelector('[aria-checked=true]') || box.firstElementChild)?.focus()
+  }
+  function toggleMenu() {
+    if (!$('hostMenu').hidden) return closeMenu(true)
+    if (pending) return
+    choices()
+    $('activeHost').setAttribute('aria-expanded','true')
+    $('hostMenu').hidden = false
+    focusChoice()
+    refresh().catch(err=>notify(explain(err.message)))
+  }
+  function menuKey(e) {
+    const box = $('hostChoices')
+    if (e.key==='Tab') return closeMenu(true)
+    if (!['Escape','Home','End','ArrowDown','ArrowUp'].includes(e.key)) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.key==='Escape') return closeMenu(true)
+    if (e.key==='Home') box.firstElementChild?.focus()
+    if (e.key==='End') box.lastElementChild?.focus()
+    if (e.key==='ArrowDown') (e.target.nextElementSibling || box.firstElementChild)?.focus()
+    if (e.key==='ArrowUp') (e.target.previousElementSibling || box.lastElementChild)?.focus()
   }
   function rowFor(h) {
     const row = el('section','hostRow')
@@ -90,7 +156,7 @@ const hosts = (() => {
       issue.hidden = !!h.connected || h.status==='connecting' || !h.error
       issue.textContent = issue.hidden ? '' : explain(h.error)
       const use = row.querySelector('.hostDefault')
-      use.hidden = active || !h.connected
+      use.hidden = active || !selectable(h)
       if (h.id!=='local') {
         row.querySelector('.hostDelete').hidden = active
         row.querySelector('.hostReconnect').hidden = h.connected || h.status==='connecting'
@@ -101,6 +167,10 @@ const hosts = (() => {
   }
   function event(e) {
     if (!Array.isArray(e?.hosts) || !e.active) return
+    if (e.active!==state.active) {
+      closeMenu()
+      if (switchingTo===e.active) schedules.close()
+    }
     ++revision
     state = {active:e.active,hosts:e.hosts}
     toolbar()
@@ -150,7 +220,7 @@ const hosts = (() => {
     else if (page==='edit') $('hostAddress').focus()
     else $('hostName').select()
   }
-  async function run(action,args) {
+  async function run(action,args,quick = false) {
     if (pending) return
     pending = true
     const dialog = $('hostDialog')
@@ -158,13 +228,17 @@ const hosts = (() => {
     error()
     try {
       if (action==='hostSwitch' && await prepareHostSwitch()===false) return
+      if (quick) switchingTo = args.id
       const next = await api(action,args)
       event(next)
-      if (action==='hostSwitch') dialog.close()
+      if (action==='hostSwitch' && dialog.open) dialog.close()
       else if (page!=='list' && dialog.open) show('list')
     } catch (err) {
-      error(err.message || String(err))
+      const code = err.message || String(err)
+      if (quick) notify(explain(code))
+      else error(code)
     } finally {
+      switchingTo = ''
       pending = false
       dialog.removeAttribute('aria-busy')
     }
@@ -189,6 +263,7 @@ const hosts = (() => {
     return run(page==='edit' ? 'hostEdit' : 'hostAdd',args)
   }
   function language() {
+    $('hostMenuTitle').textContent = switchTitle()
     tip($('hubHosts'),title())
     tip($('hostAdd'),addTitle())
     tip($('hostBack'),t('Back to hosts','返回 Host 列表'))
@@ -211,6 +286,7 @@ const hosts = (() => {
     if ($('hostDialog').open) translate()
   }
   function open() {
+    closeMenu()
     const dialog = $('hostDialog')
     if (dialog.open || pending) return
     show('list')
@@ -222,7 +298,20 @@ const hosts = (() => {
     dialog.addEventListener('click',e=>{
       if (pending) { e.preventDefault(); e.stopPropagation() }
     },true)
-    $('hubHosts').onclick = $('activeHost').onclick = open
+    $('hubHosts').onclick = open
+    $('activeHost').onclick = toggleMenu
+    $('activeHost').onkeydown = e => {
+      if (e.key==='ArrowUp' || e.key==='ArrowDown') {
+        e.preventDefault()
+        e.stopPropagation()
+        toggleMenu()
+      }
+    }
+    $('hostMenu').onkeydown = menuKey
+    document.addEventListener('pointerdown',e=>{
+      if (!e.target.closest('#activeHost,#hostMenu')) closeMenu()
+    })
+    window.addEventListener('blur',()=>closeMenu())
     $('hostAdd').onclick = () => show('add')
     $('hostClose').onclick = () => dialog.close()
     $('hostBack').onclick = $('hostCancel').onclick = () => show('list')
@@ -241,5 +330,5 @@ const hosts = (() => {
       if (document.hidden && dialog.open && page!=='list') dialog.close()
     })
   }
-  return {bind,language,refresh,event,open,current,active:()=>state.active,remote:()=>state.active!=='local'}
+  return {bind,language,refresh,event,open,current,closeMenu,active:()=>state.active,remote:()=>state.active!=='local'}
 })()

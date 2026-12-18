@@ -247,17 +247,111 @@ impl Desktop {
             }
         }
     }
-    pub(super) fn overlay(&self) -> std::io::Result<Overlay> {
-        let path = std::env::temp_dir().join(format!("lt-dsh-{}.yml", uuid()));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)?;
-        let overlay = Overlay(path);
-        file.write_all(json!([{"id":"llm-pi-ai","name":"@deepseek-ai/dsh-llm-pi-ai","config":{"providers":self.routes}}]).to_string().as_bytes())?;
-        Ok(overlay)
+}
+
+fn model_key(model: &str) -> Option<[String; 2]> {
+    let key: [String; 2] = serde_json::from_str(model).ok()?;
+    key.iter()
+        .all(|s| !s.is_empty() && !s.chars().any(char::is_control))
+        .then_some(key)
+}
+
+pub(super) fn supports_window(desktop: Option<&Desktop>, model: &str) -> bool {
+    desktop.is_some_and(|d| d.models.iter().any(|m| m == model))
+        || model_key(model).is_some_and(|[provider, _]| {
+            matches!(provider.as_str(), "deepseek-account" | "deepseek-official")
+        })
+}
+
+fn layers(desktop: Option<&Desktop>, cfg: &V) -> Res<Vec<V>> {
+    let mut layers = Vec::new();
+    let mut routes = desktop.map_or(V::Null, |d| d.routes.clone());
+    let mut compact = json!({});
+    if let Some(auto) = cfg["autoCompact"].as_bool() {
+        compact["auto"] = json!(auto);
     }
+    if let Some(percent) = cfg["compactPercent"].as_u64() {
+        compact["thresholdRatio"] = json!(percent as f64 / 100.);
+    }
+    if let Some(window) = cfg["windowTokens"].as_u64() {
+        let [provider, id] = model_key(s(&cfg["model"])).ok_or(INVALID)?;
+        // DSH reserves both output and compaction space before accepting input.
+        // Only cap these when necessary for an explicitly reduced window.
+        let mut adjust = |model: &mut V, fallback: u64| {
+            model["contextWindow"] = json!(window);
+            let output = model["maxTokens"].as_u64().unwrap_or(fallback);
+            // The trigger is min(ratio * window, window - output - headroom).
+            // Leave room for the requested trigger, otherwise preserve at
+            // least half the window for input. Never raise a model output cap.
+            let budget = window * (100 - cfg["compactPercent"].as_u64().unwrap_or(50)) / 100;
+            if output.saturating_add(65536) > budget {
+                let headroom = (budget / 3).min(65536);
+                if output > budget - headroom {
+                    model["maxTokens"] = json!(budget - headroom);
+                }
+                if headroom < 65536 {
+                    compact["headroomTokens"] = json!(headroom);
+                }
+            }
+        };
+        match provider.as_str() {
+            "deepseek-account" => {
+                let mut model = json!({});
+                adjust(&mut model, 256000);
+                layers.push(json!({"id":"llm-deepseek-account","name":"@deepseek-ai/dsh-llm-deepseek-account",
+                    "config":{"modelOverrides":{id:model}}}));
+            }
+            "deepseek-official" => {
+                // The API-key adapter only accepts a models array. Keep this
+                // catalog private to the chat process, retaining Flash vision.
+                let mut model = if id == "deepseek-flash" {
+                    json!({"id":id,"name":"DeepSeek-V4.1-Flash","inputModalities":["text","image"],
+                        "systemPromptUpdate":"in-history","toolUpdate":"addition-only"})
+                } else {
+                    json!({"id":id})
+                };
+                adjust(&mut model, 256000);
+                layers.push(
+                    json!({"id":"llm-deepseek","name":"@deepseek-ai/dsh-llm-deepseek-api-key",
+                    "config":{"models":[model]}}),
+                );
+            }
+            _ => {
+                let model = routes
+                    .get_mut(&provider)
+                    .and_then(|r| r.get_mut("models"))
+                    .and_then(V::as_array_mut)
+                    .and_then(|a| a.iter_mut().find(|m| m["id"] == id))
+                    .ok_or("Refresh DeepSeek models or clear the context window for this model.")?;
+                adjust(model, 128000);
+            }
+        }
+    }
+    if routes.is_object() {
+        layers.push(json!({"id":"llm-pi-ai","name":"@deepseek-ai/dsh-llm-pi-ai","config":{"providers":routes}}));
+    }
+    if compact.as_object().is_some_and(|m| !m.is_empty()) {
+        layers.push(json!({"id":"compaction-basic","name":"@deepseek-ai/dsh-compaction-basic","config":compact}));
+    }
+    Ok(layers)
+}
+
+pub(super) fn overlay(desktop: Option<&Desktop>, cfg: &V) -> Res<Option<Overlay>> {
+    let patch = layers(desktop, cfg)?;
+    if patch.is_empty() {
+        return Ok(None);
+    }
+    let path = std::env::temp_dir().join(format!("lt-dsh-{}.yml", uuid()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .map_err(|_| UNAVAILABLE)?;
+    let overlay = Overlay(path);
+    file.write_all(V::Array(patch).to_string().as_bytes())
+        .map_err(|_| UNAVAILABLE)?;
+    Ok(Some(overlay))
 }
 
 pub(super) struct Overlay(pub PathBuf);
@@ -320,6 +414,46 @@ fn check_index(path: &Path, size: u64) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dsh_limits_are_local_to_one_model_and_one_process() {
+        let model = r#"["demo","b"]"#;
+        let desktop = Desktop {
+            models: vec![model.to_owned()],
+            routes: json!({"demo":{"models":[{"id":"a","contextWindow":500000},{"id":"b","contextWindow":800000,"maxTokens":8192}]}}),
+            labels: V::Null,
+            efforts: V::Null,
+            preferred: None,
+            reasoning: None,
+        };
+        assert!(supports_window(Some(&desktop), model));
+        assert!(!supports_window(None, model));
+        let cfg = json!({"model":model,"windowTokens":128000,"autoCompact":false});
+        let patch = layers(Some(&desktop), &cfg).unwrap();
+        let models = &patch[0]["config"]["providers"]["demo"]["models"];
+        assert_eq!(models[0], desktop.routes["demo"]["models"][0]);
+        assert_eq!(
+            models[1],
+            json!({"id":"b","contextWindow":128000,"maxTokens":8192})
+        );
+        assert_eq!(desktop.routes["demo"]["models"][1]["contextWindow"], 800000);
+        assert_eq!(
+            patch[1]["config"],
+            json!({"auto":false,"headroomTokens":21333})
+        );
+        assert!(layers(None, &cfg).is_err());
+        let account = r#"["deepseek-account","pro"]"#;
+        assert!(supports_window(None, account));
+        let patch = layers(None, &json!({"model":account,"windowTokens":1048576})).unwrap();
+        assert_eq!(patch.len(), 1);
+        assert_eq!(
+            patch[0]["config"],
+            json!({"modelOverrides":{"pro":{"contextWindow":1048576}}})
+        );
+        let compact = layers(None, &json!({"compactPercent":80})).unwrap();
+        assert_eq!(compact[0]["config"], json!({"thresholdRatio":0.8}));
+        assert!(overlay(None, &V::Null).unwrap().is_none());
+    }
 
     #[test]
     fn desktop_endpoints_reject_credentials_and_malformed_authorities() {

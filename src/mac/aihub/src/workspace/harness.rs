@@ -6,6 +6,66 @@ fn token(v: &V) -> bool {
     v.as_str()
         .is_some_and(|s| s.len() <= 256 && !s.chars().any(char::is_control))
 }
+// Keep startup settings separate from negotiated ACP control values. Only
+// validated, per-model values can reach a child process (including on resume).
+const OVERRIDES: [&str; 6] = [
+    "context",
+    "compact",
+    "windowTokens",
+    "autoCompact",
+    "compactPercent",
+    "compactAt",
+];
+
+fn agy_threshold(value: &str) -> bool {
+    if value.is_empty() || value.len() > 16 || !value.as_bytes()[0].is_ascii_digit() {
+        return false;
+    }
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if let Some(ratio) = value.strip_suffix('%') {
+        return digits(ratio) && matches!(ratio.parse::<u8>(), Ok(1..=100));
+    }
+    let (raw, places) = match value.as_bytes().last() {
+        Some(b'K') => (&value[..value.len() - 1], 3),
+        Some(b'M') => (&value[..value.len() - 1], 6),
+        _ => (value, 0),
+    };
+    let (whole, fraction) = raw.split_once('.').unwrap_or((raw, ""));
+    if !digits(whole) || fraction.len() > places || raw.contains('.') && !digits(fraction) {
+        return false;
+    }
+    let Ok(n) = format!("{whole}{fraction:0<places$}").parse::<u64>() else {
+        return false;
+    };
+    (1..=i32::MAX as u64).contains(&n)
+}
+
+fn valid_override(id: &str, key: &str, cfg: &V) -> bool {
+    let v = &cfg[key];
+    match key {
+        "context" | "compact" if id == "codex" => {
+            v.as_u64().is_some_and(|n| n > 0 && n <= i32::MAX as u64)
+        }
+        "context" | "compact" => token(v) || key == "compact" && v.is_boolean(),
+        "windowTokens" if cfg["context"].is_null() => match id {
+            "dsh" => v
+                .as_u64()
+                .is_some_and(|n| (1024..=i32::MAX as u64).contains(&n)),
+            "qoder" => matches!(v.as_u64(), Some(200000 | 400000 | 1000000)),
+            _ => false,
+        },
+        "autoCompact" => id == "dsh" && cfg["compact"].is_null() && v.is_boolean(),
+        "compactPercent" => {
+            id == "dsh"
+                && cfg["autoCompact"] != false
+                && cfg["compact"] != false
+                && matches!(v.as_u64(), Some(17..=99))
+        }
+        "compactAt" => id == "antigravity" && v.as_str().is_some_and(agy_threshold),
+        _ => false,
+    }
+}
+
 fn validate(items: &V, local: bool) -> Res<()> {
     let map = items.as_object().ok_or(INVALID)?;
     if map.len() > 64 {
@@ -29,16 +89,10 @@ fn validate(items: &V, local: bool) -> Res<()> {
                 return Err(INVALID.into());
             }
             for (key, v) in settings.as_object().ok_or(INVALID)? {
-                let ok = match key.as_str() {
-                    "effort" => token(v),
-                    "context" | "compact" if local && !name.is_empty() => {
-                        if id == "codex" {
-                            v.as_u64().is_some_and(|n| n > 0 && n <= i32::MAX as u64)
-                        } else {
-                            token(v) || key == "compact" && v.is_boolean()
-                        }
-                    }
-                    _ => false,
+                let ok = if key == "effort" {
+                    token(v)
+                } else {
+                    local && !name.is_empty() && valid_override(id, key, settings)
                 };
                 if !ok {
                     return Err(INVALID.into());
@@ -103,7 +157,7 @@ impl Store {
         let prefs = self.harness_settings("local")?;
         let config = &prefs["items"][provider]["byModel"][model];
         let mut snapshot = json!({});
-        for k in ["context", "compact"] {
+        for k in OVERRIDES {
             if !config[k].is_null() {
                 snapshot[k] = config[k].clone()
             }
@@ -113,5 +167,65 @@ impl Store {
         }
         snapshot["model"] = model.into();
         Ok(Some(snapshot.to_string()))
+    }
+}
+
+pub(super) fn check_snapshot(id: &str, settings: &V) -> Res<()> {
+    if settings.as_object().is_none_or(|m| {
+        m.keys()
+            .any(|k| k != "model" && !valid_override(id, k, settings))
+    }) {
+        return Err(INVALID.into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reject_conflicting_unsupported_and_malformed_startup_settings() {
+        for at in ["1%", "80%", "100%", "400000", "800K", "0.5M", "0.001K"] {
+            assert!(agy_threshold(at), "{at}");
+        }
+        for at in [
+            "",
+            "0",
+            "0%",
+            "101%",
+            "-80%",
+            "--help",
+            "NaN",
+            "1e6",
+            "1.5",
+            "0.0001K",
+            "0.00000001M",
+            "1.0%",
+            "8 M",
+            "2KK",
+            "90000000000",
+            "0.0M",
+            "1K\n",
+        ] {
+            assert!(!agy_threshold(at), "{at}");
+        }
+        for (id, cfg) in [
+            ("dsh", json!({"compactPercent":16})),
+            ("dsh", json!({"compactPercent":100})),
+            ("dsh", json!({"context":"32k","windowTokens":32000})),
+            ("dsh", json!({"autoCompact":false,"compactPercent":90})),
+            ("dsh", json!({"autoCompact":true,"compact":true})),
+            ("qoder", json!({"windowTokens":204800})),
+            ("qoder", json!({"autoCompact":false})),
+            ("antigravity", json!({"windowTokens":100000})),
+            ("codex", json!({"compactAt":"80%"})),
+        ] {
+            assert!(check_snapshot(id, &cfg).is_err(), "{cfg}");
+        }
+        let items =
+            json!({"dsh":{"hidden":false,"model":"demo","byModel":{"demo":{"autoCompact":false}}}});
+        assert!(validate(&items, true).is_ok());
+        assert!(validate(&items, false).is_err());
     }
 }

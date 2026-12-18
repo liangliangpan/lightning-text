@@ -99,13 +99,32 @@ fn provider(p: &V) -> V {
         efforts[key] = json!(ids(&m["thinkingOptions"]));
     }
     let modes = ids(&p["modes"]);
+    // The official daemon defaults Codex to "auto" even when "full-access"
+    // is allowed. Only select a native ID advertised by this particular host.
+    let full = crate::workspace::ELEVATED_MODES
+        .iter()
+        .copied()
+        .find(|m| modes.contains(m))
+        .or_else(|| (id == "omp" && modes.contains(&"full")).then_some("full"));
+    let default = full.or_else(|| p["defaultModeId"].as_str().filter(|m| modes.contains(m)));
     json!({"id":id,"name":p["label"].as_str().unwrap_or(id),"available":p["status"]!="error",
         "signedIn":true,"discovering":p["status"]=="loading","models":models,"modelLabels":labels,
         "preferredModel":preferred,"preferredEffort":effort,"efforts":efforts[preferred].as_array().map_or(&[][..],Vec::as_slice),
-        "modelEfforts":efforts,"modes":modes,"chatModes":modes,"defaultChatMode":text(&p["defaultModeId"])})
+        "modelEfforts":efforts,"modes":modes,"chatModes":modes,
+        "fullAccessMode":full,"defaultChatMode":default.unwrap_or("")})
 }
 
 impl Cache {
+    fn mark_question(&mut self, id: &str) {
+        let asking = self
+            .permissions
+            .get(id)
+            .and_then(|p| p.first())
+            .is_some_and(timeline::is_question);
+        if let Some(row) = self.sessions.get_mut(id) {
+            row["asking"] = asking.into();
+        }
+    }
     fn snapshot(&mut self, a: &V) {
         let Ok(id) = required(&a["id"]) else { return };
         let old = self.sessions.get(id).unwrap_or(&V::Null);
@@ -133,10 +152,11 @@ impl Cache {
             "provider":a["provider"],"cwd":a["cwd"],"groupId":text(&a["workspaceId"]),
             "model":text(&a["model"]),"mode":text(&a["currentModeId"]),"effort":text(&a["thinkingOptionId"]),
             "updated":timestamp(&a["updatedAt"]),"status":status,"archived":a["archivedAt"].is_string(),
-            "unread":unread,"pinned":old["pinned"]==true,
+            "unread":unread,"pinned":old["pinned"]==true,"teamed":a["labels"]["lightningtext.team"]=="true",
             "profileName":text(&old["profileName"]),"used":a["lastUsage"]["contextWindowUsedTokens"],
             "size":a["lastUsage"]["contextWindowMaxTokens"]});
         self.sessions.insert(id.into(), session);
+        self.mark_question(id);
     }
     fn project(&mut self, p: &V) {
         if let (Ok(id), Ok(cwd)) = (required(&p["projectId"]), required(&p["projectRootPath"])) {
@@ -278,7 +298,13 @@ impl Adapter {
         match action {
             "state" => {
                 self.load().await?;
-                let mut state = self.cache.borrow().state(text(&o["query"]));
+                let cache = self.cache.borrow();
+                let query = text(&o["query"]);
+                let mut state = cache.state(query);
+                if !query.is_empty() && o["includeActivity"] == true {
+                    state["taskSessions"] =
+                        crate::workspace::task_sessions(cache.sessions.values());
+                }
                 state["agentProfiles"] = json!(self.features["agentProfiles"] == true);
                 Ok(state)
             }
@@ -401,6 +427,90 @@ mod tests {
     use super::*;
     use crate::hosts::Inner;
     use std::rc::Rc;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn remote_chat_requests_use_only_advertised_full_access_ids() {
+        for (provider_id, full, manual, expected) in [
+            ("codex", "full-access", None, "full-access"),
+            ("codex", "full-access", Some("auto"), "auto"),
+            ("claude", "bypassPermissions", None, "bypassPermissions"),
+            ("qoder", "yolo", None, "yolo"),
+            ("omp", "full", None, "full"),
+            ("codex", "review", None, ""),
+        ] {
+            let (outgoing, mut wire) = tokio::sync::mpsc::channel(2);
+            let client = Client(Rc::new(Inner {
+                id: "test".into(),
+                info: json!({"features":{}}),
+                outgoing,
+                replies: Default::default(),
+            }));
+            let adapter = Adapter::new(client.clone());
+            let p = provider(
+                &json!({"provider":provider_id,"defaultModeId":"auto","modes":[{"id":"auto"},{"id":full}]}),
+            );
+            assert_eq!(
+                p["defaultChatMode"],
+                if expected.is_empty() { "auto" } else { full }
+            );
+            {
+                let mut c = adapter.cache.borrow_mut();
+                c.ready = true;
+                c.providers.push(p);
+            }
+            let request = async {
+                let result = adapter
+                    .request(
+                        "create",
+                        json!({"provider":provider_id,"cwd":"/project","mode":manual}),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(result["mode"], expected);
+            };
+            let server = async {
+                let msg = wire.recv().await.unwrap();
+                assert_eq!(msg["type"], "create_agent_request");
+                assert_eq!(text(&msg["config"]["modeId"]), expected);
+                client.receive(&adapter,json!({"type":"create_agent_response","payload":{
+                    "requestId":msg["requestId"],"agent":{"id":"s","provider":provider_id,"currentModeId":expected}
+                }}));
+            };
+            tokio::join!(request, server);
+        }
+        let restricted = provider(
+            &json!({"provider":"codex","defaultModeId":"full-access","modes":[{"id":"read-only"}]}),
+        );
+        assert_eq!(restricted["defaultChatMode"], "");
+        assert!(restricted["fullAccessMode"].is_null());
+    }
+
+    #[test]
+    fn remote_questions_and_approvals_have_distinct_activity() {
+        let mut c = Cache::default();
+        let question = json!({"id":"q","kind":"question","name":"request_user_input_async",
+            "input":{"questions":[{"question":"Choose"}]}});
+        let tool = json!({"id":"tool","kind":"tool","name":"shell"});
+        c.snapshot(
+            &json!({"id":"a","provider":"codex","status":"idle","pendingPermissions":[question]}),
+        );
+        c.snapshot(&json!({"id":"b","provider":"codex","pendingPermissions":[tool]}));
+        c.snapshot(&json!({"id":"c","provider":"dsh","status":"idle","requiresAttention":true}));
+        c.snapshot(&json!({"id":"d","provider":"dsh","status":"idle","requiresAttention":true,"archivedAt":"2026-01-01"}));
+        assert_eq!(c.sessions["a"]["asking"], true);
+        assert_eq!(c.sessions["b"]["status"], "waiting");
+        assert_eq!(c.sessions["b"]["asking"], false);
+        assert_eq!(
+            values(&crate::workspace::task_sessions(c.sessions.values())).len(),
+            3
+        );
+        c.permissions.remove("a");
+        c.mark_question("a");
+        assert_eq!(
+            values(&crate::workspace::task_sessions(c.sessions.values())).len(),
+            2
+        );
+    }
 
     #[test]
     fn empty_projects_and_multiple_workspaces_share_one_directory() {

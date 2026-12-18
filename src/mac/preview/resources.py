@@ -17,6 +17,7 @@ for source, name in [
     (dest / (name + ".gz")).write_bytes(gzip.compress(source.read_bytes(), mtime=0))
 
 licenses = ["README.md", "marked/LICENSE", "github_markdown_css/license",
-            "dompurify/LICENSE", "dompurify/LICENSE-MPL"]
+            "dompurify/LICENSE", "dompurify/LICENSE-MPL",
+            "mermaid/LICENSE", "mermaid/THIRD_PARTY_NOTICES"]
 notice = "\n\n".join(name + "\n\n" + (vendor / name).read_text(encoding="utf-8") for name in licenses)
 (dest / "Licenses.txt.gz").write_bytes(gzip.compress(notice.encode("utf-8"), mtime=0))

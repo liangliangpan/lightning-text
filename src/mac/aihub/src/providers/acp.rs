@@ -259,13 +259,19 @@ impl Client {
             if self.h == Qoder && key == "effort" {
                 continue;
             }
+            if key == "model" && self.h == Dsh && self.launch.overrides["windowTokens"].is_number()
+            {
+                continue; // A per-chat patch may narrow the API-key catalog.
+            }
             if let Some(choices) = self.acp.choices.get(key) {
                 info[name] = json!(choices.iter().filter(|v| !v.is_empty()).collect::<Vec<_>>());
             } else if let Some(m) = info.as_object_mut() {
                 m.remove(name);
             }
         }
-        if labels.as_object().is_some_and(|m| !m.is_empty()) {
+        if !(self.h == Dsh && self.launch.overrides["windowTokens"].is_number())
+            && labels.as_object().is_some_and(|m| !m.is_empty())
+        {
             info["modelLabels"] = labels;
         }
         report();

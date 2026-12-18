@@ -2,6 +2,27 @@
 import AppKit
 
 enum AIWorkspaceTest {
+    static let diagramExample = #"""
+    ## 发布流程
+
+    ```mermaid
+    flowchart LR
+      A[提交代码] --> B{测试通过}
+      B -->|是| C[发布版本]
+      B -->|否| D[修复问题]
+      D --> B
+    ```
+
+    ```svg
+    <svg width="360" height="76" viewBox="0 0 360 76">
+      <rect x="6" y="9" width="348" height="58" rx="14" fill="#ecf8f2"/>
+      <circle cx="40" cy="38" r="15" fill="#15835d"/>
+      <path d="M33 38l5 5 10-11" fill="none" stroke="white" stroke-width="3"/>
+      <text x="70" y="45" font-size="18" fill="#11563e">所有检查通过，可以发布</text>
+    </svg>
+    ```
+
+    """#
     // Launch two copies of the real host binary. They deliberately use the
     // same request IDs on separate connections and start behind one barrier.
     private static func peer(_ marker: URL) -> Int32 {
@@ -56,12 +77,12 @@ enum AIWorkspaceTest {
             } while Date() < deadline
             return condition()
         }
-        @discardableResult func js(_ script: String) -> String {
+        @discardableResult func js(_ script: String, in view: NSView? = nil) -> String {
             var result: String?
             let block: @convention(block) (AnyObject?, NSError?) -> Void = { value, error in
                 result = (value as? String) ?? error?.localizedDescription ?? "nil"
             }
-            guard let web = controller.activeWebEditor?.webView else { return "no view" }
+            guard let web = view ?? controller.activeWebEditor?.webView else { return "no view" }
             _ = web.perform(NSSelectorFromString("evaluateJavaScript:completionHandler:"), with: script, with: block)
             wait { result != nil }
             return result ?? "timeout"
@@ -90,7 +111,7 @@ enum AIWorkspaceTest {
                 """)
             check(result == "ok","hover \(selector) \(result)")
         }
-        func screenshot(_ name: String) {
+        func screenshot(_ name: String, sidebar: Bool = false) {
             guard let prefix = ProcessInfo.processInfo.environment["LT_AI_PREVIEW"],
                   let web = controller.activeWebEditor?.webView else { return }
             var done = false
@@ -100,7 +121,10 @@ enum AIWorkspaceTest {
                       let bytes = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) else { return }
                 try? bytes.write(to: URL(fileURLWithPath: prefix + name + ".png"))
             }
-            _ = web.perform(NSSelectorFromString("takeSnapshotWithConfiguration:completionHandler:"), with: nil, with: block)
+            let config = sidebar ? (NSClassFromString("WKSnapshotConfiguration") as? NSObject.Type)?.init() : nil
+            config?.setValue(NSValue(rect: NSRect(x:0, y:0, width:300, height:385)), forKey:"rect")
+            config?.setValue(600, forKey:"snapshotWidth")
+            _ = web.perform(NSSelectorFromString("takeSnapshotWithConfiguration:completionHandler:"), with: config, with: block)
             wait { done }
         }
         defer {
@@ -404,15 +428,75 @@ enum AIWorkspaceTest {
             expect("fontOf('#prompt')===17.5 && fontOf('#newSession')===16.75 && LT.ai.fonts.editor===17.5","initial editor and interface font sizes")
             SettingsStore.shared.mutate { $0.fontSize = 14; $0.uiFontSize = 13 }
             expect("fontOf('#prompt')===14 && fontOf('#newSession')===13", "live font settings before first turn")
+            let graphics = String(decoding: try JSONEncoder().encode(diagramExample), as: UTF8.self)
+            js("""
+                window.graphMessage={seq:700,role:'assistant',text:\(graphics)}
+                window.graphNode=messageNode(graphMessage,true)
+                elById('welcome').hidden=true
+                elById('messages').append(graphNode)
+            """)
+            expect("graphNode.querySelector('.plain') && !graphNode.querySelector('img')","unfinished streamed graphics are text")
+            js("graphNode.remove();graphNode=messageNode(graphMessage,false);elById('messages').append(graphNode)")
+            expect("graphNode.querySelector('.lt-mermaid img')?.naturalWidth>0 && graphNode.querySelector('.lt-svg img')?.naturalWidth===360 && !globalThis.mermaid","complete replies render Mermaid and SVG in isolation")
+            screenshot("-graphics")
+            js("window.darkChart=graphNode.querySelector('.lt-mermaid img');theme({dark:false,colors:{}})")
+            expect("!darkChart.isConnected && graphNode.querySelector('.lt-mermaid img')?.naturalWidth>0", "theme change redraws the visible chart")
+            screenshot("-graphics-light")
+            js("theme(LT.theme);delete window.darkChart")
+            js("graphNode.querySelector('.lt-mermaid button')?.click()")
+            expect("graphNode.querySelector('.lt-mermaid pre:not([hidden])')?.textContent.includes('flowchart') && graphNode.querySelectorAll('.code>.tools').length===2","show graphical source and keep code actions")
+            js(#"""
+                graphNode.replaceChildren(rich('<svg width="63" height="22" onload="window.bad=true">\n<rect width="63" height="22"/>\n</svg>\n\nInline <svg width="8" height="8"></svg> end\n\n~~~mermaid\nnot-a-chart\n~~~'))
+            """#)
+            expect("graphNode.querySelector('.lt-svg img')?.naturalWidth===63 && graphNode.querySelector('img.lt-inline-svg')?.naturalWidth===8 && !graphNode.querySelector('[onload]') && !window.bad && graphNode.querySelector('.lt-mermaid.lt-source pre')?.textContent==='not-a-chart'","raw and inline SVG use image contexts, invalid charts keep source")
+            js(#"""
+                graphNode.replaceChildren(rich('~~~xml\n<svg width="43" height="25"/>\n~~~\n\n~~~xml\n<note>text</note>\n~~~\n\n~~~mermaid\nflowchart LR\nA --> B'))
+            """#)
+            expect("graphNode.querySelector('.lt-svg img')?.naturalWidth===43 && graphNode.querySelectorAll('.lt-graphic').length===1 && graphNode.querySelectorAll('.code>pre').length===2","XML SVG renders, ordinary XML and unclosed fences stay editable")
+            js(#"""
+                graphNode.style.marginTop='3200px'
+                graphNode.replaceChildren(rich('~~~mermaid\npie\n  "Yes" : 70\n  "No" : 30\n~~~'))
+            """#)
+            expect("!graphNode.querySelector('img') && graphNode.getBoundingClientRect().top>innerHeight","offscreen charts wait for visibility")
+            js("graphNode.style.marginTop='';elById('feed').scrollTop=0")
+            expect("graphNode.querySelector('.lt-mermaid img')?.naturalWidth>0","pie chart renders when scrolled into view")
+            js("graphNode.remove();elById('welcome').hidden=false;delete window.graphNode;delete window.graphMessage")
             expect("elById('prompt').value.includes('selected text') && !elById('prompt').value.includes('suffix') && !elById('provider').disabled", "draft without sending")
             expect("elById('cwd').value.endsWith('/Documents/aihub') && elById('cwd').options[0].text==='default' && elById('cwd').previousElementSibling.textContent==='default' && elById('cwd').lastElementChild.value==='+'", "default directory and add directory")
             js("""
                 window.hField=(p,k)=>document.querySelector('#harnessList [data-provider='+p+'] [data-key='+k+']')
-                window.hPick=(node,v)=>{node.value=v;node.dispatchEvent(new Event(node.tagName==='SELECT'?'change':'input'))}
+                window.hPick=(node,v)=>{node.value=v;node.dispatchEvent(new Event(node.tagName==='SELECT'?'change':'input',{bubbles:true}))}
                 window.hToggle=p=>document.querySelector('#harnessList [data-provider='+p+'] [role=switch]')
                 elById('harnessConfig').click()
                 """)
             expect("elById('harnessDialog').open && elById('harnessList').children.length===4 && hToggle('dsh').checked && elById('refresh').nextElementSibling.id==='harnessConfig'", "harness controls beside usage refresh")
+            expect("""
+                ['dsh','qoder'].every(id=>['#harnessList','#stats'].every(scope=>{
+                  const use=document.querySelector(scope+' svg[data-harness='+id+'] use')
+                  return use?.getAttribute('href')==='#harness-'+id && use.getBBox().width>19
+                }))
+                ""","settings and expanded quota reuse both harness marks")
+            js("""
+              window.demoDSH=providers.find(p=>p.id==='dsh')
+              window.originalControls=demoDSH.modelControls
+              demoDSH.modelControls=null
+              demoDSH.windowModels=['alpha']
+              hPick(hField('dsh','model'),'alpha')
+              hPick(hField('dsh','windowTokens'),'128000')
+              hPick(hField('dsh','compactPercent'),'78')
+              hPick(hField('dsh','autoCompact'),'false')
+            """)
+            expect("hField('dsh','compactPercent').disabled && !hField('dsh','compactPercent').value","DSH clears an inactive threshold")
+            js("hPick(hField('dsh','autoCompact'),'true');hPick(hField('dsh','compactPercent'),'16')")
+            expect("!hField('dsh','compactPercent').checkValidity()","DSH reserved retention must fit")
+            js("hPick(hField('dsh','compactPercent'),'78');hPick(hField('qoder','model'),'q-one');hPick(hField('qoder','windowTokens'),'400000')")
+            expect("hField('qoder','windowTokens').options.length===4 && !hField('qoder','autoCompact') && !hField('qoder','compactPercent')","Qoder only offers startup window sizes")
+            js("elById('harnessSave').click()")
+            expect("!elById('harnessDialog').open","save native settings")
+            js("elById('harnessConfig').click()")
+            expect("hField('dsh','compactPercent')?.value==='78' && hField('dsh','windowTokens').value==='128000' && hField('qoder','windowTokens').value==='400000'","startup preferences round trip")
+            screenshot("-startup-settings")
+            js("demoDSH.modelControls=originalControls;demoDSH.windowModels=[];elById('harnessRestore').click()")
             js("hToggle('qoder').click(); hPick(hField('dsh','model'),'alpha'); hPick(hField('dsh','effort'),'low')")
             expect("hField('dsh','context') && hField('dsh','compact') && !hField('qoder','compact')", "only advertise known model controls")
             js("hPick(hField('dsh','context'),'128k');hPick(hField('dsh','compact'),'false');hField('dsh','context').closest('details').open=true")
@@ -481,7 +565,15 @@ enum AIWorkspaceTest {
             js("elById('hostClose').click()")
             expect("!elById('hostDialog').open", "close hosts")
             js("elById('activeHost').click()")
-            expect("elById('hostDialog').open && elById('hostList').innerText.includes('Office Mini')", "reopen hosts from the active name")
+            expect("""
+                !elById('hostDialog').open && !elById('hostMenu').hidden && elById('activeHost').getAttribute('aria-expanded')==='true' &&
+                elById('hostChoices').childElementCount===1 && document.activeElement.matches('#hostChoices [data-id=local][aria-checked=true]') &&
+                !elById('hostMenu').innerText.includes('Office Mini')
+                ""","offline hosts are unavailable in the quick menu")
+            js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
+            expect("elById('hostMenu').hidden && document.activeElement===elById('activeHost')","Escape returns focus to the host name")
+            js("elById('hubHosts').click()")
+            expect("elById('hostDialog').open && elById('hostList').innerText.includes('Office Mini')", "manage offline hosts from the server icon")
             js("document.querySelector('.hostDelete').click()")
             expect("!elById('hostRemove').hidden && elById('hostRemove').innerText.includes('Office Mini')", "confirm which host to remove")
             js("elById('hostSave').click()")
@@ -490,19 +582,29 @@ enum AIWorkspaceTest {
             js("""
                 window.savedHostAPI=api
                 window.mockHosts={active:'local',hosts:[hosts.current(),{id:'office',name:'Office Mac',status:'connected',latencyMs:24,connected:true}]}
+                window.remoteChat=()=>({id:'same',provider:'codex',title:pageHost+' conversation',cwd:'/remote',groupId:'remote',
+                  updated:Date.now()/1000,model:'remote-only',status:'idle'})
+                window.switchHost=id=>{elById('activeHost').click();document.querySelector('#hostChoices [data-id="'+id+'"]').click()}
                 api=async (action,o={})=>{
                   if(action==='hostList') return mockHosts
                   if(action==='hostSwitch') {
+                    if(window.failSwitch) throw Error('AI_HOST_OFFLINE')
                     mockHosts.active=o.id
                     return mockHosts
                   }
                   if(!isRemoteHost()) return savedHostAPI(action,o)
-                  if(action==='state') return {sessions:[],providers:[{id:'codex',name:'Codex',available:true,models:['remote-only'],modes:['review'],defaultChatMode:'review'}],
-                    groups:[{id:'remote',name:'Remote workspace',cwd:'/remote'}],directories:['/remote'],defaultDirectory:'/remote',agentProfiles:true}
+                  if(action==='state') return {sessions:window.deleted ? [] : [remoteChat()],providers:[{id:'codex',name:'Codex',available:true,models:['remote-only'],
+                    ...(pageHost==='office'?{modes:['review'],defaultChatMode:'review'}:{modes:['auto','full-access'],fullAccessMode:'full-access',defaultChatMode:'full-access'})}],
+                    groups:[{id:'remote',name:pageHost==='office'?'Remote workspace':'Studio workspace',cwd:'/remote'}],directories:['/remote'],defaultDirectory:'/remote',agentProfiles:true}
+                  if(action==='history') {
+                    const result={session:remoteChat(),messages:[{seq:1,role:'assistant',text:pageHost+' answer'}]}
+                    if(window.delayHistory) await new Promise(resolve=>window.releaseHistory=resolve)
+                    return result
+                  }
+                  if(action==='update') return {}
                   if(action==='agentList') return {agents:[],limits:{}}
                   if(action==='schedule' && o.op==='list') return {schedules:[{id:'remote-task',name:'Remote daily',status:'paused',
                     prompt:'check',target:{type:'new-agent',config:{provider:'codex',cwd:'/remote'}},cadence:{type:'every',everyMs:86400000}}]}
-                  if(action==='remember') return {}
                   return savedHostAPI(action,o)
                 }
                 hosts.event(mockHosts)
@@ -523,10 +625,12 @@ enum AIWorkspaceTest {
             js("document.querySelector('[data-id=office] .hostDefault').click()")
             expect("""
                 pageHost==='office' && !elById('hostDialog').open && elById('activeHost').innerText.includes('Office Mac') &&
-                elById('sessions').innerText.includes('Remote workspace') && elById('sessions').querySelectorAll('.heading').length===1 &&
+                elById('sessions').innerText.includes('Remote workspace') && document.querySelectorAll('#sessions > .heading').length===1 &&
+                document.querySelectorAll('#sessions > .recent .heading').length===1 &&
                 selected.cwd==='/remote' && providers.length===1 && !elById('prompt').value &&
                 !elById('attachFiles').offsetWidth && !elById('openMemory').offsetWidth
                 ""","host switch replaces projects and keeps the local draft private")
+            expect("selected.mode==='review' && !elById('mode').querySelector('option[value=full-access]')","a restricted host never invents full access")
             js("""
                 window.blockedRemotePath=false
                 savedHostAPI('openDocument',{path:'/tmp/example.md'}).catch(e=>window.blockedRemotePath=String(e).includes('AI_HOST_UNSUPPORTED'))
@@ -540,6 +644,65 @@ enum AIWorkspaceTest {
             expect("pageHost==='office' && !elById('startupError').hidden && elById('prompt').disabled && !elById('sessions').children.length","disconnect blocks sending and opening local paths")
             js("mockHosts.hosts[1].connected=true;hosts.event(mockHosts)")
             expect("elById('startupError').hidden && elById('prompt').value==='Remote draft' && selected.cwd==='/remote'","reconnection restores only the remote draft")
+            js("""
+                window.studio={id:'studio',name:'Studio Mac',connected:true,latencyMs:9}
+                mockHosts.hosts.push(studio,{id:'disabled',name:'Disabled',enabled:false,connected:true})
+                hosts.event(mockHosts)
+                document.querySelector('#sessions .row>button').click()
+                """)
+            expect("current?.id==='same' && $('messages').innerText.includes('office answer') && !loading","select office conversation")
+            expect("document.querySelector('#sessions .active .sessionBadge svg[data-harness=codex] use')?.getBBox().width>0","remote chat draws the Codex logo")
+            js("$('prompt').value='office only';$('activeHost').click()")
+            expect("""
+                !$('hostMenu').hidden && $('hostChoices').childElementCount===3 && !document.querySelector('#hostChoices [data-id=disabled]') &&
+                document.activeElement.matches('#hostChoices [data-id=office][aria-checked=true]') &&
+                $('hostChoices').innerText.includes('24 ms') && $('hostMenu').getBoundingClientRect().bottom <= $('activeHost').getBoundingClientRect().top
+                ""","quick menu shows connected hosts, latency and checked default above its trigger")
+            screenshot("-host-menu")
+            js("""
+                document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}))
+                studio.latencyMs=13;hosts.event(mockHosts)
+                """)
+            expect("document.activeElement.dataset.id==='studio' && document.activeElement.innerText.includes('13 ms')","latency updates preserve keyboard focus")
+            js("studio.connected=false;hosts.event(mockHosts)")
+            expect("!document.querySelector('#hostChoices [data-id=studio]') && document.activeElement.dataset.id==='office'","drop disconnected hosts while open")
+            js("studio.connected=true;hosts.event(mockHosts);window.failSwitch=true;document.querySelector('#hostChoices [data-id=studio]').click()")
+            expect("!$('notice').hidden && pageHost==='office' && mockHosts.active==='office' && current?.id==='same' && $('prompt').value==='office only'","failed switch keeps the default, transcript and draft")
+            js("window.failSwitch=false;switchHost('studio')")
+            expect("""
+                !loading && mockHosts.active==='studio' && pageHost==='studio' && $('hostMenu').hidden && $('sessions').innerText.includes('Studio workspace') &&
+                !current && !document.querySelector('#sessions .active') && !$('messages').childElementCount && !$('prompt').value
+                ""","unvisited host starts blank even if another host has the same session ID")
+            expect("selected.mode==='full-access' && edited().mode==='full-access' && elById('mode').parentElement.classList.contains('elevated')","new remote draft shows and submits full access")
+            js("hPick(elById('mode'),'auto');controls()")
+            expect("edited().mode==='auto' && !elById('mode').parentElement.classList.contains('elevated')","remote manual mode beats defaults after redraw")
+            js("newSession('/remote','remote')")
+            expect("edited().mode==='full-access'","a workspace chat gets the remote full access default again")
+            js("document.querySelector('#sessions .row>button').click()")
+            expect("!loading && $('messages').innerText.includes('studio answer')","open distinct history on second host")
+            expect("!selected.mode && !modelOptions().mode","opening a prior remote chat without a mode never escalates it")
+            js("void api('recall').then(r=>window.rememberedHosts=r.lastChats);switchHost('office')")
+            expect("""
+                window.rememberedHosts?.office==='same' && window.rememberedHosts.studio==='same' &&
+                !loading && pageHost==='office' && document.querySelector('#sessions .row.active[data-id=same]') &&
+                $('messages').innerText.includes('office answer') && !$('messages').innerText.includes('studio answer') && $('prompt').value==='office only'
+                ""","switch restores both panes and the correct host draft, persisting only IDs")
+            js("window.delayHistory=true;switchHost('studio')")
+            expect("pageHost==='studio' && loading && !!window.releaseHistory","delayed remote history in flight")
+            js("window.delayHistory=false;switchHost('office')")
+            expect("pageHost==='office' && !loading && $('messages').innerText.includes('office answer')","rapid switch returns to office")
+            js("releaseHistory()")
+            expect("current?.title==='office conversation' && $('messages').innerText.includes('office answer')","ignore obsolete remote history")
+            js("window.deleted=true;switchHost('studio')")
+            expect("pageHost==='studio' && !loading && !current && !$('messages').childElementCount && !$('prompt').value","missing chat clears the old transcript and draft")
+            js("window.deleted=false;switchHost('office')")
+            expect("pageHost==='office' && !loading && current?.id==='same'","office selection survives deletion on other host")
+            js("$('newSession').click();switchHost('studio')")
+            expect("pageHost==='studio' && !loading && !current && $('sessions').querySelector('.row')","removed selection stays blank")
+            js("switchHost('office')")
+            expect("pageHost==='office' && !loading && !current && !$('messages').childElementCount && !document.querySelector('#sessions .active')","an explicit new conversation remains unselected")
+            js("void api('recall').then(r=>window.emptySelection=r.lastChats.office==='' && r.lastChats.studio==='')")
+            expect("window.emptySelection","persist empty and deleted chat selections independently")
             js("elById('hubSchedules').click()")
             expect("schedules.isOpen() && document.querySelector('.scheduleRow[data-id=remote-task]')?.innerText.includes('Remote daily')","schedules are loaded from the selected host")
             js("elById('hubHosts').click()")
@@ -606,6 +769,14 @@ enum AIWorkspaceTest {
                 ""","dark Codex picker uses the white OpenAI mark in both columns")
             screenshot("-codex")
             js("document.querySelector('#harnesses [data-provider=qoder]').click()")
+            expect("""
+                ['dsh','qoder'].every(id=>{
+                  const svg=document.querySelector('#harnesses svg[data-harness='+id+']')
+                  const css=getComputedStyle(svg)
+                  return svg.firstChild.getAttribute('href')==='#harness-'+id &&
+                    (id==='dsh' ? css.fill!=='none' && css.stroke==='none' : css.fill==='none' && css.stroke!=='none')
+                })
+                ""","dark picker renders the filled whale and interlocking Qoder outline")
             expect("[...elById('choiceList').children].every(b=>b.querySelector('svg[data-harness=qoder]') && b.textContent.startsWith('(Qoder) '))", "each model row includes its harness icon and prefix")
             screenshot("-picker")
             js("elById('filterChoices').value='q-two';elById('filterChoices').dispatchEvent(new Event('input'));elById('filterChoices').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))")
@@ -631,6 +802,14 @@ enum AIWorkspaceTest {
             expect("selectedProvider().signedIn===true && elById('signIn').hidden && !elById('signIn').disabled && !elById('messages').children.length", "hide Antigravity sign-in after authentication without sending")
             expect("elById('model').querySelector('option[value=neon]') && document.querySelector('#stats [data-provider=antigravity] .quota')?.textContent.includes('63%')", "Antigravity models and remaining quota before first chat")
             screenshot("-antigravity")
+            js("elById('harnessConfig').click();hPick(hField('antigravity','model'),'neon');hPick(hField('antigravity','compactAt'),'110%');elById('harnessSave').click()")
+            expect("!elById('harnessError').hidden && elById('harnessDialog').open && !hField('antigravity','windowTokens')","Antigravity checks percentages and keeps its own window")
+            js("hPick(hField('antigravity','compactAt'),'0.5m');elById('harnessSave').click()")
+            expect("!elById('harnessDialog').open","Antigravity accepts fractional millions")
+            js("elById('harnessConfig').click()")
+            expect("hField('antigravity','compactAt').value==='0.5M'","normalized Antigravity threshold survives reopening")
+            js("elById('harnessRestore').click();elById('harnessSave').click()")
+            expect("!elById('harnessDialog').open","clear startup settings")
             let moved = home.appendingPathComponent("agy.hidden")
             try fm.moveItem(at: agy, to: moved)
             js("elById('refresh').click()")
@@ -808,6 +987,8 @@ enum AIWorkspaceTest {
             js("elById('send').click()")
             expect("current?.mode==='full-access'","first chat carries full access to the helper")
             expect("document.querySelector('#sessions .row .spinner') && !elById('newSession').disabled", "running session spinner")
+            expect("document.querySelector('[data-bucket=running] b').textContent==='1'", "running count does not duplicate recent chat")
+            expect("document.querySelector('#sessions .spinner ~ .sessionBadge:last-child [data-harness=dsh]')","running status precedes the trailing harness")
             js("elById('newSession').click()")
             expect("document.querySelector('#sessions .row .unread') && !document.querySelector('#sessions .spinner')", "unread completion outside active session")
             js("window.searchButton=elById('toggleSearch');window.searchInput=elById('search')")
@@ -816,6 +997,11 @@ enum AIWorkspaceTest {
             expect("document.activeElement===searchInput && searchInput.getClientRects().length && searchButton.getAttribute('aria-expanded')==='true' && getComputedStyle(searchButton).color!==getComputedStyle(elById('addGroup')).color", "search opens with focus and highlights its icon")
             js("searchInput.value='no-session-has-this-name';searchInput.dispatchEvent(new Event('input'))")
             expect("!sessions.length && document.querySelector('#sessions .note')", "filter the conversation list")
+            expect("document.querySelector('[data-bucket=review] b').textContent==='1'", "search preserves global unread count")
+            js("document.querySelector('[data-bucket=review]').click()")
+            expect("!elById('taskMenu').hidden && elById('taskMenu').querySelectorAll('button').length===1","review menu includes unread outside search")
+            js("elById('taskMenu').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
+            expect("elById('taskMenu').hidden && document.activeElement.dataset.bucket==='review'","Escape closes task menu and restores focus")
             js("searchButton.click()")
             expect("searchButton.getAttribute('aria-expanded')==='false' && !searchInput.value && !searchInput.getClientRects().length && document.querySelector('#sessions .row .unread')", "closing search restores all conversations and unread state")
             js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'f',metaKey:true}))")
@@ -828,8 +1014,9 @@ enum AIWorkspaceTest {
             expect("document.querySelector('#sessions .heading button').getAttribute('aria-expanded')==='false'","collapse folder before creating a chat")
             js("projectAdd().click()")
             expect("!current && elById('cwd').value===projectPath && !elById('cwd').disabled && document.activeElement===elById('prompt') && document.querySelector('#sessions .heading button').getAttribute('aria-expanded')==='true' && sessions.length===1","workspace shortcut opens a draft in that folder without sending")
-            js("document.querySelector('#sessions .row button').click()")
+            js("document.querySelector('[data-bucket=review]').click();elById('taskMenu').querySelector('button').click()")
             expect("document.querySelector('#messages .link') && elById('provider').disabled && elById('cwd').disabled", "stream and lock")
+            expect("elById('taskMenu').hidden && document.querySelector('[data-bucket=review] b').textContent==='0'","review opens the matching chat and clears its count")
             expect("!attachments.length && elById('messages').textContent.includes('tiny.png') && !elById('messages').textContent.includes('iVBOR')","history keeps image reference without payload")
             js("elById('modelChoice').click()")
             expect("!elById('picker').hidden && elById('harnesses').hidden && document.querySelectorAll('#choiceList button').length>1 && [...elById('choiceList').children].every(b=>b.querySelector('svg[data-harness=dsh]'))", "bound chat only offers models from the original harness")
@@ -1100,6 +1287,59 @@ enum AIWorkspaceTest {
             expect("document.documentElement.lang==='zh-Hans' && !LT.theme.dark", "live language and theme")
             expect("document.querySelector('#sessions .pinned')?.getAttribute('aria-label')==='置顶' && !elById('sessions').innerText.includes('置顶') && !elById('sessions').innerText.includes('Pinned\\n')","accessible pinned label stays visually hidden after locale change")
             screenshot("-light")
+            js("""
+              window.originalSidebar={sessions,groups,directories,defaultDirectory,width:paneWidths.sidebar}
+              paneWidths.sidebar=300;layoutPanes()
+              groups=[{id:'design',name:'LightningText',cwd:'/demo/LightningText'}]
+              directories=[];defaultDirectory=''
+              sessions=['优化编辑器的启动速度','调整侧栏的交互细节','检查 Markdown 表格布局','整理本周发布说明','检查模型上下文配置','排查窗口恢复问题','撰写插件开发指南','对比内存占用','归档的对话'].map((title,i)=>({
+                id:'overview-'+i,groupId:'design',title,cwd:'/demo/LightningText',provider:['codex','dsh','qoder','codex'][i%4],
+                status:i===0?'waiting':i<3?'running':'idle',asking:i===0,archived:i===8,pinned:i===1,teamed:i===4,unread:i>=3?5:0,updated:Date.now()/1000-80-i*700}))
+              sessions[5].provider='antigravity'
+              renderSessions()
+            """)
+            expect("Array.from(document.querySelectorAll('#taskSummary b')).map(b=>b.innerText).join()==='1,2,5' && elById('newSession').querySelector('svg')","localized task totals exclude archives and duplicates")
+            expect("""
+                ['codex','dsh','qoder','antigravity'].every(id=>document.querySelector('#sessions .sessionBadge [data-harness='+id+'] use')?.getBBox().width>0) &&
+                document.querySelectorAll('#sessions .row[data-id=overview-1] [data-harness=dsh]').length===2 &&
+                document.querySelector('#sessions .row[data-id=overview-4] .unread ~ .sessionBadge .teamGlyph') &&
+                !document.querySelector('#sessions .row[data-id=overview-4] [data-harness]')
+                ""","brand marks on duplicate rows, team icon and unread badge on collaborative chats")
+            expect("""
+                Array.from(document.querySelectorAll('#sessions .row')).every(row=>{
+                  const rect=s=>row.querySelector(s).getBoundingClientRect()
+                  const end=rect('.age + .sessionBadge:last-child')
+                  const status=row.querySelector('.spinner,.needsAnswer,.unread')
+                  return Math.abs(end.right-row.getBoundingClientRect().right+6)<1 &&
+                    rect('span').right<end.left && (!status || status.getBoundingClientRect().right<rect('span').left)
+                })
+                ""","status at left and right-aligned icon after time on pinned and workspace rows")
+            screenshot("-overview",sidebar:true)
+            hover("#sessions .row[data-id=overview-2]")
+            expect("""
+                (() => {
+                  const row=document.querySelector('#sessions .row[data-id=overview-2]')
+                  const rect=s=>row.querySelector(s).getBoundingClientRect()
+                  return !rect('.age').width && rect('.menu').right<=rect('.sessionBadge').left &&
+                    Math.abs(rect('.sessionBadge').right-row.getBoundingClientRect().right+6)<1
+                })()
+                ""","pin and more replace time without shifting the trailing icon")
+            screenshot("-overview-hover",sidebar:true)
+            hover("#sessions .row[data-id=overview-2]",enter:false)
+            js("document.querySelector('[data-bucket=running]').click()")
+            expect("elById('taskMenu').querySelectorAll('button').length===2 && elById('taskMenu').innerText.includes('调整侧栏')","running menu entries")
+            screenshot("-overview-open",sidebar:true)
+            js("taskSummary.close();paneWidths.sidebar=202;layoutPanes();sessions[3].provider='other-agent';renderSessions()")
+            expect("document.querySelector('[data-id=overview-3] .harnessInitial')?.innerText==='O' && elById('sessions').scrollWidth===elById('sessions').clientWidth","fallback harness at minimum sidebar width")
+            js("paneWidths.sidebar=300;layoutPanes();document.querySelector('[data-bucket=running]').click()")
+            js("""
+              sessions[1].status='waiting';sessions[2].asking=true;renderSessions()
+            """)
+            expect("document.querySelector('[data-bucket=waiting] b').innerText==='2' && elById('taskMenu').querySelectorAll('button').length===1 && elById('taskMenu').innerText.includes('待授权')","live menu distinguishes questions from approvals")
+            js("""
+              taskSummary.close();({sessions,groups,directories,defaultDirectory}=originalSidebar)
+              paneWidths.sidebar=originalSidebar.width;layoutPanes();renderSessions()
+            """)
             js("window.showQuota();renderStats()")
             expect("!elById('metricInfo').hidden && elById('metricInfo').textContent.includes('剩余 80% · 已用 20%') && elById('metricInfo').textContent.includes('CPU 使用率')", "localized usage info survives live refresh")
             screenshot("-quota")
@@ -1171,6 +1411,30 @@ enum AIWorkspaceTest {
             try "second".write(to: repo, atomically: true, encoding: .utf8)
             js("LT.ai.request('state').then(r=>LT.ai.request('context',{source:'git',cwd:r.directories.find(d=>d.endsWith('other project'))})).then(r=>window.delta=r.text);void 0")
             expect("window.delta?.includes('+second')", "working tree diff")
+            let beforeReply = controller.tabs.count
+            js("""
+                window.openReplyPart=selector=>[...document.querySelectorAll('#messages article.assistant '+selector+' button')]
+                  .find(b=>b.title===word('insert'))?.click()
+                openReplyPart('> .tools')
+                """)
+            check(wait { controller.tabs.count == beforeReply + 1 && controller.preview != nil &&
+                controller.tabs.last?.previewMode == .full && controller.activeDocument.url == nil &&
+                controller.activeDocument.syntax.name == "Markdown" }, "reply toolbar opens a new Markdown preview")
+            check(wait {
+                guard let view = controller.preview?.view else { return false }
+                return js("String(!!document.querySelector('a[href*=example]') && document.querySelector('pre')?.textContent.includes('Save this preference'))", in: view) == "true"
+            }, "render the complete reply with its link and fenced sample")
+            if controller.preview != nil { controller.tabBarDidTogglePreview() }
+            let replyDoc = controller.activeDocument
+            check(controller.isTextEditor && replyDoc.isDirty &&
+                  replyDoc.string(in: 0..<replyDoc.length).contains("[Local note](Read%20me.md)"), "reply source stays editable")
+            controller.newPlugin(ai)
+            expect("current.id==='\(chatID)' && document.getElementById('prompt').value==='草稿'", "opening a reply preserves the chat and draft")
+            js("openReplyPart('.code .tools')")
+            check(wait { controller.isTextEditor && controller.preview == nil &&
+                  controller.activeDocument.string(in: 0..<controller.activeDocument.length) == "Save this preference" },
+                  "a code block still opens directly in the editor")
+            controller.newPlugin(ai)
             js("LT.ai.request('insert',{text:'# New note'});void 0")
             check(wait { controller.isTextEditor && controller.activeDocument.length == 10 }, "insert in new tab")
             check(source.string(in: 0..<source.length).hasSuffix("suffix"), "no mutation of source")
@@ -1354,7 +1618,9 @@ enum AIWorkspaceTest {
             expect("getComputedStyle(q('modelChoice').querySelector('svg[data-harness=codex]')).fill==='rgb(0, 0, 0)'", "light Codex model trigger uses the black mark")
             js("window.askChat=current.id; q('newSession').click()")
             expect("!current && q('permission').hidden && q('sessions').querySelector('.needsAnswer')","other chats remain usable during a question")
-            js("void openSession(askChat)")
+            js("document.querySelector('[data-bucket=waiting]').click()")
+            expect("Array.from(q('taskMenu').querySelectorAll('button')).some(b=>b.dataset.id===askChat)", "blocking question listed in waiting menu")
+            js("Array.from(q('taskMenu').querySelectorAll('button')).find(b=>b.dataset.id===askChat).click()")
             expect("!loading && current?.id===askChat && q('permission').querySelectorAll('input[type=radio]').length===2","recover prompt when opening chat again")
             js("""
                q('prompt').value='保留草稿';q('prompt').dispatchEvent(new Event('input'))
@@ -1365,6 +1631,7 @@ enum AIWorkspaceTest {
             screenshot("-questions")
             js("q('permission').querySelector('.submitAnswer').click()")
             expect("current.status==='idle' && q('permission').hidden && q('messages').textContent.includes('Answer received') && q('prompt').value==='保留草稿'", "Codex answer round trip preserves draft")
+            expect("document.querySelector('[data-bucket=waiting] b').textContent==='0'","answer removes the task from waiting")
             expect("['.userMeta time','.replyMeta time'].every(sel=>/^\\d{2}:\\d{2}:\\d{2}$/.test(q('messages').querySelector(sel)?.textContent)) && q('messages').querySelector('.replyActions .fork ~ .replyMeta:last-child span') && duration(3675)==='1h 1m 15s'", "second precision and turn duration follow reply actions")
             js("window.userHeight=q('messages').offsetHeight")
             hover("#messages article.user")

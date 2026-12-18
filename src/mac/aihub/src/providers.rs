@@ -229,9 +229,14 @@ impl Providers {
             .clone()
     }
     pub fn include_desktop(&self, item: &mut V) {
-        if let Some(d) = self.desktop() {
+        let desktop = self.desktop();
+        if let Some(d) = &desktop {
             d.include(item);
         }
+        item["windowModels"] = json!(arr(&item["models"])
+            .iter()
+            .filter(|m| desktop::supports_window(desktop.as_deref(), s(m)))
+            .collect::<Vec<_>>());
     }
     fn signing(&self, h: Harness) -> bool {
         match h {

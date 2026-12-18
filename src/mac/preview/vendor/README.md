@@ -14,3 +14,9 @@ The build compresses the runtime files and includes the licenses locally.
 * [GitHub Markdown CSS 5.9.0](https://registry.npmjs.org/github-markdown-css/-/github-markdown-css-5.9.0.tgz)
   (MIT), github-markdown.css and license.
   sha512-tmT5sY+zvg2302XLYEfH2mtkViIM1SWf2nvYoF5N1ZsO0V6B2qZTiw3GOzw4vpjLygK/KG35qRlPFweHqfzz5w==
+* [Mermaid 13.0.0](https://registry.npmjs.org/mermaid/-/mermaid-13.0.0.tgz)
+  (MIT), LICENSE, THIRD_PARTY_NOTICES and dist/mermaid.min.js. The script
+  is stored once in the signed app for Markdown preview and AI Hub. Repack
+  the verified npm file with Python `lzma.compress(data, check=lzma.CHECK_CRC32)`.
+  Unpacked script SHA-256 `bf855332d909c8a5ec994c173e012110dea009ff1fc5d562cd736a76d4971bc5`.
+  sha512-0Uk8PJOpT+swi1Pl+tuja0rpeBFNpC8KXNQwFqyBvggxR3ywmM6fA4JJDSJCTjFvPHSjlly7dsuedjHZR4GGIQ==

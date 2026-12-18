@@ -1,3 +1,4 @@
+#if DEBUG || LIGHTNINGTEXT_TESTS
 import AppKit
 
 enum DocumentPreviewTest {
@@ -530,6 +531,42 @@ enum DocumentPreviewTest {
             click()
             check(rendered("document.querySelector('img[alt=image]')?.naturalWidth === 1"), "render saved assets")
 
+            let diagrams = Document(string: AIWorkspaceTest.diagramExample)
+            diagrams.selectSyntax(named: "Markdown")
+            controller.addTab(document: diagrams)
+            click()
+            check(rendered("document.querySelector('.lt-mermaid img')?.naturalWidth>0 && document.querySelector('.lt-svg img')?.naturalWidth===360 && !globalThis.mermaid"), "offline Mermaid and fenced SVG preview")
+            snapshot("-graphics")
+            check(rendered("(()=>{const frame=document.querySelector('.lt-mermaid');if(!frame?.querySelector('img'))return false;frame.querySelector('button').click();return !frame.querySelector('pre').hidden})()"),"show Mermaid source")
+            let moreGraphics = #"""
+            <svg width="90" height="20" onload="document.body.remove()">
+              <rect width="90" height="20"/>
+            </svg>
+
+            Inline <svg width="14" height="14"></svg> image and `<svg>code</svg>`.
+
+            ~~~mermaid
+            not-a-chart
+            ~~~
+
+            ```Mermaid
+            sequenceDiagram
+              A->>B: Hello
+            ```
+
+            ~~~xml
+            <svg width="42" height="18"/>
+            ~~~
+            """#
+            diagrams.selections.setPrimary(Selection(0,diagrams.length))
+            diagrams.insertPastedText(moreGraphics)
+            controller.preview?.scheduleUpdate(for:diagrams)
+            check(rendered("document.querySelector('.lt-svg img')?.naturalWidth===90 && document.querySelector('img.lt-inline-svg')?.naturalWidth===14 && !document.querySelector('[onload]') && document.querySelector('p code')?.textContent==='<svg>code</svg>'"),"raw and inline SVG in Markdown without active markup")
+            check(rendered("document.querySelector('.lt-mermaid.lt-source pre')?.textContent.includes('not-a-chart') && document.querySelector('.lt-mermaid img')?.naturalWidth>0"),"invalid Mermaid falls back without breaking subsequent charts")
+            snapshot("-recovery")
+            check(rendered("Array.from(document.querySelectorAll('.lt-svg img')).some(img=>img.naturalWidth===42)"), "SVG in XML fences")
+            controller.escapePressed()
+
             let external = root.appendingPathComponent("outside.png")
             try png.write(to: external)
             try manager.createSymbolicLink(at: folder.appendingPathComponent("link.png"), withDestinationURL: external)
@@ -1052,3 +1089,4 @@ enum DocumentPreviewTest {
         return failures == 0 ? 0 : 1
     }
 }
+#endif

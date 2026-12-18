@@ -720,6 +720,8 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 
 - `LT.ai.request(action, options)` 返回 Promise。`state`、`history` 和 `stats` 返回本地数据，`create`、`send`、`cancel`、`approve` 管理会话与授权。`LT.ai.on(callback)` 订阅消息、状态、用量、授权和可见性变化，返回取消订阅函数。该通道属于内置实现，不接受任意命令或 SQL。
 - 工作目录可选 default、当前项目和用户通过 `pickDirectory` 选择的目录。侧栏预览接口 `preview` 按会话目录读取不超过 1 MiB 的 UTF-8 文本，拒绝越界、符号链接和远程 URL。Markdown 转为页面节点，原始 HTML 按文本显示。用户还可以主动选择文件、附加编辑器内容或 Git 差异，在发送前查看和编辑。对比和新建标签都不改写源文档。
+- 内置 AI Hub 在完整回复下方调用 `LT.ai.request("insert", {text: "# Hello", preview: true})`，新建未保存的 Markdown 标签页并进入预览。按 Esc 可编辑原文。代码块沿用省略 `preview` 的调用方式，直接进入编辑模式。文本超过 2 MiB 时返回 `REQUEST_TOO_LARGE`。该选项无需新增权限。
+- AI Hub 与 Markdown 预览共用随应用签名的离线 Mermaid 13。用 `mermaid` 围栏包裹 `graph LR; A-->B`，或在 `svg` 围栏中放入 `<svg width="20" height="20"><circle cx="10" cy="10" r="8"/></svg>`。也支持直接嵌入 SVG 和仅包含 SVG 的 XML、HTML 或无语言代码块。流式回复在段落完成后渲染。图形以图片显示，Mermaid 限 50,000 个 UTF-16 单元，输入 SVG 限 1,048,576 个单元。超限或语法错误时保留源码。渲染接口仅供内置页面使用，不增加公共 API 或第三方权限。
 - 工作目录约束用于 AI Hub 的预览和会话选择。外部 CLI 按自身配置执行，可能联网和访问文件。只在可信目录使用，逐项检查代理提出的授权。Codex 使用 app-server，DeepSeek Harness、Qoder 和 Antigravity 使用 ACP。登录与额度由各 CLI 管理。
 - 历史、会话标识、工作目录、分组、已建会话草稿和模型选项存入 `~/.lightning-text/aihub/workspace.sqlite3`。本地数据库未加密。删除会话仅清理本地副本。单条发送与草稿上限 512 KiB，默认每页 60 条，最多同时处理 8 个请求回合。
 - 失败时请求会拒绝并返回错误，例如 `AI_DIRECTORY_REQUIRED`（目录无效）、`AI_PROVIDER_UNAVAILABLE`（CLI 不可用）、`AI_BUSY`（忙）、`AI_PERMISSION_EXPIRED`（审批失效）、`AI_LIMIT`（超限）或 `AI_STORAGE_ERROR`（本地存储错误）。停用插件会断开当前客户端，未完成的请求可收到 `SERVICE_CLOSED`。
@@ -848,6 +850,10 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 
 - 在「设置 → 智能体管理」创建角色，点击角色旁的加号，或在输入框下方选择主智能体。`agentSave` 接受 `profileMode`，`create` 接受 `leadAgent` 和可选的 `profileRevision`。已有会话保留 `profileName` 和创建时的角色指令。角色指令不随历史返回。允许 Full Access 的共享支持双向同步已启用的 Paseo Agent Profiles。
 - `LT.ai.request('hostList',{})` 返回 `{active,hosts}`，变动事件为 `{type:'hosts',active,hosts}`。每项含 `id,name,status,connected,latencyMs` 和可选错误码。状态为 `connected`、`connecting`、`offline` 或 `auth`。未连接时延迟为空。本机 ID 为 `local`。
+- AI Hub 1.13 的快捷菜单使用同一份 Host 列表和 `hostSwitch` 操作，只展示本机及在线可用的主机。内置页面的 `remember` 用 `_host` 和 `id` 更新本机的上次会话选择。`recall` 返回可选的 `lastChats`，按 Host ID 映射到会话 ID，空字符串表示未选择。该映射不含消息、草稿或凭据，移除主机时一并清除对应项。恢复时仅打开目标主机仍列出的会话。旧版本未提供映射时沿用页面内的会话记录。
+- 从构建号 42 起，远端 `providers[].defaultChatMode` 优先选择该 Host 明确提供的完全访问模式。此时 `fullAccessMode` 是服务端原生模式 ID（例如 `full-access` 或 `bypassPermissions`）。远端新会话省略 `create.mode` 时优先沿用角色的显式模式，否则使用可用的完全访问模式。明确的模式选择优先。无此权限的主机沿用其默认值。现有会话不会自动提权。
+- 侧栏以当前 Host 的未归档主会话为单位，依次判断 `asking`、执行状态或活动子任务、`unread`，每个会话只计一次。`asking` 表示有可回答的问题，工具审批不会设置此标记。搜索时可请求 `state` 并传入 `{query:"release",includeActivity:true}`，可选的 `taskSessions` 提供未经过搜索筛选的任务摘要，不含提问和消息正文。没有此字段时使用 `sessions`。
+- 会话行和任务菜单根据会话自己的 `provider` 显示图标。`teamed` 非零或有活动子任务时显示团队图标。AI Hub 通过 Paseo 快照的可选 `labels["lightningtext.team"]` 传递字符串 `"true"`，不需要传递团队配置。未提供该标记的服务器沿用 Harness 图标。
 - 例如使用 `hostAdd` 和 `{name:'Demo',address:'ws://127.0.0.1:6767'}` 登记本机上的 Paseo 服务，按需传入 `password`。支持受保护的 v2 配对链接、二维码文字、WSS 及回环 WS。连接信息保存在用户私有文件中，未加密，列表和事件不含地址和密码。最多登记 16 个远端。`hostEdit` 另传 `id` 并重新输入连接信息。`hostRename` 接受 `{id,name}`。`hostReconnect`、`hostDelete`、`hostSwitch` 接受 `{id}`。只能选择已连接项，移除前须先切换到其他项。
 - 切换后给 `state`、`history`、`create`、`send`、`agentList` 等操作传入 `_host:active`。远端会话事件带相同字段。旧请求省略该字段时仍使用本机。远端新增项目用 `addDirectory` 和 `{_host:active,path:'/srv/project'}`，本机仍使用 `pickDirectory`。远端配置、历史和记忆由目标服务管理。远端无法访问本机文件接口。
 - 连接信息错误可能返回 `AI_HOST_ADDRESS`、`AI_HOST_AUTH`、`AI_HOST_SECURITY` 或 `AI_HOST_PROTOCOL`。重名或重复地址返回 `AI_HOST_DUPLICATE`，无效名称返回 `AI_HOST_NAME`。其他错误包括 `AI_HOST_ACTIVE`、`AI_HOST_OFFLINE`、`AI_HOST_TIMEOUT`、`AI_HOST_CHANGED`、`AI_HOST_PROFILE_CHANGED`、`AI_HOST_UNSUPPORTED`、`AI_LIMIT` 和 `AI_STORAGE_ERROR`。掉线时暂停发送，不自动重发。
@@ -877,5 +883,8 @@ if (first) {
 ```
 
 - `items` 按 Harness ID 索引，值为 `{hidden,model,byModel}`，空模型表示跟随 Harness。`byModel` 按模型 ID 保存可选 `effort`、`context` 和 `compact`。后两项只用于本机的明确模型。本机 Codex 接受正整数 Token 数，分别为窗口和自动压缩阈值。ACP 仅接受模型提供的选项值或实际布尔开关。通过 `providers[].modelControls[model]` 查看已上报的选项。
+- 本机的明确模型还可按能力指定启动参数。DSH 的 `windowModels` 列出可设置 `windowTokens` 的模型（整数，1024 至 2147483647）。DSH 支持 `autoCompact` 布尔值和整数百分比 `compactPercent`（17 至 99，关闭自动压缩时省略）。例如 `{"windowTokens":400000,"autoCompact":true,"compactPercent":77}`。小窗口或高阈值可能降低输出与摘要预算。
+- Qoder 的 `windowTokens` 可填 200000、400000、1000000，以模型和套餐支持为准。Antigravity 的 `compactAt` 接受字符串，例如 `"80%"`、`"400000"`、`"800K"`、`"0.5M"`，需要 agy 1.5.32 或更高版本。百分比为 1 至 100 的整数，Token 数为正整数。
+- `windowTokens` 与 `context` 互斥，`autoCompact` 与 `compact` 互斥。优先使用 ACP 已提供的选项。参数只传给对应模型的独立进程，省略则沿用原配置。远端 Host 不接受这些参数。旧版服务可能返回 `AI_INVALID_REQUEST`。权限与清单保持不变。
 - 保存时全量替换当前 Host 在本机的偏好，返回更新后的 `{items,revision}` 并发送 `state` 事件。偏好不会上传到远端。并发修改返回 `AI_DEFAULTS_CHANGED`，需重新读取。其他错误包括 `AI_INVALID_REQUEST`、`AI_LIMIT`、`AI_HOST_CHANGED`、`AI_HOST_OFFLINE`、`AI_STORAGE_ERROR`。旧版没有该字段时保留 Harness 默认行为。
 - 桌面端在新建普通对话时明确传入模型和思考强度，本机会话保存当前模型的上下文配置快照。压缩事件为 `{type:'compaction',id,active}`。重新进入运行中的对话时，读取 `history` 的可选 `compacting`。结束时清除指示。压缩摘要不进入对话。

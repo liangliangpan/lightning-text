@@ -271,10 +271,16 @@ def fake_acp(agy=False):
     # and legacy selectors separately for compatibility with other ACP agents.
     overlay = sys.argv[2:4] == ['acp', '--patch']
     model = '["demo","demo-flash"]' if overlay else 'large'
+    capture = (home/'capture-settings').exists()
+    layers = []
     if overlay:
         path = Path(sys.argv[4])
         assert path.stat().st_mode & 0o777 == 0o600
-        layer, = json.loads(path.read_text())
+        layers = json.loads(path.read_text())
+    if capture and overlay:
+        model = '["deepseek-official","deepseek-flash"]'
+    if overlay and not capture:
+        layer, = layers
         assert layer['id'] == 'llm-pi-ai'
         route = layer['config']['providers']['demo']
         assert route['apiKeyEnv'] == 'DEMO_KEY' and 'apiKey' not in route
@@ -283,7 +289,7 @@ def fake_acp(agy=False):
     modern = overlay or launch_full or sys.argv[2:] == ['acp']
     if agy:
         assert launch_full or sys.argv[2:] == ['acp']
-    assert modern or sys.argv[2:] == ['--acp']
+    assert modern or sys.argv[2:] == ['--acp'] or capture and sys.argv[2:] == ['--acp','--context-window','400000']
     sid = 'native-' + str(os.getpid())
     selected = {'model': 'small', 'reasoning_effort': 'low', 'thought_level': 'low', 'mode': 'default' if agy else 'ask'}
     resumed = False
@@ -378,6 +384,11 @@ def fake_acp(agy=False):
             selected[name] = params[name + 'Id']
             result = {}
         elif method == 'session/prompt':
+            if capture:
+                if overlay:
+                    assert not path.exists()
+                (home/'launch.json').write_text(json.dumps(dict(args=sys.argv[2:], layers=layers,
+                    threshold=os.getenv('AGY_CLI_AUTO_COMPACT_OVERRIDE'), resumed=resumed)))
             if agy and (home/'expired').exists():
                 emit(id=key, error=dict(code=-32000, message='Authentication required'))
                 continue
@@ -1339,8 +1350,62 @@ def check_model_defaults(binary):
         print('Model defaults, ACP select and boolean, Codex thread overrides and restart passed')
 
 
+def check_startup_defaults(binary):
+    with tempfile.TemporaryDirectory(prefix='lt-startup-options-') as d:
+        root = Path(d).resolve()
+        install_acp(root)
+        (root/'capture-settings').touch()
+        items = {}
+        model = '["deepseek-official","deepseek-flash"]'
+        for provider, name, options in (
+                ('dsh', model, dict(autoCompact=True, compactPercent=77, windowTokens=400000)),
+                ('qoder', 'large', dict(windowTokens=400000)),
+                ('antigravity', 'large', dict(compactAt='0.5M'))):
+            items[provider] = dict(model=name, hidden=False, byModel={name: options})
+        def turn(client, provider, sid, resumed=False, defaults=False, **changes):
+            client.call('send', id=sid, text='full', **changes)
+            assert client.event('done')['status']=='idle',client.call('history',id=sid)['messages'][-1]
+            launch = json.loads((root/'launch.json').read_text())
+            assert launch['resumed']==resumed
+            assert launch['threshold']==('0.5M' if provider=='antigravity' and not defaults else None)
+            assert ('--context-window' in launch['args'])==(provider=='qoder' and not defaults)
+            if provider=='dsh' and not defaults:
+                model_layer, compact = launch['layers']
+                assert model_layer['id']=='llm-deepseek'
+                entry, = model_layer['config']['models']
+                assert entry['id']=='deepseek-flash' and entry['contextWindow']==400000
+                assert 'image' in entry['inputModalities']
+                assert compact['id']=='compaction-basic'
+                assert compact['config']==dict(auto=True,thresholdRatio=.77,headroomTokens=30666)
+                assert 400000-entry['maxTokens']-compact['config']['headroomTokens']==308000
+            else:
+                assert not launch['layers']
+        with Service(binary,root) as client:
+            client.call('hostList')
+            cwd=client.call('addDirectory',path=d)['path']
+            client.call('harnessSettings',_host='local',revision=0,items=items)
+            chats={}
+            for p,item in items.items():
+                sid=client.call('create',_host='local',cwd=cwd,provider=p,model=item['model'])['id']
+                chats[p]=sid
+                turn(client,p,sid)
+        with Service(binary,root) as client:
+            client.call('hostList')
+            assert client.call('state',_host='local')['harnessSettings']['items']==items
+            client.call('harnessSettings',_host='local',revision=1,items={})
+            for p,sid in chats.items():
+                turn(client,p,sid,resumed=True)
+                if p=='dsh':
+                    turn(client,p,sid,resumed=True,defaults=True,model='large')
+                    turn(client,p,sid,resumed=True,model=model)
+                new=client.call('create',_host='local',cwd=cwd,provider=p,model='large')['id']
+                turn(client,p,new,defaults=True)
+        print('Startup limits for DSH, Qoder and Antigravity, isolation and resume passed')
+
+
 def check(binary, root):
     check_model_defaults(binary)
+    check_startup_defaults(binary)
     # The helper looks up absolute PATH entries first. Keep both HOME and CWD isolated.
     install_acp(root)
     cli = root / 'codex'

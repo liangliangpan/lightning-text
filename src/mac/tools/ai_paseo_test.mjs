@@ -607,6 +607,22 @@ try {
         assert(remote.groups.some(g=>g.cwd===cwd));
         assert(remote.providers.some(p=>p.id==='codex'));
         assert(remote.sessions.some(s=>s.id===blocked.id));
+        const sharedTeam = await call('create',{cwd,provider:'codex',agents:[],temporary:[{provider:'dsh',model:'large'}]});
+        const sharedSnapshot = (await trusted.fetchAgent(sharedTeam.id,{timeout})).agent;
+        assert.deepEqual(sharedSnapshot.labels,{'lightningtext.team':'true'});
+        await until(async () => (await onServer('state')).sessions.some(s=>s.id===sharedTeam.id && s.teamed));
+        assert(!remote.sessions.find(s=>s.id===blocked.id).teamed);
+        console.log('Remote team icon flag without team roster passed');
+        for (const provider of ['codex','dsh','qoder','antigravity']) {
+            const p=remote.providers.find(p=>p.id===provider);
+            assert.equal(p.defaultChatMode,'full-access');
+            const created=await onServer('create',{cwd,provider,title:'Remote defaults'});
+            assert.equal(created.mode,'full-access');
+            assert.equal((await trusted.fetchAgent(created.id,{timeout})).agent.currentModeId,'full-access');
+        }
+        const limited=await onServer('create',{cwd,provider:'codex',mode:'read-only'});
+        assert.equal((await trusted.fetchAgent(limited.id,{timeout})).agent.currentModeId,'read-only');
+        console.log('Remote desktop Full Access defaults and explicit read-only override passed');
         const prefs={codex:{model:'small',hidden:true,byModel:{small:{effort:'low'}}}};
         const savedPrefs=await onServer('harnessSettings',{items:prefs,revision:remote.harnessSettings.revision});
         assert.deepEqual((await onServer('state')).harnessSettings.items,prefs);
