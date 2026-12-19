@@ -729,3 +729,165 @@ fn harness_defaults_are_local_versioned_and_snapshotted() {
     );
     assert_eq!(store.model_settings(&opts, "codex").unwrap(), None);
 }
+
+#[test]
+fn token_usage_aggregates_filters_and_outlives_sessions() {
+    let root = Profile::new();
+    let mut ws = Workspace::new(root.path()).unwrap();
+    insert_session(&ws, &root);
+    ws.store
+        .run(
+            "INSERT INTO sessions(id,title,provider,cwd,model,effort,mode,updated) VALUES('b','DSH chat','dsh',?,'deepseek-chat','','',1)",
+            [root.path()],
+        )
+        .unwrap();
+    let event = |harness: &str, turn: &str, input: u64, cached: u64, output: u64| {
+        json!({"type":"tokens","harness":harness,"turn":turn,"input":input,"cached":cached,"output":output})
+    };
+    ws.receive(
+        "a",
+        json!({"type":"tokens","harness":"codex","turn":"t1","input":1000,"cached":400,"output":100,"model":"gpt-5"}),
+    );
+    ws.receive("a", event("codex", "t1", 500, 200, 50));
+    ws.receive(
+        "b",
+        json!({"type":"tokens","harness":"dsh","turn":"1","input":600,"cached":300,"output":100}),
+    );
+    ws.receive("b", event("dsh", "0", 200, 0, 20));
+    ws.receive("a", event("qoder", "q1", 999, 0, 1));
+    ws.receive("a", event("antigravity", "q2", 999, 0, 1));
+    ws.receive("a", event("codex", "t2", 0, 0, 0));
+
+    let today = ws.request("tokenUsage", json!({"range":"today"})).unwrap();
+    assert_eq!(today["summary"]["input"], 2300);
+    assert_eq!(today["summary"]["cached"], 900);
+    assert_eq!(today["summary"]["output"], 270);
+    assert_eq!(today["summary"]["total"], 2570);
+    assert_eq!(today["summary"]["turns"], 2);
+    assert_eq!(today["summary"]["sessions"], 2);
+    assert_eq!(today["summary"]["calls"], 4);
+    assert_eq!(today["bucket"], "hour");
+    assert_eq!(today["buckets"].as_array().unwrap().len(), 24);
+    assert_eq!(today["harnessSeries"]["codex"].as_array().unwrap().len(), 24);
+    assert_eq!(today["harnesses"][0]["id"], "codex");
+    assert_eq!(today["harnesses"][0]["total"], 1650);
+    assert_eq!(today["harnesses"][1]["id"], "dsh");
+    assert_eq!(today["harnesses"][1]["total"], 920);
+    assert_eq!(today["harnesses"][1]["turns"], 1);
+    assert_eq!(today["harnesses"][2]["id"], "dsh-desktop");
+    assert_eq!(today["harnesses"][2]["total"], 0);
+    assert!(today["previous"].is_null());
+    let sum = |rows: &V| -> u64 {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["total"].as_u64().unwrap())
+            .sum()
+    };
+    assert_eq!(sum(&today["buckets"]), 2570);
+    assert_eq!(sum(&today["harnessSeries"]["dsh"]), 920);
+    let conversations = today["conversations"].as_array().unwrap();
+    assert_eq!(conversations.len(), 2);
+    assert_eq!(conversations[0]["id"], "a");
+    assert_eq!(conversations[0]["title"], "Title");
+    assert_eq!(conversations[0]["model"], "gpt-5");
+    assert_eq!(conversations[0]["turns"], 1);
+    assert_eq!(conversations[1]["id"], "b");
+    assert_eq!(conversations[1]["model"], "deepseek-chat");
+    assert_eq!(sum(&today["models"]), 2570);
+
+    let filtered = ws
+        .request("tokenUsage", json!({"range":"today","harness":"dsh"}))
+        .unwrap();
+    assert_eq!(filtered["harness"], "dsh");
+    assert_eq!(filtered["summary"]["total"], 920);
+    assert_eq!(filtered["summary"]["turns"], 1);
+    assert_eq!(filtered["summary"]["sessions"], 1);
+    assert_eq!(filtered["conversations"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered["conversations"][0]["id"], "b");
+    assert_eq!(filtered["models"].as_array().unwrap().len(), 1);
+    assert_eq!(sum(&filtered["buckets"]), 920);
+    assert_eq!(filtered["harnesses"].as_array().unwrap().len(), 3);
+    assert_eq!(filtered["harnesses"][0]["total"], 1650);
+    assert_eq!(filtered["harnesses"][1]["total"], 920);
+    assert_eq!(sum(&filtered["harnessSeries"]["codex"]), 1650);
+    assert_eq!(
+        ws.request("tokenUsage", json!({"range":"year"}))
+            .unwrap_err(),
+        "AI_INVALID_REQUEST"
+    );
+    assert_eq!(
+        ws.request("tokenUsage", json!({"range":"7d","harness":"qoder"}))
+            .unwrap_err(),
+        "AI_INVALID_REQUEST"
+    );
+
+    ws.store
+        .run(
+            "UPDATE sessions SET title='Renamed',model='gpt-6' WHERE id='a'",
+            [],
+        )
+        .unwrap();
+    let renamed = ws
+        .request("tokenUsage", json!({"range":"today"}))
+        .unwrap();
+    assert_eq!(renamed["conversations"][0]["title"], "Renamed");
+    assert_eq!(renamed["conversations"][0]["model"], "gpt-6");
+    ws.store.run("DELETE FROM sessions", []).unwrap();
+    assert!(ws
+        .store
+        .run("PRAGMA foreign_key_check", [])
+        .unwrap()
+        .is_empty());
+    let after = ws
+        .request("tokenUsage", json!({"range":"today"}))
+        .unwrap();
+    assert_eq!(after["summary"]["total"], 2570);
+    assert_eq!(after["conversations"][0]["title"], "Title");
+    assert_eq!(after["conversations"][1]["title"], "DSH chat");
+    assert_eq!(
+        ws.store
+            .run("SELECT COUNT(*) AS n FROM token_usage", [])
+            .unwrap()[0]["n"],
+        4
+    );
+
+    ws.store
+        .run(
+            "INSERT INTO token_usage(at,harness,model,session_id,title,turn,input,cached,output) VALUES(?, 'codex','old','gone','Old chat','oldturn',5000,0,500)",
+            [now() - 40.0 * 86400.0],
+        )
+        .unwrap();
+    let week = ws
+        .request("tokenUsage", json!({"range":"7d"}))
+        .unwrap();
+    assert_eq!(week["summary"]["total"], 2570);
+    assert_eq!(week["bucket"], "day");
+    assert_eq!(week["buckets"].as_array().unwrap().len(), 7);
+    let month = ws
+        .request("tokenUsage", json!({"range":"30d"}))
+        .unwrap();
+    assert_eq!(month["summary"]["total"], 2570);
+    assert_eq!(month["previous"]["total"], 5500);
+    assert_eq!(month["buckets"].as_array().unwrap().len(), 30);
+    let all = ws
+        .request("tokenUsage", json!({"range":"all"}))
+        .unwrap();
+    assert_eq!(all["summary"]["total"], 8070);
+    assert_eq!(all["bucket"], "week");
+    assert_eq!(all["previous"], V::Null);
+    assert_eq!(sum(&all["buckets"]), 8070);
+    let keys: Vec<&str> = all["buckets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["key"].as_str().unwrap())
+        .collect();
+    assert!(keys.len() >= 6, "{keys:?}");
+    assert!(keys.iter().all(|key| key.len() == 10));
+    assert!(all["conversations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["id"] == "gone" && row["title"] == "Old chat"));
+}

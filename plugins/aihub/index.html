@@ -13,6 +13,7 @@
   <script defer src="picker.js"></script>
   <script defer src="questions.js"></script>
   <script defer src="continuity.js"></script>
+  <script defer src="stats.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body hidden>
@@ -38,6 +39,7 @@
         <button id="toggleMonitor" data-icon="next" aria-expanded="true" aria-controls="stats"><span data-label="resources"></span></button>
         <button id="refresh" data-icon="refresh" data-tip="refresh"></button>
         <button id="harnessConfig" data-icon="sliders" aria-haspopup="dialog" aria-controls="harnessDialog"></button>
+        <button id="tokenStats" type="button" data-icon="bars" data-tip="tokenStats" aria-pressed="false" aria-controls="statsView"></button>
       </div>
       <div id="stats"></div>
       <div id="metricInfo" role="tooltip" hidden></div>
@@ -164,6 +166,120 @@
       <p id="scheduleInfo" role="status"></p>
       <section id="scheduleList"></section>
       <p id="scheduleHint" data-schedule="hint"></p>
+    </section>
+  </section>
+  <section id="statsView" hidden aria-labelledby="tsTitle">
+    <header class="bar tsBar">
+      <button id="statsSidebar" class="tsNarrowOnly" type="button" data-icon="left"></button>
+      <button id="statsBack" type="button" data-icon="back"></button>
+      <strong id="tsTitle" data-ts="title"></strong>
+      <span class="tsHostChip"><i></i><span data-ts="local"></span></span>
+      <span class="tsSpacer"></span>
+      <button id="statsRefresh" type="button" data-icon="refresh" aria-busy="false"></button>
+      <button id="statsExport" type="button" data-icon="export" disabled></button>
+    </header>
+    <section id="tsBody">
+      <div class="tsInner">
+        <div class="tsTop">
+          <div class="tsSegmented" id="tsRangeTabs" role="tablist">
+            <button type="button" role="tab" data-range="today" data-ts="rangeToday" aria-selected="false"></button>
+            <button type="button" role="tab" data-range="7d" data-ts="range7d" aria-selected="true"></button>
+            <button type="button" role="tab" data-range="30d" data-ts="range30d" aria-selected="false"></button>
+            <button type="button" role="tab" data-range="all" data-ts="rangeAll" aria-selected="false"></button>
+          </div>
+          <div class="tsRangeMeta" id="tsRangeMeta"></div>
+        </div>
+        <div class="tsFilterRow" id="tsFilterRow" hidden></div>
+        <section id="tsStatus" hidden>
+          <i id="tsStatusSpinner" aria-hidden="true"></i>
+          <span id="tsStatusText" role="status"></span>
+          <button type="button" id="tsRetry" hidden></button>
+        </section>
+        <section id="tsContent" hidden>
+          <section class="tsPanel tsHero" aria-labelledby="tsHeroEyebrow">
+            <div class="tsHeroMain">
+              <div class="tsEyebrow" id="tsHeroEyebrow"></div>
+              <div class="tsHeroNumber"><strong id="tsHeroTotal">—</strong><span>tokens</span></div>
+              <div class="tsHeroSub" id="tsHeroSub"></div>
+            </div>
+            <div class="tsHeroMetrics" id="tsHeroMetrics">
+              <button type="button" class="tsMetricCard" data-metric="input" aria-haspopup="dialog" aria-controls="tsHarnessDialog">
+                <span class="tsMetricLabel" data-ts="input"></span>
+                <strong id="tsMetricInput">—</strong>
+                <small id="tsMetricInputSub"></small>
+              </button>
+              <button type="button" class="tsMetricCard" data-metric="output" aria-haspopup="dialog" aria-controls="tsHarnessDialog">
+                <span class="tsMetricLabel" data-ts="output"></span>
+                <strong id="tsMetricOutput">—</strong>
+                <small id="tsMetricOutputSub"></small>
+              </button>
+              <button type="button" class="tsMetricCard" data-metric="cached" aria-haspopup="dialog" aria-controls="tsHarnessDialog">
+                <span class="tsMetricLabel" data-ts="cached"></span>
+                <strong id="tsMetricCached">—</strong>
+                <small id="tsMetricCachedSub"></small>
+              </button>
+              <button type="button" class="tsMetricCard" data-metric="turns" aria-haspopup="dialog" aria-controls="tsHarnessDialog">
+                <span class="tsMetricLabel" data-ts="turns"></span>
+                <strong id="tsMetricTurns">—</strong>
+                <small id="tsMetricTurnsSub"></small>
+              </button>
+            </div>
+            <div class="tsHeroFoot">
+              <div class="tsComposition" id="tsComposition" role="img">
+                <i class="tsCompIn" id="tsCompIn"></i><i class="tsCompOut" id="tsCompOut"></i>
+              </div>
+              <div class="tsLegend">
+                <span><i class="tsLegendIn"></i><span data-ts="input"></span></span>
+                <span><i class="tsLegendOut"></i><span data-ts="output"></span></span>
+              </div>
+            </div>
+          </section>
+          <div class="tsGrid2">
+            <section class="tsPanel tsChartPanel" aria-labelledby="tsChartHeading">
+              <div class="tsPanelHead">
+                <div class="tsPanelTitle"><h2 id="tsChartHeading" data-ts="chart"></h2><span class="tsSub" id="tsChartSub"></span></div>
+                <div class="tsChartLegend">
+                  <span><i class="tsLegendIn"></i><span data-ts="input"></span></span>
+                  <span><i class="tsLegendOut"></i><span data-ts="output"></span></span>
+                </div>
+              </div>
+              <div class="tsChartWrap"><div id="tsChart"></div></div>
+            </section>
+            <section class="tsPanel tsHarnessPanel" aria-labelledby="tsHarnessHeading">
+              <div class="tsPanelHead">
+                <div class="tsPanelTitle"><h2 id="tsHarnessHeading" data-ts="byHarness"></h2><span class="tsSub" data-ts="clickFilter"></span></div>
+              </div>
+              <div id="tsHarnessList" class="tsHarnessList"></div>
+            </section>
+          </div>
+          <section class="tsPanel tsDetailPanel" aria-labelledby="tsDetailHeading">
+            <div class="tsPanelHead">
+              <div class="tsPanelTitle"><h2 id="tsDetailHeading" data-ts="detail"></h2><span class="tsSub" id="tsDetailSub"></span></div>
+              <div class="tsSegmented tsSmall" id="tsDetailTabs" role="tablist">
+                <button type="button" role="tab" data-tab="sessions" data-ts="bySession" aria-selected="true"></button>
+                <button type="button" role="tab" data-tab="models" data-ts="byModels" aria-selected="false"></button>
+              </div>
+            </div>
+            <div id="tsDetailList" class="tsDetailList"></div>
+          </section>
+        </section>
+        <section id="tsEmpty" class="tsPanel tsEmptyState" hidden>
+          <svg class="tsEmptyArt" viewBox="0 0 160 92" aria-hidden="true">
+            <path d="M16 78h128" fill="none" stroke="var(--line)" stroke-width="1" stroke-dasharray="3 4" stroke-linecap="round"/>
+            <rect x="29" y="56" width="16" height="22" rx="4" fill="var(--field)"/>
+            <rect x="55" y="45" width="16" height="33" rx="4" fill="var(--field)"/>
+            <rect x="81" y="50" width="16" height="28" rx="4" fill="var(--field)"/>
+            <rect x="107" y="30" width="16" height="48" rx="4" fill="var(--tint)"/>
+          </svg>
+          <h2 data-ts="emptyTitle"></h2>
+          <p><span data-ts="emptyBody1"></span><br><span data-ts="emptyBody2"></span></p>
+          <button type="button" class="tsPrimaryBtn" id="tsEmptyStart" data-ts="emptyStart"></button>
+        </section>
+        <p class="tsFootnote">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 11v6M12 7.5h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/></svg>
+          <span data-ts="footnote"></span>
+        </p>
+      </div>
     </section>
   </section>
   <dialog id="scheduleDialog" aria-labelledby="scheduleHeading">
@@ -318,6 +434,19 @@
     <input id="entry" autocomplete="off" maxlength="120">
     <textarea id="inspection" spellcheck="false" hidden></textarea>
     <div><button id="dismiss" data-label="cancel"></button><button id="accept"></button></div>
+  </dialog>
+  <dialog id="tsHarnessDialog" aria-labelledby="tsHarnessTitle">
+    <header class="bar">
+      <strong id="tsHarnessTitle"></strong>
+      <button type="button" id="tsHarnessClose" data-icon="close"></button>
+    </header>
+    <section id="tsHarnessBody">
+      <p id="tsHarnessDesc" class="tsDialogDesc"></p>
+      <section class="tsSegmented tsSmall" id="tsHarnessTabs" role="tablist"></section>
+      <section id="tsHarnessChart" class="tsDialogChart"></section>
+      <section id="tsHarnessTableWrap" class="tsDialogTableWrap"><table id="tsHarnessTable"></table></section>
+    </section>
+    <p id="tsHarnessNote" class="tsDialogNote"></p>
   </dialog>
   <button id="notice" hidden role="alert"></button>
 </body>

@@ -294,22 +294,32 @@ def fake_acp(agy=False):
         path = Path(sys.argv[4])
         assert path.stat().st_mode & 0o777 == 0o600
         layers = json.loads(path.read_text())
+        hook = layers[-1].get('insert') if layers and isinstance(layers[-1], dict) else None
+        if hook is not None:
+            layers.pop()
+            entry, = hook
+            assert entry['id']=='lightningtext-acp-events'
+            assert Path(entry['name']).name=='dsh-events.cjs' and Path(entry['name']).is_file()
+            assert os.getenv('AIHUB_INPUT')
+            if os.getenv('TEST_DESKTOP') or os.getenv('ELECTRON_RUN_AS_NODE'):
+                assert Path(os.environ['DSH_HOME']) == home/'Library/Application Support/dsh-desktop/harness'
+            else:
+                assert Path(os.environ['DSH_HOME']) == home/'.dsh'
+        else:
+            assert not os.getenv('AIHUB_INPUT'), 'missing DSH events hook'
     if overlay and os.getenv('ELECTRON_RUN_AS_NODE'):
-        hook, = layers.pop()['insert']
-        assert hook['id']=='lightningtext-acp-events'
-        assert Path(hook['name']).name=='dsh-events.cjs' and Path(hook['name']).is_file()
-        assert os.getenv('AIHUB_INPUT')
-        assert Path(os.environ['DSH_HOME']) == home/'Library/Application Support/dsh-desktop/harness'
         assert not layers
         model = 'large'
-    elif capture and overlay:
+    elif capture and layers:
         model = '["deepseek-official","deepseek-flash"]'
-    elif overlay:
+    elif layers:
         layer, = layers
         assert layer['id'] == 'llm-pi-ai'
         route = layer['config']['providers']['demo']
         assert route['apiKeyEnv'] == 'DEMO_KEY' and 'apiKey' not in route
         assert route['models'][0]['contextWindow'] == 4096
+    elif overlay:
+        model = 'large'
     launch_full = agy and sys.argv[2:] == ['acp', '--dangerously-skip-permissions']
     modern = overlay or launch_full or sys.argv[2:] == ['acp']
     harness = ('Antigravity' if agy else 'Qoder' if not modern else
@@ -605,8 +615,12 @@ def check_bundled_agy(client, root):
     bundle.chmod(0o700)
     assert count() == 1
     client.call('antigravityLogin')
-    assert client.event('antigravityLogin')['success']  # Standalone CLI takes priority.
+    # A bundled CLI takes priority over the working standalone CLI.
+    assert not client.event('antigravityLogin')['success']
     bundle.unlink()
+    assert count() == 1
+    client.call('antigravityLogin')
+    assert client.event('antigravityLogin')['success']  # Standalone CLI is the fallback.
 
 
 def desktop_dsh(root):
@@ -675,9 +689,8 @@ def check_dsh_discovery(binary):
                     client.call('send',id=sid,text='check memory')
                     assert client.event('done')['status']=='idle'
                     actual=marker.read_text().strip().replace('/private/var/', '/var/')
-                    if provider=='dsh-desktop':
-                        actual, _, overlay=actual.partition(' --patch ')
-                        assert overlay and not Path(overlay).exists()
+                    actual, _, overlay=actual.partition(' --patch ')
+                    assert overlay and not Path(overlay).exists()
                     assert actual == expected.replace('/private/var/', '/var/')
 
         fake(primary,'primary')

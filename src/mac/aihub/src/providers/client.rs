@@ -258,6 +258,10 @@ impl Client {
                 }
             } else if self.h == Codex {
                 self.codex_update(method, p)
+            } else if method == "lightningtext/tokenUsage" && self.h.is_dsh() {
+                if self.prompting && p["sessionId"] == self.native {
+                    self.token_usage(p)
+                }
             } else if method == "session/update" && p["sessionId"] == self.native {
                 self.acp_update(&p["update"])
             }
@@ -521,6 +525,31 @@ impl Client {
         if used.as_u64().is_some() && size.as_u64().unwrap_or(0) > 0 {
             self.emit(json!({"type":"usage","used":used,"size":size}));
         }
+    }
+    // DSH reports uncached input; normalize to OpenAI-style inclusive input.
+    pub(super) fn token_usage(&mut self, p: &V) {
+        let Some([input, cached, output]) = dsh_usage(&p["usage"]) else {
+            return;
+        };
+        let turn = match &p["turn"] {
+            V::Number(n) => n.as_u64().map(|n| n.to_string()).unwrap_or_default(),
+            V::String(s) => s.clone(),
+            _ => String::new(),
+        };
+        let turn = if turn == "0" {
+            String::new()
+        } else {
+            token_text(&turn, 128)
+        };
+        let model = token_text(p["model"].as_str().unwrap_or(""), 256);
+        let mut event = json!({
+            "type":"tokens","harness":self.h.id(),"turn":turn,
+            "input":input,"cached":cached,"output":output
+        });
+        if !model.is_empty() {
+            event["model"] = json!(model);
+        }
+        self.emit(event);
     }
     // Track overlapping work separately from text and tool activity. Never put
     // summaries, prompts or internal compaction IDs into the transcript.

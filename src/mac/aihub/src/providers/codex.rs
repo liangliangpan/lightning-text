@@ -277,10 +277,13 @@ impl Client {
                 );
             }
             "item/started" | "item/completed" => self.item(&p["item"], method == "item/completed"),
-            "thread/tokenUsage/updated" => self.usage(
-                &p["tokenUsage"]["last"]["totalTokens"],
-                &p["tokenUsage"]["modelContextWindow"],
-            ),
+            "thread/tokenUsage/updated" => {
+                self.usage(
+                    &p["tokenUsage"]["last"]["totalTokens"],
+                    &p["tokenUsage"]["modelContextWindow"],
+                );
+                self.codex_tokens(reported, &p["tokenUsage"]);
+            }
             "turn/completed" => match s(&turn["status"]) {
                 "completed" => self.settled("idle"),
                 "interrupted" => self.settled("interrupted"),
@@ -295,6 +298,27 @@ impl Client {
             },
             _ => {}
         }
+    }
+    // Codex reports cumulative thread counters. Record only the delta for the
+    // active turn and ignore history replayed by thread/resume.
+    fn codex_tokens(&mut self, reported: &str, usage: &V) {
+        let active = !self.turn.is_empty() && (reported.is_empty() || reported == self.turn);
+        let (next, delta) = codex_token_delta(usage, self.codex.token_total, active);
+        if let Some(next) = next {
+            self.codex.token_total = Some(next);
+        }
+        let Some(delta) = delta else {
+            return;
+        };
+        let model = token_text(s(&self.session["model"]), 256);
+        let mut event = json!({
+            "type":"tokens","harness":"codex","turn":self.turn,
+            "input":delta[0],"cached":delta[1],"output":delta[2]
+        });
+        if !model.is_empty() {
+            event["model"] = json!(model);
+        }
+        self.emit(event);
     }
     fn item(&mut self, item: &V, done: bool) {
         let key = s(&item["id"]);

@@ -19,6 +19,7 @@ mod client;
 mod codex;
 mod desktop;
 mod permissions;
+mod proxy;
 mod questions;
 mod tool_trace;
 mod transport;
@@ -68,6 +69,70 @@ fn emit(id: &str, event: V) {
 }
 fn state() {
     emit("", json!({"type":"state"}))
+}
+const TOKEN_MAX: u64 = 1_000_000_000_000;
+fn token_count(v: &V) -> u64 {
+    v.as_u64().unwrap_or(0).min(TOKEN_MAX)
+}
+fn token_text(value: &str, limit: usize) -> String {
+    value
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(limit)
+        .collect()
+}
+// Codex reports cumulative thread counters; compute the active turn's delta.
+fn codex_token_delta(
+    usage: &V,
+    base: Option<[u64; 3]>,
+    active: bool,
+) -> (Option<[u64; 3]>, Option<[u64; 3]>) {
+    let total = &usage["total"];
+    let last = &usage["last"];
+    let t = [
+        token_count(&total["inputTokens"]),
+        token_count(&total["cachedInputTokens"]),
+        token_count(&total["outputTokens"]),
+    ];
+    let l = [
+        token_count(&last["inputTokens"]),
+        token_count(&last["cachedInputTokens"]),
+        token_count(&last["outputTokens"]),
+    ];
+    if !active {
+        let next = base.or_else(|| (t[0] > 0 || t[1] > 0 || t[2] > 0).then_some(t));
+        return (next, None);
+    }
+    let start = base.unwrap_or_else(|| {
+        [
+            t[0].saturating_sub(l[0]),
+            t[1].saturating_sub(l[1]),
+            t[2].saturating_sub(l[2]),
+        ]
+    });
+    let delta = if t[0] >= start[0] && t[1] >= start[1] && t[2] >= start[2] {
+        [t[0] - start[0], t[1] - start[1], t[2] - start[2]]
+    } else {
+        l
+    };
+    let cached = delta[1].min(delta[0]);
+    let out = (delta[0] > 0 || delta[2] > 0).then_some([delta[0], cached, delta[2]]);
+    (Some(t), out)
+}
+// DSH reports uncached input; normalize to inclusive input plus cached subset.
+fn dsh_usage(usage: &V) -> Option<[u64; 3]> {
+    let raw = token_count(&usage["inputTokens"]);
+    let read = token_count(&usage["cacheReadTokens"]);
+    let write = token_count(&usage["cacheWriteTokens"]);
+    let output = token_count(&usage["outputTokens"]);
+    let input = raw
+        .saturating_add(read)
+        .saturating_add(write)
+        .min(TOKEN_MAX);
+    if input == 0 && output == 0 {
+        return None;
+    }
+    Some([input, read.min(input), output])
 }
 
 #[derive(PartialEq, Eq, Hash, Clone, Copy)]
@@ -788,6 +853,8 @@ struct CodexState {
     streamed: HashMap<String, usize>,
     commentary: HashSet<String>,
     fork_id: String,
+    // Cumulative Codex thread token counters (input, cached input, output).
+    token_total: Option<[u64; 3]>,
 }
 struct Client {
     owner: Weak<Inner>,

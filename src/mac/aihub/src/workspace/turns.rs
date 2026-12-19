@@ -541,6 +541,10 @@ impl Workspace {
                 self.changed();
                 return Ok(());
             }
+            "tokens" => {
+                self.record_usage(id, &event)?;
+                return Ok(());
+            }
             _ => {}
         }
         let Some(turn) = self.turns.get_mut(id) else {
