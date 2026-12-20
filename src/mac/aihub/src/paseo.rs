@@ -5,6 +5,7 @@ mod credentials;
 use credentials::{Identity, PairingFile};
 mod projects;
 mod protocol;
+pub(crate) use protocol::host_block;
 use crate::{publish, subscribe, with_hub, Res, V};
 use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -632,8 +633,14 @@ async fn data_socket(s: Rc<Share>, mut ws: Socket) -> Option<()> {
     loop {
         let output = tokio::select! {
             packet=next(&mut ws)=>{
-                let mut frame=channel.open(packet?)?;
+                let (kind, data)=channel.open_record(packet?)?;
                 if s.revoked.get(){return None}
+                let mut frame:V=if kind==0 {
+                    serde_json::from_slice(&data).ok()?
+                } else {
+                    protocol::pad_block(&data,s.full)?
+                };
+                drop(data);
                 match frame["type"].as_str()?{
                     "ping"=>vec![json!({"type":"pong"})],
                     "session" if crate::files::accepts(&frame["message"])=>{

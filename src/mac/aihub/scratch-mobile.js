@@ -82,10 +82,31 @@ return {default(client) {
             ask(false)
           }))) : large && action(t('Remove attachment','移除附件'),()=>ask(true)))
   }
+  // Only the isolated frame bridge requires base64. Paseo can carry a top-level
+  // Uint8Array all the way to the paired Mac. Do not require DOM globals in RN.
+  const uploadRpc={name:'upload',input:z.instanceof(Uint8Array),output:z.unknown()}
+  const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  const decode=new Uint8Array(128)
+  for (let i=0;i<64;i++) decode[alphabet.charCodeAt(i)]=i
+  function packet(book,digest,offset,data) {
+    const head=book+'\n'+digest+'\n'+offset+'\n'
+    const length=data.length/4*3-(data.endsWith('==')?2:data.endsWith('=')?1:0)
+    const bytes=new Uint8Array(head.length+length)
+    let k=0
+    for (;k<head.length;k++) bytes[k]=head.charCodeAt(k)
+    for (let i=0;i<data.length;i+=4) {
+      const n=(decode[data.charCodeAt(i)]<<18)|(decode[data.charCodeAt(i+1)]<<12)|
+              (decode[data.charCodeAt(i+2)]<<6)|decode[data.charCodeAt(i+3)]
+      bytes[k++]=n>>16
+      if (k<bytes.length) bytes[k++]=n>>8
+      if (k<bytes.length) bytes[k++]=n
+    }
+    return bytes
+  }
   // HtmlFrame stays unmounted until the user asks for the picker. Only these
   // bounded operations reach the existing, Full Access scratchpad connection.
   function Picker({book,c,close}) {
-    const ref=React.useRef(null), state=React.useRef({busy:false,done:-1})
+    const ref=React.useRef(null), state=React.useRef({busy:0,done:-1})
     const [failed,fail]=React.useState(false)
     const html=React.useMemo(()=>pickerPage.replace('/*sha256*/',()=>pickerHash)
       .replace('/*language*/false',t('false','true')),[])
@@ -97,12 +118,15 @@ return {default(client) {
       if (m.kind==='done' && !s.busy) { close(s.done>=0); return }
       if (!Number.isSafeInteger(m.seq)) return
       const reply=fields=>ref.current?.postMessage({seq:m.seq,...fields})
-      if (s.busy) { reply({error:'RETRY'}); return }
-      s.busy=true
+      const block=m.kind==='block'
+      if (s.busy && (!block || s.busy>=3)) { reply({error:'RETRY'}); return }
+      ++s.busy
       const invoke=async(op,fields)=>{
         if (!available()) throw Error('CHANGED')
         if (pad.state().conflict) throw Error('CONFLICT')
-        const result=await client.rpc(rpc,{...fields,op,book})
+        const result=op==='filePut' && s.binary ?
+          await client.rpc(uploadRpc,packet(book,fields.digest,fields.offset,fields.data)) :
+          await client.rpc(rpc,{...fields,op,book})
         if (!available()) throw Error('CHANGED')
         return result
       }
@@ -110,39 +134,44 @@ return {default(client) {
         if (m.kind==='check') {
           const {singleMiB}=await invoke('fileUsage',{})
           if (!Number.isSafeInteger(m.bytes) || m.bytes<0 || m.bytes>singleMiB*1048576) throw Error('SIZE')
-          s.bytes=m.bytes
           reply({})
           return
         }
         let result
         if (m.kind==='begin') {
-          if (m.bytes!==s.bytes || !Number.isSafeInteger(m.index) || m.index<0 ||
+          if (!Number.isSafeInteger(m.bytes) || m.bytes<0 || !Number.isSafeInteger(m.index) || m.index<0 ||
               typeof m.name!=='string' || typeof m.digest!=='string' || !/^[a-f0-9]{64}$/.test(m.digest) ||
               typeof m.thumb!=='string' || m.thumb.length>180000) throw Error('INVALID')
           // A lost final acknowledgment must never append this file twice.
           if (s.done>=m.index) { reply({ready:true,offset:m.bytes}); return }
-          s.file={index:m.index,digest:m.digest,link:padLink(m.name,m.digest)}
+          s.file={index:m.index,digest:m.digest,bytes:m.bytes,link:padLink(m.name,m.digest)}
           if (pad.size(pad.state().content+'\n\n'+s.file.link)>262144) throw Error('LIMIT')
           result=await invoke('fileBegin',{digest:m.digest,bytes:m.bytes,thumb:m.thumb})
-        } else if (m.kind==='block' && s.file && m.offset===s.file.offset &&
-                   typeof m.data==='string' && m.data.length<=349528) {
+          s.binary=result.binaryUpload===true && !s.compat
+          s.file.next=result.offset
+        } else if (block && s.file && m.index===s.file.index && m.offset===s.file.next &&
+                   typeof m.data==='string' && m.data.length>0 && m.data.length<=349528 &&
+                   m.data.length%4===0 && Number.isSafeInteger(m.end) && m.end>m.offset && m.end<=s.file.bytes) {
+          s.file.next=m.end
           result=await invoke('filePut',{digest:s.file.digest,offset:m.offset,data:m.data})
         } else throw Error('INVALID')
         const {offset,ready}=result
-        if (!Number.isSafeInteger(offset) || offset<0 || offset>s.bytes || ready!==(offset===s.bytes)) throw Error('INVALID')
-        s.file.offset=offset
-        if (ready) {
+        const file=s.file
+        if (!Number.isSafeInteger(offset) || offset<0 || offset>file.bytes || ready!==(offset===file.bytes)) throw Error('INVALID')
+        // The final acknowledgment can arrive before an earlier one. Only
+        // a verified complete object may append a link, and only once.
+        if (ready && s.done<file.index) {
           if (pad.state().conflict) throw Error('CONFLICT')
-          if (!pad.append(s.file.link)) throw Error('LIMIT')
-          s.done=s.file.index
-          s.file=null
+          if (!pad.append(file.link)) throw Error('LIMIT')
+          s.done=file.index
         }
         reply({offset,ready})
       } catch (e) {
+        if (block && s.binary) s.compat=true
         const message=String(e?.message||e)
         const error=['CHANGED','SIZE','QUOTA','LIMIT','CONFLICT'].find(key=>message.includes(key))
         reply({error:error||'RETRY'})
-      } finally { s.busy=false }
+      } finally { --s.busy }
     }
     if (!HtmlFrame || failed) return h(Text,{style:{color:c.foregroundMuted}},
       t('Picker unavailable. Reopen the note or update Paseo.','无法加载选择器，请重新打开便笺或更新 Paseo。'))

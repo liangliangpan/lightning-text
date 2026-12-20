@@ -386,6 +386,8 @@ try {
     assert.deepEqual(await catalog(),padPlugin);
     assert.equal(await padPhase(),'catalog');
     const mobilePad=input=>trusted.invokePluginRpc(padId,'scratchpad',input);
+    await assert.rejects(trusted.invokePluginRpc(padId,'upload',new Uint8Array([1,2,3])));
+    await assert.rejects(trusted.invokePluginRpc('other','upload',new Uint8Array([1,2,3])));
     const localPad=input=>call('scratchpad',{op:'sync',target:'local',input});
     const changes=[];
     const watchPad=trusted.observePluginRpc(padId,'changes',{});

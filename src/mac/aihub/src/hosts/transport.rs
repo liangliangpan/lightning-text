@@ -226,6 +226,7 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 pub(super) struct Transport {
     socket: Socket,
     channel: Option<Channel>,
+    binary_upload: bool,
     downloads: std::collections::HashMap<String, Download>,
 }
 
@@ -346,6 +347,7 @@ async fn open(address: &str, password: &str) -> Res<(Transport, V)> {
     let mut transport = Transport {
         socket,
         channel,
+        binary_upload: false,
         downloads: Default::default(),
     };
     let mut hello = json!({"type":"hello","protocolVersion":1,"clientType":"cli",
@@ -382,6 +384,7 @@ async fn open(address: &str, password: &str) -> Res<(Transport, V)> {
     if endpoint.peer.is_some_and(|(expected, _)| expected != id) {
         return Err(SECURITY.into());
     }
+    transport.binary_upload = info["features"]["lightningtextBinaryUpload"] == true;
     Ok((transport, info))
 }
 
@@ -397,12 +400,23 @@ impl Transport {
                 Message::text(text)
             }
         };
+        self.transmit(packet).await
+    }
+    async fn transmit(&mut self, packet: Message) -> Res<()> {
         timeout(LIMIT, self.socket.send(packet))
             .await
             .map_err(|_| OFFLINE)?
             .map_err(|_| OFFLINE.into())
     }
     pub(super) async fn send(&mut self, message: &V) -> Res<()> {
+        if self.binary_upload {
+            if let Some(channel) = &mut self.channel {
+                if let Some(data) = crate::paseo::host_block(message) {
+                    let packet = channel.binary_frame(&data).ok_or(SECURITY)?;
+                    return self.transmit(packet).await;
+                }
+            }
+        }
         if message["type"] == "file_explorer_request" && message["acceptBinary"] == true {
             self.downloads.insert(
                 message["requestId"].as_str().ok_or(PROTOCOL)?.into(),
@@ -447,7 +461,7 @@ impl Transport {
             if matches!(&packet, Message::Text(t) if retry==Some(t.as_str())) {
                 continue;
             }
-            let mut frame:V = match &mut self.channel {
+            let mut frame: V = match &mut self.channel {
                 Some(channel) => {
                     let (kind, bytes) = channel.open_record(packet).ok_or(SECURITY)?;
                     if kind == 1 {

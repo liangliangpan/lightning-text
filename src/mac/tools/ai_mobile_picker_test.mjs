@@ -38,6 +38,7 @@ export async function testPicker({bundle,via,padId,localPad,selectPad,until}) {
   globalThis.IS_REACT_ACT_ENVIRONMENT=true
   let page,ui,picker,interrupted=false,switchOnPut=false,settled=false
   const offsets=[]
+  let inFlight=0,peak=0,binary=0
   const HtmlFrame=React.forwardRef((props,ref)=>{
     const bridge=React.useMemo(()=>frame(props.html,m=>{
       if (m.kind==='done') settled=true
@@ -55,16 +56,26 @@ export async function testPicker({bundle,via,padId,localPad,selectPad,until}) {
   const dispose=contribute({
     i18n:{locale:'zh-Hans'},addScreen:screen=>{page=screen;return ()=>{}},addSidebarHeaderItem:()=>()=>{},
     rpc:async(spec,input)=>{
-      if (input.op==='filePut') {
-        offsets.push(input.offset)
+      const raw=input instanceof Uint8Array
+      const block=raw || input.op==='filePut'
+      if (block) {
+        if (raw) binary++
+        offsets.push(raw?Number(Buffer.from(input.subarray(0,115)).toString().split('\n')[2]):input.offset)
+        peak=Math.max(peak,++inFlight)
         if (switchOnPut) {switchOnPut=false;await selectPad('local')}
       }
-      const result=await via.invokePluginRpc(padId,spec.name,spec.input.parse(input))
-      if (!interrupted && input.op==='filePut') {
-        interrupted=true
-        throw Error('lost ACK')
-      }
-      return spec.output.parse(result)
+      try {
+        const result=await via.invokePluginRpc(padId,spec.name,spec.input.parse(input))
+        if (block) {
+          // Lose the first ACK after the entire first window has been sent.
+          await delay(!interrupted ? 60 : result.ready ? 5 : 90)
+          if (!interrupted) {
+            interrupted=true
+            throw Error('lost ACK')
+          }
+        }
+        return spec.output.parse(result)
+      } finally { if (block) inFlight-- }
     },
     subscribe:(spec,input,next,opts)=>{
       const sub=via.observePluginRpc(padId,spec.name,spec.input.parse(input))
@@ -80,7 +91,8 @@ export async function testPicker({bundle,via,padId,localPad,selectPad,until}) {
     assert(!picker)
     await press('＋')
     assert(picker)
-    const bytes=Buffer.alloc(300123,42)
+    const chunk=60*1024
+    const bytes=Buffer.alloc(3*chunk+123,42)
     const photo=new File([bytes],'手机.jpg',{type:'image/jpeg'})
     const digest=createHash('sha256').update(bytes).digest('hex')
     const original=await get()
@@ -94,7 +106,9 @@ export async function testPicker({bundle,via,padId,localPad,selectPad,until}) {
       await until(async()=>(await get()).content.includes('[note.md]'))
     })
     assert(settled)
-    assert.deepEqual(offsets,[0,262144,0])
+    assert.equal(peak,3)
+    assert.equal(binary,3)
+    assert.deepEqual(offsets,[0,chunk,2*chunk,3*chunk,0])
     const note=await get()
     assert(note.content.startsWith(original.content))
     assert(note.content.includes('![手机.jpg](attachment://'+digest+')'))
@@ -112,15 +126,33 @@ export async function testPicker({bundle,via,padId,localPad,selectPad,until}) {
     assert.match(picker.elements.status.textContent,/超过/)
     await act(async()=>{await picker.elements.skip.onclick()})
     await press('＋')
+    // Camera and Files retain all bytes just like Photos. Delay a response
+    // so that the final commit arrives before a previous acknowledgement.
+    for (const i of [1,2]) {
+      const intact=Buffer.alloc(2229716,i)
+      const actual=createHash('sha256').update(intact).digest('hex')
+      const name='photo'+i+'.jpg'
+      await act(async()=>{
+        picker.choose([new File([intact],name,{type:'image/jpeg'})],i)
+        await until(async()=>(await get()).content.includes('['+name+'](attachment://'+actual+')'))
+        await delay(150)
+      })
+      assert.equal((await localPad({op:'fileInfo',book:original.book,digest:actual})).bytes,intact.length)
+      assert.equal((await get()).content.split(actual).length,2)
+      assert(picker.elements.status.textContent.includes('/s'))
+      await press('＋')
+    }
+    assert(binary>10)
+    const afterPhotos=await get()
     switchOnPut=true
     await act(async()=>{
       picker.choose([new File(['stale'],'must-not-follow.txt')],2)
       await until(()=>!switchOnPut)
       await delay(200)
     })
-    assert.equal((await get()).content,note.content)
+    assert.equal((await get()).content,afterPhotos.content)
     assert.equal((await via.invokePluginRpc(padId,'scratchpad',{op:'get'})).record.content,'laptop only')
-    console.log('Mobile picker: lazy frame, multi-file selection, lost ACK, resume, thumbnails, quota and Host switch passed')
+    console.log('Mobile picker: exact photos, camera and files, binary window, fallback, lazy frame, multi-file selection, lost ACK, resume, thumbnails, quota and Host switch passed')
   } finally {
     await act(async()=>ui?.unmount())
     dispose()

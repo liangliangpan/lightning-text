@@ -24,6 +24,91 @@ const PAD_BUNDLE: &str = concat!(
     include_str!("../../scratch-mobile.js"),
     "\n})"
 );
+// Paseo 0.21 binary plug-in input (0x22). Only the phone-to-paired-Mac
+// hop may follow the selected note target. An inter-Hub block terminates
+// on the primary. Both paths use existing quota, book and digest checks.
+pub(super) fn pad_block(bytes: &[u8], full: bool) -> Option<V> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let [0x22, n, rest @ ..] = bytes else {
+        return None;
+    };
+    let n = usize::from(*n);
+    if n == 0 {
+        return None;
+    }
+    let id = std::str::from_utf8(rest.get(..n)?).ok()?;
+    let len = u16::from_be_bytes(rest.get(n..n + 2)?.try_into().ok()?) as usize;
+    let rest = rest.get(n + 2..)?;
+    let head: V = serde_json::from_slice(rest.get(..len)?).ok()?;
+    let body = rest.get(len..)?;
+    let store = head["method"] == "storeBlock";
+    let input = (|| {
+        if !full || head["pluginId"] != PAD || (!store && head["method"] != "upload") {
+            return None;
+        }
+        // An ASCII book UUID, SHA-256 and decimal offset followed by raw bytes.
+        let mut parts = body.splitn(4, |&b| b == b'\n');
+        let book = std::str::from_utf8(parts.next()?).ok()?;
+        let digest = std::str::from_utf8(parts.next()?).ok()?;
+        let pos = std::str::from_utf8(parts.next()?).ok()?;
+        let block = parts.next()?;
+        if book.len() != 36
+            || digest.len() != 64
+            || pos.len() > 10
+            || !(1..=262144).contains(&block.len())
+        {
+            return None;
+        }
+        let offset = pos.parse::<u32>().ok()?;
+        Some(
+            json!({"op":"filePut","book":book,"digest":digest,"offset":offset,"data":STANDARD.encode(block)}),
+        )
+    })();
+    if store && input.is_some() {
+        return Some(
+            json!({"type":"session","message":{"type":"lightningtext_scratchpad_request",
+            "requestId":id,"input":input}}),
+        );
+    }
+    // Invalid requests still receive a correlated error, never an arbitrary op.
+    Some(
+        json!({"type":"session","message":{"type":"plugin.rpc.invoke.request",
+        "pluginId":PAD,"method":"scratchpad","requestId":id,"input":input}}),
+    )
+}
+
+// Use the same binary frame when forwarding to a capable primary. Never
+// forward a mobile routing request to another mobile routing handler.
+pub(crate) fn host_block(m: &V) -> Option<Vec<u8>> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let input = &m["input"];
+    if m["type"] != "lightningtext_scratchpad_request" || input["op"] != "filePut" {
+        return None;
+    }
+    let id = m["requestId"].as_str()?;
+    let book = input["book"].as_str()?;
+    let digest = input["digest"].as_str()?;
+    let offset = input["offset"].as_u64()?;
+    let data = input["data"].as_str()?;
+    if data.len() > 349528
+        || book.len() != 36
+        || digest.len() != 64
+        || digest.contains('\n')
+        || book.contains('\n')
+    {
+        return None;
+    }
+    let head = br#"{"pluginId":"lightningtext-scratchpad","method":"storeBlock"}"#;
+    let mut out = Vec::with_capacity(240 + data.len() * 3 / 4);
+    out.extend_from_slice(&[0x22, id.len().try_into().ok()?]);
+    out.extend_from_slice(id.as_bytes());
+    out.extend_from_slice(&(head.len() as u16).to_be_bytes());
+    out.extend_from_slice(head);
+    out.extend_from_slice(format!("{book}\n{digest}\n{offset}\n").as_bytes());
+    STANDARD.decode_vec(data, &mut out).ok()?;
+    Some(out)
+}
+
 fn catalog(m: &V) -> V {
     use sha2::{Digest, Sha256};
     let digest: String = Sha256::digest(PAD_BUNDLE.as_bytes())
@@ -297,7 +382,7 @@ impl<'a> Session<'a> {
             "permissions":permissions,
             "features":{"schedules":self.s.full,"scheduleRevision":self.s.full,"agentProfiles":self.s.full,"agentConfigApply":true,"workspaceMultiplicity":true,"workspaceArchiveList":true,"workspaceArchiveUndo":true,"workspaceRecovery":true,"archivedAgentsFilter":true,"projectAdd":true,"projectRemove":true,"projectList":true,
             "stableProjectIdentity":true,"projectCreateDirectory":true,"workspaceRequestReceipts":true,"agentRequestReceipts":true,"daemonStatusRpc":true,"providersSnapshot":true,"agentActiveTurnBehaviors":false,
-            "ownedSubscriptions":pad.is_some(),"plugins":pad.is_some(),"pluginSubscriptions":pad.is_some(),"lightningtextScratchpad":pad,
+            "ownedSubscriptions":pad.is_some(),"plugins":pad.is_some(),"pluginSubscriptions":pad.is_some(),"lightningtextScratchpad":pad,"lightningtextBinaryUpload":self.s.full,
             "lightningtextTokenUsage":true,"lightningtextProviderQuotas":true}}),
         )
     }
@@ -522,10 +607,15 @@ impl<'a> Session<'a> {
                 Err(error) => Err(error),
             };
             match result {
-                Ok(output) => message(
-                    "plugin.rpc.invoke.response",
-                    json!({"requestId":id,"output":output}),
-                ),
+                Ok(mut output) => {
+                    if input["op"] == "fileBegin" {
+                        output["binaryUpload"] = true.into();
+                    }
+                    message(
+                        "plugin.rpc.invoke.response",
+                        json!({"requestId":id,"output":output}),
+                    )
+                }
                 Err(error) => message("rpc_error", json!({"requestId":id,"error":error})),
             }
         })
@@ -1842,6 +1932,36 @@ impl<'a> Session<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binary_upload_only_accepts_scoped_blocks() {
+        let header = br#"{"pluginId":"lightningtext-scratchpad","method":"upload"}"#;
+        let mut frame = vec![0x22, 1, b'x', 0, header.len() as u8];
+        frame.extend_from_slice(header);
+        frame.extend_from_slice(
+            format!("{}\n{}\n1024\n", "b".repeat(36), "a".repeat(64)).as_bytes(),
+        );
+        let input =
+            |bytes: &[u8], full| pad_block(bytes, full).unwrap()["message"]["input"].clone();
+        assert!(input(&frame, true).is_null());
+        frame.extend_from_slice(&[10, 0, 255]);
+        let block = input(&frame, true);
+        assert_eq!(block["op"], "filePut");
+        assert_eq!(block["offset"], 1024);
+        assert_eq!(block["data"], "CgD/");
+        let remote =
+            json!({"type":"lightningtext_scratchpad_request","requestId":"id","input":block});
+        let forwarded = host_block(&remote).unwrap();
+        assert_eq!(pad_block(&forwarded, true).unwrap()["message"], remote);
+        assert!(input(&forwarded, false).is_null());
+        assert!(input(&frame, false).is_null());
+        assert!(pad_block(&frame[..3], true).is_none());
+        frame[5 + header.len() - 4] = b'X';
+        assert!(input(&frame, true).is_null());
+        frame[5..5 + header.len()].copy_from_slice(header);
+        frame.resize(262500, 1);
+        assert!(input(&frame, true).is_null());
+    }
 
     #[test]
     fn legacy_tools_are_never_assistant_text() {

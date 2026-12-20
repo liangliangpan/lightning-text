@@ -46,23 +46,26 @@
     el('skip').textContent='跳过'
   }
 
-  // There is never more than one block awaiting acknowledgment. Preserve the
-  // selected files for retry, and ignore late replies from a previous attempt.
+  // Match every frame reply to its own request. Ignore stale replies after
+  // a timeout; each retry asks the primary for its durable offset.
   const send=value=>window.parent.postMessage(value,'*')
-  let seq=0, waiting, files=[], index=0, saved=0
+  const waiting=new Map()
+  let seq=0, files=[], index=0, saved=0
   window.addEventListener('message',e=>{
-    if (e.source!==window.parent || !waiting || e.data?.seq!==waiting.seq) return
-    const w=waiting
-    waiting=null
+    if (e.source!==window.parent) return
+    const w=waiting.get(e.data?.seq)
+    if (!w) return
+    waiting.delete(e.data.seq)
     clearTimeout(w.timer)
     if (e.data.error) w.reject(Error(e.data.error))
     else w.resolve(e.data)
   })
   function call(kind,fields) {
     return new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>{ waiting=null; reject(Error('TIMEOUT')) },45000)
-      waiting={seq:++seq,resolve,reject,timer}
-      send({seq,kind,...fields})
+      const id=++seq
+      const timer=setTimeout(()=>{ waiting.delete(id);reject(Error('TIMEOUT')) },65000)
+      waiting.set(id,{resolve,reject,timer})
+      send({seq:id,kind,...fields})
     })
   }
   function read(blob,base64=false) {
@@ -101,29 +104,65 @@
     return ''
   }
   async function upload(file) {
-    const bytes=file.size, chunk=256*1024
+    const bytes=file.size, slice=256*1024
     progress.removeAttribute('value')
     el('name').textContent=(index+1)+' / '+files.length+' · '+file.name
     el('status').textContent=t('Preparing…','准备中…')
-    await call('check',{bytes})
+    // fileBegin still enforces the exact quota. Hide the extra size probe
+    // behind preparation, except for very large inputs that could exceed it.
+    const check=bytes>1048576 ? call('check',{bytes}) : null
+    if (bytes>50*1048576) await check
+    const thumbTask=thumbnail(file).catch(()=>'')
     // about:blank webviews may lack Web Crypto. Hash slices rather than
     // allocating a second copy of a large photograph or document.
-    const hash=padHash.sha256.create()
-    for(let start=0;start<bytes;start+=chunk) hash.update(await read(file.slice(start,start+chunk)))
-    const digest=Array.from(hash.digest(),x=>x.toString(16).padStart(2,'0')).join('')
-    const thumb=await thumbnail(file).catch(()=>'')
+    let cancelled=false
+    async function hashFile() {
+      const hash=padHash.sha256.create()
+      for (let start=0;!cancelled && start<bytes;start+=slice)
+        hash.update(await read(file.slice(start,start+slice)))
+      return Array.from(hash.digest(),x=>x.toString(16).padStart(2,'0')).join('')
+    }
+    const [digest,thumb]=await Promise.all([hashFile(),thumbTask,check]).finally(()=>{cancelled=true})
     let name=file.name || 'File'
     if (!/\.[a-z0-9]{1,10}$/i.test(name) && /^image\/(jpeg|png|webp|gif|heic|heif|avif)$/i.test(file.type))
       name+='.'+file.type.slice(6).toLowerCase()
-    let result=await call('begin',{name,bytes,digest,thumb,index})
-    while (!result.ready) {
-      const offset=result.offset
-      progress.value=offset/bytes
-      el('status').textContent=t('Uploading · ','上传中 · ')+Math.floor(progress.value*100)+'%'
-      const data=await read(file.slice(offset,offset+chunk),true)
-      result=await call('block',{offset,data})
-      if (result.offset<=offset) throw Error('RETRY')
+    const result=await call('begin',{name,bytes,digest,thumb,index})
+    // A sliding window keeps the radio busy without buffering the whole
+    // file. The UI only counts bytes acknowledged by the primary.
+    const queue=[]
+    let next=result.offset,confirmed=next,error,ready=result.ready
+    const started=Date.now()
+    let chunk=60*1024
+    function show() {
+      const elapsed=Math.max(1,Date.now()-started)
+      const rate=(confirmed-result.offset)*1000/elapsed
+      // Start with small frames for slow uplinks. Keep at most three RPCs
+      // active and scale up to the existing 256 KiB limit on fast links.
+      if (rate>0) chunk=rate<32768 ? 32*1024 : rate<98304 ? 60*1024 : rate<196608 ? 128*1024 : 256*1024
+      const speed=rate>=1048576?(rate/1048576).toFixed(1)+' MiB/s':(rate/1024).toFixed(1)+' KiB/s'
+      progress.value=bytes ? confirmed/bytes : 1
+      el('status').textContent=t('Uploading · ','上传中 · ')+Math.floor(progress.value*100)+'%'+
+        (elapsed>=150 && rate ? ' · '+speed : '')
     }
+    show()
+    try {
+      while (!error && !ready && next<bytes) {
+        const offset=next,end=Math.min(bytes,offset+chunk)
+        const data=await read(file.slice(offset,end),true)
+        if (ready || error) break
+        next=end
+        queue.push(call('block',{offset,end,data,index}).then(reply=>{
+          confirmed=Math.max(confirmed,reply.offset)
+          show()
+          if (reply.ready) ready=true
+          else if (reply.offset<end) error=Error('RETRY')
+        }).catch(e=>{error=e}))
+        if (queue.length===3) await queue.shift()
+      }
+    } finally {
+      await Promise.all(queue)
+    }
+    if (!ready) throw error || Error('RETRY')
     progress.value=1
   }
   async function run() {

@@ -210,7 +210,7 @@ cannot invoke these or change storage preferences.
   forwarding hosts to view attachments in Paseo. The mobile bundle renders
   nearby cards and text. Saving originals and Quick Look require a Mac.
 
-### Experimental phone uploads (Build 57)
+### Experimental phone uploads (Builds 57–58)
 
 The paired Mac supplies the signed helper's embedded client bundle. Opening
 **＋** mounts a Paseo `HtmlFrame` with three native file inputs for photos,
@@ -221,9 +221,22 @@ Keep the note open until it syncs. Close the picker to stop remaining work.
 Files that have already finished remain attached.
 
 `scratch-picker.html` is embedded as a raw JS template. Keep backticks and JS
-template substitutions out of the page. The page hashes each file in slices
-and sends one block at a time to the native component. Its message handler
-binds the upload to the original book and allows only existing attachment RPCs.
+template substitutions out of the page. The page hashes the selected bytes in
+slices. Photos, camera results and documents keep the exact bytes supplied
+by the OS. Only the existing JPEG preview uses a canvas. Build 58 can keep
+three chunks in flight. The window starts with 60 KiB blocks and adapts from
+32 to 256 KiB using acknowledged throughput. The progress line counts newly
+acknowledged bytes per second, excluding any previous partial transfer.
+
+The isolated frame uses JSON. The outer component sends a top-level Uint8Array
+via Paseo plugin input frames (0x22, method `upload`) when the paired Mac
+confirms `binaryUpload` at fileBegin. The payload contains the book UUID,
+lowercase SHA-256 and decimal offset, each followed by LF, then the raw bytes.
+A forwarding Mac can send `storeBlock` to a protected Host advertising
+`lightningtextBinaryUpload`. That operation always terminates at the primary.
+Older peers keep the JSON block format. After a binary failure, retry
+uses JSON from the last confirmed offset. All paths retain Full Access,
+book checks and the existing encrypted transport. No extra sockets are opened.
 The primary validates the digest before the phone appends a link. The picker
 keeps an interrupted selection for retry while mounted. A completed index
 suppresses duplicate links after a lost acknowledgment.
