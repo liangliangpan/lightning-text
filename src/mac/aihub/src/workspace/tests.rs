@@ -356,6 +356,79 @@ fn insert_session(ws: &Workspace, root: &Profile) {
 }
 
 #[test]
+fn checkout_binding_keeps_project_and_native_dir_and_recovers_missing_paths() {
+    use std::os::unix::fs::MetadataExt;
+    let profile = Profile::new();
+    let root = Profile::new();
+    let mut ws = Workspace::new(profile.path()).unwrap();
+    insert_session(&ws, &root);
+    let a = Profile::new();
+    let b = Profile::new();
+    ws.store
+        .run(
+            "INSERT INTO paseo_spaces(id,cwd,title) VALUES('prior',?,'named')",
+            [root.path()],
+        )
+        .unwrap();
+    ws.store
+        .run("INSERT INTO paseo_bindings(sessionId,workspaceId) VALUES('a','prior')", [])
+        .unwrap();
+    let stamp = |p: &Profile| {
+        let m = fs::metadata(&p.0).unwrap();
+        format!("{}:{}", m.dev(), m.ino())
+    };
+    for w in [&a, &b] {
+        ws.store
+            .move_checkout("a", root.path(), w.path(), Some(&stamp(w)))
+            .unwrap();
+        let row = ws.store.session("a").unwrap();
+        assert_eq!(row["projectDir"], root.path());
+        assert_eq!(row["harnessCwd"], root.path());
+        assert_eq!(row["workingDir"], w.path());
+        assert_eq!(row["priorWorkspace"], "prior");
+        ws.check_checkout(&row).unwrap();
+    }
+    // New workers start in the checkout. Resumed workers retain the caller's
+    // launch directory. Neither should follow later changes to the parent.
+    for (id, native, launch) in [("worker", None, b.path()), ("resumed", Some("thread"), root.path())] {
+        ws.store.run(
+            "INSERT INTO sessions(id,title,provider,cwd,model,effort,mode,updated,nativeId)
+             VALUES(?,'child','codex',?,'','','',1,?)",
+            params![id, root.path(), native],
+        ).unwrap();
+        ws.store.inherit_checkout("a", id).unwrap();
+        let child = ws.store.session(id).unwrap();
+        assert_eq!(child["harnessCwd"], launch);
+        assert_eq!(child["workingDir"], b.path());
+        assert_eq!(child["priorWorkspace"], "prior");
+    }
+    let missing = b.path().to_owned();
+    drop(b);
+    assert!(ws.check_checkout(&ws.store.session("a").unwrap()).is_err());
+    assert!(ws
+        .request("update", json!({"id":"a","resetWorktree":a.path()}))
+        .is_err());
+    ws.request("update", json!({"id":"a","resetWorktree":missing}))
+        .unwrap();
+    assert_eq!(ws.store.session("a").unwrap()["workingDir"], root.path());
+    assert_eq!(ws.store.session("worker").unwrap()["workingDir"], missing);
+    ws.store.run("DELETE FROM sessions WHERE id IN ('worker','resumed')", []).unwrap();
+    assert_eq!(
+        ws.store
+            .run("SELECT workspaceId FROM paseo_bindings", [])
+            .unwrap()[0]["workspaceId"],
+        "prior"
+    );
+    assert_eq!(
+        ws.store
+            .run("SELECT id FROM paseo_spaces", [])
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
 fn paired_settings_are_scoped_to_an_idle_parent_and_shared() {
     let root = Profile::new();
     let ws = Workspace::new(root.path()).unwrap();
@@ -570,7 +643,7 @@ fn archive_delete_cascades_only_local_conversation_records() {
         )
         .unwrap();
     ws.store
-        .run("INSERT INTO paseo_bindings VALUES('a','workspace')", [])
+        .run("INSERT INTO paseo_bindings(sessionId,workspaceId) VALUES('a','workspace')", [])
         .unwrap();
     ws.store
         .run(

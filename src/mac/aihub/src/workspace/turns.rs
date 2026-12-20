@@ -298,6 +298,9 @@ impl Workspace {
             return Err(DENIED.into());
         }
         self.validate_directory(session["cwd"].as_str().ok_or(DIRECTORY)?)?;
+        self.check_checkout(&session)?;
+        // The native provider sees only its original launch directory.
+        session["cwd"] = session["harnessCwd"].clone();
         for key in ["model", "effort", "mode"] {
             if o.get(key).is_some() {
                 session[key] = string(o, key, None, 256)?.into()

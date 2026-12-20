@@ -23,6 +23,7 @@ impl Client {
             collab,
             overrides: session["overrides"].clone(),
             grant,
+            workspace_grant: (!id.is_empty()).then(uuid),
             input_grant: (h.is_dsh() && !id.is_empty()).then(uuid),
             full: (h == Agy || h.is_dsh()) && unrestricted(session),
             tracking: WeakClient::default(),

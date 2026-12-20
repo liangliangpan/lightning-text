@@ -49,6 +49,7 @@ impl Store {
                     params![id,title,target,string(opts,"model",Some(""),256)?,
                             string(opts,"effort",Some(""),256)?,if full {DEFAULT_MODE} else {""},now(),self.model_settings(opts,&target)?,source],
                 )?;
+                self.inherit_checkout(&source,&id)?;
                 let seq = self.append(&id,"handoff",&context,None)?;
                 self.run("UPDATE sessions SET forkSeq=? WHERE id=?",params![seq,id])?;
                 Ok(())
@@ -64,6 +65,7 @@ impl Store {
                     mode, now(), source
                 ],
             )?;
+            self.inherit_checkout(&source,&id)?;
             // Row ids may be sparse during concurrent turns. Keep earlier
             // reply metadata so a fresh branch can itself be branched.
             self.run(

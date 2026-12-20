@@ -138,7 +138,15 @@ pub fn cli_request(opts: V) -> Res<V> {
     let unavailable = "AI_PROVIDER_UNAVAILABLE";
     let ask = opts["op"] == "ask";
     let root = env::var("AIHUB_HOME").map_err(|_| denied)?;
-    let grant = env::var(if ask { "AIHUB_INPUT" } else { "AIHUB_GRANT" }).map_err(|_| denied)?;
+    let workspace = opts["op"] == "workspace";
+    let grant = env::var(if workspace {
+        "AIHUB_WORKSPACE"
+    } else if ask {
+        "AIHUB_INPUT"
+    } else {
+        "AIHUB_GRANT"
+    })
+    .map_err(|_| denied)?;
     let dir = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
@@ -149,7 +157,7 @@ pub fn cli_request(opts: V) -> Res<V> {
     if identity(sock.as_raw_fd()) != Some(Peer::Cli) {
         return Err(denied.into());
     }
-    let frame = json!({"action":if ask{"ask"}else{"delegate"},"request":"cli","grant":grant,"options":opts});
+    let frame = json!({"action":if workspace{"workspace"}else if ask{"ask"}else{"delegate"},"request":"cli","grant":grant,"options":opts});
     let line = frame.to_string();
     if line.len() >= MAX_INPUT {
         return Err("AI_LIMIT".into());
@@ -205,6 +213,16 @@ async fn cli_peer(socket: UnixStream) {
         return;
     };
     let (send, recv) = oneshot::channel();
+    if frame["action"] == "workspace" {
+        let grant = frame["grant"].as_str().unwrap_or("");
+        let mut reply = match crate::Workspace::workspace_cli(grant, &frame["options"]).await {
+            Ok(value) => json!({"result":value}),
+            Err(e) => json!({"error":e}),
+        };
+        reply["request"] = frame["request"].clone();
+        let _ = write_frame(&mut w, &reply).await;
+        return;
+    }
     let cancel = dispatch_cli(
         &frame,
         Box::new(move |value| {

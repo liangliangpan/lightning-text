@@ -348,6 +348,33 @@ impl Store {
         )?;
         add_column("sessions", "forkSeq", "INTEGER")?;
         add_column("sessions", "modelSettings", "TEXT")?;
+        // cwd is the original project. A linked checkout is a workspace, never a
+        // second project. Keep the launch path stable across resume and reset.
+        add_column("sessions", "launchDir", "TEXT")?;
+        add_column("paseo_spaces", "worktree", "TEXT")?;
+        add_column("paseo_spaces", "identity", "TEXT")?;
+        add_column(
+            "paseo_bindings",
+            "previous",
+            "TEXT REFERENCES paseo_spaces(id) ON DELETE SET NULL",
+        )?;
+        self.0.execute_batch("
+            CREATE UNIQUE INDEX IF NOT EXISTS byWorktree ON paseo_spaces(worktree,cwd) WHERE worktree IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS byWorkspace ON paseo_bindings(workspaceId);
+            CREATE TEMP VIEW chat_paths AS
+              SELECT s.*,s.cwd AS projectDir,coalesce(s.launchDir,s.cwd) AS harnessCwd,
+                     coalesce(w.worktree,s.cwd) AS workingDir,b.previous AS priorWorkspace
+              FROM sessions s LEFT JOIN paseo_bindings b ON b.sessionId=s.id
+              LEFT JOIN paseo_spaces w ON w.id=b.workspaceId;
+            CREATE TEMP TRIGGER drop_empty_checkout AFTER DELETE ON paseo_bindings
+            WHEN EXISTS(SELECT 1 FROM paseo_spaces WHERE id=OLD.workspaceId AND worktree IS NOT NULL)
+             AND NOT EXISTS(SELECT 1 FROM paseo_bindings WHERE workspaceId=OLD.workspaceId) BEGIN
+                DELETE FROM paseo_titles WHERE workspaceId=OLD.workspaceId;
+                DELETE FROM paseo_pins WHERE workspaceId=OLD.workspaceId;
+                DELETE FROM paseo_archives WHERE workspaceId=OLD.workspaceId;
+                DELETE FROM paseo_spaces WHERE id=OLD.workspaceId;
+            END;
+        ").map_err(sql_error)?;
         self.run(
             "CREATE INDEX IF NOT EXISTS byFork ON sessions(forkSource)",
             [],
@@ -537,10 +564,10 @@ impl Store {
         )
     }
     pub(super) fn sessions(&self, query: &str) -> Res<Vec<V>> {
-        let select="SELECT id,title,groupId,pinned,archived,provider,cwd,model,effort,mode,profileName,forkSource,forkSeq,
+        let select="SELECT id,title,groupId,pinned,archived,provider,cwd,projectDir,harnessCwd,workingDir,model,effort,mode,profileName,forkSource,forkSeq,
             updated,status,used,size,resumable,unread,length(team) AS teamed,
             (SELECT count(*) FROM sessions c WHERE c.parentId=sessions.id AND c.status IN ('queued','running','waiting')) AS jobs
-            FROM sessions WHERE parentId IS NULL";
+            FROM chat_paths AS sessions WHERE parentId IS NULL";
         let search = " AND (instr(lower(title),lower(?)) OR EXISTS
             (SELECT 1 FROM messages WHERE sessionId=sessions.id AND instr(lower(text),lower(?))))";
         if query.is_empty() {
@@ -553,7 +580,7 @@ impl Store {
         }
     }
     pub fn session(&self, id: &str) -> Res<V> {
-        self.run("SELECT * FROM sessions WHERE id=?", [id])?
+        self.run("SELECT * FROM chat_paths WHERE id=?", [id])?
             .pop()
             .ok_or_else(|| MISSING.into())
     }

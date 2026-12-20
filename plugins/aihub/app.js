@@ -85,6 +85,7 @@ const words = {
   AI_REMOTE_UNAVAILABLE:['Could not create secure pairing keys.','无法生成安全配对密钥。'],
   AI_INVALID_REQUEST:['Invalid request','无效请求'], AI_NOT_FOUND:['Conversation or file not found','未找到会话或文件'],
   AI_DEFAULT_DIRECTORY:['Cannot use ~/Documents/aihub/. Check permissions or choose another directory.','无法使用 ~/Documents/aihub/，请检查访问权限或选择其他目录。'],
+  AI_WORKTREE_MISSING:['Worktree missing or replaced. Restore it or reset the binding.','工作树已移除或被替换，请恢复目录或重置绑定。'],
   AI_BUSY:['A reply is still in progress','会话仍在运行中'], AI_DIRECTORY_REQUIRED:['Choose a working directory','请选择工作目录'],
   AI_PROVIDER_UNAVAILABLE:['Harness unavailable','智能体不可用'], AI_LIMIT:['Content too large or limit reached','内容过大或达到上限'],
   AI_PERMISSION_EXPIRED:['This request has expired or was already answered','此请求已过期或已处理'], AI_STORAGE_ERROR:['Cannot access local history','无法访问本地历史记录']
@@ -206,7 +207,18 @@ function saveOptions() {
     }
   })
 }
+const workingDir = s => s?.workingDir || s?.cwd
+const hasWorktree = s => !!s && (workingDir(s) !== s.cwd || !!s.projectGroup ||
+  (isRemoteHost() && groups.some(g => g.id===s.groupId && g.worktree)))
 function syncOptions(row) {
+  if (row && row.id===current?.id && workingDir(row)!==workingDir(current)) {
+    const browsing = !$('preview').hidden && (!$('fileTree').hidden || file?.workspace)
+    explorer.reset()
+    file = null
+    files = []
+    selected.cwd = workingDir(row)
+    if (browsing) queueMicrotask(() => { if (current?.id===row.id) explorer.show() })
+  }
   if (!row || row.id!==current?.id || pendingOptions || submitting) return
   for (const key of ['model','effort','mode']) selected[key] = row[key] || ''
   if (!isRemoteHost() && selected.mode && selected.mode===selectedProvider()?.fullAccessMode) selected.mode = 'full-access'
@@ -298,6 +310,12 @@ function sessionMenu(s,anchor) {
       refreshSoon()
     },t('Delete chat history for ','删除此会话的历史记录 ')+'“'+s.title+'”？')]
   ]
+  if (!isRemoteHost() && hasWorktree(s) && !busy(s)) {
+    rows.splice(-2,0,['git',t('Return to project directory','恢复项目目录'),async () => {
+      await api('update',{id:s.id,resetWorktree:workingDir(s)})
+      refreshSoon()
+    }])
+  }
   menu(anchor,isRemoteHost() ? rows.filter(([key])=>!['team','folder'].includes(key)) : rows)
 }
 const folderLabel = path => !isRemoteHost() && path === defaultDirectory ? 'default' : nameOf(path)
@@ -581,13 +599,17 @@ function renderSessions() {
   }
   section('pinned',t('Pinned','置顶'))
   const recent = []
-  for (const g of groups) section('g'+g.id,g.name,'folder',g)
+  // A paired AI Hub reports the true checkout to Paseo, with the original
+  // workspace as a display hint. Keep the actual workspace ID for requests.
+  const projectGroups = new Set(groups.map(g=>g.id))
+  const linked = new Set(sessions.filter(s=>s.projectGroup && projectGroups.has(s.projectGroup)).map(s=>s.groupId))
+  for (const g of groups) if (!linked.has(g.id)) section('g'+g.id,g.name,'folder',g)
   for (const s of sessions) {
     if (s.archived) continue
     // The store already orders the unique session list by last activity.
     if (recent.length < 7) recent.push(s)
     if (s.pinned) sections.get('pinned').items.push(s)
-    const group = sections.get('g'+s.groupId) || section(s.cwd,folderLabel(s.cwd),'folder')
+    const group = sections.get('g'+s.projectGroup) || sections.get('g'+s.groupId) || section(s.cwd,folderLabel(s.cwd),'folder')
     group.items.push(s)
   }
   // Keep projects visible before their first conversation, including projects
@@ -659,7 +681,13 @@ function renderSessions() {
       const row = el('div','row'+(s.id === current?.id?' active':''))
       row.dataset.id = s.id
       const open = button('',s.title,() => openSession(s.id),true)
-      open.title = [s.title,s.provider,s.cwd,new Date(s.updated*1000).toLocaleString()].join('\n')
+      open.title = [s.title,s.provider,workingDir(s),new Date(s.updated*1000).toLocaleString()].join('\n')
+      if (hasWorktree(s)) {
+        const mark = icon('git')
+        mark.classList.add('worktree')
+        open.append(mark)
+        open.title = t('Git worktree','Git 工作树')+' · '+open.title
+      }
       if (s.forkSeq) open.prepend(icon('fork'))
       const badge=el('i','sessionBadge')
       badge.setAttribute('aria-hidden','true')
@@ -899,6 +927,13 @@ function choose(key, rows, disabled) {
   select.setAttribute('aria-label',word(key))
   select.previousElementSibling.textContent = item[2] || item[1]
   const parent = select.parentElement
+  if (key==='cwd') {
+    const symbol = hasWorktree(current) ? 'git' : 'folder'
+    if (parent.dataset.icon!==symbol) {
+      parent.dataset.icon=symbol
+      parent.querySelector('svg')?.replaceWith(icon(symbol))
+    }
+  }
   parent.classList.toggle('locked',disabled)
   parent.tabIndex = disabled ? -1 : 0
   parent.setAttribute('aria-disabled',String(disabled))
@@ -1652,7 +1687,7 @@ async function openSession(id, restore = null) {
     $('welcome').hidden = true
     current = page.session
     if (restore && current.archived) collapsed.delete('archived')
-    selected = {provider:current.provider,cwd:current.cwd}
+    selected = {provider:current.provider,cwd:workingDir(current)}
     for (const key of ['model','effort','mode']) selected[key] = current[key]
     if (!isRemoteHost() && selected.mode && selected.mode === page.provider?.fullAccessMode) selected.mode = 'full-access'
     patchProvider(page.provider)

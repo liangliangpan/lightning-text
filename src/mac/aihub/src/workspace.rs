@@ -10,6 +10,7 @@ mod scratchpad;
 mod store;
 mod tokens;
 mod turns;
+mod worktree;
 use crate::{post, providers::Providers, publish, team::AgentTask, Res, V};
 pub use memory::HubPrompt;
 use memory::Memory;
@@ -529,6 +530,19 @@ impl Workspace {
         use rusqlite::types::Value as Sql;
         let id = string(o, "id", None, 256)?;
         let original = self.store.session(&id)?;
+        if let Some(path) = o["resetWorktree"].as_str() {
+            if self.turns.contains_key(&id)
+                || original["workingDir"] != path
+                || original["cwd"] == path
+            {
+                return Err(BUSY.into());
+            }
+            let project = original["cwd"].as_str().ok_or(DIRECTORY)?;
+            self.store.move_checkout(&id, project, project, None)?;
+            crate::paseo::bindings_changed(self)?;
+            self.changed();
+            return Ok(json!({}));
+        }
         if o["archived"] == false && original["archived"] == true {
             self.add_directory(original["cwd"].as_str().ok_or(DIRECTORY)?)?;
         }
@@ -694,9 +708,9 @@ impl Workspace {
                 let path = if id.is_empty() {
                     string(o, "cwd", None, 1024)?
                 } else {
-                    string(&self.store.session(&id)?, "cwd", None, 1024)?
+                    string(&self.store.session(&id)?, "workingDir", None, 1024)?
                 };
-                self.validate_directory(&path)?;
+                self.validate_file_root(&path)?;
                 return Ok(json!({"path":path}));
             }
             "group" => {
@@ -744,6 +758,7 @@ impl Workspace {
                     }
                 }
                 let result = self.store.branch(o)?;
+                crate::paseo::bindings_changed(self)?;
                 self.changed();
                 return Ok(result);
             }
@@ -802,6 +817,7 @@ impl Workspace {
                     return Err(BUSY.into());
                 }
                 self.store.run("DELETE FROM sessions WHERE id=?", [&id])?;
+                crate::paseo::bindings_changed(self)?;
                 self.follow_ups.remove(&id);
                 self.providers.close(&id);
                 self.changed()

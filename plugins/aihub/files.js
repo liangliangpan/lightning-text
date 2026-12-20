@@ -3,7 +3,7 @@
 // editor for a local destination. A browser never navigates to a file URL.
 const explorer = (() => {
   let timer, listing = 0, watch, treeRoot
-  const cwd = () => current?.cwd || selected.cwd
+  const cwd = () => workingDir(current) || selected.cwd
   const note = message => el('div','note',message)
   const imageType = /^image\/(?:png|jpe?g|gif|webp|bmp|svg\+xml|avif|x-icon)$/i
   function relative(path) {

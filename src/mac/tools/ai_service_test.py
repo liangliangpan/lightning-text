@@ -53,6 +53,17 @@ def check_prompt(blocks, vision=False):
     return user['text']
 
 
+def workspace_command(prompt, policy):
+    # Exercise the shipped CLI over the real, scoped Unix socket. Never pass a
+    # caller-selected session ID or credentials back to the runner.
+    args = json.loads(prompt[len('test-workspace '):])
+    result = subprocess.run(['aihub', 'workspace', *args, '--json'], capture_output=True,
+                            text=True, timeout=8)
+    return json.dumps(dict(ok=result.returncode == 0, cwd=os.getcwd(), pid=os.getpid(),
+                           hinted=any('aihub workspace ' + op in policy for op in ['bind','reset','status']),
+                           reply=json.loads(result.stdout) if result.stdout else result.stderr.strip()))
+
+
 def fake_codex():
     assert sys.argv[2:] == ['app-server']
     thread = 'thread-1'
@@ -122,6 +133,11 @@ def fake_codex():
                 complete('completed')
                 continue
             prompt = check_prompt(blocks,'codex')
+            if prompt.startswith('test-workspace '):
+                assert 'cwd' not in request['params']
+                notify('item/agentMessage/delta', turnId=turn, itemId='a', delta=workspace_command(prompt,policy))
+                complete('completed')
+                continue
             if prompt in ('compact-stop','compact-error'):
                 notify('item/started',turnId=turn,item=dict(type='contextCompaction',id='auto'))
                 if prompt=='compact-error':
@@ -435,6 +451,10 @@ def fake_acp(agy=False):
                 assert selected['reasoning_effort']=='high'
             check_memory_policy(params['prompt'][0]['text'], harness)
             prompt = check_prompt(params['prompt'],vision)
+            if prompt.startswith('test-workspace '):
+                chunk(workspace_command(prompt,params['prompt'][0]['text']))
+                emit(id=key,result=dict(stopReason='end_turn'))
+                continue
             if prompt=='tool-details':
                 if harness in ('DeepSeek Harness','DSH Desktop'):
                     assert 'brief public progress update' in params['prompt'][0]['text']

@@ -88,6 +88,7 @@ body:has(.splitter.dragging) * {cursor:col-resize!important;user-select:none!imp
 .row {position:relative;border-radius:7px;gap:0;padding-right:27px}
 .age,.userMeta,.replyMeta {color:var(--sub);font-size:var(--caption);font-variant-numeric:tabular-nums}
 .row .age {flex:none}
+#sessions .row svg.worktree {width:13px;height:13px;color:var(--accent);stroke-width:2;opacity:.9}
 .row:not(:hover,:focus-within) .menu {position:absolute;right:27px;pointer-events:none}
 .row:is(:hover,:focus-within) .age {display:none}
 .row button:first-child {padding:6px 4px 6px 29px;font-size:calc(var(--ui) - .5px)}

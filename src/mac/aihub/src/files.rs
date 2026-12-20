@@ -87,8 +87,9 @@ impl Target {
     fn resolve(m: &V) -> Res<Self> {
         let cwd = text(&m["cwd"]);
         let private = with_hub(|ws| {
-            if cwd != ws.default_directory && !ws.directories()?.iter().any(|d| d == cwd) {
-                return Err(DENIED.into());
+            // File reads must not create or re-register the default directory.
+            if cwd != ws.default_directory {
+                ws.validate_file_root(cwd).map_err(|_| DENIED)?;
             }
             Path::new(&ws.profile_dir)
                 .canonicalize()

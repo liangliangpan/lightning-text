@@ -108,8 +108,9 @@ impl Workspace {
         let session = self.store.session(parent)?;
         let cwd = string(&session, "cwd", None, 1024)?;
         self.validate_directory(&cwd)?;
+        self.check_checkout(&session)?;
         if options.get("cwd").is_some()
-            && canonical_directory(&string(options, "cwd", None, 1024)?)? != cwd
+            && canonical_directory(&string(options, "cwd", None, 1024)?)? != session["workingDir"]
         {
             return Err(DENIED.into());
         }
@@ -208,6 +209,8 @@ impl Workspace {
                         prior.map(|_| 1)
                     ],
                 )?;
+                let source = prior.and_then(|s| s["id"].as_str()).unwrap_or(parent);
+                self.store.inherit_checkout(source, &handle.id)?;
                 self.store.run(
                     "INSERT INTO agent_tasks(id,turnSeq,agentId,snapshot,created,conversation)
                      VALUES(?,?,?,?,?,?)",
@@ -439,6 +442,7 @@ impl Workspace {
             self.store.run("DELETE FROM agent_tasks WHERE id=?",[id])?;
             Ok(())
         })?;
+        crate::paseo::bindings_changed(self)?;
         self.changed();
         Ok(json!({"id":id}))
     }

@@ -5,7 +5,6 @@ mod credentials;
 use credentials::{Identity, PairingFile};
 mod projects;
 mod protocol;
-pub(crate) use protocol::host_block;
 use crate::{publish, subscribe, with_hub, Res, V};
 use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -13,6 +12,7 @@ use base64::{
 };
 use channel::Channel;
 use futures_util::{SinkExt, StreamExt};
+pub(crate) use protocol::host_block;
 use qrcode::{Color, QrCode};
 use serde_json::json;
 use std::{
@@ -256,6 +256,13 @@ fn activate(
     REMOTE.with(|s| s.replace(Some(Remote { share, task })));
     let _ = with_hub(|ws| Ok(ws.sync_power()));
     publish(json!({"type":"remote","status":"connecting"}));
+    Ok(())
+}
+pub(crate) fn bindings_changed(ws: &crate::Workspace) -> Res<()> {
+    let active = REMOTE.with(|r| r.borrow().as_ref().map(|r| r.share.clone()));
+    if let Some(s) = active {
+        s.catalog.reload_bindings(ws)?;
+    }
     Ok(())
 }
 // Desktop-only management stays available with phone sharing turned off.

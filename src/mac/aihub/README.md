@@ -82,7 +82,7 @@ It does not bundle a Rust toolchain, Node, Paseo or any model CLI.
   steering, cancellation and chat settings. Retry identifiers for the last 512
   sends and creations are kept only for the life of that share. A new connection
   reloads the timeline with a new epoch. Unsupported RPCs return an error.
-  The adapter does not implement remote shell, file editing, Git writes, worktree management,
+  The adapter does not implement remote shell, file editing, Git writes, worktree creation or removal,
   audio, attachment uploads or Paseo account management.
 
 ## Outbound Paseo connections
@@ -92,6 +92,21 @@ It does not bundle a Rust toolchain, Node, Paseo or any model CLI.
 The editor tags workspace calls with `_host`. The manager checks this against the current selection and routes remote calls to that connection’s adapter. Independent subscriptions keep projects, workspaces, agents, permissions and timeline data in memory. Remote events never enter the local phone server. The editor invalidates pending replies when switching connections. A disconnected host cannot silently submit a prompt locally.
 
 Paseo Agents are conversations. Agent Profiles are reusable roles and only shared in Full Access mode. The local store preserves profile keys, delegation settings and per-chat prompt snapshots. Mobile and desktop messages share the same memory loader on the executing host.
+
+## Per-chat Git worktrees
+
+AI Hub introduces these commands only when opening a harness connection
+for a Git project. The check covers subdirectories and linked checkouts.
+During an active turn, `aihub workspace status` reports the original project
+(`projectDir`), the provider's launch directory (`harnessCwd`) and the current
+file view (`workingDir`). A writable agent can run `aihub workspace bind PATH`
+with a registered checkout root in the same repository. The caller
+must change its own shell directory. The existing provider connection
+and its native thread keep their launch directory on resume.
+`aihub workspace reset` restores the original view and prior workspace.
+Neither action modifies Git or deletes files. A missing or replaced checkout
+blocks reads and new turns until the user clears the binding from the
+idle chat’s menu in local AI Hub.
 
 ## Workspace files and token reports
 

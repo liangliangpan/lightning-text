@@ -4,7 +4,7 @@ import { assertPluginCompatibility } from '@getpaseo/protocol/plugin-requirement
 import { DaemonClient } from '@getpaseo/client/internal/daemon-client';
 import { WebSocketServer } from 'ws';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, statSync, symlinkSync, renameSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
+import { openSync, closeSync, mkdtempSync, mkdirSync, statSync, symlinkSync, renameSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
@@ -1313,6 +1313,174 @@ try {
             const current = await call('remoteStatus');
             assert(current.offer===saved.offer && current.password===saved.password);
             offer=parseConnectionOfferFromUrl(saved.offer);
+            {
+                // Real linked checkout and signed CLI, invoked from a live offline provider.
+                const repo=join(cwd,'source repo'), linked=join(cwd,'任务 worktree');
+                mkdirSync(repo);
+                const git=(...args)=>execFileSync('/usr/bin/git',['-C',repo,
+                    '-c','user.name=Fixture','-c','user.email=test@example.invalid',
+                    '-c','commit.gpgsign=false','-c','core.hooksPath=/dev/null',...args],
+                    {env:{PATH:'/usr/bin:/bin',GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1'}});
+                git('init','-q','-b','main');
+                writeFileSync(join(repo,'marker.md'),'original');
+                git('add','marker.md');
+                git('commit','-qm','initial');
+                git('worktree','add','-qb','feature',linked);
+                writeFileSync(join(linked,'marker.md'),'checkout');
+                mkdirSync(join(linked,'sub'));
+                const savedOffer=parseConnectionOfferFromUrl(saved.offer);
+                let server;
+                async function serveFixture(){
+                    // Stdio mode has no Unix listener for tools. Use the real daemon,
+                    // inheriting a lock FD exactly like the Mac app. Only the SDK connects.
+                    controls.delete(savedOffer.serverId);
+                    const fd=openSync(data,'r');
+                    try {
+                        server=spawn(binary,[data,'--serve'],{cwd:root,stdio:[fd,'ignore','inherit'],
+                            env:{HOME:root,CFFIXED_USER_HOME:root,TMPDIR:root,DSH_HOME:join(root,'.dsh'),
+                                 FIXTURE:fixture,PATH:root+':/usr/bin:/bin'}});
+                    } finally {closeSync(fd)}
+                    await until(()=>controls.get(savedOffer.serverId)?.readyState===1);
+                    const cliPhone=open(saved.password,{},savedOffer);
+                    await cliPhone.connect();
+                    return cliPhone;
+                }
+                const stopServer=async()=>{
+                    if(server && server.exitCode===null && server.signalCode===null){
+                        const stopped=once(server,'exit');
+                        server.kill('SIGTERM');
+                        await stopped;
+                    }
+                };
+                await call('stats',{refresh:true});
+                await until(async()=> (await call('stats')).providers.filter(p=>p.models?.includes('large')).length===4);
+                const stopped=once(helper,'exit');
+                helper.stdin.end();
+                await stopped;
+                try {
+                    const trusted=await serveFixture();
+                    const changes=[];
+                    trusted.subscribeRawMessages(m=>{if(m.type==='workspace_update')changes.push(m.payload)});
+                    await trusted.fetchWorkspaces({timeout,subscribe:{}});
+                    const original=(await trusted.addProject(repo)).project;
+                    const workSource={kind:'directory',path:repo,projectId:original.projectId};
+                    const sourceSpace=(await trusted.createWorkspace({source:workSource,title:'original'})).workspace;
+                    const configForTree={provider:'codex',cwd:repo,workspaceId:sourceSpace.id};
+                    const active=await trusted.createAgent(configForTree);
+                    const untouched=await trusted.createAgent(configForTree);
+                    const runTree=async (phone,id,...args)=>{
+                        await phone.sendAgentMessage(id,'test-workspace '+JSON.stringify(args),{timeout});
+                        await until(async()=> (await phone.fetchAgent(id,{timeout})).agent.status!=='running');
+                        const msg=(await phone.fetchAgentTimeline(id,{timeout})).entries.at(-1).item;
+                        assert(msg?.text?.startsWith('{'),JSON.stringify(msg));
+                        return JSON.parse(msg.text);
+                    };
+                    const plain=join(cwd,'Plain folder');
+                    mkdirSync(plain);
+                    await trusted.addProject(plain);
+                    for(const provider of ['codex','dsh','dsh-desktop','qoder','antigravity']){
+                        const chat=await trusted.createAgent({cwd:plain,provider,...(provider==='codex'?{}:{model:'large'})});
+                        const result=await runTree(trusted,chat.id,'status');
+                        assert.equal(result.hinted,false,provider+' should omit worktree guidance in a plain folder');
+                        await trusted.deleteAgent(chat.id);
+                    }
+                    console.log('Non-Git projects omit worktree instructions across all five harnesses');
+                    mkdirSync(join(repo,'nested'));
+                    for(const folder of [join(repo,'nested'),join(linked,'sub')]){
+                        await trusted.addProject(folder);
+                        const chat=await trusted.createAgent({cwd:folder,provider:'codex'});
+                        assert.equal((await runTree(trusted,chat.id,'status')).hinted,true);
+                        await trusted.deleteAgent(chat.id);
+                    }
+                    console.log('Git hint reaches subfolders of ordinary repositories and linked worktrees');
+                    const readonly=await trusted.createAgent({...configForTree,modeId:'read-only'});
+                    assert.equal((await runTree(trusted,readonly.id,'bind',linked)).ok,false);
+                    for(const provider of ['dsh','dsh-desktop','qoder','antigravity']){
+                        const chat=await trusted.createAgent({...configForTree,provider,model:'large'});
+                        const bound=await runTree(trusted,chat.id,'bind',linked);
+                        assert.equal(bound.hinted,true,provider);
+                        assert.equal(bound.reply.workingDir,linked,provider+JSON.stringify(bound));
+                        const reset=await runTree(trusted,chat.id,'reset');
+                        assert.equal(reset.pid,bound.pid);
+                        assert.equal(reset.reply.workingDir,repo);
+                        await trusted.deleteAgent(chat.id);
+                    }
+                    console.log('ACP worktree binding on four harness fixtures and read-only guards passed');
+                    const firstStatus=await runTree(trusted,active.id,'status');
+                    assert.equal(firstStatus.hinted,true);
+                    assert.deepEqual(firstStatus.reply,{projectDir:repo,workingDir:repo,harnessCwd:repo,bound:false});
+                    for(const invalid of [other,join(linked,'sub'),join(linked,'missing'),cwd]){
+                        assert.equal((await runTree(trusted,active.id,'bind',invalid)).ok,false);
+                    }
+                    for(const args of [['bind',linked],['bind',linked],['status']]){
+                        const result=await runTree(trusted,active.id,...args);
+                        assert(result.ok,JSON.stringify(result));
+                        assert.equal(result.pid,firstStatus.pid);
+                        assert.equal(result.cwd,repo);
+                        assert.deepEqual(result.reply,{projectDir:repo,workingDir:linked,harnessCwd:repo,bound:true});
+                    }
+                    const moved=(await trusted.fetchAgent(active.id,{timeout})).agent;
+                    assert.equal(moved.cwd,linked);
+                    assert.notEqual(moved.workspaceId,sourceSpace.id);
+                    assert.equal((await trusted.fetchAgent(untouched.id,{timeout})).agent.workspaceId,sourceSpace.id);
+                    const treeSpace=await trusted.fetchWorkspace(moved.workspaceId,{timeout});
+                    await until(()=>changes.some(m=>m.kind==='upsert' && m.workspace.id===treeSpace.id &&
+                        m.workspace.workspaceDirectory===linked && m.workspace.projectRootPath===repo));
+                    assert.equal(treeSpace.projectId,original.projectId);
+                    assert.equal(treeSpace.projectRootPath,repo);
+                    assert.equal(treeSpace.workspaceKind,'worktree');
+                    assert.equal(treeSpace.workspaceDirectory,linked);
+                    assert((await trusted.fetchAgents({filter:{workspaceId:treeSpace.id},timeout})).entries
+                        .some(e=>e.agent.id===active.id && e.project.checkout.cwd===linked && !e.project.checkout.isPaseoOwnedWorktree));
+                    assert((await trusted.listDirectory(linked,'.')).entries.some(e=>e.name==='marker.md'));
+                    assert.equal(Buffer.from((await trusted.readFile(linked,'marker.md')).bytes).toString(),'checkout');
+                    assert.equal((await trusted.getCheckoutStatus(linked)).currentBranch,'feature');
+                    assert.deepEqual((await trusted.getCheckoutDiff(linked,{mode:'uncommitted'})).files.map(f=>f.path),['marker.md']);
+                    assert.equal((await trusted.getCheckoutStatus(repo)).isDirty,false);
+                    const secondChat=await trusted.createAgent({provider:'codex',cwd:linked,workspaceId:treeSpace.id});
+                    assert.equal((await runTree(trusted,secondChat.id,'status')).cwd,linked);
+                    await trusted.deleteAgent(secondChat.id);
+                    assert.equal((await runTree(trusted,active.id,'reset')).reply.workingDir,repo);
+                    assert.equal((await trusted.fetchAgent(active.id,{timeout})).agent.workspaceId,sourceSpace.id);
+                    await until(()=>changes.some(m=>m.kind==='remove' && m.id===treeSpace.id));
+                    assert(!(await trusted.fetchWorkspaces({timeout})).entries.some(w=>w.id===treeSpace.id));
+                    await assert.rejects(trusted.readFile(linked,'marker.md'),/AI_FILE_ACCESS/);
+                    assert((await runTree(trusted,active.id,'bind',linked)).ok);
+                    const savedWorkspace=(await trusted.fetchAgent(active.id,{timeout})).agent.workspaceId;
+                    assert.equal(readFileSync(join(repo,'marker.md'),'utf8'),'original');
+                    console.log('Worktree CLI, warm process, isolation, mobile workspace, Files, Changes and reset passed');
+                    await trusted.close();
+                    await stopServer();
+                    helper=launch();
+                    await ready();
+                    const stateBound=await stateOf(active.id);
+                    assert.equal(stateBound.cwd,repo);
+                    assert.equal(stateBound.workingDir,linked);
+                    assert.equal((await call('directory',{id:active.id})).path,linked);
+                    assert.equal((await call('directory',{id:untouched.id})).path,repo);
+                    renameSync(linked,linked+'.old');
+                    mkdirSync(linked);
+                    await assert.rejects(call('directory',{id:active.id}), /AI_WORKTREE_MISSING/);
+                    await assert.rejects(call('fileList',{cwd:linked,path:'.'}), /AI_FILE_ACCESS/);
+                    rmSync(linked,{recursive:true});
+                    renameSync(linked+'.old',linked);
+                    assert(!(await call('state')).directories.includes(linked));
+                    const ended=once(helper,'exit');
+                    helper.stdin.end();
+                    await ended;
+                    const reconnected=await serveFixture();
+                    assert.equal((await reconnected.fetchAgent(active.id,{timeout})).agent.workspaceId,savedWorkspace);
+                    assert.equal((await runTree(reconnected,active.id,'status')).reply.workingDir,linked);
+                    assert((await runTree(reconnected,active.id,'reset')).ok);
+                    assert.equal((await reconnected.fetchAgent(active.id,{timeout})).agent.workspaceId,sourceSpace.id);
+                    console.log('Worktree persists across helper restart and native thread resume passed');
+                    await reconnected.close();
+                } finally {
+                    await stopServer();
+                    if(helper.exitCode!==null) helper=launch();
+                    await ready();
+                }
+            }
             const reconnected=open(saved.password);
             await reconnected.connect();
             await reconnected.ping({timeoutMs:timeout});

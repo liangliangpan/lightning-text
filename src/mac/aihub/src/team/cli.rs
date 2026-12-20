@@ -10,6 +10,7 @@ use std::{
 use uuid::Uuid;
 
 const USAGE: &str = r#"aihub ask QUESTION [CHOICE ...] [--json] (active DeepSeek Harness or DSH Desktop only)
+aihub workspace status | bind PATH | reset
 aihub agents | tasks | status ID | wait ID | result ID | cancel ID
 aihub run NAME QUERY [--async] [--timeout SECONDS] [--cwd DIR]
 aihub run --temp t1 QUERY [--title TITLE]
@@ -72,6 +73,17 @@ fn parse(args: &[String], input: impl Read) -> Res<V> {
         }
     }
     match op {
+        "workspace" if options.as_object().is_some_and(|o| o.len() == 1) => {
+            match rest.as_slice() {
+                [op] if matches!(op.as_str(), "status" | "reset") => {}
+                [op, path] if op == "bind" && !path.is_empty() => {
+                    let path = env::current_dir().map_err(|_| USAGE)?.join(path);
+                    options["path"] = json!(path.to_str().ok_or(USAGE)?);
+                }
+                _ => return Err(USAGE.into()),
+            }
+            options["action"] = json!(rest[0]);
+        }
         "ask" => {
             if rest.is_empty() || rest.len() > 21 || options.as_object().ok_or(USAGE)?.len() != 1 {
                 return Err(USAGE.into());

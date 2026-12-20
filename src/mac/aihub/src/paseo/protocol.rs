@@ -421,17 +421,35 @@ impl<'a> Session<'a> {
                 w["id"] = space.id.into();
                 w["title"] = json!(custom);
                 w["name"] = custom.unwrap_or(space.title).into();
-                w["workspaceKind"] = "directory".into();
-                w["workspaceDirectory"] = json!(p.path);
+                if let Some(dir) = space.worktree {
+                    w["projectKind"] = "git".into();
+                    w["workspaceKind"] = "worktree".into();
+                    w["workspaceDirectory"] = dir.into();
+                } else {
+                    w["workspaceKind"] = "directory".into();
+                    w["workspaceDirectory"] = json!(p.path);
+                }
                 Some(w)
             })
             .collect()
     }
     fn placement(&self, agent: &V) -> V {
-        self.s
+        let Some(p) = self
+            .s
             .catalog
-            .registered(text(&agent["cwd"]))
-            .map_or(V::Null, |p| p.placement())
+            .checkout_project(text(&agent["cwd"]), &agent["workspaceId"])
+        else {
+            return V::Null;
+        };
+        let mut placement = p.placement();
+        if agent["cwd"] != p.path {
+            let checkout = &mut placement["checkout"];
+            checkout["cwd"] = agent["cwd"].clone();
+            checkout["worktreeRoot"] = agent["cwd"].clone();
+            checkout["mainRepoRoot"] = p.path.into();
+            checkout["isGit"] = true.into();
+        }
+        placement
     }
     fn allow_mode(&self, mode: &str) -> bool {
         self.s.full
@@ -531,7 +549,7 @@ impl<'a> Session<'a> {
             _ => "idle",
         };
         let time = date(&row["updated"]);
-        let mut snapshot = json!({"id":row["id"],"provider":row["provider"],"cwd":row["cwd"],"workspaceId":self.s.catalog.registered(text(&row["cwd"])).map(|p|self.s.catalog.space_for(&p,text(&row["id"]))),
+        let mut snapshot = json!({"id":row["id"],"provider":row["provider"],"cwd":row.get("workingDir").unwrap_or(&row["cwd"]),"workspaceId":self.s.catalog.registered(text(&row["cwd"])).map(|p|self.s.catalog.space_for(&p,text(&row["id"]))),
             "model":row["model"],"thinkingOptionId":row["effort"],"createdAt":time,"updatedAt":time,
             "lastUserMessageAt":time,"archivedAt":if row["archived"]==true {Some(date(&row["archivedAt"]))} else {None},"status":status,"title":row["title"],
             "capabilities":{"supportsStreaming":true,"supportsSessionPersistence":true,"supportsDynamicModes":true,
@@ -539,6 +557,12 @@ impl<'a> Session<'a> {
             "requiresAttention":row["unread"].as_i64().unwrap_or(0)>0,"currentModeId":row["mode"],"availableModes":mode,"pendingPermissions":pending,"persistence":null});
         if !text(&row["team"]).is_empty() {
             snapshot["labels"] = json!({"lightningtext.team":"true"});
+        }
+        if row["workingDir"].is_string() && row["workingDir"] != row["cwd"] {
+            if let Some(p) = self.s.catalog.registered(text(&row["cwd"])) {
+                snapshot["labels"]["lightningtext.projectWorkspace"] =
+                    json!(row["priorWorkspace"].as_str().unwrap_or(&p.home));
+            }
         }
         if matches!(text(&row["status"]), "queued" | "interrupted") {
             snapshot["labels"]["lightningtext.status"] = row["status"].clone();
@@ -578,7 +602,7 @@ impl<'a> Session<'a> {
         } else {
             "updated DESC, id DESC"
         };
-        let sql=format!("SELECT id,provider,cwd,title,updated,status,mode,model,effort,team,unread,archived,archivedAt,used,size FROM sessions WHERE cwd IN ({placeholders}) AND parentId IS NULL{scope} ORDER BY {order}");
+        let sql=format!("SELECT id,provider,cwd,workingDir,priorWorkspace,title,updated,status,mode,model,effort,team,unread,archived,archivedAt,used,size FROM chat_paths WHERE cwd IN ({placeholders}) AND parentId IS NULL{scope} ORDER BY {order}");
         let sessions = ws.store.run(
             &sql,
             rusqlite::params_from_iter(projects.iter().map(|p| &p.path)),
@@ -973,8 +997,12 @@ impl<'a> Session<'a> {
                     all.retain(|a| a["workspaceId"] == id)
                 }
                 if let Some(path) = m["filter"]["cwd"].as_str() {
-                    let p = self.s.catalog.find(path).ok_or(DENY)?;
-                    all.retain(|a| a["cwd"] == p.path)
+                    if let Some(p) = self.s.catalog.find(path) {
+                        all.retain(|a| a["cwd"] == p.path)
+                    } else {
+                        ws.validate_file_root(path).map_err(|_| DENY)?;
+                        all.retain(|a| a["cwd"] == path)
+                    }
                 }
                 let history = kind == "fetch_agent_history_request";
                 let subscription = sub();
@@ -1274,7 +1302,15 @@ impl<'a> Session<'a> {
     }
     fn create(&self, ws: &mut Workspace, m: &V) -> Res<V> {
         let c = &m["config"];
-        let project = self.s.catalog.registered(text(&c["cwd"])).ok_or(DENY)?;
+        let path = text(&c["cwd"]);
+        let project = self
+            .s
+            .catalog
+            .checkout_project(path, &m["workspaceId"])
+            .ok_or(DENY)?;
+        if path != project.path {
+            ws.validate_file_root(path).map_err(|_| DENY)?;
+        }
         ws.validate_directory(&project.path).map_err(|_| DENY)?;
         let space = self.s.catalog.check_space(&project, &m["workspaceId"])?;
         if m["worktree"].is_object() || !array(&m["attachments"]).is_empty() {

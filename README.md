@@ -196,6 +196,8 @@ Open **Harness preferences** and click the chart beside a harness for diagnostic
 
 Chat search starts hidden. Click the magnifying glass beside **New group** or press **⌘F** to focus the search box. Click the highlighted button again or press **Esc** in the box to clear the filter and show all chats.
 
+**Git worktrees.** Ask your agent to create a worktree and bind the chat to it. The agent runs `aihub workspace bind /absolute/path/to/checkout` inside the active chat. The chat stays in its original group and a branch icon marks it in the list. Hover over the title to see the path. Files and Changes follow the checkout on Mac and Paseo. The agent must still run commands in the intended directory. Use **Return to project directory** in the idle chat’s menu to clear the binding without deleting the worktree.
+
 Hover over a workspace heading and click **+** to start a chat in that folder. A chat started from a named group stays in that group. Expand **Recent** below the workspaces to see the seven most recently active unarchived chats, newest first. Drag the right edge of the chat list or the left edge of the preview to resize them independently. Double-click a divider to reset its width. Use Tab and the arrow keys for keyboard adjustments.
 
 In **Usage & quota**, each harness shows remaining percentages and progress bars next to its name. Hover or focus the row to see CPU usage, resident memory, used and remaining percentages, and local reset times when reported.

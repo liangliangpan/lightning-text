@@ -37,6 +37,39 @@ const EXPIRED: &str = "AI_PERMISSION_EXPIRED";
 fn s(v: &V) -> &str {
     v.as_str().unwrap_or("")
 }
+// A prompt hint only. Check once when opening a provider, without spawning
+// Git or probing every chat in the sidebar. Binding still verifies with Git.
+fn git_project(project: &str) -> bool {
+    use std::{fs, io::Read, os::unix::fs::OpenOptionsExt};
+    if !Path::new(project).is_absolute() {
+        return false;
+    }
+    for root in Path::new(project).ancestors() {
+        let dot = root.join(".git");
+        let Ok(meta) = fs::symlink_metadata(&dot) else {
+            continue;
+        };
+        if meta.is_dir() {
+            return dot.join("HEAD").is_file() && dot.join("objects").is_dir();
+        }
+        // Linked checkouts and submodules use a gitfile, possibly relative.
+        if !meta.is_file() || meta.len() > 4096 {
+            return false;
+        }
+        let mut contents = String::new();
+        let read = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(dot)
+            .and_then(|f| f.take(4097).read_to_string(&mut contents));
+        return read.is_ok()
+            && contents.strip_prefix("gitdir: ").is_some_and(|dir| {
+                let dir = dir.trim_end_matches(['\r', '\n']);
+                !dir.is_empty() && root.join(dir).join("HEAD").is_file()
+            });
+    }
+    false
+}
 fn arr(v: &V) -> &[V] {
     v.as_array().map_or(&[], Vec::as_slice)
 }
@@ -278,6 +311,18 @@ impl Providers {
     }
     fn client(&self, id: &str) -> Option<ClientRef> {
         self.0.clients.borrow().get(id).cloned()
+    }
+    pub fn workspace_caller(&self, grant: &str, write: bool) -> Option<String> {
+        self.0.clients.borrow().values().find_map(|rc| {
+            let c = rc.borrow();
+            (c.busy
+                && !c.cancelled
+                && c.launch.workspace_grant.as_deref() == Some(grant)
+                && (!write
+                    || (c.session["childAccess"] != "read-only"
+                        && c.session["mode"] != "read-only")))
+                .then(|| c.id.clone())
+        })
     }
     pub fn parent(&self, grant: &str) -> Option<String> {
         if grant.is_empty() {
@@ -739,6 +784,12 @@ impl Providers {
                 h.name()
             ));
         }
+        // Explain the CLI once at connection setup, never inject checkout
+        // reminders, absolute paths or credentials into individual messages.
+        let mut prompt = prompt;
+        if git_project(s(&session["projectDir"])) {
+            prompt.instructions.push_str("\nWhen creating or switching Git worktrees for this task, run `aihub workspace bind <absolute-path>` to update this chat's file view. Use `aihub workspace status` to inspect the binding and `aihub workspace reset` when returning to the project. Binding does not change your shell directory.");
+        }
         let rc = Client::open(self, h, &session, model, Some(&prompt.instructions), false)?;
         self.0
             .clients
@@ -843,6 +894,7 @@ struct Launch {
     full: bool,
     grant: Option<String>,
     input_grant: Option<String>,
+    workspace_grant: Option<String>,
     tracking: WeakClient,
 }
 struct Permission {

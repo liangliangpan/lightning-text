@@ -83,6 +83,7 @@ impl Project {
 #[derive(Clone)]
 pub(super) struct Space {
     pub project: String,
+    pub worktree: Option<String>,
     pub id: String,
     pub title: String,
 }
@@ -128,31 +129,42 @@ impl Catalog {
                 let stamp = row["pinnedAt"].as_str().ok_or(INVALID)?;
                 r.pins.insert(key.into(), stamp.into());
             }
-            for row in ws.store.run(
-                "SELECT id,cwd,title,receipt FROM paseo_spaces ORDER BY rowid",
-                [],
-            )? {
-                let sid = row["id"].as_str().ok_or(INVALID)?.to_owned();
-                if let Some(receipt) = row["receipt"].as_str() {
-                    r.receipts.insert(receipt.to_owned(), sid.clone());
-                }
-                r.spaces.push(Space {
-                    id: sid,
-                    project: key("prj", row["cwd"].as_str().ok_or(INVALID)?),
-                    title: row["title"].as_str().ok_or(INVALID)?.to_owned(),
-                });
-            }
-            for row in ws
-                .store
-                .run("SELECT sessionId,workspaceId FROM paseo_bindings", [])?
-            {
-                r.bindings.insert(
-                    row["sessionId"].as_str().ok_or(INVALID)?.into(),
-                    row["workspaceId"].as_str().ok_or(INVALID)?.into(),
-                );
-            }
         }
+        catalog.reload_bindings(ws)?;
         Ok(catalog)
+    }
+    pub fn reload_bindings(&self, ws: &Workspace) -> Res<()> {
+        let mut r = self.registry.borrow_mut();
+        r.spaces.clear();
+        r.bindings.clear();
+        r.receipts.clear();
+        for row in ws.store.run(
+            "SELECT id,cwd,title,receipt,worktree FROM paseo_spaces w WHERE worktree IS NULL OR EXISTS(
+                SELECT 1 FROM paseo_bindings b JOIN sessions s ON s.id=b.sessionId WHERE b.workspaceId=w.id AND s.parentId IS NULL)
+                ORDER BY rowid",
+            [],
+        )? {
+            let sid = row["id"].as_str().ok_or(INVALID)?.to_owned();
+            if let Some(receipt) = row["receipt"].as_str() {
+                r.receipts.insert(receipt.to_owned(), sid.clone());
+            }
+            r.spaces.push(Space {
+                id: sid,
+                worktree: row["worktree"].as_str().map(str::to_owned),
+                project: key("prj", row["cwd"].as_str().ok_or(INVALID)?),
+                title: row["title"].as_str().ok_or(INVALID)?.to_owned(),
+            });
+        }
+        for row in ws
+            .store
+            .run("SELECT sessionId,workspaceId FROM paseo_bindings", [])?
+        {
+            r.bindings.insert(
+                row["sessionId"].as_str().ok_or(INVALID)?.into(),
+                row["workspaceId"].as_str().ok_or(INVALID)?.into(),
+            );
+        }
+        Ok(())
     }
     pub fn refresh(&self, ws: &Workspace) -> Res<()> {
         let all = ws.directories()?;
@@ -188,6 +200,18 @@ impl Catalog {
             return Err(INVALID.into());
         }
         canonical_directory(&path).map_err(|_| INVALID.into())
+    }
+    pub fn checkout_project(&self, path: &str, space: &V) -> Option<Project> {
+        if let Some(id) = space.as_str() {
+            let r = self.registry.borrow();
+            if let Some(s) = r.spaces.iter().find(|s| s.id == id && s.worktree.is_some()) {
+                if s.worktree.as_deref() != Some(path) {
+                    return None;
+                }
+                return r.projects.iter().find(|p| p.id == s.project).cloned();
+            }
+        }
+        self.registered(path)
     }
     pub fn registered(&self, path: &str) -> Option<Project> {
         self.registry
@@ -359,6 +383,7 @@ impl Catalog {
             .iter()
             .map(|p| Space {
                 project: p.id.clone(),
+                worktree: None,
                 id: p.home.clone(),
                 title: p.name.clone(),
             })
@@ -449,10 +474,17 @@ impl Catalog {
     }
     pub fn bind(&self, ws: &Workspace, p: &Project, session: &str, space: &str) -> Res<()> {
         if space != p.home {
-            ws.store.run(
-                "INSERT INTO paseo_bindings(sessionId,workspaceId) VALUES(?,?)",
-                params![session, space],
-            )?;
+            ws.store.transaction(|| {
+                ws.store.run(
+                    "INSERT INTO paseo_bindings(sessionId,workspaceId) VALUES(?,?)",
+                    params![session, space],
+                )?;
+                ws.store.run(
+                    "UPDATE sessions SET launchDir=(SELECT worktree FROM paseo_spaces WHERE id=?) WHERE id=?",
+                    params![space, session],
+                )?;
+                Ok(())
+            })?;
             self.registry
                 .borrow_mut()
                 .bindings
@@ -513,6 +545,7 @@ impl Catalog {
         let title = Self::parse_title(&m["title"])?;
         let space = Space {
             id: key("wks", &id()),
+            worktree: None,
             project: p.id.clone(),
             title: format!("{} · {count}", p.name),
         };

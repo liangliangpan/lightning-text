@@ -204,7 +204,25 @@ enum AIWorkspaceTest {
                     else:
                         assert not images
                     import time, os, pathlib
-                    if user['text']=='temporary-lead':
+                    if user['text'] in ('bind-test','reset-test'):
+                        import subprocess
+                        root=pathlib.Path.cwd()
+                        assert root.name=='other project'
+                        assert ('aihub workspace bind' in context['text']) == (user['text']=='bind-test')
+                        checkout=root.parent/'worktree-ui'
+                        if user['text']=='bind-test':
+                            def git(*args):
+                                subprocess.run(['/usr/bin/git','-c','user.name=Fixture','-c','user.email=test@example.invalid',
+                                    '-c','core.hooksPath=/dev/null',*args],check=True,env={'PATH':'/usr/bin:/bin',
+                                    'GIT_CONFIG_GLOBAL':'/dev/null','GIT_CONFIG_NOSYSTEM':'1'})
+                            git('worktree','add','-qb','feature',str(checkout))
+                            (checkout/'only-here.md').write_text('# Worktree test')
+                            args=['bind',str(checkout)]
+                        else:
+                            args=['reset']
+                        result=json.loads(subprocess.check_output(['aihub','workspace',*args]))
+                        assert result['harnessCwd']==str(root) and result['bound']==(args[0]=='bind')
+                    elif user['text']=='temporary-lead':
                         import subprocess
                         assert 'aihub run NAME' not in context['text'] and 'aihub run --temp' in context['text']
                         def invoke(*args,text=None,success=True):
@@ -2302,6 +2320,33 @@ enum AIWorkspaceTest {
             expect("$('dialog').open && $('prompt').value==='unsent'", "ask before replacing a new chat")
             js("$('accept').click()")
             expect("!$('dialog').open && !current && !draftTitle && $('title').textContent===word('start') && $('prompt').value==='No title'", "explicit replacement resets prior title without appending")
+            js("""
+              window.wtFolder=directories.find(dir=>dir.endsWith('/other project'))
+              collapsed.delete(wtFolder)
+              collapsed.delete('recent')
+              api('create',{provider:'dsh',cwd:wtFolder,mode:'full-access',title:'Worktree test'})
+                .then(async s=>{window.wtID=s.id;await api('update',{id:s.id,pinned:true});await openSession(s.id);explorer.show()}).catch(report)
+              void 0
+            """)
+            expect("window.wtID && current?.id===wtID && !$('fileTree').hidden && !loading","open project file tree for worktree test")
+            js("api('send',{id:wtID,text:'bind-test'}).catch(report);void 0")
+            expect("""
+              current?.cwd===wtFolder && current.workingDir.endsWith('/worktree-ui') &&
+              !busy(current) && $('cwd').value===current.workingDir && $('cwd').parentElement.dataset.icon==='git' &&
+              ['#sessions > .active','#sessions .pinned .active','#sessions .recent .active'].every(s=>{
+                const row=document.querySelector(s)
+                return row?.querySelector('.worktree')?.getBoundingClientRect().width>0 &&
+                  row.querySelector('.sessionBadge') && row.querySelector('button').title.includes(current.workingDir)
+              }) && !$('fileTree').hidden && $('fileRows').querySelector('[data-path="only-here.md"]') &&
+              !directories.includes(current.workingDir)
+            ""","bind via ACP CLI and refresh file tree, project and pinned worktree icons")
+            screenshot("-worktree")
+            js("api('send',{id:wtID,text:'reset-test'}).catch(report);void 0")
+            expect("""
+              current?.workingDir===wtFolder && !busy(current) && $('cwd').value===wtFolder &&
+              !document.querySelector('#sessions .worktree') && $('cwd').parentElement.dataset.icon==='folder' &&
+              !$('fileRows').querySelector('[data-path="only-here.md"]')
+            ""","reset checkout restores folder, file tree and all badges")
             try library.update(ai) { $0.enabled = false }
             check(AIWorkspace.activity == nil && oldPage?.webView == nil, "deactivation")
             let disabled = MainWindowController(pasteboard: .withUniqueName())

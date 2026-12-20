@@ -244,7 +244,12 @@ impl Entry {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
-        for key in ["AIHUB_HOME", "AIHUB_INPUT", "AIHUB_GRANT"] {
+        for key in [
+            "AIHUB_HOME",
+            "AIHUB_INPUT",
+            "AIHUB_GRANT",
+            "AIHUB_WORKSPACE",
+        ] {
             cmd.env_remove(key);
         }
         if self.electron {
@@ -340,7 +345,8 @@ impl Transport {
             let tag = json!(&launch.collab);
             cmd.arg("-c").arg(format!(r#"mcp_servers.lightningtext_aihub={{command={path},args=["--codex-tools",{tag}],env_vars=["AIHUB_HOME","AIHUB_GRANT"],tool_timeout_sec=7205}}"#));
         }
-        if launch.grant.is_some() || launch.input_grant.is_some() {
+        if let Some(workspace) = &launch.workspace_grant {
+            cmd.env("AIHUB_WORKSPACE", workspace);
             let env_paths = std::iter::once(dir).chain(paths().iter().map(PathBuf::as_path));
             cmd.env(
                 "PATH",

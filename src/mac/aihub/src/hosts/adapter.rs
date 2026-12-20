@@ -180,7 +180,8 @@ impl Cache {
             None => old["unread"].as_u64().unwrap_or(0),
         };
         let session = json!({"id":id,"title":a["title"].as_str().unwrap_or(text(&a["provider"])),
-            "provider":a["provider"],"cwd":a["cwd"],"groupId":text(&a["workspaceId"]),
+            "provider":a["provider"],"cwd":a["cwd"],"workingDir":a["cwd"],"groupId":text(&a["workspaceId"]),
+            "projectGroup":a["labels"]["lightningtext.projectWorkspace"].as_str(),
             "model":text(&a["model"]),"mode":text(&a["currentModeId"]),"effort":text(&a["thinkingOptionId"]),
             "updated":timestamp(&a["updatedAt"]),"status":status,"archived":a["archivedAt"].is_string(),
             "unread":unread,"pinned":old["pinned"]==true,"teamed":a["labels"]["lightningtext.team"]=="true",
@@ -200,8 +201,10 @@ impl Cache {
             .as_str()
             .unwrap_or(text(&w["projectRootPath"]));
         let name = w["name"].as_str().or(w["title"].as_str()).unwrap_or(cwd);
-        self.groups
-            .insert(id.into(), json!({"id":id,"name":name,"cwd":cwd}));
+        self.groups.insert(
+            id.into(),
+            json!({"id":id,"name":name,"cwd":cwd,"worktree":w["workspaceKind"]=="worktree"}),
+        );
     }
     fn remove(&mut self, id: &str) {
         self.sessions.remove(id);
