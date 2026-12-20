@@ -266,7 +266,8 @@ final class AIWorkspace {
             switch action {
             case "movePin", "harnessSettings", "schedule", "state", "stats", "create", "history", "markRead", "send", "cancel", "approve", "answer",
                  "update", "delete", "addDirectory", "workspaceArchives", "restoreWorkspace", "agentList", "agentSave", "agentDelete",
-                 "copy", "insert", "export", "openWebLink": break
+                 "copy", "insert", "export", "openWebLink", "tokenUsage",
+                 "fileList", "fileSearch", "fileRead", "fileWatch", "fileUnwatch", "fileSave": break
             default: reply(nil, "AI_HOST_UNSUPPORTED"); return
             }
         }
@@ -288,7 +289,7 @@ final class AIWorkspace {
                 }
                 result(value, error)
             }
-        case "memoryTree", "readMemory":
+        case "fileList", "fileSearch", "fileRead", "fileWatch", "fileUnwatch", "memoryTree", "readMemory":
             request(action, fields, completion: result)
         case "openMemory":
             request("memoryFile", fields) { [weak host, weak editor] value, error in
@@ -312,6 +313,32 @@ final class AIWorkspace {
             if options["preview"] as? Bool == true { tab.previewMode = .full }
             reply("{}", nil)
             host.insertTab(tab, at: host.tabs.count, replacePlaceholder: false)
+        case "fileSave":
+            guard host.activeWebEditor === editor, let path = options["path"] as? String else {
+                result(nil, "PERMISSION_DENIED"); return
+            }
+            // Re-read through the selected Host. Never accept a destination path from a peer.
+            request("fileRead", fields) { [weak editor] value, error in
+                guard let file = value?["file"] as? Object,
+                      let content = file["content"] as? String, let size = file["size"] as? Int,
+                      (0...(4 << 20)).contains(size) else { result(nil, error ?? "AI_FILE_LIMIT"); return }
+                if let expected = options["revision"] as? String, expected != file["revision"] as? String {
+                    result(nil, "AI_FILE_CHANGED"); return
+                }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let bytes: Data?
+                    switch file["encoding"] as? String {
+                    case "utf-8": bytes = Data(content.utf8)
+                    case "base64": bytes = Data(base64Encoded: content)
+                    default: bytes = nil
+                    }
+                    DispatchQueue.main.async {
+                        guard let bytes, bytes.count == size else { result(nil, "AI_FILE_CHANGED"); return }
+                        guard let editor, host.activeWebEditor === editor else { result(nil, "CANCELLED"); return }
+                        self.panel("export", "", (path as NSString).lastPathComponent, host, editor, result, bytes: bytes)
+                    }
+                }
+            }
         case "pickDirectory", "pickAttachments", "export":
             panel(action, text, options["filename"] as? String ?? "", host, editor, result)
         case "openWebLink":
@@ -435,7 +462,7 @@ final class AIWorkspace {
     }
 
     private func panel(_ action: String, _ text: String, _ suggestedName: String, _ host: MainWindowController,
-                       _ editor: WebEditorView, _ result: @escaping (Object?, String?) -> Void) {
+                       _ editor: WebEditorView, _ result: @escaping (Object?, String?) -> Void, bytes: Data? = nil) {
         guard let window = editor.window, window.attachedSheet == nil else { result(nil, "BUSY"); return }
         var exportName = ""
         if action == "export" {
@@ -443,7 +470,7 @@ final class AIWorkspace {
             let control = name.unicodeScalars.contains { $0.value < 32 || $0.value == 127 }
             let safe = !name.isEmpty && name.count <= 80 && !name.contains("/") && !name.contains("\\")
                 && !name.contains(":") && !control
-            exportName = safe ? name : "Conversation.md"
+            exportName = safe && name != "." && name != ".." ? name : (bytes == nil ? "Conversation.md" : "Download")
         }
         let directory = host.projectRoot ?? host.aiSource?.url?.deletingLastPathComponent()
         let complete: ([URL]) -> Void = { [weak editor] urls in
@@ -458,7 +485,7 @@ final class AIWorkspace {
                 guard !host.tabs.contains(where: { $0.document.url?.standardizedFileURL == url.standardizedFileURL })
                 else { result(nil, "DOCUMENT_CONFLICT"); return }
                 DispatchQueue.global().async {
-                    let ok = (try? Data(text.utf8).write(to: url, options: .atomic)) != nil
+                    let ok = (try? (bytes ?? Data(text.utf8)).write(to: url, options: .atomic)) != nil
                     DispatchQueue.main.async { result(ok ? ["path": url.path] : nil, ok ? nil : "WRITE_FAILED") }
                 }
             }

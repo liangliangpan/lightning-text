@@ -1,4 +1,4 @@
-//! Local-only token ledger queries. Aggregates run on demand and use the single
+//! Host-local token ledger queries. Aggregates run on demand and use the single
 //! `token_usage_at` index; no background work is scheduled and session deletion
 //! never removes history.
 use super::*;
@@ -139,6 +139,17 @@ impl Workspace {
     }
 
     pub(super) fn token_usage(&self, o: &V) -> Res<V> {
+        self.token_report(o, None)
+    }
+
+    pub(crate) fn token_report(&self, o: &V, scope: Option<String>) -> Res<V> {
+        // Restricted clients get only the sessions visible to that grant.
+        // Apply the predicate before grouping, including prior periods.
+        let scope_sql = if scope.is_some() {
+            " AND t.session_id IN (SELECT value FROM json_each(?))"
+        } else {
+            ""
+        };
         let range = string(o, "range", Some("7d"), 16)?;
         if !matches!(range.as_str(), "today" | "7d" | "30d" | "all") {
             return Err(INVALID.into());
@@ -147,7 +158,8 @@ impl Workspace {
         let bounds = self
             .store
             .run(
-                "SELECT CAST(strftime('%s','now','localtime','start of day','utc') AS REAL) AS today,
+                "SELECT date('now','localtime') AS hostDay,
+                        CAST(strftime('%s','now','localtime','start of day','utc') AS REAL) AS today,
                         CAST(strftime('%s','now','localtime','start of day','+1 day','utc') AS REAL) AS tomorrow,
                         CAST(strftime('%s','now','localtime','start of day','-1 day','utc') AS REAL) AS yesterday,
                         CAST(strftime('%s','now','localtime','start of day','-6 days','utc') AS REAL) AS week,
@@ -159,14 +171,17 @@ impl Workspace {
             .into_iter()
             .next()
             .ok_or_else(|| INVALID.to_owned())?;
-        let bound = |key: &str| -> Res<f64> {
-            bounds[key]
-                .as_f64()
-                .ok_or_else(|| INVALID.to_owned())
-        };
+        let bound =
+            |key: &str| -> Res<f64> { bounds[key].as_f64().ok_or_else(|| INVALID.to_owned()) };
         let (today, tomorrow) = (bound("today")?, bound("tomorrow")?);
         let (start, end, prev, bucket, days) = match range.as_str() {
-            "today" => (today, tomorrow, Some((bound("yesterday")?, today)), "hour", 1i64),
+            "today" => (
+                today,
+                tomorrow,
+                Some((bound("yesterday")?, today)),
+                "hour",
+                1i64,
+            ),
             "7d" => (
                 bound("week")?,
                 tomorrow,
@@ -201,8 +216,11 @@ impl Workspace {
         } else {
             ""
         };
-        let args = |extra: Option<&str>| -> Vec<Sql> {
+        let args = |start: f64, end: f64, extra: Option<&str>| -> Vec<Sql> {
             let mut values = vec![Sql::Real(start), Sql::Real(end)];
+            if let Some(ids) = &scope {
+                values.push(Sql::Text(ids.clone()));
+            }
             if let Some(h) = extra {
                 values.push(Sql::Text(h.to_owned()));
             }
@@ -211,21 +229,18 @@ impl Workspace {
         let filter_arg = filter.as_deref();
         // The harness breakdown always covers every supported harness so the
         // filter can be toggled without losing the other shares.
-        let summary_sql = "SELECT t.harness AS harness, COALESCE(SUM(t.input),0) AS input,
+        let summary_sql = format!("SELECT t.harness AS harness, COALESCE(SUM(t.input),0) AS input,
                     COALESCE(SUM(t.cached),0) AS cached, COALESCE(SUM(t.output),0) AS output,
                     COUNT(DISTINCT CASE WHEN t.turn<>'' AND t.turn<>'0' THEN t.session_id||':'||t.turn END) AS turns,
                     COUNT(DISTINCT t.session_id) AS sessions, COUNT(*) AS calls
              FROM token_usage t
-             WHERE t.at>=? AND t.at<? AND t.harness IN ('codex','dsh','dsh-desktop','antigravity')
-             GROUP BY t.harness".to_owned();
-        let summary_rows = self.token_query(&summary_sql, &args(None))?;
-        let previous_sql = format!(
-            "{}",
-            summary_sql.replacen(
-                "GROUP BY t.harness",
-                &format!("{filter_sql} GROUP BY t.harness"),
-                1
-            )
+             WHERE t.at>=? AND t.at<?{scope_sql} AND t.harness IN ('codex','dsh','dsh-desktop','antigravity')
+             GROUP BY t.harness");
+        let summary_rows = self.token_query(&summary_sql, &args(start, end, None))?;
+        let previous_sql = summary_sql.replacen(
+            "GROUP BY t.harness",
+            &format!("{filter_sql} GROUP BY t.harness"),
+            1,
         );
         let mut by_harness: HashMap<&str, Counts> = HashMap::new();
         let mut overall = Counts::default();
@@ -255,10 +270,7 @@ impl Workspace {
             .unwrap_or(overall);
         let previous = match prev {
             Some((pstart, pend)) => {
-                let mut values = vec![Sql::Real(pstart), Sql::Real(pend)];
-                if let Some(h) = filter_arg {
-                    values.push(Sql::Text(h.to_owned()));
-                }
+                let values = args(pstart, pend, filter_arg);
                 let rows = self.token_query(&previous_sql, &values)?;
                 if rows.is_empty() {
                     V::Null
@@ -284,13 +296,12 @@ impl Workspace {
                     COALESCE(SUM(t.output),0) AS output,
                     COUNT(DISTINCT CASE WHEN t.turn<>'' AND t.turn<>'0' THEN t.session_id||':'||t.turn END) AS turns
              FROM token_usage t
-             WHERE t.at>=? AND t.at<? AND t.harness IN ('codex','dsh','dsh-desktop','antigravity')
+             WHERE t.at>=? AND t.at<?{scope_sql} AND t.harness IN ('codex','dsh','dsh-desktop','antigravity')
              GROUP BY t.harness, bucket",
             bucket_expr
         );
-        let bucket_rows = self.token_query(&bucket_sql, &[Sql::Real(start), Sql::Real(end)])?;
-        let mut raw: HashMap<&str, std::collections::BTreeMap<String, Counts>> =
-            HashMap::new();
+        let bucket_rows = self.token_query(&bucket_sql, &args(start, end, None))?;
+        let mut raw: HashMap<&str, std::collections::BTreeMap<String, Counts>> = HashMap::new();
         for id in SUPPORTED {
             raw.insert(id, std::collections::BTreeMap::new());
         }
@@ -406,14 +417,14 @@ impl Workspace {
                     COALESCE(SUM(t.input),0) AS input, COALESCE(SUM(t.cached),0) AS cached,
                     COALESCE(SUM(t.output),0) AS output, MAX(t.at) AS updated
              FROM token_usage t LEFT JOIN sessions s ON s.id=t.session_id
-             WHERE t.at>=? AND t.at<? AND t.harness IN ('codex','dsh','dsh-desktop','antigravity'){}
+             WHERE t.at>=? AND t.at<?{scope_sql} AND t.harness IN ('codex','dsh','dsh-desktop','antigravity'){}
              GROUP BY t.session_id, t.harness
              ORDER BY (SUM(t.input)+SUM(t.output)) DESC, updated DESC
              LIMIT {}",
             filter_sql, LEDGER_MAX
         );
         let conversations: Vec<V> = self
-            .token_query(&conversations_sql, &args(filter_arg))?
+            .token_query(&conversations_sql, &args(start, end, filter_arg))?
             .into_iter()
             .map(|row| {
                 let input = amount(&row, "input");
@@ -435,14 +446,14 @@ impl Workspace {
                     COALESCE(SUM(t.input),0) AS input, COALESCE(SUM(t.cached),0) AS cached,
                     COALESCE(SUM(t.output),0) AS output, MAX(t.at) AS updated
              FROM token_usage t
-             WHERE t.at>=? AND t.at<? AND t.harness IN ('codex','dsh','dsh-desktop','antigravity'){}
+             WHERE t.at>=? AND t.at<?{scope_sql} AND t.harness IN ('codex','dsh','dsh-desktop','antigravity'){}
              GROUP BY t.harness, t.model
              ORDER BY (SUM(t.input)+SUM(t.output)) DESC, updated DESC
              LIMIT {}",
             filter_sql, LEDGER_MAX
         );
         let models: Vec<V> = self
-            .token_query(&models_sql, &args(filter_arg))?
+            .token_query(&models_sql, &args(start, end, filter_arg))?
             .into_iter()
             .map(|row| {
                 let input = amount(&row, "input");
@@ -461,7 +472,7 @@ impl Workspace {
             "range": range,
             "harness": filter_arg.unwrap_or(""),
             "bucket": bucket,
-            "generatedAt": now(),
+            "generatedAt": now(), "hostDay": bounds["hostDay"],
             "summary": selected.json(),
             "previous": previous,
             "harnesses": harnesses,

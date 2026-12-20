@@ -698,7 +698,16 @@ enum AIWorkspaceTest {
                   }
                   if(!isRemoteHost()) return savedHostAPI(action,o)
                   if(action==='stats') return {providers:remoteProviders()}
-                  if(action==='state') return {sessions:window.deleted ? [] : [remoteChat()],providers:remoteProviders(),
+                  if(action==='fileList' && o.cwd==='/remote') return {directory:{entries:[{path:'note.md',kind:'file'}]}}
+                  if(action==='fileRead' && o.cwd==='/remote' && o.path==='note.md')
+                    return {file:{size:13,encoding:'utf-8',content:'# Remote note',revision:'1'}}
+                  if(action==='fileWatch') return {subscriptionId:o.subscriptionId,initial:{status:'ready',revision:'1'}}
+                  if(action==='fileUnwatch') return {}
+                  if(action==='tokenUsage') {
+                    window.reportHost=pageHost
+                    return {range:o.range,hostDay:'2024-04-16',summary:{total:0},conversations:[],models:[],buckets:[]}
+                  }
+                  if(action==='state') return {tokenUsage:!!window.hasTokenUsage,sessions:window.deleted ? [] : [remoteChat()],providers:remoteProviders(),
                     groups:[{id:'remote',name:pageHost==='office'?'Remote workspace':'Studio workspace',cwd:'/remote'}],directories:['/remote'],defaultDirectory:'/remote',agentProfiles:true}
                   if(action==='history') {
                     const result={session:remoteChat(),messages:[{seq:1,role:'assistant',text:pageHost+' answer'}]}
@@ -741,6 +750,18 @@ enum AIWorkspaceTest {
                 savedHostAPI('openDocument',{path:'/tmp/example.md'}).catch(e=>window.blockedRemotePath=String(e).includes('AI_HOST_UNSUPPORTED'))
                 """)
             expect("blockedRemotePath", "remote paths are rejected by the native bridge")
+            expect("$('tokenStats').hidden", "old Paseo servers do not show local usage")
+            js("window.hasTokenUsage=true;void refresh()")
+            expect("!$('tokenStats').hidden && !$('tokenStats').disabled", "remote token capability enables report")
+            js("$('tokenStats').click()")
+            expect("window.reportHost==='office' && !$('statsView').hidden && document.querySelector('.tsHostChip span').textContent==='Office Mac' && !$('tsEmpty').hidden", "remote report shows its own Host")
+            js("$('statsBack').click(); $('togglePreview').click()")
+            expect("!$('fileTree').hidden && $('fileRows').querySelector('button')?.dataset.path==='note.md' && !$('memoryTab').offsetWidth", "remote tree and private memory boundary")
+            js("void openFile('/remote/note.md')")
+            expect("$('previewBody').querySelector('h1')?.textContent==='Remote note' && !$('fileContext').hidden && !$('fileSave').hidden", "remote assistant absolute file link")
+            js("$('fileContext').click()")
+            expect("promptText().includes('# Remote note') && !current && attachments.length===1", "remote file is an unsent context")
+            js("attachments=[];renderContexts();$('closePreview').click();window.hasTokenUsage=false")
             controller.aiPending = ["title":"Offline check", "text":"Remote draft", "newChat":true]
             controller.activeWebEditor?.aiEvent(["type":"compose"])
             expect("!current && $('title').textContent==='Offline check' && $('prompt').value==='Remote draft' && selected.mode==='review' && sessions.length===1", "compose on restricted host stays in the local UI")
@@ -1106,6 +1127,20 @@ enum AIWorkspaceTest {
             expect("window.known","persist directory")
             js("elById('cwd').value=window.projectPath;elById('cwd').dispatchEvent(new Event('change'))")
             expect("elById('cwd').value===window.projectPath", "switch back to known directory")
+            js("$('treeTab').click()")
+            expect("!$('fileTree').hidden && [...$('fileRows').querySelectorAll('button')].some(b=>b.dataset.path==='Read me.md')", "lazy project file listing")
+            js("$('fileQuery').value='Read me';$('fileQuery').dispatchEvent(new Event('input'))")
+            expect("$('fileRows').querySelectorAll('button').length===1 && $('fileRows').querySelector('button').dataset.path==='Read me.md'", "workspace file search")
+            js("$('fileRows').querySelector('button').click()")
+            expect("$('previewBody').querySelector('h1')?.textContent==='Local note' && !$('fileSave').hidden && !$('previewBody').querySelector('script')", "workspace Markdown preview")
+            js("$('fileSave').click()")
+            check(wait { (try? Data(contentsOf: export)) == (try? Data(contentsOf: md)) }, "save a byte-identical preview copy")
+            let original = try Data(contentsOf: md)
+            try "# Changed note".write(to: md, atomically: true, encoding: .utf8)
+            expect("$('previewBody').querySelector('h1')?.textContent==='Changed note'", "preview follows atomic saves")
+            try original.write(to: md, options: .atomic)
+            expect("$('previewBody').querySelector('h1')?.textContent==='Local note'", "preview follows second save")
+            js("explorer.reset()")
             js("LT.ai.request('context',{source:'pick'}).then(r=>window.picked=r.text);void 0")
             expect("window.picked?.includes('Local note')", "native context file picker")
             js("elById('provider').value='qoder';elById('provider').dispatchEvent(new Event('change'))")

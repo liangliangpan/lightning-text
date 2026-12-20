@@ -246,7 +246,7 @@ impl<'a> Session<'a> {
             "permissions":permissions,
             "features":{"schedules":self.s.full,"scheduleRevision":self.s.full,"agentProfiles":self.s.full,"agentConfigApply":true,"workspaceMultiplicity":true,"workspaceArchiveList":true,"workspaceArchiveUndo":true,"workspaceRecovery":true,"archivedAgentsFilter":true,"projectAdd":true,"projectRemove":true,"projectList":true,
             "stableProjectIdentity":true,"projectCreateDirectory":true,"workspaceRequestReceipts":true,"agentRequestReceipts":true,"daemonStatusRpc":true,"providersSnapshot":true,"agentActiveTurnBehaviors":false,
-            "lightningtextProviderQuotas":true}}),
+            "lightningtextTokenUsage":true,"lightningtextProviderQuotas":true}}),
         )
     }
     fn workspaces(&self, agents: &[V]) -> Vec<V> {
@@ -790,6 +790,22 @@ impl<'a> Session<'a> {
                 message(
                     "get_providers_snapshot_response",
                     json!({"entries":self.last_providers,"generatedAt":now()}),
+                )
+            }
+            "lightningtext_token_usage_request" => {
+                let scope = if self.s.full {
+                    None
+                } else {
+                    self.s.catalog.refresh(ws)?;
+                    let rows = self.list_agents(ws, &json!({"filter":{"includeArchived":true}}))?;
+                    Some(
+                        V::Array(rows.into_iter().map(|mut r| r["id"].take()).collect())
+                            .to_string(),
+                    )
+                };
+                message(
+                    "lightningtext_token_usage_response",
+                    ws.token_report(m, scope)?,
                 )
             }
             "lightningtext_provider_quotas_request" => {

@@ -182,6 +182,7 @@ try {
     await assert.rejects(client.fetchAgent(blocked.id, {timeout}), /disabled/);
     assert((await client.getProvidersSnapshot({timeout})).entries.some(p => p.provider === 'codex'));
     console.log('Workspace, restricted session list and provider snapshot passed');
+    await assert.rejects(client.listDirectory(cwd,'.'),/AI_FILE_ACCESS/);
     const messageId = crypto.randomUUID();
     await client.sendAgentMessage(id, 'mobile-test-message', {timeout, messageId});
     await until(async () => (await call('history',{id})).messages.some(m => m.text === '你好'));
@@ -364,6 +365,43 @@ try {
     const trusted = open(renewed.password);
     await trusted.connect();
     assert.equal((await call('remoteStatus',{publicOnly:true})).devices[0].access,'full-access');
+    const doc='other/笔记.md', target=join(cwd,doc);
+    writeFileSync(target,'# File test');
+    const rawData=Buffer.alloc(3*65536+27,0xFE);
+    writeFileSync(join(cwd,'other/raw.bin'),rawData);
+    writeFileSync(join(cwd,'other/huge.dat'),Buffer.alloc((4<<20)+1));
+    writeFileSync(join(cwd,'other/empty.txt'),'');
+    writeFileSync(join(cwd,'other/small.png'),Buffer.from([137,80,78,71,0]));
+    symlinkSync(target,join(cwd,'link'));
+    assert((await trusted.listDirectory(cwd,'other')).entries.some(e=>e.path===doc && e.kind==='file'));
+    const fileSuggestions=await trusted.getDirectorySuggestions({cwd,query:'笔记',includeFiles:true});
+    assert(fileSuggestions.entries.some(e=>e.path===doc));
+    const first=await trusted.readFile(cwd,doc,undefined,1024,timeout);
+    assert.equal(Buffer.from(first.bytes).toString(),'# File test');
+    assert.equal((await trusted.readFileConditional(cwd,doc,{ifRevision:first.revision,timeout})).status,'not_modified');
+    assert.deepEqual([...((await trusted.readFile(cwd,'other/small.png')).bytes)],[137,80,78,71,0]);
+    assert.equal((await trusted.requestDownloadToken(cwd,doc)).fileName,'笔记.md');
+    assert.deepEqual(Buffer.from((await trusted.readFile(cwd,'other/raw.bin')).bytes),rawData);
+    assert.equal((await trusted.readFile(cwd,'other/empty.txt')).size,0);
+    await assert.rejects(trusted.readFile(cwd,'other/huge.dat'),/AI_FILE_LIMIT/);
+    for(const path of ['link','../unsafe.md','/etc/hosts','data/secret']){
+        await assert.rejects(trusted.readFile(cwd,path,undefined,1024,timeout),/AI_FILE_ACCESS/);
+    }
+    await assert.rejects(trusted.readFile(cwd,doc,undefined,1,timeout),/AI_FILE_LIMIT/);
+    const versions=[];
+    const watching=await trusted.subscribeFile({cwd,path:doc},v=>versions.push(v));
+    assert.equal(watching.initial.status,'ready');
+    writeFileSync(target,'edited');
+    await until(()=>versions.at(-1)?.size===6);
+    writeFileSync(join(cwd,'swap'),'replaced');
+    renameSync(join(cwd,'swap'),target);
+    await until(()=>versions.at(-1)?.size===8);
+    rmSync(target);
+    await until(()=>versions.at(-1)?.status==='missing');
+    writeFileSync(target,'restored file');
+    await until(()=>versions.at(-1)?.size===13);
+    await watching.unsubscribe();
+    console.log('SDK workspace listing, search, reads, limits, download and atomic save subscriptions passed');
     const entries = (await trusted.getProvidersSnapshot({timeout})).entries;
     assert.equal(entries.length, 5);
     for (const p of entries) {
@@ -690,6 +728,27 @@ try {
         await assert.rejects(hub('hostDelete',{id:host}),/ACTIVE/);
         await assert.rejects(hub('state',{_host:'local'}),/HOST_CHANGED/);
         const remote=await onServer('state');
+        assert.equal(remote.tokenUsage,true);
+        for(const filters of [{range:'today'},{range:'7d',harness:'antigravity'},{range:'30d'},{range:'all'}]){
+            const expected=await call('tokenUsage',filters);
+            const actual=await onServer('tokenUsage',filters);
+            assert(actual.summary.total>0);
+            for(const key of ['hostDay','summary','previous','buckets','harnessSeries','conversations','models']) assert.deepEqual(actual[key],expected[key]);
+        }
+        assert((await onServer('fileList',{cwd,path:'other'})).directory.entries.some(e=>e.path===doc));
+        assert.equal((await onServer('fileRead',{cwd,path:target})).file.content,'restored file');
+        const [image,raw]=await Promise.all(['other/small.png','other/raw.bin'].map(path=>onServer('fileRead',{cwd,path})));
+        assert.equal(image.file.kind,'image');
+        assert.deepEqual(Buffer.from(raw.file.content,'base64'),rawData);
+        await assert.rejects(onServer('fileRead',{cwd,path:'other/huge.dat'}),/AI_FILE_LIMIT/);
+        assert((await onServer('fileSearch',{cwd,query:'笔记'})).entries.some(e=>e.path===doc));
+        await assert.rejects(onServer('fileRead',{cwd,path:'link'}),/AI_FILE_ACCESS/);
+        const subscriptionId=crypto.randomUUID();
+        await onServer('fileWatch',{cwd,path:doc,subscriptionId});
+        writeFileSync(target,'desktop');
+        await until(()=>hostEvents.some(e=>e.type==='fileUpdate' && e._host===host && e.subscriptionId===subscriptionId && e.version.size===7));
+        await onServer('fileUnwatch',{subscriptionId});
+        console.log('Desktop remote files, change events and host-scoped token reports passed');
         assert(remote.groups.some(g=>g.cwd===cwd));
         assert(remote.providers.some(p=>p.id==='codex'));
         const remoteCodex=remote.providers.find(p=>p.id==='codex');

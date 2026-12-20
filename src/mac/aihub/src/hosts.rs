@@ -186,6 +186,7 @@ async fn connected(id: &str, mut socket: Transport, info: V) -> Res<()> {
                 data=socket.recv()=>client.receive(&adapter,data?),
                 message=receiver.recv()=>{
                     let m=message.ok_or(OFFLINE)?;
+                    socket.expire_downloads(|id|client.0.replies.borrow().contains_key(id));
                     timeout(RPC_LIMIT,socket.send(&m)).await.map_err(|_|OFFLINE)??;
                 }
             }
@@ -323,6 +324,12 @@ impl Hosts {
         }
         if next != self.config {
             self.storage.save(&next)?;
+            if next["active"] != self.config["active"] {
+                let old = self.config["active"].as_str().unwrap_or(LOCAL);
+                if let Some(adapter) = self.links.get(old).and_then(|l| l.adapter.as_ref()) {
+                    adapter.leave_workspace();
+                }
+            }
             self.config = next;
         }
         if action == "hostDelete" {

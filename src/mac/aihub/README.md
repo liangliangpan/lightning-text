@@ -77,7 +77,7 @@ It does not bundle a Rust toolchain, Node, Paseo or any model CLI.
   steering, cancellation and chat settings. Retry identifiers for the last 512
   sends and creations are kept only for the life of that share. A new connection
   reloads the timeline with a new epoch. Unsupported RPCs return an error.
-  The adapter does not implement remote shell, filesystem, Git, worktree,
+  The adapter does not implement remote shell, file editing, Git, worktree,
   audio, attachment uploads or Paseo account management.
 
 ## Outbound Paseo connections
@@ -87,6 +87,32 @@ It does not bundle a Rust toolchain, Node, Paseo or any model CLI.
 The editor tags workspace calls with `_host`. The manager checks this against the current selection and routes remote calls to that connection’s adapter. Independent subscriptions keep projects, workspaces, agents, permissions and timeline data in memory. Remote events never enter the local phone server. The editor invalidates pending replies when switching connections. A disconnected host cannot silently submit a prompt locally.
 
 Paseo Agents are conversations. Agent Profiles are reusable roles and only shared in Full Access mode. The local store preserves profile keys, delegation settings and per-chat prompt snapshots. Mobile and desktop messages share the same memory loader on the executing host.
+
+## Workspace files and token reports
+
+The Files tab lists the selected project's directories on demand. Filename
+search visits at most 20,000 entries in two seconds and returns up to 80
+matches. The preview follows changes while visible. Saving a copy always
+uses a native destination picker. Add to message places text in the draft
+or references the Host path for non-text files. Sending remains explicit.
+
+The server requires a Full Access pairing and a registered workspace for
+file reads. It rejects traversal, symlinks, multiply linked files, special
+files and the AI Hub profile. The read limit is 4 MiB per file. Paseo
+clients can use `file_explorer_request`, `directory_suggestions_request`,
+`fs.file.subscribe.request` and `fs.file.unsubscribe.request`. Relay
+downloads use `file_download_token_request` followed by a protected file
+read. No public download endpoint is opened. Both ends implement chunked
+Paseo file frames and accept inline responses from older implementations.
+
+A Host advertising `features.lightningtextTokenUsage` accepts
+`lightningtext_token_usage_request` with `requestId`, `range` (today, 7d,
+30d or all), and an optional `harness`. The response uses
+`lightningtext_token_usage_response` and carries the local token report
+plus the Host calendar date. Restricted grants aggregate only visible
+sessions, including archived ones. Reports are requested on demand and
+never merged into the viewing Mac's SQLite ledger. The entry stays hidden
+on Hosts without the extension.
 
 ## Scheduled prompts
 
@@ -137,7 +163,8 @@ and local fixtures for all five harnesses. Package installation is the only netw
 
 The test uses a temporary profile and a loopback relay. It checks local
 credential permissions, automatic reconnect, grant separation, revocation,
-corruption and missing files. Both the credentials and profile are disposable.
+corruption, workspace files, subscriptions and remote token reports.
+Both the credentials and profile are disposable.
 
 For a phone trial, quit other LightningText builds using the same profile.
 Open the app under `build/mac`, then AI Hub settings and **Phone pairing**.

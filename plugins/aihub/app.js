@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id)
 // Capture the visible host at dispatch. Discard late replies, including a
 // previous connection to the same server, before they can modify the page.
 let pageHost = 'local', hostEpoch = 0, hostOnline = false, initialized = false
-let profileSupport = true, continuity = false
+let profileSupport = true, continuity = false, tokenSupport = true
 const isRemoteHost = () => pageHost !== 'local'
 const hostDrafts = new Map()
 async function api(action, options = {}) {
@@ -23,6 +23,12 @@ async function api(action, options = {}) {
 }
 const t = (en, cn) => LT.locale === 'zh-Hans' ? cn : en
 const words = {
+  workspaceFiles:['Files','文件'], refreshFiles:['Refresh files','刷新文件'], saveCopy:['Save a copy…','另存到本机…'],
+  addToDraft:['Add to message','添加到当前消息'], searchFiles:['Find files in project','在项目中查找文件'],
+  AI_FILE_ACCESS:['Check the project path and Full Access on the Host.','请检查项目路径及 Host 的完全访问权限。'],
+  AI_FILE_MISSING:['File not found.','文件不存在。'],
+  AI_FILE_CHANGED:['File changed. Open it again.','文件已更改，请重新打开。'],
+  AI_FILE_LIMIT:['This file or directory exceeds the limit (4 MiB per file).','文件或目录过大，单个文件上限为 4 MiB。'],
   AI_HOST_PROFILE_CHANGED:['This agent changed on another client. Select it again.','其他客户端已更改此智能体，请重新选择。'],
   AI_HOST_UNSUPPORTED:['This Host does not support that action.','当前 Host 不支持此操作。'],
   AI_HOST_OFFLINE:['Host disconnected. Reconnect or select another host.','Host 已断开，请重连或切换 Host。'],
@@ -89,7 +95,7 @@ const paths = {
   phone:'M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2ZM11 18.5h2',
   question:'M5 18.5a9 9 0 1 1 4 2L4 22l1-3.5ZM9.5 9a2.5 2.5 0 1 1 4 2l-1.5 1.2V14M12 17h.01',
   shield:'M12 3 4 6v6q0 6 8 10 8-4 8-10V6zM9 12l2 2 4-5',
-  bars:'M4 20v-4m5 4v-8m5 8V8m5 12V4',
+  download:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',bars:'M4 20v-4m5 4v-8m5 8V8m5 12V4',
   image:'M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M15 8h.1',
   // OpenAI Blossom belongs to OpenAI. Official vector at https://openai.com/brand/
   codex:'M508.749 317.399C516.777 287.314 508.991 253.884 485.389 230.282C461.788 206.681 428.36 198.895 398.273 206.923C376.231 184.928 343.39 174.956 311.148 183.596C278.906 192.234 255.45 217.292 247.36 247.361C217.291 255.451 192.233 278.91 183.595 311.149C174.957 343.391 184.927 376.232 206.924 398.274C198.896 428.359 206.683 461.789 230.284 485.391C253.885 508.992 287.313 516.779 317.401 508.75C339.442 530.745 372.286 540.717 404.525 532.079C436.767 523.441 460.223 498.384 468.313 468.315C498.383 460.224 523.44 436.766 532.078 404.526C540.716 372.285 530.747 339.443 508.749 317.402V317.399ZM470.899 244.776C486.892 260.77 493.488 282.601 490.687 303.412L415.577 260.046C412.411 258.218 408.509 258.218 405.345 260.046L317.401 310.82V277.526C317.401 275.191 318.652 273.005 320.676 271.837L387.644 233.174C414.178 218.353 448.346 222.223 470.901 244.776H470.899ZM357.837 311.144L398.275 334.491V381.185L357.837 404.532L317.398 381.185V334.491L357.837 311.144ZM264.776 269.693C265.207 239.305 285.644 211.649 316.453 203.393C338.3 197.54 360.505 202.744 377.127 215.573L302.014 258.937C298.848 260.764 296.898 264.144 296.898 267.798V369.346L268.065 352.699C266.043 351.531 264.776 349.353 264.776 347.017V269.691V269.693ZM203.391 316.454C209.244 294.608 224.854 277.978 244.276 269.999V356.73C244.276 360.384 246.226 363.763 249.392 365.591L337.337 416.365L308.503 433.013C306.481 434.181 303.961 434.188 301.939 433.02L234.971 394.357C208.868 378.789 195.138 347.261 203.391 316.454ZM244.775 470.9C228.781 454.906 222.186 433.075 224.986 412.264L300.096 455.63C303.263 457.457 307.164 457.457 310.328 455.63L398.273 404.856V438.149C398.273 440.485 397.022 442.671 394.997 443.839L328.029 482.502C301.495 497.322 267.327 493.452 244.772 470.9H244.775ZM450.897 445.982C450.466 476.371 430.029 504.027 399.22 512.283C377.373 518.136 355.168 512.932 338.547 500.102L413.659 456.738C416.826 454.911 418.775 451.532 418.775 447.877V346.329L447.609 362.977C449.631 364.145 450.897 366.323 450.897 368.659V445.985V445.982ZM512.282 399.221C506.429 421.068 490.819 437.697 471.397 445.676V358.946C471.397 355.292 469.448 351.912 466.281 350.085L378.336 299.311L407.17 282.663C409.192 281.495 411.712 281.487 413.734 282.655L480.702 321.318C506.805 336.887 520.536 368.415 512.282 399.221Z',
@@ -989,7 +995,8 @@ function controls() {
   $('export').disabled = !current || lock
   $('prompt').disabled = lock
   $('harnessConfig').disabled = $('hubSchedules').disabled = $('hubSettings').disabled = !hostOnline
-  $('tokenStats').disabled = !hostOnline || isRemoteHost()
+  $('tokenStats').hidden = !tokenSupport
+  $('tokenStats').disabled = !hostOnline || !tokenSupport
   $('contexts').inert = lock
   $('context').disabled = $('attachFiles').disabled = lock
   if (attachments.length) updateAttachmentLabels()
@@ -1032,6 +1039,8 @@ async function refresh() {
   taskSummary.source(state.taskSessions)
   continuity = !isRemoteHost() && state.continuity===true
   profileSupport = !isRemoteHost() || !!state.agentProfiles
+  tokenSupport = !isRemoteHost() || state.tokenUsage===true
+  if (!tokenSupport) tokenStats.close()
   defaultDirectory = state.defaultDirectory || ''
   if (!current && isRemoteHost() && selected.cwd && !directories.includes(selected.cwd)) selected.cwd = defaultDirectory
   if (!current && selected.groupId && !groups.some(g=>g.id===selected.groupId)) selected.groupId = ''
@@ -1089,9 +1098,9 @@ function memoryAction(text,kind) {
   return save
 }
 const openWeb = attempt(url => api('openWebLink',{url}))
-function rich(text, base = '', memoryAction) {
+function rich(text, base = '', memoryAction, workspace = false) {
   return markdown(text,{actions,base,memoryAction:isRemoteHost()?undefined:memoryAction,openWeb,
-    open:attempt((path,alt) => openFile(path,false,alt || !!base))})
+    open:attempt((path,alt) => workspace ? explorer.open(path) : openFile(path,false,alt || !!base))})
 }
 function toolLabel(text) {
   const labels = {commandExecution:t('Command','命令'),fileChange:t('Edit','编辑'),webSearch:t('Search','搜索'),
@@ -1547,6 +1556,7 @@ function reset(cwd = defaultDirectory,groupId = '') {
   selected.groupId = groupId
   selected.mode = undefined
   crew.reset()
+  explorer.reset()
   files = []
   file = null
   attachments = []
@@ -1959,6 +1969,7 @@ let memoryMode = false, expanded = true, tree, memoryFile, memoryRaw = false, me
 const indexKey = 'Agents.md'
 function panelMode(memory) {
   crew.leavePanel()
+  explorer.leave()
   memoryMode = memory
   $('filesTab').setAttribute('aria-pressed',String(!memory))
   $('memoryTab').setAttribute('aria-pressed',String(memory))
@@ -2046,22 +2057,24 @@ function togglePreview(show, memory = memoryMode) {
 }
 function renderFile() {
   const body = $('previewBody')
+  explorer.tools()
   $('filename').textContent = nameOf(file?.path) || word('preview')
   $('filename').title = file?.path || ''
   $('back').disabled = !files.length
   const md = file && (/^(md|markdown)$/i.test(file.language) || /\.(md|markdown|mdown)$/i.test(file.path))
   $('source').hidden = !md
   $('source').setAttribute('aria-pressed',String(raw))
+  if (file?.workspace && explorer.renderSpecial(body)) return
   if (!file) {
     body.replaceChildren(el('div','note',t('Click a local file link in a reply to preview it here.','点击回复中的本地文件链接，即可在这里预览。')))
   } else {
     const base = file.path.slice(0,file.path.lastIndexOf('/')+1)
-    body.replaceChildren(md && !raw ? rich(file.text,base) : el('pre','',file.text))
+    body.replaceChildren(md && !raw ? rich(file.text,base,undefined,file.workspace) : el('pre','',file.text))
   }
   body.scrollTop = 0
 }
 async function openFile(path,back = false,preferPanel = false) {
-  if (isRemoteHost()) return notify(t('This path is on the remote host.','此路径位于远端 Host。'))
+  if (isRemoteHost() || (file?.workspace && (preferPanel || back))) return explorer.open(path,back)
   if (!current) return
   const token = ++previewCounter, id = current.id
   const result = await api(back ? 'preview' : 'openDocument',{id,path,preferPanel})
@@ -2079,6 +2092,7 @@ function language() {
   schedules.language()
   harnessPrefs.language()
   tokenStats.language()
+  explorer.language()
   for (const node of document.querySelectorAll('[data-label]')) {
     node.textContent = word(node.dataset.label)
     if (node.dataset.icon) node.prepend(icon(node.dataset.icon))
@@ -2150,9 +2164,11 @@ async function eventReceived(event) {
       : name+t(' sign-in failed or expired. Try again.',' 授权失败或已超时，请重试。'))
     return refresh()
   }
+  if (event.type === 'fileUpdate') return explorer.update(event)
   if (event.type === 'visibility') {
     crew.event(event)
     visible = event.visible
+    explorer.visibility()
     updateProgress()
     if (!visible) {
       hosts.closeMenu()
@@ -2258,7 +2274,8 @@ function bind() {
   })
   $('toggleSidebar').onclick = () => toggleSidebar($('sidebar').hidden)
   $('export').onclick = attempt(exportChat)
-  $('togglePreview').onclick = () => togglePreview($('preview').hidden)
+  explorer.bind()
+  $('togglePreview').onclick = () => $('preview').hidden && !file && !memoryMode ? explorer.show() : togglePreview($('preview').hidden)
   $('closePreview').onclick = () => togglePreview(false)
   $('filesTab').onclick = () => togglePreview(true,false)
   $('memoryTab').onclick = () => togglePreview(true,true)
@@ -2344,6 +2361,7 @@ function bind() {
         return ask(t('Add a project on this Host','在此 Host 添加项目'),'',async path => {
           const result = await api('addDirectory',{path})
           if (token !== generation || current) return
+          explorer.reset()
           selected.cwd = result.path
           selected.groupId = ''
           await refresh()
@@ -2355,6 +2373,7 @@ function bind() {
       value = result.path
       if (!directories.includes(value)) directories.unshift(value)
     }
+    if (key === 'cwd') explorer.reset()
     selected[key] = value
     if (key === 'mode') selected.autoMode = false
     if (key === 'cwd' && isRemoteHost()) selected.groupId = groups.find(g=>g.cwd===value)?.id || ''
@@ -2481,7 +2500,7 @@ async function applyHost(force = false) {
   const epoch = ++hostEpoch
   pageHost = hosts.active()
   hostOnline = online
-  profileSupport = !isRemoteHost()
+  profileSupport = tokenSupport = !isRemoteHost()
   ++stateRequest
   ++memoryRequest
   ++previewCounter

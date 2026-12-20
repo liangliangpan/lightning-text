@@ -332,6 +332,20 @@ svg[data-harness=antigravity] {color:#8654d5}
   #panelTabs button {padding-inline:5px}
   #panelTabs button[data-label] svg {display:none}
 }
+#fileTree {display:flex;flex-direction:column;flex:1;min-height:0}
+#fileTree .bar {border:none;min-height:38px;padding:4px 12px;font-size:var(--small)}
+#fileQuery {margin:0 13px 9px;flex:none;min-width:0;font-size:var(--small);padding:6px 9px;border-radius:7px;background:var(--side);border:1px solid var(--line)}
+#fileRows {overflow:auto;flex:1;padding:0 8px 15px;overscroll-behavior:contain}
+#fileRows nav {border-left:1px solid var(--line);margin-left:14px;padding-left:4px}
+#fileRows button {width:100%;justify-content:flex-start;gap:6px;font-size:var(--small);padding:6px 7px;text-align:left}
+#fileRows button span {color:var(--ink);text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+#fileRows button[aria-current=true] {background:var(--tint)}
+#fileRows button[aria-expanded] svg:first-child {width:12px;height:12px}
+#fileRows button[aria-expanded=true] svg:first-child {transform:rotate(90deg)}
+#fileRows button[aria-expanded] svg:nth-child(2) {color:var(--accent)}
+#fileRows button:not([aria-expanded]) {padding-left:25px}
+#fileRows .note {padding:15px 12px;color:var(--sub);font-size:var(--small);overflow-wrap:anywhere}
+#previewBody>img {display:block;max-width:100%;height:auto;margin:auto}
 #memoryTree {background:var(--side);border-bottom:1px solid var(--line);max-height:38%;overflow:auto;padding:6px 11px 10px}
 #memoryTree .heading {justify-content:space-between;margin:0 5px 3px;position:sticky;top:-6px;background:var(--side)}
 #memoryList button {width:100%;font-size:calc(var(--ui) - .5px);justify-content:flex-start;padding:5px 8px;gap:7px}
@@ -760,7 +774,7 @@ footer:has(.asking) #contexts {max-height:7vh}
 }
 
 /* Keep local editor files, memory and the phone server on this Mac. */
-.remoteHost :is(#addGroup,#shortcuts,#openMemory,#togglePreview,#remoteIndicator,
+.remoteHost :is(#addGroup,#shortcuts,#openMemory,#memoryTab,#remoteIndicator,
   #attachFiles,#context,#teamPick,#jobStatus,#manageService,#manageRemote,#manageLimits),
 .remoteHost #collaboration > label {display:none}
 
@@ -868,7 +882,7 @@ footer:has(.asking) #contexts {max-height:7vh}
 /* Local token statistics */
 .showStats>main,.showStats>#preview {display:none}
 #statsView {flex:1;min-width:0;display:flex;flex-direction:column;--ts-input:var(--accent);--ts-output:var(--green)}
-.remoteHost #tokenStats {display:none!important}
+.tsHostChip span {max-width:160px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #statsView .tsBar {padding:8px 12px;flex:none}
 #statsView .tsBar strong {flex:none;margin:0 2px;color:var(--ink);font-size:var(--ui);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #statsView .tsBar>button {padding:6px}

@@ -237,12 +237,18 @@ async fn write_frame(w: &mut (impl AsyncWrite + Unpin), frame: &V) -> io::Result
 pub async fn editor(r: impl AsyncRead + Unpin, mut w: impl AsyncWrite + Unpin, shared: bool) {
     use futures_util::{stream::FuturesUnordered, StreamExt};
     let mut remote = FuturesUnordered::new();
+    let (files, mut updates) = crate::files::Session::new();
     let mut events = subscribe();
     let mut src = BufReader::new(r);
     let mut data = Vec::new();
     loop {
         let mut bounded = (&mut src).take((MAX_INPUT + 1 - data.len()) as u64);
         tokio::select! {
+            Some(mut update)=updates.recv()=>{
+                update["type"]="fileUpdate".into();
+                update["_host"]="local".into();
+                if write_frame(&mut w,&json!({"event":update})).await.is_err(){return}
+            }
             Some(response)=remote.next(),if !remote.is_empty()=>{
                 if write_frame(&mut w,&response).await.is_err(){return}
             }
@@ -260,13 +266,24 @@ pub async fn editor(r: impl AsyncRead + Unpin, mut w: impl AsyncWrite + Unpin, s
                 let stop=!shared && action=="shutdown";
                 let options=frame.get("options").filter(|o|o.is_object()).cloned().unwrap_or_else(||json!({}));
                 // A slow server must not block switching back to the local workspace.
+                let leaving_local=action=="hostSwitch" && options["id"]!="local";
+                let file=crate::files::message(action,&options);
                 let result=if stop{Ok(json!({}))}
-                else if action=="hostTasks" || (action=="stats" && options.get("diagnose").is_some()) || options["_host"].as_str().is_some_and(|id|id!="local") {
+                else if file.is_some() || action=="hostTasks" || (action=="stats" && options.get("diagnose").is_some()) || options["_host"].as_str().is_some_and(|id|id!="local") {
                     if remote.len()>=32 {Err("AI_BUSY".into())}
                     else {
                         let (action,id)=(action.to_string(),id.to_string());
+                        let files=files.clone();
                         remote.push(async move {
-                            match request(&action,options).await {
+                            let response=match file{
+                                Some(m)=>match crate::hosts::destination(&options){
+                                    Ok(Some(host))=>host.request(&action,options).await,
+                                    Ok(None)=>files.local(m).await,
+                                    Err(e)=>Err(e)
+                                },
+                                None=>request(&action,options).await
+                            };
+                            match response {
                                 Ok(value)=>json!({"request":id,"result":value}),
                                 Err(error)=>json!({"request":id,"error":error})
                             }
@@ -274,6 +291,7 @@ pub async fn editor(r: impl AsyncRead + Unpin, mut w: impl AsyncWrite + Unpin, s
                         continue
                     }
                 } else {request(action,options).await};
+                if leaving_local && result.is_ok(){files.clear()}
                 let reply=match result{
                     Ok(value)=>json!({"request":id,"result":value}),
                     Err(error)=>json!({"request":id,"error":error})

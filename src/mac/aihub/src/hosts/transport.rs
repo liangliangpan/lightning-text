@@ -226,6 +226,52 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 pub(super) struct Transport {
     socket: Socket,
     channel: Option<Channel>,
+    downloads: std::collections::HashMap<String, Download>,
+}
+
+// One transfer per issued request ID. Interleaved timeline events and files
+// must survive cancellation of recv() when an outgoing message wins select!.
+#[derive(Default)]
+struct Download {
+    path: V,
+    meta: V,
+    bytes: Vec<u8>,
+}
+impl Download {
+    fn push(&mut self, opcode: u8, payload: &[u8]) -> Res<bool> {
+        match opcode {
+            0x10 if self.meta.is_null() && payload.len() >= 2 => {
+                if u16::from_be_bytes([payload[0], payload[1]]) as usize != payload.len() - 2 {
+                    return Err(PROTOCOL.into());
+                }
+                let meta: V = serde_json::from_slice(&payload[2..]).map_err(|_| PROTOCOL)?;
+                if meta["size"].as_u64().ok_or(PROTOCOL)? > crate::files::MAX {
+                    return Err("AI_FILE_LIMIT".into());
+                }
+                if !matches!(meta["encoding"].as_str(), Some("binary" | "utf-8"))
+                    || !meta["mime"].is_string()
+                {
+                    return Err(PROTOCOL.into());
+                }
+                self.meta = meta;
+            }
+            0x11 if self.bytes.len() + payload.len()
+                <= self.meta["size"].as_u64().ok_or(PROTOCOL)? as usize =>
+            {
+                self.bytes.extend_from_slice(payload)
+            }
+            0x12 if payload.is_empty()
+                && Some(self.bytes.len() as u64) == self.meta["size"].as_u64() =>
+            {
+                if self.meta["encoding"] == "utf-8" && std::str::from_utf8(&self.bytes).is_err() {
+                    return Err(PROTOCOL.into());
+                }
+                return Ok(true);
+            }
+            _ => return Err(PROTOCOL.into()),
+        }
+        Ok(false)
+    }
 }
 
 async fn next(socket: &mut Socket) -> Res<Message> {
@@ -297,7 +343,11 @@ async fn open(address: &str, password: &str) -> Res<(Transport, V)> {
     } else {
         (None, None)
     };
-    let mut transport = Transport { socket, channel };
+    let mut transport = Transport {
+        socket,
+        channel,
+        downloads: Default::default(),
+    };
     let mut hello = json!({"type":"hello","protocolVersion":1,"clientType":"cli",
         "clientId":Uuid::new_v4().to_string(),
         "clientInfo":{"name":"LightningText AI Hub","appKind":"LightningText","platform":"macos"},
@@ -353,8 +403,41 @@ impl Transport {
             .map_err(|_| OFFLINE.into())
     }
     pub(super) async fn send(&mut self, message: &V) -> Res<()> {
+        if message["type"] == "file_explorer_request" && message["acceptBinary"] == true {
+            self.downloads.insert(
+                message["requestId"].as_str().ok_or(PROTOCOL)?.into(),
+                Download {
+                    path: message["path"].clone(),
+                    ..Default::default()
+                },
+            );
+        }
         self.write(&json!({"type":"session","message":message}))
             .await
+    }
+    pub(super) fn expire_downloads(&mut self, active: impl Fn(&str) -> bool) {
+        self.downloads.retain(|id, _| active(id));
+    }
+    fn transfer(&mut self, bytes: &[u8]) -> Res<Option<V>> {
+        let prefix = 2 + *bytes.get(1).ok_or(PROTOCOL)? as usize;
+        let key =
+            std::str::from_utf8(bytes.get(2..prefix).ok_or(PROTOCOL)?).map_err(|_| PROTOCOL)?;
+        let Some(download) = self.downloads.get_mut(key) else {
+            return Ok(None);
+        };
+        let result = download.push(bytes[0], &bytes[prefix..]);
+        if matches!(result, Ok(false)) {
+            return Ok(None);
+        }
+        let file = self.downloads.remove(key).ok_or(PROTOCOL)?;
+        let mut payload = match result {
+            Err(e) => json!({"error":e}),
+            Ok(_) => crate::files::Reply::Bytes(file.meta, file.bytes).inline(&file.path),
+        };
+        payload["requestId"] = key.into();
+        let mut message = json!({"type":"file_explorer_response"});
+        message["payload"] = payload;
+        Ok(Some(message))
     }
     // Only await the next WS frame. No cancellation point between consuming
     // an application message, advancing Noise nonces and returning it.
@@ -364,8 +447,23 @@ impl Transport {
             if matches!(&packet, Message::Text(t) if retry==Some(t.as_str())) {
                 continue;
             }
-            let mut frame = match &mut self.channel {
-                Some(channel) => channel.open(packet).ok_or(SECURITY)?,
+            let mut frame:V = match &mut self.channel {
+                Some(channel) => {
+                    let (kind, bytes) = channel.open_record(packet).ok_or(SECURITY)?;
+                    if kind == 1 {
+                        if let Some(v) = self.transfer(&bytes)? {
+                            return Ok(v);
+                        }
+                        continue;
+                    }
+                    serde_json::from_slice(&bytes).map_err(|_| PROTOCOL)?
+                }
+                None if matches!(packet, Message::Binary(_)) && packet.len() <= MAX => {
+                    if let Some(v) = self.transfer(&packet.into_data())? {
+                        return Ok(v);
+                    }
+                    continue;
+                }
                 None if packet.len() <= MAX => {
                     serde_json::from_slice(&packet.into_data()).map_err(|_| PROTOCOL)?
                 }
@@ -381,7 +479,10 @@ impl Transport {
                     .into())
                 }
                 Some("session") if frame["message"]["type"].is_string() => {
-                    return Ok(frame["message"].take())
+                    if let Some(id) = frame["message"]["payload"]["requestId"].as_str() {
+                        self.downloads.remove(id);
+                    }
+                    return Ok(frame["message"].take());
                 }
                 Some("pong") => continue,
                 _ => return Err(PROTOCOL.into()),

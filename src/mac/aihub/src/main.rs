@@ -1,4 +1,5 @@
 //! Single-owner event loop for the editor, scoped CLI requests and paired clients.
+mod files;
 mod hosts;
 mod ipc;
 mod paseo;

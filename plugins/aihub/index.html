@@ -14,6 +14,7 @@
   <script defer src="questions.js"></script>
   <script defer src="continuity.js"></script>
   <script defer src="stats.js"></script>
+  <script defer src="files.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body hidden>
@@ -121,6 +122,7 @@
   <aside id="preview" hidden>
     <div class="splitter" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="preview" data-tip="previewWidth"></div>
     <header class="bar" id="panelTabs">
+      <button id="treeTab" data-icon="folder" data-label="workspaceFiles"></button>
       <button id="filesTab" data-icon="file" data-label="preview"></button>
       <button id="memoryTab" data-icon="book" data-label="memory"></button>
       <button id="tasksTab" aria-pressed="false"></button>
@@ -132,6 +134,11 @@
       <section id="taskBody"></section>
       <section id="taskApproval" hidden></section>
     </section>
+    <section id="fileTree" hidden>
+      <div class="bar"><strong id="fileRoot"></strong><button id="reloadFiles" data-icon="refresh" data-tip="refreshFiles"></button></div>
+      <input id="fileQuery" type="search" autocomplete="off" spellcheck="false">
+      <nav id="fileRows"></nav>
+    </section>
     <section id="memoryTree" hidden>
       <div class="heading"><b>aihub</b><button id="reloadMemory" data-icon="refresh" data-tip="reloadMemory"></button></div>
       <nav id="memoryList"></nav>
@@ -140,6 +147,8 @@
       <button id="back" data-icon="back" data-tip="back"></button>
       <strong id="filename" data-label="preview"></strong>
       <button id="source" data-icon="code" data-tip="source"></button>
+      <button id="fileContext" data-icon="at" data-tip="addToDraft" hidden></button>
+      <button id="fileSave" data-icon="download" data-tip="saveCopy" hidden></button>
       <button id="referenceMemory" data-icon="at" data-tip="referenceMemory" hidden></button>
       <button id="editMemory" data-icon="edit" data-tip="editMemory" hidden></button>
     </div>

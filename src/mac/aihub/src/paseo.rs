@@ -596,6 +596,7 @@ async fn data_socket(s: Rc<Share>, mut ws: Socket) -> Option<()> {
     s.devices.borrow_mut().push(_client.1.clone());
     s.notify("connected");
     let mut state = protocol::Session::new(&s);
+    let (files, mut updates) = crate::files::Session::new();
     let mut events = subscribe();
     let hello = state.info();
     send(&mut ws, channel.seal(&hello)?).await?;
@@ -606,10 +607,40 @@ async fn data_socket(s: Rc<Share>, mut ws: Socket) -> Option<()> {
                 if s.revoked.get(){return None}
                 match frame["type"].as_str()?{
                     "ping"=>vec![json!({"type":"pong"})],
+                    "session" if crate::files::accepts(&frame["message"])=>{
+                        let m=&frame["message"];
+                        match files.respond(m,s.full).await{
+                            crate::files::Reply::Json(v)=>vec![v],
+                            crate::files::Reply::Bytes(meta,bytes)=>{
+                                let id=m["requestId"].as_str()?;
+                                let header=serde_json::to_vec(&meta).ok()?;
+                                let mut data=Vec::with_capacity(64*1024+257);
+                                data.extend_from_slice(&[0x10,id.len() as u8]);
+                                data.extend_from_slice(id.as_bytes());
+                                let prefix=data.len();
+                                data.extend_from_slice(&(header.len() as u16).to_be_bytes());
+                                data.extend_from_slice(&header);
+                                if s.revoked.get(){return None}
+                                send(&mut ws,channel.binary_frame(&data)?).await?;
+                                for chunk in bytes.chunks(64*1024) {
+                                    if s.revoked.get(){return None}
+                                    data.truncate(prefix);
+                                    data[0]=0x11;
+                                    data.extend_from_slice(chunk);
+                                    send(&mut ws,channel.binary_frame(&data)?).await?;
+                                }
+                                data.truncate(prefix);
+                                data[0]=0x12;
+                                send(&mut ws,channel.binary_frame(&data)?).await?;
+                                vec![]
+                            }
+                        }
+                    },
                     "session"=>state.request(&frame["message"]),
                     _=>return None
                 }
             },
+            Some(update)=updates.recv()=>vec![json!({"type":"session","message":{"type":"fs.file.update","payload":update}})],
             event=events.recv()=>state.event(event.ok()?.as_ref()),
         };
         for frame in output {

@@ -47,6 +47,7 @@ pub(crate) struct Adapter {
     profile_write: Mutex<()>,
     schedule_write: Mutex<()>,
     changes: Mutex<()>,
+    watches: RefCell<HashSet<String>>,
 }
 
 #[derive(Default)]
@@ -251,6 +252,7 @@ impl Adapter {
             profile_write: Mutex::new(()),
             schedule_write: Mutex::new(()),
             changes: Mutex::new(()),
+            watches: RefCell::default(),
         }
     }
     fn changed(&self) {
@@ -352,7 +354,27 @@ impl Adapter {
         self.cache.borrow_mut().ready = true;
         Ok(())
     }
+    pub(super) fn leave_workspace(&self) {
+        for key in self.watches.borrow_mut().drain() {
+            let _=self.client.0.outgoing.try_send(json!({"type":"fs.file.unsubscribe.request","subscriptionId":key,"requestId":uuid()}));
+        }
+    }
     pub(crate) async fn request(&self, action: &str, o: V) -> Res<V> {
+        if let Some(message) = crate::files::message(action, &o) {
+            if action == "fileWatch" {
+                let key = required(&o["subscriptionId"])?;
+                self.watches.borrow_mut().insert(key.to_owned());
+                let result = self.client.rpc(message).await;
+                if result.is_err() {
+                    self.watches.borrow_mut().remove(key);
+                }
+                return result;
+            }
+            if action == "fileUnwatch" {
+                self.watches.borrow_mut().remove(text(&o["subscriptionId"]));
+            }
+            return self.client.rpc(message).await;
+        }
         match action {
             "state" => {
                 self.load().await?;
@@ -363,8 +385,20 @@ impl Adapter {
                     state["taskSessions"] =
                         crate::workspace::task_sessions(cache.sessions.values());
                 }
+                state["tokenUsage"] = json!(self.features["lightningtextTokenUsage"] == true);
                 state["agentProfiles"] = json!(self.features["agentProfiles"] == true);
                 Ok(state)
+            }
+            "tokenUsage" if self.features["lightningtextTokenUsage"] == true => {
+                let mut report=self.client.rpc(json!({"type":"lightningtext_token_usage_request","range":o["range"].as_str().unwrap_or("7d"),"harness":o["harness"]})).await?;
+                if !report["summary"].is_object()
+                    || !report["conversations"].is_array()
+                    || !report["buckets"].is_array()
+                {
+                    return Err(PROTOCOL.into());
+                }
+                report.as_object_mut().unwrap().remove("requestId");
+                Ok(report)
             }
             "stats" => {
                 self.load().await?;
@@ -430,6 +464,10 @@ impl Adapter {
         let id = text(&p["agentId"]);
         let kind = text(&message["type"]);
         match kind {
+            "fs.file.update" => {
+                self.client.emit(json!({"type":"fileUpdate","subscriptionId":p["subscriptionId"],"version":p["version"]}));
+                return;
+            }
             "status" if p["status"] == "daemon_config_changed" => {
                 self.client.emit(json!({"type":"agents"}));
                 return;

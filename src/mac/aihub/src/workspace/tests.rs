@@ -758,6 +758,25 @@ fn token_usage_aggregates_filters_and_outlives_sessions() {
     ws.receive("a", event("codex", "t2", 0, 0, 0));
 
     let today = ws.request("tokenUsage", json!({"range":"today"})).unwrap();
+    let limited = ws
+        .token_report(
+            &json!({"range":"today","harness":"dsh"}),
+            Some(json!(["b"]).to_string()),
+        )
+        .unwrap();
+    assert_eq!(limited["summary"]["total"], 920);
+    assert_eq!(limited["harnesses"][0]["total"], 0);
+    assert_eq!(limited["conversations"][0]["id"], "b");
+    assert_eq!(limited["models"].as_array().unwrap().len(), 1);
+    assert!(limited["harnessSeries"]["codex"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|b| b["total"] == 0));
+    let none = ws
+        .token_report(&json!({"range":"all"}), Some("[]".into()))
+        .unwrap();
+    assert_eq!(none["summary"]["total"], 0);
     assert_eq!(today["summary"]["input"], 2300);
     assert_eq!(today["summary"]["cached"], 900);
     assert_eq!(today["summary"]["output"], 270);

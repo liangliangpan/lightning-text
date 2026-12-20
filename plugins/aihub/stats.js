@@ -1,7 +1,6 @@
 'use strict'
 
-// Local-only token statistics view. Usage is queried on demand and stays on
-// this machine; the entry point is hidden and disabled on remote hosts.
+// Host-scoped report, fetched on demand. Never combine different ledgers.
 const tokenStats = (() => {
   const HARNESS_ORDER = ['codex', 'dsh', 'dsh-desktop', 'antigravity']
   const UNSUPPORTED = ['qoder']
@@ -50,8 +49,8 @@ const tokenStats = (() => {
     return String(Math.round(amount))
   }
 
-  const todayLocal = () => {
-    const date = new Date()
+  const reportDay = data => {
+    const date = parseKey(data?.hostDay) || new Date()
     date.setHours(0, 0, 0, 0)
     return date
   }
@@ -102,7 +101,7 @@ const tokenStats = (() => {
     return l('All time', '全部记录')
   }
   const rangeText = (key, data) => {
-    const today = todayLocal()
+    const today = reportDay(data)
     if (key === 'today') return `${fmtDate(today)} · ${l('Hourly', '按小时')}`
     if (key === '7d') return `${fmtDate(addDays(today, -6))} – ${fmtDate(today)}`
     if (key === '30d') return `${fmtDate(addDays(today, -29))} – ${fmtDate(today)}`
@@ -127,7 +126,7 @@ const tokenStats = (() => {
 
   const labels = () => ({
     title: l('Token statistics', 'Token 统计'),
-    local: l('Local', '本机'),
+    local: isRemoteHost() ? $('activeHost').querySelector('span').textContent : l('Local', '本机'),
     rangeLabel: l('Time range', '统计时间范围'),
     metricTabsLabel: l('Breakdown metric', '统计指标'),
     rangeToday: l('Today', '今日'),
@@ -150,7 +149,7 @@ const tokenStats = (() => {
     emptyBody1: l('Start a conversation and token usage reported by harnesses will be collected here.', '开始一段对话后，Harness 上报的 Token 用量会统计在这里。'),
     emptyBody2: l('Qoder does not report token details yet, so it is not shown as zero.', 'Qoder 当前未上报明细，不会显示为 0。'),
     emptyStart: l('Start a new conversation', '开始新对话'),
-    footnote: l('Data stays on this Mac · Only token usage reported by harnesses is counted', '数据仅保存在本机 · 仅统计 Harness 上报的 Token 用量'),
+    footnote: isRemoteHost() ? l('Reported by the selected host · Host time zone', '来自所选主机 · 按主机时区统计') : l('Data stays on this Mac · Only token usage reported by harnesses is counted', '数据仅保存在本机 · 仅统计 Harness 上报的 Token 用量'),
     back: l('Back to chat', '返回对话'),
     showConversations: l('Show conversations', '显示会话列表'),
     refresh: l('Refresh statistics', '刷新统计数据'),
@@ -364,7 +363,7 @@ const tokenStats = (() => {
       let days = 1
       if (first) {
         const start = Date.UTC(first.getFullYear(), first.getMonth(), first.getDate())
-        const today = todayLocal()
+        const today = reportDay(data)
         const end = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())
         days = Math.max(1, Math.round((end - start) / 86400000) + 1)
       }
@@ -374,7 +373,7 @@ const tokenStats = (() => {
   }
 
   function binsFor(data) {
-    const today = todayLocal()
+    const today = reportDay(data)
     const rows = Array.isArray(data.buckets) ? data.buckets : []
     const totalRows = rows.length
     return rows.map((bucket, index) => {
@@ -677,7 +676,7 @@ const tokenStats = (() => {
   }
 
   async function openConversation(id) {
-    if (!sessionAvailable(id) || isRemoteHost() || !hostOnline) return
+    if (!sessionAvailable(id) || !tokenSupport || !hostOnline) return
     if (loading || submitting) {
       notify(word('AI_BUSY'))
       return
@@ -788,7 +787,7 @@ const tokenStats = (() => {
       tbody.append(tr)
     }
     table.append(thead, tbody)
-    $id('tsHarnessNote').textContent = l(
+    $id('tsHarnessNote').textContent = isRemoteHost() ? l('Qoder does not report token details','Qoder 当前未上报明细') : l(
       'Qoder does not report token details · Data stays on this Mac',
       'Qoder 当前未上报明细 · 数据仅保存在本机',
     )
@@ -796,7 +795,7 @@ const tokenStats = (() => {
   }
 
   function openDialog(metric, trigger) {
-    if (!state.open || isRemoteHost() || !readyData()) return
+    if (!state.open || !tokenSupport || !readyData()) return
     const dialog = $id('tsHarnessDialog')
     state.dialogMetric = DIALOG_METRICS.includes(metric) ? metric : 'total'
     state.dialogTrigger = trigger instanceof HTMLElement ? trigger : null
@@ -850,13 +849,13 @@ const tokenStats = (() => {
 
   async function exportCsv() {
     const data = readyData()
-    if (!data || state.loading || isRemoteHost()) return
+    if (!data || state.loading || !tokenSupport) return
     const map = harnessMap(data)
     const rows = HARNESS_ORDER.map(id => map[id])
     const totalAll = rows.reduce((sum, row) => sum + row.total, 0)
     const summary = data.summary || {}
     const csvRows = [
-      [l('AI Hub Token Statistics', 'AI Hub Token 统计')],
+      [l('AI Hub Token Statistics', 'AI Hub Token 统计'), labels().local],
       [l('Range', '时间范围'), rangeLabel(state.range), rangeText(state.range, data)],
       [l('Filter', '筛选'), state.harness ? harnessName(state.harness) : l('All harnesses', '全部 Harness')],
       [],
@@ -922,7 +921,7 @@ const tokenStats = (() => {
   }
 
   async function load() {
-    if (!state.open || isRemoteHost()) return false
+    if (!state.open || !tokenSupport) return false
     const request = ++state.request
     const range = state.range
     const harness = state.harness
@@ -968,10 +967,11 @@ const tokenStats = (() => {
   }
 
   function open() {
-    if (state.open || isRemoteHost() || !hostOnline) return
+    if (state.open || !tokenSupport || !hostOnline) return
     if (typeof schedules !== 'undefined' && schedules.isOpen()) schedules.close()
     if (narrow()) toggleSidebar(false)
     state.open = true
+    language()
     $id('statsView').hidden = false
     document.body.classList.add('showStats')
     $id('tokenStats').setAttribute('aria-pressed', 'true')

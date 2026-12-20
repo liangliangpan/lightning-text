@@ -100,7 +100,12 @@ impl Channel {
         ))
     }
     pub fn seal(&mut self, value: &V) -> Option<Message> {
-        let data = serde_json::to_vec(value).ok()?;
+        self.record(0, &serde_json::to_vec(value).ok()?)
+    }
+    pub fn binary_frame(&mut self, data: &[u8]) -> Option<Message> {
+        self.record(1, data)
+    }
+    fn record(&mut self, kind: u8, data: &[u8]) -> Option<Message> {
         if data.len() > MAX {
             return None;
         }
@@ -108,7 +113,7 @@ impl Channel {
         let mut plain = Vec::with_capacity(data.len().min(CHUNK) + 6);
         for (i, chunk) in data.chunks(CHUNK).enumerate() {
             plain.clear();
-            plain.push(0);
+            plain.push(kind);
             plain.push(flags(i, data.len()));
             plain.extend_from_slice(&(data.len() as u32).to_be_bytes());
             plain.extend_from_slice(chunk);
@@ -125,6 +130,14 @@ impl Channel {
         })
     }
     pub fn open(&mut self, message: Message) -> Option<V> {
+        let (kind, data) = self.open_record(message)?;
+        if kind != 0 {
+            return None;
+        }
+        serde_json::from_slice(&data).ok()
+    }
+    pub fn open_record(&mut self, message: Message) -> Option<(u8, Vec<u8>)> {
+        let mut kind = 0;
         let data = match message {
             Message::Binary(bytes) if self.binary => bytes,
             Message::Text(text) if !self.binary => B64.decode(text.as_bytes()).ok()?.into(),
@@ -146,13 +159,15 @@ impl Channel {
             rest = &rest[2 + n..];
             let advertised = u32::from_be_bytes(plain.get(2..6)?.try_into().ok()?) as usize;
             if out.is_empty() {
+                kind = plain[0];
                 total = advertised;
                 if total == 0 || total > MAX || data.len() != total + 24 * total.div_ceil(CHUNK) {
                     return None;
                 }
                 out.reserve(total);
             }
-            if plain[0] != 0
+            if kind > 1
+                || plain[0] != kind
                 || advertised != total
                 || plain[1] != flags(out.len() / CHUNK, total)
                 || len != 6 + CHUNK.min(total.checked_sub(out.len())?)
@@ -161,10 +176,10 @@ impl Channel {
             }
             out.extend_from_slice(&plain[6..len]);
         }
-        if total != out.len() {
+        if total == 0 || total != out.len() {
             return None;
         }
-        serde_json::from_slice(&out).ok()
+        Some((kind, out))
     }
 }
 fn flags(i: usize, n: usize) -> u8 {

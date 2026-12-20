@@ -1,6 +1,6 @@
 {
   "id": "org.lightningtext.ai",
-  "version": "1.21.0",
+  "version": "1.22.0",
   "apiVersion": 2,
   "name": {"en":"AI Hub","zh-Hans":"AI Hub"},
   "kind": "tool",
