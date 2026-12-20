@@ -683,6 +683,10 @@ enum AIWorkspaceTest {
                 window.mockHosts={active:'local',hosts:[hosts.current(),{id:'office',name:'Office Mac',status:'connected',latencyMs:24,connected:true}]}
                 window.remoteChat=()=>({id:'same',provider:'codex',title:pageHost+' conversation',cwd:'/remote',groupId:'remote',
                   updated:Date.now()/1000,model:'remote-only',status:'idle'})
+                window.remoteProviders=()=>[{id:'codex',name:'Codex',available:true,models:['remote-only'],
+                  quotas:[{label:'5h',remaining:pageHost==='office'?67:41,reset:Math.floor(Date.now()/1000)+3600}],
+                  quotaAt:Math.floor(Date.now()/1000),
+                  ...(pageHost==='office'?{modes:['review'],defaultChatMode:'review'}:{modes:['auto','full-access'],fullAccessMode:'full-access',defaultChatMode:'full-access'})}]
                 window.switchHost=id=>{elById('activeHost').click();document.querySelector('#hostChoices [data-id="'+id+'"]').click()}
                 api=async (action,o={})=>{
                   if(action==='hostList') return mockHosts
@@ -693,8 +697,8 @@ enum AIWorkspaceTest {
                     return mockHosts
                   }
                   if(!isRemoteHost()) return savedHostAPI(action,o)
-                  if(action==='state') return {sessions:window.deleted ? [] : [remoteChat()],providers:[{id:'codex',name:'Codex',available:true,models:['remote-only'],
-                    ...(pageHost==='office'?{modes:['review'],defaultChatMode:'review'}:{modes:['auto','full-access'],fullAccessMode:'full-access',defaultChatMode:'full-access'})}],
+                  if(action==='stats') return {providers:remoteProviders()}
+                  if(action==='state') return {sessions:window.deleted ? [] : [remoteChat()],providers:remoteProviders(),
                     groups:[{id:'remote',name:pageHost==='office'?'Remote workspace':'Studio workspace',cwd:'/remote'}],directories:['/remote'],defaultDirectory:'/remote',agentProfiles:true}
                   if(action==='history') {
                     const result={session:remoteChat(),messages:[{seq:1,role:'assistant',text:pageHost+' answer'}]}
@@ -730,6 +734,7 @@ enum AIWorkspaceTest {
                 selected.cwd==='/remote' && providers.length===1 && !elById('prompt').value &&
                 !elById('attachFiles').offsetWidth && !elById('openMemory').offsetWidth
                 ""","host switch replaces projects and keeps the local draft private")
+            expect("providers[0]?.quotas?.[0]?.label==='5h' && providers[0].quotas[0].remaining===67 && elById('stats').innerText.includes('67%')","remote host quota data is fetched and shown")
             expect("selected.mode==='review' && !elById('mode').querySelector('option[value=full-access]')","a restricted host never invents full access")
             js("""
                 window.blockedRemotePath=false
@@ -775,6 +780,7 @@ enum AIWorkspaceTest {
                 !loading && mockHosts.active==='studio' && pageHost==='studio' && $('hostMenu').hidden && $('sessions').innerText.includes('Studio workspace') &&
                 !current && !document.querySelector('#sessions .active') && !$('messages').childElementCount && !$('prompt').value
                 ""","unvisited host starts blank even if another host has the same session ID")
+            expect("providers[0]?.quotas?.[0]?.remaining===41 && elById('stats').innerText.includes('41%')","remote quota data follows the selected host")
             expect("selected.mode==='full-access' && edited().mode==='full-access' && elById('mode').parentElement.classList.contains('elevated')","new remote draft shows and submits full access")
             js("hPick(elById('mode'),'auto');controls()")
             expect("edited().mode==='auto' && !elById('mode').parentElement.classList.contains('elevated')","remote manual mode beats defaults after redraw")

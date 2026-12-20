@@ -144,6 +144,8 @@ pub(super) struct Session<'a> {
     previous: HashMap<String, V>,
     directory_filter: V,
     last_providers: V,
+    last_quotas: V,
+    quota_client: bool,
     known_projects: HashSet<String>,
     last_spaces: HashMap<String, V>,
 }
@@ -159,6 +161,8 @@ impl<'a> Session<'a> {
             previous: HashMap::new(),
             directory_filter: V::Null,
             last_providers: V::Null,
+            last_quotas: V::Null,
+            quota_client: false,
             known_projects: s.catalog.projects().into_iter().map(|p| p.id).collect(),
             last_spaces: HashMap::new(),
         }
@@ -183,7 +187,8 @@ impl<'a> Session<'a> {
             "hostname":"LightningText AI Hub","passwordConfigured":true,"desktopManaged":false,
             "permissions":permissions,
             "features":{"schedules":self.s.full,"scheduleRevision":self.s.full,"agentProfiles":self.s.full,"agentConfigApply":true,"workspaceMultiplicity":true,"workspaceArchiveList":true,"workspaceArchiveUndo":true,"workspaceRecovery":true,"archivedAgentsFilter":true,"projectAdd":true,"projectRemove":true,"projectList":true,
-            "stableProjectIdentity":true,"projectCreateDirectory":true,"workspaceRequestReceipts":true,"agentRequestReceipts":true,"daemonStatusRpc":true,"providersSnapshot":true,"agentActiveTurnBehaviors":false}}),
+            "stableProjectIdentity":true,"projectCreateDirectory":true,"workspaceRequestReceipts":true,"agentRequestReceipts":true,"daemonStatusRpc":true,"providersSnapshot":true,"agentActiveTurnBehaviors":false,
+            "lightningtextProviderQuotas":true}}),
         )
     }
     fn workspaces(&self, agents: &[V]) -> Vec<V> {
@@ -292,6 +297,25 @@ impl<'a> Session<'a> {
                 "status":"ready","models":models,"modes":modes,"defaultModeId":default_mode})
         }).collect();
         V::Array(entries)
+    }
+    // LightningText-only extension. Paseo itself does not model quota data, so
+    // this is a separate request instead of extra provider snapshot fields.
+    fn provider_quotas(ws: &Workspace) -> V {
+        Self::quota_entries(ws.provider_list())
+    }
+    fn quota_entries(providers: Vec<V>) -> V {
+        V::Array(
+            providers
+                .into_iter()
+                .map(|p| {
+                    json!({
+                        "id": p["id"],
+                        "quotas": p["quotas"].as_array().cloned().unwrap_or_default(),
+                        "quotaAt": p["quotaAt"]
+                    })
+                })
+                .collect(),
+        )
     }
     fn snapshot(&self, ws: &Workspace, row: &V, providers: &[V]) -> V {
         let mode = providers
@@ -708,6 +732,15 @@ impl<'a> Session<'a> {
                 message(
                     "get_providers_snapshot_response",
                     json!({"entries":self.last_providers,"generatedAt":now()}),
+                )
+            }
+            "lightningtext_provider_quotas_request" => {
+                self.quota_client = true;
+                let providers = Self::provider_quotas(ws);
+                self.last_quotas = providers.clone();
+                message(
+                    "lightningtext_provider_quotas_response",
+                    json!({"providers":providers,"generatedAt":now()}),
                 )
             }
             "refresh_providers_snapshot_request" => {
@@ -1398,6 +1431,13 @@ impl<'a> Session<'a> {
                     out.push(message("providers_snapshot_update",json!({"entries":providers,"generatedAt":now()})));
                     self.last_providers=providers;
                 }
+                if self.quota_client {
+                    let quotas=Self::provider_quotas(ws);
+                    if quotas!=self.last_quotas {
+                        out.push(message("lightningtext_provider_quotas_update",json!({"providers":quotas,"generatedAt":now()})));
+                        self.last_quotas=quotas;
+                    }
+                }
                 let all=self.list_agents(ws,&self.directory_filter)?;
                 let mut old=std::mem::take(&mut self.previous);
                 let mut known=std::mem::take(&mut self.known_projects);
@@ -1486,5 +1526,26 @@ impl<'a> Session<'a> {
             }
             Ok(out)
         }).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lightningtext_quota_entries_keep_only_quota_fields() {
+        let rows = Session::quota_entries(vec![
+            json!({"id":"codex","name":"Codex","models":["m"],"token":"secret",
+                "quotas":[{"label":"5h","remaining":80,"reset":1.0}],"quotaAt":12.5}),
+            json!({"id":"claude","name":"Claude"}),
+        ]);
+        assert_eq!(
+            rows,
+            json!([
+                {"id":"codex","quotas":[{"label":"5h","remaining":80,"reset":1.0}],"quotaAt":12.5},
+                {"id":"claude","quotas":[],"quotaAt":null}
+            ])
+        );
     }
 }

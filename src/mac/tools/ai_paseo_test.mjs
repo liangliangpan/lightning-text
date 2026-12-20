@@ -640,6 +640,11 @@ try {
         const remote=await onServer('state');
         assert(remote.groups.some(g=>g.cwd===cwd));
         assert(remote.providers.some(p=>p.id==='codex'));
+        const remoteCodex=remote.providers.find(p=>p.id==='codex');
+        assert.equal(remoteCodex.quotas?.[0]?.label,'5h');
+        assert.equal(remoteCodex.quotas?.[0]?.remaining,80);
+        assert.equal(typeof remoteCodex.quotaAt,'number');
+        console.log('LightningText remote provider quota RPC passed');
         assert(remote.sessions.some(s=>s.id===blocked.id));
         const sharedTeam = await call('create',{cwd,provider:'codex',agents:[],temporary:[{provider:'dsh',model:'large'}]});
         const sharedSnapshot = (await trusted.fetchAgent(sharedTeam.id,{timeout})).agent;

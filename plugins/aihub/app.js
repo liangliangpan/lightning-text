@@ -826,7 +826,7 @@ function renderStats() {
   while (stats.children.length > shownProviders.length) stats.lastElementChild.remove()
   if (shown) Array.from(stats.children).find(g=>g.dataset.provider===shown)?.onmouseenter()
   clearTimeout(statsTimer)
-  if (!isRemoteHost() && visible && (busy(current) || sessions.some(busy))) statsTimer = setTimeout(attempt(refreshStats),8000)
+  if (visible && (busy(current) || sessions.some(busy))) statsTimer = setTimeout(attempt(refreshStats),8000)
 }
 // Qoder advertises levels for just one model per ACP session. Discover
 // selected models lazily, including those used by saved and temporary agents.
@@ -2507,7 +2507,6 @@ async function applyHost(force = false) {
     resizePrompt()
     if (reopenSchedules && !receivedDraft) await schedules.open()
     else if (!$('hostDialog').open) $('prompt').focus()
-    if (isRemoteHost()) return
     // Show cached choices first. Replies arrive through ordinary state events.
     void api('stats',{refresh:true,automatic:true}).catch(report).finally(() => refreshSoon())
   } catch (error) {

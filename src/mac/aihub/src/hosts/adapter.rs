@@ -60,6 +60,7 @@ struct Cache {
     groups: BTreeMap<String, V>,
     projects: BTreeMap<String, String>,
     providers: Vec<V>,
+    quotas: HashMap<String, V>,
     timeline: timeline::Timeline,
     permissions: HashMap<String, Vec<V>>,
 }
@@ -116,6 +117,28 @@ fn provider(p: &V) -> V {
 }
 
 impl Cache {
+    fn set_quotas(&mut self, rows: &V) {
+        let mut quotas = HashMap::new();
+        for row in values(rows) {
+            if let Some(id) = row["id"].as_str() {
+                quotas.insert(id.to_owned(), row.clone());
+            }
+        }
+        self.quotas = quotas;
+    }
+    fn with_quotas(&self) -> Vec<V> {
+        self.providers
+            .iter()
+            .map(|p| {
+                let mut p = p.clone();
+                if let Some(q) = self.quotas.get(text(&p["id"])) {
+                    p["quotas"] = q["quotas"].clone();
+                    p["quotaAt"] = q["quotaAt"].clone();
+                }
+                p
+            })
+            .collect()
+    }
     fn mark_question(&mut self, id: &str) {
         let asking = self
             .permissions
@@ -213,7 +236,7 @@ impl Cache {
                 .then_with(|| text(&a["id"]).cmp(text(&b["id"])))
         });
         json!({"groups":self.groups.values().collect::<Vec<_>>(),"sessions":sessions,
-            "directories":dirs,"defaultDirectory":dirs.first().copied().unwrap_or(""),"providers":self.providers})
+            "directories":dirs,"defaultDirectory":dirs.first().copied().unwrap_or(""),"providers":self.with_quotas()})
     }
 }
 
@@ -285,6 +308,17 @@ impl Adapter {
         self.cache.borrow_mut().providers = providers(&reply["entries"]);
         Ok(())
     }
+    async fn load_quotas(&self) -> Res<()> {
+        if self.features["lightningtextProviderQuotas"] != true {
+            return Ok(());
+        }
+        let reply = self
+            .client
+            .rpc(json!({"type":"lightningtext_provider_quotas_request"}))
+            .await?;
+        self.cache.borrow_mut().set_quotas(&reply["providers"]);
+        Ok(())
+    }
     async fn subscribe_agents(&self) -> Res<()> {
         if !self.cache.borrow().subscribed {
             self.directory(true).await?;
@@ -312,6 +346,9 @@ impl Adapter {
             self.projects(),
             self.load_providers()
         )?;
+        // Quota data is an optional LightningText extension: old Paseo hosts
+        // simply do not advertise it and the UI keeps showing "—".
+        let _ = self.load_quotas().await;
         self.cache.borrow_mut().ready = true;
         Ok(())
     }
@@ -339,7 +376,8 @@ impl Adapter {
                         self.load_providers().await?;
                     }
                 }
-                Ok(json!({"providers":self.cache.borrow().providers}))
+                let _ = self.load_quotas().await;
+                Ok(json!({"providers":self.cache.borrow().with_quotas()}))
             }
             "taskList" => Ok(json!({"tasks":[],"team":"","temporary":[]})),
             "schedule" => self.schedule(&o).await,
@@ -467,6 +505,13 @@ impl Adapter {
                 c.providers = next;
                 if refresh_profiles {
                     self.client.emit(json!({"type":"agents"}));
+                }
+            }
+            "lightningtext_provider_quotas_update" => {
+                let old = c.quotas.clone();
+                c.set_quotas(&p["providers"]);
+                if c.quotas == old {
+                    return;
                 }
             }
             _ => return,
@@ -640,5 +685,124 @@ mod tests {
             client.receive(&adapter,json!({"type":"clear_agent_attention_response","payload":{"requestId":q["requestId"]}}));
         };
         tokio::join!(request, server);
+    }
+
+    #[test]
+    fn remote_quotas_merge_with_providers_and_replace_wholesale() {
+        let mut c = Cache::default();
+        c.providers = providers(&json!([
+            {"provider":"codex","label":"Codex","status":"ready","models":[]},
+            {"provider":"claude","label":"Claude","status":"ready","models":[]}
+        ]));
+        assert!(c.with_quotas()[0].get("quotas").is_none());
+        c.set_quotas(&json!([
+            {"id":"codex","quotas":[{"label":"5h","remaining":80}],"quotaAt":12.5},
+            {"id":"claude","quotas":[],"quotaAt":13.0}
+        ]));
+        let with = c.with_quotas();
+        assert_eq!(with[0]["quotas"][0]["remaining"], 80);
+        assert_eq!(with[0]["quotaAt"], 12.5);
+        assert_eq!(with[1]["quotas"], json!([]));
+        assert_eq!(c.providers[0].get("quotas"), None); // snapshot equality stays quota-free
+        assert_eq!(c.state("")["providers"][0]["quotas"][0]["label"], "5h");
+
+        c.set_quotas(&json!([
+            {"id":"claude","quotas":[{"label":"weekly","remaining":5}],"quotaAt":14.0}
+        ]));
+        let with = c.with_quotas();
+        assert!(with[0].get("quotas").is_none());
+        assert_eq!(with[1]["quotas"][0]["remaining"], 5);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn remote_stats_asks_the_advertised_quota_rpc_and_merges_it() {
+        let (outgoing, mut wire) = tokio::sync::mpsc::channel(8);
+        let client = Client(Rc::new(Inner {
+            id: "test".into(),
+            info: json!({"features":{"lightningtextProviderQuotas":true}}),
+            outgoing,
+            replies: Default::default(),
+        }));
+        let adapter = Adapter::new(client.clone());
+        {
+            let mut c = adapter.cache.borrow_mut();
+            c.ready = true;
+            c.providers = providers(
+                &json!([{"provider":"codex","label":"Codex","status":"ready","models":[]}]),
+            );
+        }
+        let request = async {
+            let stats = adapter.request("stats", json!({})).await.unwrap();
+            assert_eq!(stats["providers"][0]["quotas"][0]["label"], "5h");
+            assert_eq!(stats["providers"][0]["quotas"][0]["remaining"], 80);
+            assert_eq!(stats["providers"][0]["quotaAt"], 1.5);
+        };
+        let server = async {
+            let q = wire.recv().await.unwrap();
+            assert_eq!(q["type"], "lightningtext_provider_quotas_request");
+            client.receive(
+                &adapter,
+                json!({"type":"lightningtext_provider_quotas_response","payload":{
+                    "requestId":q["requestId"],
+                    "providers":[{"id":"codex","quotas":[{"label":"5h","remaining":80}],"quotaAt":1.5}]
+                }}),
+            );
+        };
+        tokio::join!(request, server);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn remote_stats_skip_quota_rpc_for_older_hosts() {
+        let (outgoing, mut wire) = tokio::sync::mpsc::channel(8);
+        let client = Client(Rc::new(Inner {
+            id: "test".into(),
+            info: json!({"features":{}}),
+            outgoing,
+            replies: Default::default(),
+        }));
+        let adapter = Adapter::new(client);
+        {
+            let mut c = adapter.cache.borrow_mut();
+            c.ready = true;
+            c.providers = providers(
+                &json!([{"provider":"codex","label":"Codex","status":"ready","models":[]}]),
+            );
+        }
+        let stats = adapter.request("stats", json!({})).await.unwrap();
+        assert!(stats["providers"][0].get("quotas").is_none());
+        assert!(wire.try_recv().is_err());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn quota_updates_keep_snapshot_equality_and_survive_provider_updates() {
+        let (outgoing, _wire) = tokio::sync::mpsc::channel(2);
+        let client = Client(Rc::new(Inner {
+            id: "test".into(),
+            info: json!({"features":{"lightningtextProviderQuotas":true}}),
+            outgoing,
+            replies: Default::default(),
+        }));
+        let adapter = Adapter::new(client);
+        let modes = json!([{"id":"read-only"}]);
+        adapter.cache.borrow_mut().providers = providers(&json!([
+            {"provider":"codex","label":"Codex","status":"ready","models":[],"modes":modes}
+        ]));
+        adapter.event(
+            &json!({"type":"lightningtext_provider_quotas_update","payload":{
+                "providers":[{"id":"codex","quotas":[{"label":"5h","remaining":66}],"quotaAt":21.0}]
+            }}),
+        );
+        {
+            let c = adapter.cache.borrow();
+            assert_eq!(c.with_quotas()[0]["quotas"][0]["remaining"], 66);
+            assert_eq!(c.providers[0].get("quotas"), None);
+        }
+        // A normal provider snapshot replaces only provider metadata, not quotas.
+        adapter.event(&json!({"type":"providers_snapshot_update","payload":{"entries":[
+            {"provider":"codex","label":"Codex Prime","status":"ready","models":[],"modes":modes}
+        ]}}));
+        let c = adapter.cache.borrow();
+        assert_eq!(c.with_quotas()[0]["name"], "Codex Prime");
+        assert_eq!(c.with_quotas()[0]["quotas"][0]["remaining"], 66);
     }
 }
