@@ -2063,7 +2063,6 @@ function language() {
   }
   decorate()
 }
-let lastServiceRetry = -Infinity
 async function eventReceived(event) {
   if (event.type === 'serviceClosed') {
     cacheHostDraft()
@@ -2072,15 +2071,6 @@ async function eventReceived(event) {
     schedules.close()
     tokenStats.close()
     controls()
-    // Recover the view even if an in-flight status request reattached first.
-    // Never repeat a prompt, write or authorization. Keep manual retry on errors.
-    const epoch = hostEpoch
-    if (visible && performance.now() - lastServiceRetry > 10000) {
-      lastServiceRetry = performance.now()
-      setTimeout(() => {
-        if (epoch === hostEpoch && visible && !hostOnline) void initialize()
-      },800)
-    }
     return hostError(Error('SERVICE_CLOSED'))
   }
   if (event.type === 'hosts') return hosts.event(event)

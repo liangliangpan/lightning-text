@@ -259,7 +259,6 @@ impl Workspace {
             }
             _ => return Err(FAILURE.into()),
         }
-        crate::resident::sync();
         Ok(())
     }
 

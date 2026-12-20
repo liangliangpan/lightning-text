@@ -1125,7 +1125,7 @@ const crew = (() => {
     if (visible && tasks.some(active)) clock = setInterval(elapsed,1000)
   }
   async function loadTasks() {
-    if (!visible || !current) return
+    if (!visible || !current || !hostOnline) return
     const token = ++request, id = current.id
     const data = await api('taskList',{id})
     if (token!==request || current?.id!==id || !visible) return

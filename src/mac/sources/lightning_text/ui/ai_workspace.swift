@@ -32,6 +32,7 @@ final class AIWorkspace {
         }
     }
     private var service: AIConnection?
+    private var disconnected = false
     private var replies: [String: (Object?, String?) -> Void] = [:]
     private var running = Set<String>()
     private var waiting = Set<String>()
@@ -144,6 +145,7 @@ final class AIWorkspace {
 
     private func serviceLost(_ connection: AIConnection) {
         guard service === connection else { return }
+        disconnected = true
         let ids = running
         stop()
         for id in ids { broadcast(["type": "done", "id": id, "status": "interrupted"]) }
@@ -151,6 +153,15 @@ final class AIWorkspace {
     }
 
     private func request(_ action: String, _ options: Object, completion: @escaping (Object?, String?) -> Void) {
+        // A pending refresh can arrive after EOF. Only page initialization
+        // (hostList) or an explicit reconnect should create a new connection.
+        if disconnected {
+            guard action == "hostList" || action == "hostReconnect" else {
+                completion(nil, "SERVICE_CLOSED")
+                return
+            }
+            disconnected = false
+        }
         let key = UUID().uuidString
         guard replies.count < 128, let data = try? JSONSerialization.data(withJSONObject:
             ["action": action, "options": options, "request": key], options: .withoutEscapingSlashes), data.count <= 4 << 20 else {

@@ -19,13 +19,8 @@ It does not bundle a Rust toolchain, Node, Paseo or any model CLI.
   The shared helper defers the first SIGTERM while a task or sign-in is
   active so an update from within a turn can finish. A second SIGTERM or a
   forced exit can interrupt work. Recovery never replays a prompt.
-- While either background marker exists, a small `--watch-resident` process
-  waits for EOF on a private pipe. It does no polling and holds no profile
-  lock, listener or SQLite connection. After an exit it checks the profile
-  identity and markers again, then runs the installed helper through the
-  usual exclusive startup path. A concurrently started editor can win the
-  lock instead. Clearing both markers disarms the watcher. This is scoped to
-  the running login session and does not install a login item.
+  If the service exits, reopen LightningText to restore enabled background
+  settings, or choose **Try again** in the open AI Hub tab.
 - The phone connection is opt-in. It makes outbound WebSocket connections to the
   Paseo v2 relay, requires protected Noise NK records and asks for a separate
   password inside the encrypted channel. The relay endpoint can be overridden
