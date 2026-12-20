@@ -1722,7 +1722,7 @@ enum AIWorkspaceTest {
             expect("q('remoteForget').textContent===window.forgetLabel && !q('pairCode')","changing scope cancels forget and does not start sharing")
             js("""
               window.savedPairAPI=api
-              window.samplePhones=[{name:'测试手机',appKind:'mobile',clientType:'mobile',osName:'iOS',osVersion:'18.1',appVersion:'0.21.5',
+              window.samplePhones=[{name:'测试手机',appKind:'mobile',clientType:'mobile',osName:'iOS',osVersion:'18.1',appVersion:'0.21.5',scratchpad:'catalog',
                 authMethod:'password',access:'full-access',connectedAt:1700000000},{deviceModel:'<img onerror=bad>',clientType:'cli',
                 authMethod:'password',access:'restricted',connectedAt:1700000123}]
               window.copiedParts=[]
@@ -1734,6 +1734,7 @@ enum AIWorkspaceTest {
             expect("""
               q('connectedDevices')?.tBodies[0]?.rows.length===2 && q('connectedDevices').querySelectorAll('th').length===5 && q('connectedDevices').rows[1].cells[4].title &&
               ['测试手机','Paseo Mobile','iOS 18.1','0.21.5','<img onerror=bad>','CLI'].every(v=>q('connectedDevices').innerText.includes(v)) &&
+              /Plugin list sent|已发送插件列表/.test(q('connectedDevices').rows[1].cells[1].innerText) &&
               q('connectedDevices').querySelectorAll('.full').length===1 && !q('connectedDevices').querySelector('img') && !q('pairCode') &&
               q('connectedDevices').parentElement.scrollWidth<=q('connectedDevices').parentElement.clientWidth+1
               ""","authenticated device metadata renders as text without exposing the pairing code")

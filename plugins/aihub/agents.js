@@ -513,7 +513,11 @@ const crew = (() => {
       cell(name,[name!==d.deviceModel && d.deviceModel,system].filter(Boolean).join(' · '))
       const type=Object.hasOwn(types,d.clientType) ? types[d.clientType] : ''
       const app=d.appKind==='mobile' && d.clientType==='mobile' ? 'Paseo Mobile' : d.appKind || d.browserName
-      cell(app || type,[d.appVersion,app && type && type!==app && type].filter(Boolean).join(' · '))
+      const appCell=cell(app || type,[d.appVersion,app && type && type!==app && type].filter(Boolean).join(' · '))
+      const pad=d.scratchpad==='opened' ? t('Scratchpad opened','便笺已打开') :
+        d.scratchpad==='catalog' ? t('Plugin list sent','已发送插件列表') :
+        d.scratchpad==='waiting' ? t('Awaiting plugin request','等待请求插件') : ''
+      if (pad) appCell.append(el('small','',pad))
       cell(d.authMethod==='password' ? t('Password','密码') : unknown)
       const full=d.access==='full-access'
       const access=cell(full ? t('Full Access','完全访问') : d.access==='restricted' ? t('Restricted','受限访问') : unknown)

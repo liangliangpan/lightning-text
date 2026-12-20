@@ -1,5 +1,6 @@
 // Offline interoperability test with the actual Paseo SDK. See ../aihub/README.md.
 import { parseConnectionOfferFromUrl } from '@getpaseo/protocol/connection-offer';
+import { assertPluginCompatibility } from '@getpaseo/protocol/plugin-requirements';
 import { DaemonClient } from '@getpaseo/client/internal/daemon-client';
 import { WebSocketServer } from 'ws';
 import { spawn, execFileSync } from 'node:child_process';
@@ -367,16 +368,27 @@ try {
     await assert.rejects(open(share.password).connect(), /Incorrect password/i);
     const trusted = open(renewed.password);
     await trusted.connect();
-    const [padPlugin]=await trusted.getPluginCatalog();
-    assert.equal(padPlugin.id,padId);
-    assert(padPlugin.clientBundle.includes('addSidebarFooterItem'));
-    assert.deepEqual(await trusted.getPluginCatalog(),[padPlugin]);
+    assert.equal(trusted.getLastServerInfoMessage().features.plugins,true);
+    const padPhase=async ()=>(await call('remoteStatus',{publicOnly:true})).devices[0].scratchpad;
+    assert.equal(await padPhase(),'waiting');
+    // The app filters incompatible entries before asking the user for consent.
+    const catalog=async () => {
+        const [entry]=await trusted.getPluginCatalog();
+        assert.equal(entry.id,padId);
+        assertPluginCompatibility({...entry,version:'0.21.5',runtime:'app'});
+        return entry;
+    };
+    const padPlugin=await catalog();
+    assert(padPlugin.clientBundle.includes('addSidebarHeaderItem'));
+    assert.deepEqual(await catalog(),padPlugin);
+    assert.equal(await padPhase(),'catalog');
     const mobilePad=input=>trusted.invokePluginRpc(padId,'scratchpad',input);
     const localPad=input=>call('scratchpad',{op:'sync',target:'local',input});
     const changes=[];
     const watchPad=trusted.observePluginRpc(padId,'changes',{});
     watchPad.subscribe({snapshot:()=>{},update:m=>changes.push(m.payload.event)});
     await watchPad.ready;
+    assert.equal(await padPhase(),'opened');
     const {book}= (await mobilePad({op:'get'})).record;
     const padChange=(text,baseRevision)=>({op:'append',book,baseRevision,content:text,device:'sdk',operationId:crypto.randomUUID()});
     assert.equal((await localPad(padChange('Mac',0))).record.revision,1);

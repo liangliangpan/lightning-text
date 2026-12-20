@@ -69,6 +69,6 @@ return {default(client) {
         t('Keep Paseo open until synced.','同步完成前请保持 Paseo 开启。')))
   }
   const screen = client.addScreen({id:'main',title,Component:Page})
-  const footer = client.addSidebarFooterItem({id:'main',title,Component:Item})
-  return ()=>{ footer(); screen() }
+  const header = client.addSidebarHeaderItem({id:'main',title,Component:Item})
+  return ()=>{ header(); screen() }
 }}

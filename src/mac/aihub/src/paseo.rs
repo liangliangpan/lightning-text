@@ -50,7 +50,7 @@ struct Share {
     url: String,
     qr: Vec<String>,
     status: Cell<&'static str>,
-    devices: RefCell<Vec<Rc<V>>>,
+    devices: RefCell<Vec<Rc<RefCell<V>>>>,
     revoked: Cell<bool>,
     // Retries after a phone loses connectivity should not run another turn.
     // Only retain opaque identifiers, never prompts, across connections.
@@ -354,7 +354,7 @@ pub async fn control(action: &str, opts: V) -> Res<V> {
         let s=&r.share;
         let devices=s.devices.borrow();
         let mut result=json!({"status":s.status.get(),"connections":devices.len(),
-            "devices":devices.iter().map(Rc::as_ref).collect::<Vec<_>>(),"scope":"allProjects","fullAccess":s.full,"remembered":s.remembered,"autoResume":s.remembered,"reused":s.reused});
+            "devices":devices.iter().map(|d| d.borrow().clone()).collect::<Vec<_>>(),"scope":"allProjects","fullAccess":s.full,"remembered":s.remembered,"autoResume":s.remembered,"reused":s.reused});
         if opts["publicOnly"]!=true && !(action=="remoteStart" && s.reused){
             result["offer"]=json!(s.url);
             result["qr"]=json!(s.qr);
@@ -501,7 +501,21 @@ async fn next(ws: &mut Socket) -> Option<Message> {
 }
 // Retain only display metadata during the authenticated socket lifetime.
 // A reconnect may overlap the previous socket and reuse its client ID.
-struct Client(Rc<Share>, Rc<V>);
+struct Client(Rc<Share>, Rc<RefCell<V>>);
+impl Client {
+    // Connection-local milestones. A catalog response alone never implies consent.
+    fn scratchpad_progress(&self, response: &str) {
+        let mut device = self.1.borrow_mut();
+        let next = match (device["scratchpad"].as_str(), response) {
+            (Some("waiting"), "plugin.catalog.get.response") => "catalog",
+            (Some("waiting" | "catalog"), "plugin.rpc.subscribe.response") => "opened",
+            _ => return,
+        };
+        device["scratchpad"] = next.into();
+        drop(device);
+        publish(json!({"type":"remote","status":"devices"}));
+    }
+}
 impl Drop for Client {
     fn drop(&mut self) {
         let s = &self.0;
@@ -547,6 +561,9 @@ fn device_info(hello: &V, full: bool) -> V {
                 out[key] = clean.into();
             }
         }
+    }
+    if full && out["clientType"] == "mobile" {
+        out["scratchpad"] = "waiting".into();
     }
     out
 }
@@ -597,16 +614,16 @@ async fn data_socket(s: Rc<Share>, mut ws: Socket) -> Option<()> {
     if s.revoked.get() {
         return None;
     }
-    let _client = Client(s.clone(), Rc::new(device));
-    s.devices.borrow_mut().push(_client.1.clone());
-    s.notify("connected");
     let mut state = protocol::Session::new(&s);
     state.owned = s.full && owned;
-    state.device = _client.1["name"]
+    state.device = device["name"]
         .as_str()
-        .or_else(|| _client.1["deviceModel"].as_str())
+        .or_else(|| device["deviceModel"].as_str())
         .unwrap_or("Paseo")
         .to_owned();
+    let client = Client(s.clone(), Rc::new(RefCell::new(device)));
+    s.devices.borrow_mut().push(client.1.clone());
+    s.notify("connected");
     let (files, mut updates) = crate::files::Session::new();
     let mut events = subscribe();
     let hello = state.info();
@@ -665,6 +682,11 @@ async fn data_socket(s: Rc<Share>, mut ws: Socket) -> Option<()> {
                 return None;
             }
             send(&mut ws, channel.seal(&frame)?).await?;
+            if let Some(kind @ ("plugin.catalog.get.response" | "plugin.rpc.subscribe.response")) =
+                frame["message"]["type"].as_str()
+            {
+                client.scratchpad_progress(kind);
+            }
         }
     }
 }

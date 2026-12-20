@@ -26,7 +26,10 @@ fn catalog(m: &V) -> V {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    let mut item = json!({"id":PAD,"clientBundleHash":digest});
+    // Paseo treats a missing range as <0.8.0 and silently skips the
+    // execution prompt. Keep it on cache hits as well as full responses.
+    let mut item = json!({"id":PAD,"clientBundleHash":digest,
+        "requirements":{"paseo":">=0.21.5"}});
     if !array(&m["cachedClientBundles"])
         .iter()
         .any(|v| v["id"] == PAD && v["clientBundleHash"] == digest)

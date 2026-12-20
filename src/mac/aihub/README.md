@@ -139,8 +139,17 @@ database. Settings → Shared scratchpad selects a sync host independently of th
 active chat host. Switching does not transfer notes between hosts. Full Access
 Paseo clients can read and edit the note, including history. The built-in
 `lightningtext-scratchpad` client bundle has no npm or server-side installation
-step. Approve that host's plugin in Paseo if prompted. Restricted connections
-cannot fetch the bundle or use either note RPC.
+step. Use Paseo 0.21.5 or newer. Approve that host's plugin when prompted,
+then open **Plugins → Shared scratchpad** at the top of the phone sidebar.
+This sidebar group is separate from the host's plugin management settings.
+The catalog declares the supported version range even on cache hits. Without
+it, Paseo treats the plugin as targeting versions before 0.8 and skips approval.
+
+AI Hub's connected device list shows whether the mobile client has requested
+the catalog and opened the scratchpad on this connection. These milestones
+come from existing replies, require no polling and reset on disconnect.
+Sending the catalog does not imply approval. Restricted connections cannot
+fetch the bundle or use either note RPC.
 
 The server assigns a stable book ID and monotonic revisions. A mobile client
 subscribes to `changes` and calls `scratchpad` via plugin RPC. A desktop uses
