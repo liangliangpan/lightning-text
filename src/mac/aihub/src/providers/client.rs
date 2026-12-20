@@ -258,6 +258,10 @@ impl Client {
                 }
             } else if self.h == Codex {
                 self.codex_update(method, p)
+            } else if method == "lightningtext/tokenUsage" && self.h.is_dsh() {
+                if self.prompting && p["sessionId"] == self.native {
+                    self.token_usage(p)
+                }
             } else if method == "session/update" && p["sessionId"] == self.native {
                 self.acp_update(&p["update"])
             }
@@ -272,6 +276,14 @@ impl Client {
         let method = method.as_str();
         let r = &msg["result"];
         let err = msg.get("error").filter(|e| !e.is_null());
+        if method == "session/prompt"
+            && self.h == Agy
+            && self.busy
+            && self.prompting
+            && err.is_none()
+        {
+            self.agy_tokens(&r["usage"]);
+        }
         if method == "initialize" && err.is_none() {
             let mut info = self.info.borrow_mut();
             if let Some(v) = transport::version_number(s(&r["agentInfo"]["version"]))
@@ -521,6 +533,56 @@ impl Client {
         if used.as_u64().is_some() && size.as_u64().unwrap_or(0) > 0 {
             self.emit(json!({"type":"usage","used":used,"size":size}));
         }
+    }
+    // DSH reports uncached input; normalize to OpenAI-style inclusive input.
+    pub(super) fn token_usage(&mut self, p: &V) {
+        let Some([input, cached, output]) = dsh_usage(&p["usage"]) else {
+            return;
+        };
+        let turn = match &p["turn"] {
+            V::Number(n) => n.as_u64().map(|n| n.to_string()).unwrap_or_default(),
+            V::String(s) => s.clone(),
+            _ => String::new(),
+        };
+        let turn = if turn == "0" {
+            String::new()
+        } else {
+            token_text(&turn, 128)
+        };
+        let model = token_text(p["model"].as_str().unwrap_or(""), 256);
+        let mut event = json!({
+            "type":"tokens","harness":self.h.id(),"turn":turn,
+            "input":input,"cached":cached,"output":output
+        });
+        if !model.is_empty() {
+            event["model"] = json!(model);
+        }
+        self.emit(event);
+    }
+    pub(super) fn prompt_acp(&mut self, blocks: Vec<V>) {
+        if self.h == Agy {
+            self.turn = uuid();
+        }
+        self.call(
+            "session/prompt",
+            json!({"sessionId":self.native,"prompt":blocks}),
+        );
+    }
+    // Antigravity reports one cumulative turn total in the session/prompt
+    // result; intermediate usage_update notifications only track context size.
+    pub(super) fn agy_tokens(&mut self, usage: &V) {
+        let Some([input, cached, output]) = agy_usage(usage) else {
+            return;
+        };
+        let model = token_text(s(&self.session["model"]), 256);
+        let mut event = json!({
+            "type":"tokens","harness":self.h.id(),"turn":self.turn,
+            "input":input,"cached":cached,"output":output
+        });
+        if !model.is_empty() {
+            event["model"] = json!(model);
+        }
+        self.emit(event);
     }
     // Track overlapping work separately from text and tool activity. Never put
     // summaries, prompts or internal compaction IDs into the transcript.
@@ -803,10 +865,7 @@ impl Client {
             self.start_codex();
         } else {
             let blocks = self.initial_blocks(next);
-            self.call(
-                "session/prompt",
-                json!({"sessionId":self.native,"prompt":blocks}),
-            );
+            self.prompt_acp(blocks);
         }
     }
 }

@@ -419,10 +419,7 @@ impl Client {
         }
         let blocks = self.initial_blocks(input);
         self.prompting = true;
-        self.call(
-            "session/prompt",
-            json!({"sessionId":self.native,"prompt":blocks}),
-        );
+        self.prompt_acp(blocks);
     }
     pub(super) fn acp_update(&mut self, update: &V) {
         let kind = s(&update["sessionUpdate"]);

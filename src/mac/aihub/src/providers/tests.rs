@@ -2,6 +2,67 @@
 use super::*;
 
 #[test]
+fn codex_token_delta_skips_replay_and_records_only_new_totals() {
+    let old = json!({"total":{"inputTokens":1000,"cachedInputTokens":400,"outputTokens":100},
+                     "last":{"inputTokens":1000,"cachedInputTokens":400,"outputTokens":100}});
+    let (base, delta) = codex_token_delta(&old, None, false);
+    assert_eq!(base, Some([1000, 400, 100]));
+    assert!(delta.is_none());
+    // A duplicate replay must not change or record anything.
+    let (base, delta) = codex_token_delta(&old, base, false);
+    assert_eq!(base, Some([1000, 400, 100]));
+    assert!(delta.is_none());
+    let first = json!({"total":{"inputTokens":1030,"cachedInputTokens":410,"outputTokens":120},
+                       "last":{"inputTokens":30,"cachedInputTokens":10,"outputTokens":20}});
+    let (base, delta) = codex_token_delta(&first, base, true);
+    assert_eq!(base, Some([1030, 410, 120]));
+    assert_eq!(delta, Some([30, 10, 20]));
+    // The same totals arriving twice must not double count.
+    let (base, delta) = codex_token_delta(&first, base, true);
+    assert_eq!(base, Some([1030, 410, 120]));
+    assert!(delta.is_none());
+    // A fresh client without a baseline falls back to the latest call.
+    let (base, delta) = codex_token_delta(&first, None, true);
+    assert_eq!(base, Some([1030, 410, 120]));
+    assert_eq!(delta, Some([30, 10, 20]));
+    // A reset thread counter falls back to the latest call instead of underflowing.
+    let reset = json!({"total":{"inputTokens":80,"cachedInputTokens":20,"outputTokens":10},
+                       "last":{"inputTokens":80,"cachedInputTokens":20,"outputTokens":10}});
+    let (base, delta) = codex_token_delta(&reset, Some([1030, 410, 120]), true);
+    assert_eq!(base, Some([80, 20, 10]));
+    assert_eq!(delta, Some([80, 20, 10]));
+}
+
+#[test]
+fn dsh_usage_adds_cache_to_uncached_input_and_clamps_cached() {
+    let raw = json!({"inputTokens":8186,"outputTokens":794,"totalTokens":15252,"cacheReadTokens":6272});
+    assert_eq!(dsh_usage(&raw), Some([14458, 6272, 794]));
+    let write = json!({"inputTokens":10,"cacheReadTokens":5,"cacheWriteTokens":3,"outputTokens":2});
+    assert_eq!(dsh_usage(&write), Some([18, 5, 2]));
+    let odd = json!({"inputTokens":1,"cacheReadTokens":9,"outputTokens":4});
+    assert_eq!(dsh_usage(&odd), Some([10, 9, 4]));
+    assert_eq!(dsh_usage(&json!({})), None);
+    assert_eq!(dsh_usage(&json!({"inputTokens":0,"outputTokens":0})), None);
+}
+
+#[test]
+fn antigravity_usage_normalizes_cached_input_and_ignores_thought_tokens() {
+    let raw = json!({"inputTokens":2292,"outputTokens":22,"cachedReadTokens":9584,
+                     "cachedWriteTokens":0,"thoughtTokens":20,"totalTokens":11898});
+    assert_eq!(agy_usage(&raw), Some([11876, 9584, 22]));
+    let write = json!({"inputTokens":10,"cachedReadTokens":5,"cachedWriteTokens":3,"outputTokens":2});
+    assert_eq!(agy_usage(&write), Some([18, 5, 2]));
+    let odd = json!({"inputTokens":1,"cachedReadTokens":9,"outputTokens":4});
+    assert_eq!(agy_usage(&odd), Some([10, 9, 4]));
+    assert_eq!(agy_usage(&json!({})), None);
+    assert_eq!(agy_usage(&json!({"totalTokens":100})), None);
+    assert_eq!(
+        agy_usage(&json!({"inputTokens":0,"cachedReadTokens":0,"outputTokens":0})),
+        None
+    );
+}
+
+#[test]
 fn child_access_precedes_session_default() {
     assert!(unrestricted(&json!({"mode":"yolo"})));
     assert!(!unrestricted(

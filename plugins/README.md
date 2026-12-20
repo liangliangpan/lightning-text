@@ -751,7 +751,7 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 
 目录为 `plugins/aihub`，名称和标签标题均为 AI Hub。沿用原 ID 以保留启用和固定状态。首次启动助手时，如果目标数据库不存在，将从同级 `ai/workspace.sqlite3` 导入一致快照，保留旧库。以下操作仅适用于已启用且随应用签名的内置工具，第三方插件权限不变。
 
-- `state` 和 `stats` 的 `providers` 仅列出可在本机找到的 CLI。`antigravity` 优先从 PATH 中的绝对路径和 `~/.local/bin`、`~/.gemini/bin` 等位置查找 `agy`，再检查 `~/Applications` 和 `/Applications` 下 Antigravity、Antigravity IDE 和 Gemini 应用包内的 `agy`，跳过指向旧版编辑器启动器的链接。检查可执行文件路径时不会启动或安装 CLI。需要连接时运行 [`agy acp`](https://antigravity.google/docs/cli/acp/)。卸载后仍可读历史，`history` 可能不含 `provider` 字段。对此智能体调用 `create` 返回 `AI_PROVIDER_UNAVAILABLE`。
+- `state` 和 `stats` 的 `providers` 仅列出可在本机找到的 CLI。`antigravity` 先检查 `~/Applications` 和 `/Applications` 下 Antigravity、Antigravity IDE 和 Gemini 应用包内的 `agy`，找不到时再从 PATH 中的绝对路径和 `~/.local/bin`、`~/.gemini/bin` 等位置查找环境中的 `agy`，跳过指向旧版编辑器启动器的链接。检查可执行文件路径时不会启动或安装 CLI。需要连接时运行 [`agy acp`](https://antigravity.google/docs/cli/acp/)。卸载后仍可读历史，`history` 可能不含 `provider` 字段。对此智能体调用 `create` 返回 `AI_PROVIDER_UNAVAILABLE`。
 - 用户点击「连接 Antigravity」后，`antigravityLogin` 在独立 ACP 连接上检查 `authMethods`，仅在支持时使用 `authenticate` 的 `oauth-personal`。不传入聊天内容、工作目录或记忆。页面读取 `providers[].signingIn` 并接收 `{type:"antigravityLogin",success:true|false}`。重复请求或正在执行该智能体的任务时返回 `AI_BUSY`。授权失败或超时不会自动重发消息。已有 CLI 凭据可直接复用。模型、思考强度和模式按会话返回的配置提供。第三方 SDK 和权限保持不变。
 - 用户点击「连接 Qoder」后，`qoderLogin` 由本机 Qoder CLI 打开浏览器。状态在 `providers[].signingIn` 中，结束事件为 `{type:"qoderLogin",success:true|false}`。重复请求返回 `AI_BUSY`，找不到 CLI 返回 `AI_PROVIDER_UNAVAILABLE`。授权不授予模型额度，页面不接收登录凭证。
 - `memoryTree` 返回配置根目录、直接子文档名和被引用的文件名（`root`、`children`、`linked`）。`readMemory` 与 `openMemory` 用 `key` 指定 `Agents.md` 或 `memory/writing.md`，分别读取 UTF-8 正文和在编辑器中打开。只接受本用户的单链接普通文件，拒绝符号链接、子路径穿越和远程地址。索引和单篇文档各限 64 KiB。
@@ -930,3 +930,27 @@ if (first) {
 第 3.1 节的投递请求通过窗口内的 `compose` 事件和一次性 `pending` 交接给内置 AI Hub。宿主设置 `newChat: true`。内置页面通过 `remember` 和 `recall` 保存、恢复当前标签的 `draftTitle` 和 `draft`，页面重载时有效。未发送的新草稿不会写入 `lastChats`、会话数据库或退出恢复文件。首次手动发送时，`create` 使用该标题。创建失败保留草稿。第三方插件不能直接调用这些私有操作。
 
 内置 AI Hub 的 `tool` 消息现在可以包含 DeepSeek Harness 和 DSH Desktop 的入参和文本结果预览。它们按调用编号关联，长内容会截断，并以纯文本显示。旧记录仍可阅读。第三方插件不能通过 `aihub.compose` 读取工具预览或对话。
+
+### 11.18 AI Hub 1.18 本地 Token 统计
+
+- 内置 AI Hub 的用量标题旁新增 Token 统计入口，仅本机可用，远端 Host 不显示。页面提供今日、7 天、30 天和全部时间段，可按 Harness 筛选、切换按对话或按模型查看，点击顶部指标打开按 Harness 的分布弹窗，并可导出 CSV。页面不估算或显示费用。API 2 清单、第三方权限和 SDK 保持不变。
+- 导出 CSV 使用已有的本机 `export` 操作，额外传入可选的 `filename` 作为保存面板的默认文件名。文件名需为 1 至 80 个字符的普通文件名，不含路径分隔符、冒号或控制字符；省略或无效时仍使用 `Conversation.md`。用户仍可在保存面板中修改路径和文件名，取消时返回 `{}`。
+- 页面按需调用 `LT.ai.request('tokenUsage',{range:'7d'})` 读取本机统计。`range` 为 `today`、`7d`、`30d` 或 `all`，默认 `7d`；可选 `harness` 为 `codex`、`dsh` 或 `dsh-desktop`，省略或传空字符串表示全部。无效参数及旧版后台返回 `AI_INVALID_REQUEST`，页面提示刷新。
+- 响应包含 `range`、`harness`、`bucket`（`hour`、`day` 或 `week`）、`generatedAt`、`summary`、`previous`、`harnesses`、`buckets`、`harnessSeries`、`conversations`、`models` 和 `unsupported`。`summary`、`buckets`、`conversations`、`models` 均按当前范围和 Harness 筛选；`harnesses` 与 `harnessSeries` 始终按 `codex`、`dsh`、`dsh-desktop` 顺序返回全部三项。`total` 始终等于 `input + output`，`cached` 是 `input` 的子集。`previous` 为上一同长度周期的计数，`all` 或无上期数据时为 `null`。
+- `summary` 含 `input`、`cached`、`output`、`total`、`turns`、`sessions`、`calls`；`harnesses` 每项另含 `id` 和 `calls`。`buckets` 每项按本地时间 `key` 聚合，含 `input`、`cached`、`output`、`total` 和 `turns`：`today` 为 24 个整点（`YYYY-MM-DD HH`），`7d`、`30d` 为 7 或 30 个自然日（`YYYY-MM-DD`），`all` 为从最早一周周一到当前周的周一日期，无记录时为空数组。`conversations` 按 `total` 降序最多 200 条，含 `id`、`harness`、`title`、`model`、`updated`、`turns`、`input`、`cached`、`output`、`total`；`models` 最多 200 条，含 `harness`、`model`、`turns`、`sessions`、`input`、`cached`、`output`、`total`、`updated`。
+- 仅累计 Codex、DeepSeek Harness 和 DSH Desktop 上报的用量；`unsupported` 固定为 `["qoder","antigravity"]`，页面对两者显示未上报而不是 0。统计写入本机数据库且不依赖会话表，删除或归档会话保留已有统计。旧会话不回溯，1.18 起产生的新用量才开始累计。
+- 统计响应和页面仅在本机可用，远端 Host 不转发此操作。本机 Antigravity 启动时优先使用已安装 Antigravity App 内的 `agy`，其次 `PATH` 中的 `agy`，最后才使用 `~/.gemini/bin/agy`。从图形界面启动且缺少代理环境变量时，AI Hub 会解析系统 PAC 并为 `agy` 传入代理。
+
+### 11.19 AI Hub 1.19 Antigravity Token 统计
+
+本地 Antigravity 的 Token 用量纳入既有统计页面。API 2 清单、第三方权限和 SDK 保持不变；当前清单版本为 `1.19.0`，没有新增清单字段或权限。
+
+```js
+const {summary, unsupported} = await LT.ai.request('tokenUsage', {range:'7d', harness:'antigravity'})
+if (unsupported.includes('qoder')) {
+  // Qoder 当前没有逐轮明细。
+}
+```
+
+- `tokenUsage` 的 `harness` 额外接受 `antigravity`。`harnesses` 与 `harnessSeries` 始终按 `codex`、`dsh`、`dsh-desktop`、`antigravity` 顺序返回全部四项；`unsupported` 固定为 `["qoder"]`，页面仅对 Qoder 显示未上报而不是 0。旧版后台仍把 `antigravity` 视为无效筛选并返回 `AI_INVALID_REQUEST`，需与新版后台一起使用。
+- Antigravity CLI 1.6.1 在 ACP `session/prompt` 结果中上报该轮累计的 `usage`。AI Hub 仅在轮次成功结束时记录一次：输入为未缓存输入、缓存读取和缓存写入之和，缓存读取是输入的子集，输出包含思考 Token。此前已有的 Antigravity 轮次不会回溯，升级后产生的新轮次才开始累计。统计仍写入本机数据库，删除或归档会话保留已有记录；`summary`、`buckets`、`conversations`、`models` 和 CSV 导出字段不变。

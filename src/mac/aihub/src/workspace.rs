@@ -6,6 +6,7 @@ mod memory;
 mod power;
 pub(crate) mod schedules;
 mod store;
+mod tokens;
 mod turns;
 use crate::{post, providers::Providers, publish, team::AgentTask, Res, V};
 pub use memory::HubPrompt;
@@ -637,6 +638,7 @@ impl Workspace {
                 state["providers"] = V::Array(self.provider_list());
                 return Ok(state);
             }
+            "tokenUsage" => return self.token_usage(&o),
             "memoryTree" => return self.memory.tree(),
             "memoryFile" | "readMemory" => {
                 return self.memory.document(

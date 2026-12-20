@@ -40,6 +40,7 @@ const words = {
   sidebarWidth:['Conversation list width · Double-click to reset','会话栏宽度 · 双击恢复默认'],
   previewWidth:['Side panel width · Double-click to reset','右侧面板宽度 · 双击恢复默认'],
   resources:['Usage & quota','资源与额度'], refresh:['Refresh models and usage','刷新模型和用量'], export:['Export chat','导出会话'],
+  tokenStats:['Token statistics','Token 统计'],
   preview:['File preview','文件预览'], older:['Load earlier messages','加载更早的消息'], latest:['Jump to latest','回到最新消息'],
   attachFiles:['Attach images or files','添加图片或文件'],
   ATTACHMENT_LIMIT:['Up to 8 files, 512 KB of text and 2 MB of encoded images. Try fewer files.','最多 8 个文件、512 KB 文本和 2 MB 编码图片，请减少附件。'],
@@ -988,6 +989,7 @@ function controls() {
   $('export').disabled = !current || lock
   $('prompt').disabled = lock
   $('harnessConfig').disabled = $('hubSchedules').disabled = $('hubSettings').disabled = !hostOnline
+  $('tokenStats').disabled = !hostOnline || isRemoteHost()
   $('contexts').inert = lock
   $('context').disabled = $('attachFiles').disabled = lock
   if (attachments.length) updateAttachmentLabels()
@@ -1482,6 +1484,7 @@ function editedDraft() {
 }
 function reset(cwd = defaultDirectory,groupId = '') {
   schedules.close()
+  tokenStats.close()
   picker.close()
   ++generation
   clearTimeout(draftTimer)
@@ -1537,6 +1540,7 @@ function viewed(explicit = false) {
 async function openSession(id, restore = null) {
   if (submitting || loading || !hostOnline) return
   schedules.close()
+  tokenStats.close()
   const epoch = hostEpoch
   if (id === current?.id) {
     if (current.unread) { scrollLatest(); viewed(true) }
@@ -2022,6 +2026,7 @@ function language() {
   hosts.language()
   schedules.language()
   harnessPrefs.language()
+  tokenStats.language()
   for (const node of document.querySelectorAll('[data-label]')) {
     node.textContent = word(node.dataset.label)
     if (node.dataset.icon) node.prepend(icon(node.dataset.icon))
@@ -2064,6 +2069,7 @@ async function eventReceived(event) {
     hostOnline = false
     ++hostEpoch
     schedules.close()
+    tokenStats.close()
     controls()
     return hostError(Error('SERVICE_CLOSED'))
   }
@@ -2072,6 +2078,7 @@ async function eventReceived(event) {
     if (!hosts.online().some(h=>h.id===event.source)) return notify(word('AI_HOST_OFFLINE'))
     if (event.source!==pageHost) return taskSummary.sources.activate(event.source,event.id)
     schedules.close()
+    tokenStats.close()
     if ($('search').value) { $('search').value='';await refresh() }
     if (event.source===pageHost) await openSession(event.id)
     return
@@ -2180,6 +2187,7 @@ function bind() {
   hosts.bind()
   schedules.bind()
   harnessPrefs.bind()
+  tokenStats.bind()
   $('newSession').onclick = $('compactNew').onclick = () => newSession()
   $('addGroup').onclick = () => editGroup()
   $('toggleSearch').onclick = () => toggleSearch($('searchBox').hidden)
@@ -2415,6 +2423,7 @@ async function applyHost(force = false) {
   const online = !!hosts.current()?.connected
   if (!force && hosts.active() === pageHost && (hostOnline === online || !visible && !hostOnline)) return
   cancelPinMove?.()
+  tokenStats.close()
   const reopenSchedules = schedules.isOpen()
   cacheHostDraft()
   const epoch = ++hostEpoch

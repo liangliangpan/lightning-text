@@ -213,6 +213,13 @@ impl Store {
                 seq INTEGER PRIMARY KEY AUTOINCREMENT,
                 sessionId TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
                 role TEXT NOT NULL,text TEXT NOT NULL,sentAt REAL,elapsed REAL);
+            -- Token history intentionally outlives sessions. Only normalized totals are stored.
+            CREATE TABLE IF NOT EXISTS token_usage (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                at REAL NOT NULL, harness TEXT NOT NULL, model TEXT NOT NULL DEFAULT '',
+                session_id TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', turn TEXT NOT NULL DEFAULT '',
+                input INTEGER NOT NULL, cached INTEGER NOT NULL, output INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS token_usage_at ON token_usage(at);
             CREATE TABLE IF NOT EXISTS agents (
                 id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL COLLATE NOCASE,
                 description TEXT NOT NULL, prompt TEXT NOT NULL, provider TEXT NOT NULL,

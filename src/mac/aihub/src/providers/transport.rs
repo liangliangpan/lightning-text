@@ -76,11 +76,7 @@ impl Harness {
         };
         let roots = [home().join("Applications"), PathBuf::from("/Applications")];
         if self == Agy {
-            let mut candidates = paths()
-                .iter()
-                .map(|dir| dir.join("agy"))
-                .collect::<Vec<_>>();
-            candidates.push(home().join(".gemini/bin/agy"));
+            let mut candidates = Vec::new();
             for root in &roots {
                 for package in ["Antigravity", "Antigravity IDE", "Gemini"] {
                     let root = root.join(format!("{package}.app/Contents"));
@@ -100,6 +96,8 @@ impl Harness {
                     }
                 }
             }
+            candidates.extend(paths().iter().map(|dir| dir.join("agy")));
+            candidates.push(home().join(".gemini/bin/agy"));
             return candidates
                 .into_iter()
                 .find(|p| {
@@ -256,6 +254,7 @@ impl Entry {
     }
     pub(super) fn account(&self, h: Harness, login: bool) -> Res<Command> {
         let mut cmd = self.command(if login { home() } else { Path::new("/") }, false)?;
+        proxy::apply(&mut cmd, h);
         cmd.args(&self.args[..self.args.len() - 1]);
         if login {
             cmd.arg("login").stdout(Stdio::null());
@@ -292,6 +291,7 @@ impl Transport {
             Path::new(&launch.cwd),
             session["childAccess"] == "read-only",
         )?;
+        proxy::apply(&mut cmd, h);
         cmd.args(&entry.args);
         let cfg = &launch.overrides;
         if h == Qoder {
@@ -326,7 +326,7 @@ impl Transport {
         let exe = std::env::current_exe().map_err(|_| UNAVAILABLE)?;
         let dir = exe.parent().ok_or(UNAVAILABLE)?;
         let overlay = if h.is_dsh() {
-            let events = (h == DshDesktop && entry.electron && launch.input_grant.is_some())
+            let events = (h.is_dsh() && launch.input_grant.is_some())
                 .then(|| dir.parent().map(|p| p.join("Resources/dsh-events.cjs")))
                 .flatten()
                 .filter(|p| regular(p, false));
