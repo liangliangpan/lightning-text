@@ -1053,3 +1053,92 @@ fn dsh_model_routes_repair_legacy_summaries_and_keep_time_index() {
         .unwrap()
         .contains("SEARCH t USING INDEX token_usage_at")));
 }
+
+#[test]
+fn scratchpad_drafts_survive_restart_and_stay_on_the_selected_host() {
+    let root = Profile::new();
+    let ws = Workspace::new(root.path()).unwrap();
+    let base = ws.pad_request(&json!({"op":"get"}), "Mac").unwrap()["record"].clone();
+    assert_eq!(ws.pad_target().unwrap(), "local");
+    ws.pad_cache("laptop", &json!({"op":"select"})).unwrap();
+    let load = json!({"op":"load"});
+    let data = json!({"base":base,"content":"latest","pending":{"operationId":"previous"},"conflict":null});
+    let cache = json!({"op":"cache","draft":"first","data":data});
+    ws.pad_cache("laptop", &cache).unwrap();
+    drop(ws);
+    let ws = Workspace::new(root.path()).unwrap();
+    assert_eq!(ws.pad_target().unwrap(), "laptop");
+    assert_eq!(ws.pad_cache("local", &load).unwrap(), json!({}));
+    let draft = ws.pad_cache("laptop", &load).unwrap();
+    assert_eq!(draft["pending"]["operationId"], "previous");
+    assert_eq!(draft["content"], "latest");
+    let ack =
+        json!({"op":"cache","draft":"","done":"unrelated","data":{"base":base,"content":"older"}});
+    ws.pad_cache("laptop", &ack).unwrap();
+    assert_eq!(ws.pad_cache("laptop", &load).unwrap(), draft);
+    let mut done = ack;
+    done["done"] = "first".into();
+    ws.pad_cache("laptop", &done).unwrap();
+    assert_eq!(ws.pad_cache("laptop", &load).unwrap()["draft"], "");
+    assert_eq!(
+        ws.pad_request(&json!({"op":"get"}), "Mac").unwrap()["record"]["content"],
+        ""
+    );
+}
+
+#[test]
+fn scratchpad_retries_conflicts_restore_and_retention() {
+    let root = Profile::new();
+    let ws = Workspace::new(root.path()).unwrap();
+    let get = || ws.pad_request(&json!({"op":"get"}), "test").unwrap()["record"].clone();
+    let book = get()["book"].clone();
+    let save = |rev: i64, base: &str, s: &str, id: &str| {
+        json!({"op":"save","book":book,"device":id,
+        "operationId":id,"baseRevision":rev,"base":base,"content":s})
+    };
+    let call = |o: V| ws.pad_request(&o, "Mac").unwrap();
+    let first = save(0, "", "a\nb\nc", "1");
+    assert_eq!(call(first.clone())["record"]["revision"], 1);
+    assert_eq!(call(first.clone())["duplicate"], true);
+    assert!(ws.pad_request(&save(0, "", "wrong", "1"), "Mac").is_err());
+    call(save(1, "a\nb\nc", "A\nb\nc", "2"));
+    call(save(1, "a\nb\nc", "a\nb\nC", "3"));
+    assert_eq!(get()["content"], "A\nb\nC");
+    assert_eq!(
+        call(save(1, "a\nb\nc", "X\nb\nc", "4"))["status"],
+        "conflict"
+    );
+    assert_eq!(get()["revision"], 3);
+    assert_eq!(
+        call(json!({"op":"get","revision":3,"book":book}))["status"],
+        "same"
+    );
+    let append = json!({"op":"append","book":book,"device":"p","operationId":"5","baseRevision":1,"content":"📌"});
+    call(append.clone());
+    call(append);
+    assert_eq!(get()["content"], "A\nb\nC\n\n📌");
+    let mut restore = json!({"op":"restore","device":"a","book":book,"operationId":"6","revision":1,"baseRevision":3});
+    assert_eq!(call(restore.clone())["status"], "conflict");
+    restore["baseRevision"] = json!(4);
+    assert_eq!(call(restore)["record"]["content"], "a\nb\nc");
+    assert_eq!(call(first)["record"]["revision"], 5);
+    for rev in 5..42 {
+        call(save(rev, "", &rev.to_string(), &format!("test-{rev}")));
+    }
+    assert_eq!(
+        call(json!({"op":"history","book":book}))["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        30
+    );
+    assert!(ws
+        .pad_request(&save(42, "", &"x".repeat(262145), "big"), "Mac")
+        .is_err());
+    drop(ws);
+    let next = Workspace::new(root.path()).unwrap();
+    assert_eq!(next.pad_book().unwrap(), book);
+    let state = next.pad_request(&json!({"op":"get"}), "test").unwrap();
+    assert_eq!(state["record"]["revision"], 42);
+    assert_eq!(state["record"]["content"], "41");
+}

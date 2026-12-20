@@ -23,6 +23,7 @@ async function api(action, options = {}) {
 }
 const t = (en, cn) => LT.locale === 'zh-Hans' ? cn : en
 const words = {
+  pad:['Notes','便笺'], sharedPad:['Shared scratchpad','共享便笺'], appendPad:['Append to shared scratchpad','追加到共享便笺'],
   workspaceFiles:['Files','文件'], refreshFiles:['Refresh files','刷新文件'], saveCopy:['Save a copy…','另存到本机…'],
   addToDraft:['Add to message','添加到当前消息'], searchFiles:['Find files in project','在项目中查找文件'],
   AI_FILE_ACCESS:['Check the project path and Full Access on the Host.','请检查项目路径及 Host 的完全访问权限。'],
@@ -106,6 +107,7 @@ const paths = {
   fork:'M6 8v8m0-8a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Zm0 8a2.5 2.5 0 1 0 0 5 2.5 2.5 0 1 0 0-5Zm0 0c0-6 12 0 12-8m0 0a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Z',
   settings:'M10 3h4l.6 2.6 2.4 1.3 2.6-.7 2 3.5-1.9 1.9v1.9l1.9 1.8-2 3.5-2.7-.7-2.3 1.3L14 22h-4l-.6-2.6-2.3-1.3-2.7.7-2-3.5 1.9-1.8v-1.9L2.4 9.7l2-3.5 2.6.7 2.4-1.3ZM15.5 12.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
   team:'M3 20v-2q0-5 6-5t6 5v2M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 4a3 3 0 0 1 0 6m1 3q5 0 5 6',
+  pad:'M5 3h14a2 2 0 0 1 2 2v10l-6 6H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM15 21v-6h6M7 8h10M7 12h6',
   sliders:'M4 6h6m4 0h6M4 12h11m4 0h1M4 18h2m4 0h10M10 4v4m5 2v4m-6 2v4',
   book:'M3 5q5-2 9 1 4-3 9-1v14q-5-2-9 1-4-3-9-1ZM12 6v14',
   add:'M5 12h14M12 5v14',close:'M6 6l12 12M6 18 18 6',left:'M3 4h18v16H3zM9 4v16',right:'M3 4h18v16H3zM15 4v16',
@@ -1079,13 +1081,15 @@ function refreshSoon(delay = 90) {
 
 function actions(text,source='code') {
   const ops=source==='user' ? ['copy'] : ['copy','insert','diff']
-  return ops.filter(op=>op !== 'diff' || !isRemoteHost()).map(op => button(op === 'insert'?'tabs':op,word(op),async () => {
+  const items = ops.filter(op=>op !== 'diff' || !isRemoteHost()).map(op => button(op === 'insert'?'tabs':op,word(op),async () => {
     const options={text}
     if (op==='diff') options.id=current?.id
     if (op==='insert' && source==='reply') options.preview=true
     await api(op,options)
     if (op === 'copy') notify(t('Copied','已复制'))
   }))
+  if (source==='reply') items.push(button('pad',word('appendPad'),()=>scratchpad.append(text)))
+  return items
 }
 function memoryAction(text,kind) {
   const save = button('book',word(kind === 'memory' ? 'remember' : kind),async () => {
@@ -1810,7 +1814,10 @@ async function context(source,at) {
 }
 function contextMenu(index) {
   const sources = {selection:'selection',file:'file',tabs:'tabs',git:'git',pick:'folder'}
-  menu($('context'),Object.entries(sources).map(([key,symbol]) => [symbol,word(key),at => context(key,at)]))
+  const rows = Object.entries(sources).map(([key,symbol]) => [symbol,word(key),at => context(key,at)])
+  const p = $('prompt'), text = p.value.slice(p.selectionStart,p.selectionEnd) || p.value
+  if (index==null && text.trim()) rows.push(['pad',word('appendPad'),()=>scratchpad.append(text)])
+  menu($('context'),rows)
   atIndex = index
 }
 function composeNewDraft(pending) {
@@ -1844,6 +1851,7 @@ async function compose() {
   queuedCompose = false
   const pending = deferred?.text ? deferred : await api('pending')
   if (!pending.text) return
+  if (pending.appendScratchpad) return scratchpad.append(pending.text)
   schedules.close()
   if (loading || submitting) {
     queuedCompose = pending
@@ -1968,6 +1976,7 @@ function toggleSidebar(show) {
 let memoryMode = false, expanded = true, tree, memoryFile, memoryRaw = false, memoryRequest = 0
 const indexKey = 'Agents.md'
 function panelMode(memory) {
+  scratchpad.leave()
   crew.leavePanel()
   explorer.leave()
   memoryMode = memory
@@ -2093,6 +2102,7 @@ function language() {
   harnessPrefs.language()
   tokenStats.language()
   explorer.language()
+  scratchpad.language()
   for (const node of document.querySelectorAll('[data-label]')) {
     node.textContent = word(node.dataset.label)
     if (node.dataset.icon) node.prepend(icon(node.dataset.icon))
@@ -2120,7 +2130,7 @@ function language() {
   controls()
   renderPermission()
   renderContexts()
-  if (!$('preview').hidden && $('tasksView').hidden) memoryMode ? loadMemory() : renderFile()
+  if (!$('preview').hidden && $('tasksView').hidden && $('padView').hidden) memoryMode ? loadMemory() : renderFile()
   for (const m of messages.values()) {
     if (!m.node || (!answerRole(m.role) && !m.node.classList.contains('steps')) || m.streaming) continue
     const node = messageNode(m,false,m.node)
@@ -2130,6 +2140,8 @@ function language() {
   decorate()
 }
 async function eventReceived(event) {
+  if (event.type==='scratchpad' || event.type==='scratchpadTarget') return scratchpad.event(event)
+  if (event.type==='hosts' || event.type==='visibility') scratchpad.event(event)
   if (event.type === 'serviceClosed') {
     cacheHostDraft()
     hostOnline = false
@@ -2275,6 +2287,7 @@ function bind() {
   $('toggleSidebar').onclick = () => toggleSidebar($('sidebar').hidden)
   $('export').onclick = attempt(exportChat)
   explorer.bind()
+  scratchpad.bind()
   $('togglePreview').onclick = () => $('preview').hidden && !file && !memoryMode ? explorer.show() : togglePreview($('preview').hidden)
   $('closePreview').onclick = () => togglePreview(false)
   $('filesTab').onclick = () => togglePreview(true,false)
@@ -2398,6 +2411,11 @@ function bind() {
     // AppKit handles menu equivalents first. WebKit may receive the keystroke
     // directly while editing a textarea, particularly the unshifted Command-=.
     if (!e.defaultPrevented && e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (e.key==='s' && !$('padView').hidden) {
+        e.preventDefault()
+        $('padSave').click()
+        return
+      }
       const step = {'+':'larger','=':'larger','-':'smaller','0':'reset'}[e.key]
       if (step) {
         e.preventDefault()

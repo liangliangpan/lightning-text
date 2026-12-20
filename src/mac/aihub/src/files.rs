@@ -490,6 +490,9 @@ pub struct Session {
     updates: mpsc::Sender<V>,
 }
 impl Session {
+    pub fn release(&self, id: &str) {
+        self.tasks.borrow_mut().remove(id);
+    }
     pub fn new() -> (Rc<Self>, mpsc::Receiver<V>) {
         let (updates, rx) = mpsc::channel(16);
         (

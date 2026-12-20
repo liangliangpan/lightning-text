@@ -31,6 +31,7 @@ final class AIWorkspace {
             DispatchQueue.main.async { completion(error == nil) }
         }
     }
+    private static let scratchpadDevice = ProcessInfo.processInfo.hostName
     private var service: AIConnection?
     private var disconnected = false
     private var replies: [String: (Object?, String?) -> Void] = [:]
@@ -253,8 +254,13 @@ final class AIWorkspace {
         let remote = (fields["_host"] as? String ?? "local") != "local"
         // Drafts are delivered within this window, never over the remote
         // connection. Native editor excerpts remain local-only.
+        if action == "scratchpad" {
+            fields["name"] = Self.scratchpadDevice
+            request(action, fields, completion: result)
+            return
+        }
         if action == "pending" {
-            if remote && host.aiPending?["newChat"] as? Bool != true { reply("{}", nil); return }
+            if remote && host.aiPending?["newChat"] as? Bool != true && host.aiPending?["appendScratchpad"] as? Bool != true { reply("{}", nil); return }
             let pending = host.aiPending
             host.aiPending = nil
             Self.respond(pending ?? [:], reply)

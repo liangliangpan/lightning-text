@@ -11,6 +11,30 @@ use serde_json::json;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
+const PAD: &str = "lightningtext-scratchpad";
+// The only remotely loadable contribution is compiled into this signed helper.
+// No runtime package installation, filesystem imports or general RPC proxy.
+const PAD_BUNDLE: &str = concat!(
+    "(function(require){\n",
+    include_str!("../../../../../plugins/aihub/scratch-core.js"),
+    include_str!("../../scratch-mobile.js"),
+    "\n})"
+);
+fn catalog(m: &V) -> V {
+    use sha2::{Digest, Sha256};
+    let digest: String = Sha256::digest(PAD_BUNDLE.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let mut item = json!({"id":PAD,"clientBundleHash":digest});
+    if !array(&m["cachedClientBundles"])
+        .iter()
+        .any(|v| v["id"] == PAD && v["clientBundleHash"] == digest)
+    {
+        item["clientBundle"] = PAD_BUNDLE.into();
+    }
+    message("plugin.catalog.get.response", json!({"plugins":[item]}))
+}
 const DENY: &str = "Access to this session is disabled";
 const UNSUPPORTED: &str = "Unsupported by LightningText AI Hub";
 fn text(v: &V) -> &str {
@@ -199,11 +223,17 @@ pub(super) struct Session<'a> {
     directory_sub: Option<String>,
     workspace_sub: Option<String>,
     timelines: Option<HashSet<String>>,
+    stream_subs: HashMap<String, HashSet<String>>,
+    event_subs: HashMap<String, HashSet<String>>,
+    pub(super) owned: bool,
     previous: HashMap<String, V>,
     directory_filter: V,
     last_providers: V,
     last_quotas: V,
     quota_client: bool,
+    pub(super) device: String,
+    pad_client: bool,
+    pad_subs: HashSet<String>,
     known_projects: HashSet<String>,
     last_spaces: HashMap<String, V>,
 }
@@ -216,11 +246,17 @@ impl<'a> Session<'a> {
             directory_sub: None,
             workspace_sub: None,
             timelines: None,
+            stream_subs: HashMap::new(),
+            event_subs: HashMap::new(),
+            owned: false,
             previous: HashMap::new(),
             directory_filter: V::Null,
             last_providers: V::Null,
             last_quotas: V::Null,
             quota_client: false,
+            device: String::new(),
+            pad_client: false,
+            pad_subs: HashSet::new(),
             known_projects: s.catalog.projects().into_iter().map(|p| p.id).collect(),
             last_spaces: HashMap::new(),
         }
@@ -230,11 +266,17 @@ impl<'a> Session<'a> {
             "metadataGeneration":{"providers":[]},"browserTools":{"enabled":false},
             "autoArchiveAfterMerge":false,"enableTerminalAgentHooks":false,"appendSystemPrompt":""});
         if self.s.full {
+            config["pluginsEnabled"] = true.into();
             config["agentProfiles"] = json!(ws.profiles()?);
         }
         Ok(config)
     }
     pub fn info(&self) -> V {
+        let pad = if self.s.full {
+            with_hub(|ws| ws.pad_book()).ok()
+        } else {
+            None
+        };
         let mut permissions = vec!["daemon.read", "workspace.read", "workspace.write"];
         if self.s.full {
             permissions.push("daemon.manage");
@@ -246,6 +288,7 @@ impl<'a> Session<'a> {
             "permissions":permissions,
             "features":{"schedules":self.s.full,"scheduleRevision":self.s.full,"agentProfiles":self.s.full,"agentConfigApply":true,"workspaceMultiplicity":true,"workspaceArchiveList":true,"workspaceArchiveUndo":true,"workspaceRecovery":true,"archivedAgentsFilter":true,"projectAdd":true,"projectRemove":true,"projectList":true,
             "stableProjectIdentity":true,"projectCreateDirectory":true,"workspaceRequestReceipts":true,"agentRequestReceipts":true,"daemonStatusRpc":true,"providersSnapshot":true,"agentActiveTurnBehaviors":false,
+            "ownedSubscriptions":pad.is_some(),"plugins":pad.is_some(),"pluginSubscriptions":pad.is_some(),"lightningtextScratchpad":pad,
             "lightningtextTokenUsage":true,"lightningtextProviderQuotas":true}}),
         )
     }
@@ -458,6 +501,14 @@ impl<'a> Session<'a> {
                     return vec![];
                 }
                 response["message"]["payload"]["requestId"] = id.clone();
+                if m["type"] == "plugin.rpc.subscribe.request" {
+                    let id = &response["message"]["payload"]["subscriptionId"];
+                    let initial = message(
+                        "plugin.rpc.event",
+                        json!({"subscriptionId":id,"event":{"refresh":true}}),
+                    );
+                    return vec![response, initial];
+                }
                 vec![response]
             }
             Err(e) => {
@@ -513,26 +564,81 @@ impl<'a> Session<'a> {
                 message("pong", payload)
             }
             "session.events.set_subscription.request" => {
-                message("session.events.set_subscription.response", json!({}))
+                let id = super::id();
+                if self.owned {
+                    if self.event_subs.len() >= 64 {
+                        return Err("AI_LIMIT".into());
+                    }
+                    self.event_subs.insert(
+                        id.clone(),
+                        array(&m["events"])
+                            .iter()
+                            .filter_map(V::as_str)
+                            .map(str::to_owned)
+                            .collect(),
+                    );
+                }
+                message(
+                    "session.events.set_subscription.response",
+                    json!({"subscriptionId":id}),
+                )
             }
             "agent.timeline.set_subscription.request" => {
                 let ids = array(&m["agentIds"]);
                 if ids.len() > 256 {
                     return Err("AI_LIMIT".into());
                 }
-                self.timelines = Some(
-                    ids.iter()
-                        .filter_map(V::as_str)
-                        .map(str::to_owned)
-                        .collect(),
-                );
+                let id = super::id();
+                let selected = ids
+                    .iter()
+                    .filter_map(V::as_str)
+                    .map(str::to_owned)
+                    .collect();
+                if self.owned {
+                    if self.stream_subs.len() >= 256 {
+                        return Err("AI_LIMIT".into());
+                    }
+                    self.stream_subs.insert(id.clone(), selected);
+                } else {
+                    self.timelines = Some(selected);
+                }
                 message(
                     "agent.timeline.set_subscription.response",
-                    json!({"agentIds":ids}),
+                    json!({"agentIds":ids,"subscriptionId":id}),
                 )
+            }
+            "plugin.catalog.get.request" if self.s.full => catalog(m),
+            "plugin.rpc.invoke.request"
+                if self.s.full && m["pluginId"] == PAD && m["method"] == "scratchpad" =>
+            {
+                let result = ws.pad_request(&m["input"], &self.device)?;
+                message("plugin.rpc.invoke.response", json!({"output":result}))
+            }
+            "plugin.rpc.subscribe.request"
+                if self.s.full && m["pluginId"] == PAD && m["method"] == "changes" =>
+            {
+                if self.pad_subs.len() >= 8 {
+                    return Err("AI_LIMIT".into());
+                }
+                let id = super::id();
+                self.pad_subs.insert(id.clone());
+                message(
+                    "plugin.rpc.subscribe.response",
+                    json!({"subscriptionId":id}),
+                )
+            }
+            "lightningtext_scratchpad_request" if self.s.full => {
+                let result = ws.pad_request(&m["input"], &self.device)?;
+                if m["input"]["op"] == "get" {
+                    self.pad_client = true;
+                }
+                message("lightningtext_scratchpad_response", result)
             }
             "subscription.release.request" => {
                 if let Some(k) = m["subscriptionId"].as_str() {
+                    self.pad_subs.remove(k);
+                    self.event_subs.remove(k);
+                    self.stream_subs.remove(k);
                     if self.workspace_sub.as_deref() == Some(k) {
                         self.workspace_sub = None
                     }
@@ -1513,10 +1619,23 @@ impl<'a> Session<'a> {
     }
 
     pub fn event(&mut self, e: &V) -> Vec<V> {
+        if self.s.full && e["type"] == "scratchpad" && e.get("_host").is_none() {
+            let mut out = Vec::new();
+            if self.pad_client {
+                out.push(message("lightningtext_scratchpad_changed", e.clone()))
+            }
+            for id in &self.pad_subs {
+                out.push(message(
+                    "plugin.rpc.event",
+                    json!({"subscriptionId":id,"event":e}),
+                ))
+            }
+            return out;
+        }
         if e.get("_host").is_some() || e["type"] == "hosts" {
             return Vec::new();
         }
-        with_hub(|ws|{
+        let frames=with_hub(|ws|{
             let mut out=Vec::new();
             let kind=text(&e["type"]);
             if kind=="agents" && self.s.full {
@@ -1623,7 +1742,39 @@ impl<'a> Session<'a> {
                 }
             }
             Ok(out)
-        }).unwrap_or_default()
+        }).unwrap_or_default();
+        if !self.owned {
+            return frames;
+        }
+        // The SDK switches the entire channel out of legacy mode for plugin
+        // subscriptions. Route chat streams and session events by owner too.
+        let mut routed = Vec::new();
+        for frame in frames {
+            let msg = &frame["message"];
+            let kind = text(&msg["type"]);
+            let status;
+            let (subs, key) = match kind {
+                "agent_stream" => (&self.stream_subs, text(&msg["payload"]["agentId"])),
+                "status" => {
+                    status = format!("status.{}", text(&msg["payload"]["status"]));
+                    (&self.event_subs, status.as_str())
+                }
+                _ => (&self.event_subs, kind),
+            };
+            let mut matched = false;
+            for (id, keys) in subs {
+                if keys.contains(key) {
+                    let mut update = frame.clone();
+                    update["message"]["payload"]["subscriptionId"] = id.clone().into();
+                    routed.push(update);
+                    matched = true
+                }
+            }
+            if !matched {
+                routed.push(frame)
+            }
+        }
+        routed
     }
 }
 

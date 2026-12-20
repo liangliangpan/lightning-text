@@ -269,7 +269,7 @@ pub async fn editor(r: impl AsyncRead + Unpin, mut w: impl AsyncWrite + Unpin, s
                 let leaving_local=action=="hostSwitch" && options["id"]!="local";
                 let file=crate::files::message(action,&options);
                 let result=if stop{Ok(json!({}))}
-                else if file.is_some() || action=="hostTasks" || (action=="stats" && options.get("diagnose").is_some()) || options["_host"].as_str().is_some_and(|id|id!="local") {
+                else if file.is_some() || (action=="scratchpad" && options["op"]=="sync") || action=="hostTasks" || (action=="stats" && options.get("diagnose").is_some()) || options["_host"].as_str().is_some_and(|id|id!="local") {
                     if remote.len()>=32 {Err("AI_BUSY".into())}
                     else {
                         let (action,id)=(action.to_string(),id.to_string());

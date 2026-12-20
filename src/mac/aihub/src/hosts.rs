@@ -47,8 +47,9 @@ impl Client {
         let current = HOSTS.with(|m| {
             let slot = m.borrow();
             let Some(h) = slot.as_ref() else { return false };
-            // Inactive hosts may invalidate the task overview, never forward chat content.
+            // Inactive hosts may invalidate the task overview and notes, never forward chat content.
             (event["type"] == "state"
+                || event["type"] == "scratchpad"
                 || event["type"] == "taskAlert"
                 || h.config["active"] == self.0.id)
                 && h.links
@@ -365,6 +366,56 @@ pub fn manage(action: &str, o: &V) -> Res<V> {
         }
         guard.as_mut().unwrap().manage(action, o)
     })
+}
+
+/// The note sync target is independent of the chat destination. Only this
+/// whitelisted RPC may send its own draft to the configured authority.
+pub async fn scratchpad(o: &V) -> Res<V> {
+    let op = o["op"].as_str().ok_or(INVALID)?;
+    let target = crate::with_hub(|ws| ws.pad_target())?;
+    if op == "config" {
+        let mut list = manage("hostList", &json!({}))?;
+        list["target"] = target.into();
+        return Ok(list);
+    }
+    let host = crate::workspace::string(o, "target", None, 256)?;
+    if op == "select" {
+        if !manage("hostList", &json!({}))?["hosts"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|r| r["id"] == host))
+        {
+            return Err(INVALID.into());
+        }
+    } else if host != target && op != "cache" {
+        return Err(CHANGED.into());
+    }
+    if op != "sync" {
+        return crate::with_hub(|ws| ws.pad_cache(&host, o));
+    }
+    let input = &o["input"];
+    if host == LOCAL {
+        let name = o["name"].as_str().unwrap_or("Mac");
+        return crate::with_hub(|ws| ws.pad_request(input, name));
+    }
+    let peer = HOSTS
+        .with(|slot| {
+            slot.borrow()
+                .as_ref()?
+                .links
+                .get(&host)
+                .filter(|l| l.status == "connected")?
+                .client
+                .clone()
+        })
+        .ok_or(OFFLINE)?;
+    let book = peer.0.info["features"]["lightningtextScratchpad"]
+        .as_str()
+        .ok_or("AI_HOST_UNSUPPORTED")?;
+    if input["book"].is_string() && input["book"] != book {
+        return Err("AI_PAD_CHANGED".into());
+    }
+    peer.rpc(json!({"type":"lightningtext_scratchpad_request","input":input}))
+        .await
 }
 
 /// Read-only aggregate projection. Never bypass destination() for workspace actions.

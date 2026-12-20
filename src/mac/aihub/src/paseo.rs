@@ -550,7 +550,7 @@ fn device_info(hello: &V, full: bool) -> V {
     }
     out
 }
-async fn authenticate(ws: &mut Socket, s: &Share) -> Option<(Channel, V)> {
+async fn authenticate(ws: &mut Socket, s: &Share) -> Option<(Channel, V, bool)> {
     let Message::Text(hello) = next(ws).await? else {
         return None;
     };
@@ -585,10 +585,15 @@ async fn authenticate(ws: &mut Socket, s: &Share) -> Option<(Channel, V)> {
         let _ = ws.close(None).await;
         return None;
     }
-    Some((channel, device_info(&auth, s.full)))
+    Some((
+        channel,
+        device_info(&auth, s.full),
+        auth["capabilities"]["owned_subscriptions"] == true,
+    ))
 }
 async fn data_socket(s: Rc<Share>, mut ws: Socket) -> Option<()> {
-    let (mut channel, device) = timeout(HANDSHAKE, authenticate(&mut ws, &s)).await.ok()??;
+    let (mut channel, device, owned) =
+        timeout(HANDSHAKE, authenticate(&mut ws, &s)).await.ok()??;
     if s.revoked.get() {
         return None;
     }
@@ -596,6 +601,12 @@ async fn data_socket(s: Rc<Share>, mut ws: Socket) -> Option<()> {
     s.devices.borrow_mut().push(_client.1.clone());
     s.notify("connected");
     let mut state = protocol::Session::new(&s);
+    state.owned = s.full && owned;
+    state.device = _client.1["name"]
+        .as_str()
+        .or_else(|| _client.1["deviceModel"].as_str())
+        .unwrap_or("Paseo")
+        .to_owned();
     let (files, mut updates) = crate::files::Session::new();
     let mut events = subscribe();
     let hello = state.info();
@@ -636,7 +647,13 @@ async fn data_socket(s: Rc<Share>, mut ws: Socket) -> Option<()> {
                             }
                         }
                     },
-                    "session"=>state.request(&frame["message"]),
+                    "session"=>{
+                        let m=&frame["message"];
+                        if m["type"]=="subscription.release.request"{
+                            if let Some(id)=m["subscriptionId"].as_str(){files.release(id)}
+                        }
+                        state.request(m)
+                    },
                     _=>return None
                 }
             },

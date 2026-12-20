@@ -83,6 +83,9 @@ async fn request(action: &str, opts: V) -> Res<V> {
         }
         return Ok(result);
     }
+    if action == "scratchpad" {
+        return hosts::scratchpad(&opts).await;
+    }
     if action == "hostTasks" {
         let id = workspace::string(&opts, "id", None, 256)?;
         return Ok(serde_json::json!({"sessions":hosts::activity(&id).await?}));

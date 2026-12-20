@@ -464,6 +464,11 @@ impl Adapter {
         let id = text(&p["agentId"]);
         let kind = text(&message["type"]);
         match kind {
+            "lightningtext_scratchpad_changed" => {
+                self.client
+                    .emit(json!({"type":"scratchpad","revision":p["revision"],"book":p["book"]}));
+                return;
+            }
             "fs.file.update" => {
                 self.client.emit(json!({"type":"fileUpdate","subscriptionId":p["subscriptionId"],"version":p["version"]}));
                 return;

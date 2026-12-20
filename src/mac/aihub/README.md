@@ -132,6 +132,34 @@ The `dsh-desktop` provider launches the installed Dataelem app's own CLI with it
 
 Compaction status is transient. The [Codex app-server](https://developers.openai.com/codex/app-server/) reports the contextCompaction item lifecycle. ACP can send compaction_update and compaction_summary_chunk when the client advertises session.compaction. AI Hub tracks active IDs per turn, omits internal summaries and forwards Paseo loading/completed status without consuming a message cursor. History requests include live state so an editor can reattach.
 
+## Shared scratchpad
+
+The Notes tab and the Paseo sidebar entry edit a single Markdown note per AI Hub
+database. Settings → Shared scratchpad selects a sync host independently of the
+active chat host. Switching does not transfer notes between hosts. Full Access
+Paseo clients can read and edit the note, including history. The built-in
+`lightningtext-scratchpad` client bundle has no npm or server-side installation
+step. Approve that host's plugin in Paseo if prompted. Restricted connections
+cannot fetch the bundle or use either note RPC.
+
+The server assigns a stable book ID and monotonic revisions. A mobile client
+subscribes to `changes` and calls `scratchpad` via plugin RPC. A desktop uses
+`lightningtext_scratchpad_request` and receives revision hints from its chosen
+server. The RPCs share one implementation. Clients reconcile on open, foreground,
+reconnect and change notifications. There is no periodic version check.
+The Mac saves a local draft after 300 ms of inactivity and before sending.
+Both clients upload after 800 ms of quiet or 5 seconds of continuous editing,
+with a single in-flight write and a coalesced follow-up. Unacknowledged retries
+keep their operation ID. The server retains the last 1,024 receipts. Keep
+Paseo open until edits sync. An unsent mobile draft lives in memory only.
+
+Non-overlapping edits and independent appends merge on the server. Conflicting
+edits pause uploads until the user chooses a version or combines them. The limit
+is 256 KiB of UTF-8. History retains up to 30 snapshots and 5 MiB, grouping
+successive edits from the same client for up to a minute. Restoring a version
+creates a new revision. Notes and Mac drafts stay in the local AI Hub SQLite
+database and are never included in the AI prompt unless explicitly attached.
+
 ## Local verification
 
 Run from the repository root.
@@ -154,6 +182,7 @@ and local fixtures for all five harnesses. Package installation is the only netw
   trap 'rm -rf -- "$testdir"' EXIT
   npm install --prefix "$testdir" --ignore-scripts --no-audit --no-fund \
     @getpaseo/client@0.21.5 @getpaseo/protocol@0.21.5 @getpaseo/relay@0.21.5 ws@8
+  node src/mac/tools/ai_scratchpad_test.mjs
   cp src/mac/tools/ai_paseo_test.mjs "$testdir/"
   TMPDIR="$testdir" node "$testdir/ai_paseo_test.mjs" \
     build/mac/LightningText.app/Contents/Helpers/LightningTextAI \

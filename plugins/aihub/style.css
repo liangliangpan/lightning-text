@@ -328,10 +328,36 @@ svg[data-harness=antigravity] {color:#8654d5}
 #panelTabs button {font-size:var(--small);font-weight:500;white-space:nowrap;padding:6px 8px}
 #panelTabs button[aria-pressed=true] {background:var(--tint)}
 #closePreview {margin-left:auto}
-@container (max-width:21em) {
-  #panelTabs button {padding-inline:5px}
+/* The note shares the existing inspector; keep the editor tall on small panes. */
+@container (max-width:31em) {
   #panelTabs button[data-label] svg {display:none}
+  #panelTabs button {padding-inline:5px}
 }
+#padView {display:flex;flex-direction:column;flex:1;min-height:0}
+#padView .bar {gap:2px;min-height:38px;padding:4px 10px;flex:none}
+#padView .bar button {padding:6px}
+#padHost {margin-right:auto;min-width:0;color:var(--ink);font-size:var(--small);font-weight:500}
+#padHost span,.padTargets span,#padVersions small {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#padHost svg {width:13px}
+#padSave {color:var(--accent);background:var(--tint)}
+#padText {flex:1;min-height:70px;resize:none;user-select:text;font:1rem/1.65 var(--mono);
+  padding:15px 18px;tab-size:4;overflow-wrap:anywhere;overscroll-behavior:contain}
+#padView footer {display:flex;align-items:center;justify-content:space-between;gap:6px;
+  border-top:1px solid var(--line);font-size:var(--small);color:var(--sub);padding:9px 14px}
+#padStatus::before {content:"";display:inline-block;border-radius:50%;width:7px;height:7px;background:var(--green);margin-right:6px}
+#padStatus.pending::before {background:var(--accent)}
+#padStatus.warning::before {background:var(--amber)}
+#padConflict,#padVersions {padding:10px;overflow:auto;max-height:45%;background:var(--side);font-size:var(--small)}
+#padConflict pre,#padVersions pre {font-family:var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;
+  user-select:text;background:var(--bg);padding:10px;border-radius:9px}
+#padVersions button:has(small) {display:grid;width:100%;grid-template-columns:auto minmax(0,1fr);text-align:left}
+#padVersions small {grid-column:2;color:var(--sub)}
+#padHistory[aria-pressed=true] {color:var(--accent);background:var(--tint)}
+.padTargets {border:1px solid var(--line);border-radius:12px;padding:5px}
+.padTargets button {width:100%;justify-content:flex-start;padding:10px}
+.padTargets small {margin-left:auto;color:var(--sub)}
+.padTargets small.online {color:var(--green)}
+.padTargets+.note {color:var(--sub);font-size:var(--small)}
 #fileTree {display:flex;flex-direction:column;flex:1;min-height:0}
 #fileTree .bar {border:none;min-height:38px;padding:4px 12px;font-size:var(--small)}
 #fileQuery {margin:0 13px 9px;flex:none;min-width:0;font-size:var(--small);padding:6px 9px;border-radius:7px;background:var(--side);border:1px solid var(--line)}

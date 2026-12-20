@@ -5,6 +5,7 @@ mod harness;
 mod memory;
 mod power;
 pub(crate) mod schedules;
+mod scratchpad;
 mod store;
 mod tokens;
 mod turns;

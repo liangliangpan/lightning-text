@@ -166,6 +166,12 @@ extension MainWindowController {
             option.target = self
             option.tag = i
         }
+        if activeDocument.selections.items.contains(where: { !$0.isEmpty }) {
+            let append = menu.addItem(withTitle: T("Append to shared scratchpad", "追加到共享便笺"),
+                                      action: #selector(composeAI(_:)), keyEquivalent: "")
+            append.tag = -1
+            append.target = self
+        }
     }
 
     // Accept only a new draft. Never pass the caller's dictionary on to the
@@ -203,7 +209,12 @@ extension MainWindowController {
             return
         }
         let prefix = sender.tag > 1 ? sender.title + "\n\n" : ""
-        aiPending = ["text": prefix + doc.displayName + "\n\n" + text, "current": sender.tag == 1]
+        if sender.tag == -1 {
+            guard selected, aiPending == nil else { NSSound.beep(); return }
+            aiPending = ["text": text, "appendScratchpad": true]
+        } else {
+            aiPending = ["text": prefix + doc.displayName + "\n\n" + text, "current": sender.tag == 1]
+        }
         aiSource = doc
         newPlugin(PluginLibrary.aiID)
         activeWebEditor?.aiEvent(["type": "compose"])

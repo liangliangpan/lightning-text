@@ -170,6 +170,18 @@ impl Store {
 
     fn migrate(&self) -> Res<()> {
         self.0.execute_batch("
+            CREATE TABLE IF NOT EXISTS scratchpad (
+                id INTEGER PRIMARY KEY CHECK(id=1), book TEXT NOT NULL UNIQUE, revision INTEGER NOT NULL,
+                content TEXT NOT NULL, hash TEXT NOT NULL, modified REAL NOT NULL, author TEXT NOT NULL,
+                device TEXT NOT NULL, checkpoint REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS scratchpad_history (
+                revision INTEGER PRIMARY KEY, content TEXT NOT NULL, modified REAL NOT NULL, author TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS scratchpad_ops (
+                op TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, revision INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS scratchpad_cache (
+                host TEXT NOT NULL, draft TEXT NOT NULL, data TEXT NOT NULL, modified REAL NOT NULL,
+                PRIMARY KEY(host,draft));
+            CREATE TABLE IF NOT EXISTS scratchpad_target (id INTEGER PRIMARY KEY CHECK(id=1), host TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS directories (path TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, name TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS memory_refs (name TEXT PRIMARY KEY,identity TEXT NOT NULL);

@@ -66,6 +66,7 @@ const crew = (() => {
     if (key !== 'remote') codePart = ''
     $('manageAgents').setAttribute('aria-pressed',String(key === 'list' || key === 'edit'))
     $('manageLimits').setAttribute('aria-pressed',String(key === 'limits'))
+    $('managePad').setAttribute('aria-pressed',String(key==='pad'))
     $('manageService').setAttribute('aria-pressed',String(key === 'service'))
     $('manageRemote').setAttribute('aria-pressed',String(key === 'remote'))
     $('manageArchives').setAttribute('aria-pressed',String(key === 'archives'))
@@ -636,6 +637,7 @@ const crew = (() => {
     indicator()
     if ($('agentSettings').open && page !== 'edit') {
       if (page === 'service') showService()
+      if (page === 'pad') $('managePad').click()
       else if (page === 'remote') openRemote()
       else if (page === 'archives') showArchives()
       else page === 'limits' ? showLimits() : showList()
@@ -655,6 +657,7 @@ const crew = (() => {
     $('manageAgents').onclick = showList
     $('manageLimits').onclick = showLimits
     $('manageService').onclick = showService
+    $('managePad').onclick = attempt(() => scratchpad.settings(view('pad',word('sharedPad')).body))
     $('manageRemote').onclick = openRemote
     $('manageArchives').onclick = showArchives
     $('remoteIndicator').onclick = () => {

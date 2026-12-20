@@ -15,6 +15,8 @@
   <script defer src="continuity.js"></script>
   <script defer src="stats.js"></script>
   <script defer src="files.js"></script>
+  <script defer src="scratch-core.js"></script>
+  <script defer src="scratchpad.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body hidden>
@@ -125,9 +127,23 @@
       <button id="treeTab" data-icon="folder" data-label="workspaceFiles"></button>
       <button id="filesTab" data-icon="file" data-label="preview"></button>
       <button id="memoryTab" data-icon="book" data-label="memory"></button>
+      <button id="padTab" data-icon="pad" data-label="pad" data-tip="sharedPad" aria-pressed="false"></button>
       <button id="tasksTab" aria-pressed="false"></button>
       <button id="closePreview" data-icon="close" data-tip="close"></button>
     </header>
+    <section id="padView" hidden>
+      <div class="bar">
+        <button id="padHost" aria-haspopup="menu"></button>
+        <button id="padHistory" data-icon="history" aria-pressed="false"></button>
+        <button id="padOpen" data-icon="tabs" data-tip="insert"></button>
+        <button id="padContext" data-icon="at" data-tip="addToDraft"></button>
+        <button id="padSave" data-icon="check"></button>
+      </div>
+      <section id="padVersions" hidden></section>
+      <section id="padConflict" hidden></section>
+      <textarea id="padText" spellcheck="false" autocomplete="off" disabled></textarea>
+      <footer><span id="padStatus" role="status"></span><span id="padSize"></span></footer>
+    </section>
     <section id="tasksView" hidden>
       <section id="taskRows"></section>
       <section id="taskHead"></section>
@@ -424,6 +440,7 @@
         <button id="manageAgents" data-icon="team"></button>
         <button id="manageLimits" data-icon="sliders"></button>
         <button id="manageService" data-icon="settings"></button>
+        <button id="managePad" data-icon="pad" data-label="sharedPad"></button>
         <button id="manageRemote" data-icon="phone"></button>
         <button id="manageArchives" data-icon="archive"></button>
       </nav>

@@ -458,7 +458,9 @@ final class WebEditorView: NSView {
             guard view === webView, environment != nil, buffer.plugin.isAI,
                   let plugin = registered, plugin.isAI, plugin.canOpen, let host,
                   let action = request["action"] as? String, let options = request["options"] as? [String: Any],
-                  window != nil || action == "remember" || (action == "update" && Set(options.keys).subtracting(["_host"]) == ["id", "draft"])
+                  window != nil || action == "remember" ||
+                    (action == "scratchpad" && ["cache", "sync"].contains(options["op"] as? String ?? "")) ||
+                    (action == "update" && Set(options.keys).subtracting(["_host"]) == ["id", "draft"])
             else { reply(nil, "PERMISSION_DENIED"); return }
             if action == "remember" {
                 let server = options["_host"] as? String ?? "local"
