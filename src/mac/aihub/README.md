@@ -208,8 +208,40 @@ cannot invoke these or change storage preferences.
   touched in the last hour. A removed link does not immediately erase bytes.
 - Older clients can preserve links as text. Update both the primary and
   forwarding hosts to view attachments in Paseo. The mobile bundle renders
-  nearby cards and text, supports removal and leaves native picking, saving
-  and Quick Look to the desktop.
+  nearby cards and text. Saving originals and Quick Look require a Mac.
+
+### Experimental phone uploads (Build 57)
+
+The paired Mac supplies the signed helper's embedded client bundle. Opening
+**＋** mounts a Paseo `HtmlFrame` with three native file inputs for photos,
+camera and documents. It uses no network origins, forms, deep links or chat
+messages. Selection depends on the device WebView, its permissions and the
+available activities. No application can select a file on the user's behalf.
+Keep the note open until it syncs. Close the picker to stop remaining work.
+Files that have already finished remain attached.
+
+`scratch-picker.html` is embedded as a raw JS template. Keep backticks and JS
+template substitutions out of the page. The page hashes each file in slices
+and sends one block at a time to the native component. Its message handler
+binds the upload to the original book and allows only existing attachment RPCs.
+The primary validates the digest before the phone appends a link. The picker
+keeps an interrupted selection for retry while mounted. A completed index
+suppresses duplicate links after a lost acknowledgment.
+
+The embedded page may run in an opaque origin without Web Crypto. The MIT
+licensed `vendor/picker-sha256.js` contains the browser bundle of the SHA-256
+export from `@noble/hashes@2.4.0`. To reproduce it, install that exact version
+and `esbuild@0.25.12` in a temporary directory and run this in that directory.
+
+```sh
+echo "export { sha256 } from '@noble/hashes/sha2.js'" | node_modules/.bin/esbuild \
+  --bundle --minify --platform=browser --target=es2017 --global-name=padHash \
+  --outfile=hash.js --legal-comments=none
+```
+
+Preserve the package LICENSE in the header, followed by `const pickerHash=`,
+the JSON-quoted contents of `hash.js` and a semicolon. The code runs only
+inside the picker. No npm packages are needed to build or run the app.
 
 ## Local verification
 

@@ -2,7 +2,7 @@
 // Keep the document in the plugin instance across navigation, never in a chat.
 const React = require('react')
 const {View,Text,TextInput,Pressable,AppState,FlatList,Image} = require('react-native')
-const {SidebarRow} = require('@getpaseo/plugin/client/ui')
+const {SidebarRow,HtmlFrame} = require('@getpaseo/plugin/client/ui')
 const {z} = require('zod')
 const h = React.createElement
 return {default(client) {
@@ -82,12 +82,81 @@ return {default(client) {
             ask(false)
           }))) : large && action(t('Remove attachment','移除附件'),()=>ask(true)))
   }
+  // HtmlFrame stays unmounted until the user asks for the picker. Only these
+  // bounded operations reach the existing, Full Access scratchpad connection.
+  function Picker({book,c,close}) {
+    const ref=React.useRef(null), state=React.useRef({busy:false,done:-1})
+    const [failed,fail]=React.useState(false)
+    const html=React.useMemo(()=>pickerPage.replace('/*sha256*/',()=>pickerHash)
+      .replace('/*language*/false',t('false','true')),[])
+    async function receive(m) {
+      const s=state.current
+      const available=()=>ref.current && pad.state().base?.book===book
+      if (!available() || !m) return
+      if (m.kind==='ready') { fail(false); return }
+      if (m.kind==='done' && !s.busy) { close(s.done>=0); return }
+      if (!Number.isSafeInteger(m.seq)) return
+      const reply=fields=>ref.current?.postMessage({seq:m.seq,...fields})
+      if (s.busy) { reply({error:'RETRY'}); return }
+      s.busy=true
+      const invoke=async(op,fields)=>{
+        if (!available()) throw Error('CHANGED')
+        if (pad.state().conflict) throw Error('CONFLICT')
+        const result=await client.rpc(rpc,{...fields,op,book})
+        if (!available()) throw Error('CHANGED')
+        return result
+      }
+      try {
+        if (m.kind==='check') {
+          const {singleMiB}=await invoke('fileUsage',{})
+          if (!Number.isSafeInteger(m.bytes) || m.bytes<0 || m.bytes>singleMiB*1048576) throw Error('SIZE')
+          s.bytes=m.bytes
+          reply({})
+          return
+        }
+        let result
+        if (m.kind==='begin') {
+          if (m.bytes!==s.bytes || !Number.isSafeInteger(m.index) || m.index<0 ||
+              typeof m.name!=='string' || typeof m.digest!=='string' || !/^[a-f0-9]{64}$/.test(m.digest) ||
+              typeof m.thumb!=='string' || m.thumb.length>180000) throw Error('INVALID')
+          // A lost final acknowledgment must never append this file twice.
+          if (s.done>=m.index) { reply({ready:true,offset:m.bytes}); return }
+          s.file={index:m.index,digest:m.digest,link:padLink(m.name,m.digest)}
+          if (pad.size(pad.state().content+'\n\n'+s.file.link)>262144) throw Error('LIMIT')
+          result=await invoke('fileBegin',{digest:m.digest,bytes:m.bytes,thumb:m.thumb})
+        } else if (m.kind==='block' && s.file && m.offset===s.file.offset &&
+                   typeof m.data==='string' && m.data.length<=349528) {
+          result=await invoke('filePut',{digest:s.file.digest,offset:m.offset,data:m.data})
+        } else throw Error('INVALID')
+        const {offset,ready}=result
+        if (!Number.isSafeInteger(offset) || offset<0 || offset>s.bytes || ready!==(offset===s.bytes)) throw Error('INVALID')
+        s.file.offset=offset
+        if (ready) {
+          if (pad.state().conflict) throw Error('CONFLICT')
+          if (!pad.append(s.file.link)) throw Error('LIMIT')
+          s.done=s.file.index
+          s.file=null
+        }
+        reply({offset,ready})
+      } catch (e) {
+        const message=String(e?.message||e)
+        const error=['CHANGED','SIZE','QUOTA','LIMIT','CONFLICT'].find(key=>message.includes(key))
+        reply({error:error||'RETRY'})
+      } finally { s.busy=false }
+    }
+    if (!HtmlFrame || failed) return h(Text,{style:{color:c.foregroundMuted}},
+      t('Picker unavailable. Reopen the note or update Paseo.','无法加载选择器，请重新打开便笺或更新 Paseo。'))
+    return h(HtmlFrame,{ref,html,height:116,autoHeight:false,scrollEnabled:false,
+      onMessage:receive,onError:()=>fail(true)})
+  }
   function Page({theme,host}) {
     const [s,set] = React.useState(pad.state)
     const [attempt,retry] = React.useState(0)
     const [lost,offline] = React.useState(false)
     const [editing,editBook] = React.useState('')
+    const [picking,pick] = React.useState('')
     const book=s.base?.book
+    React.useEffect(()=>{pick('')},[book])
     const parts=React.useMemo(()=>s.content.includes('attachment://') ? padParts(s.content):[],[s.content])
     const attached=parts.some(p=>p.digest)
     const preview=attached && editing!==book && !s.conflict
@@ -128,9 +197,12 @@ return {default(client) {
         t('Sync host · ','同步主机 · ')+(source || host.label)),
       h(View,{style:row},
         h(Text,{style:{flex:1,color:c.foregroundMuted}},status+(s.base?'  ·  v'+s.base.revision:'')),
+        book && !s.conflict && button(picking===book?t('Close','关闭'):'＋',()=>pick(picking===book?'':book)),
         attached && !s.conflict && button(preview?t('Edit','编辑'):t('Preview','预览'),()=>editBook(preview?book:'')),
         !s.conflict && button(lost || s.error ? t('Retry','重试') : t('Save','保存'),
           ()=>lost ? retry(n=>n+1) : pad.flush())),
+      picking && picking===book && !s.conflict && h(Picker,{key:book,book,c,
+        close:saved=>{pick('');if (saved) editBook('')}}),
       s.error?.includes('PAD_CHANGED') && s.dirty && h(Text,{style:{color:c.foregroundMuted}},
         t('Switch back to the previous host to sync this draft.','请切回之前的同步主机再保存这份草稿。')),
       s.conflict && h(View,{style:{gap:8}},
@@ -143,7 +215,7 @@ return {default(client) {
         renderItem:({item})=>item.digest?h(FileCard,{part:item,book,c}):item.text.trim()?
           h(Text,{selectable:true,style:{fontSize:16,lineHeight:24,color:c.foreground}},item.text):null,
         ListFooterComponent:h(Text,{style:{paddingVertical:12,color:c.foregroundMuted,fontSize:12}},
-          t('Tap to expand · hold to remove · add or save files on Mac','轻触展开 · 长按移除 · 在 Mac 添加或保存文件'))}) :
+          t('Tap to expand · hold to remove · save originals on Mac','轻触展开 · 长按移除 · 在 Mac 保存原件'))}) :
       h(TextInput,{multiline:true,editable:!!s.base,value:s.content,onChangeText:pad.edit,
         accessibilityLabel:title,placeholder:t('Write a note…','记录一些想法…'),
         placeholderTextColor:c.foregroundMuted,textAlignVertical:'top',autoCorrect:false,

@@ -117,7 +117,14 @@ lost acknowledgments, restart, conflicts and attachment links.
 
 Run the Debug app's `--aitest` with a fresh temporary HOME, CFFIXED_USER_HOME
 and TMPDIR for Mac WebKit, picker and file actions. The SDK suite exercises
-the wire protocol. For a phone UI change, also mount the catalog's
+the wire protocol. To also run the mobile picker scenario, add
+`react@19 react-test-renderer@19 zod@4` to the same npm install in the
+subshell above. Before running the SDK test, copy
+`src/mac/tools/ai_mobile_picker_test.mjs` beside `ai_paseo_test.mjs` and
+`export LT_TEST_PAD_PICKER=1`. Look for the `Mobile picker` pass line. The
+test injects selected files into the embedded page, simulates a lost block
+acknowledgment, checks recovery and verifies isolation after switching hosts.
+For additional phone UI changes, also mount the catalog's
 `padPlugin.clientBundle` in a temporary copy of the runner after `startLaptop`
 connects. Use matching React 19 and `react-test-renderer` versions plus Zod 4
 inside the same temporary project. Stub React Native views, AppState,

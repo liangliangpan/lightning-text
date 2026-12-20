@@ -1,0 +1,166 @@
+<!-- Hosted in Paseo HtmlFrame. Only user-selected bytes cross the JSON bridge.
+     This literal is embedded by protocol.rs. Keep paths, credentials, remote
+     content and app state out of this document. -->
+<style>
+  :root{color-scheme:light dark;--bg:#f1f4f8;--ink:#223143;--accent:#2563db}
+  @media(prefers-color-scheme:dark){:root{--bg:#282c33;--ink:#f5f6fa;--accent:#92b8ff}}
+  *{box-sizing:border-box}
+  body{color:var(--ink);font:14px system-ui;margin:0}
+  #choices{display:flex;gap:8px}
+  label,button{position:relative;color:inherit;display:flex;align-items:center;justify-content:center;gap:7px;
+    background:var(--bg);border-radius:13px;padding:12px 6px;border:none;font:inherit;font-weight:600;flex:1;overflow:hidden}
+  label{flex-direction:column;min-width:0}
+  label:active,button:active{opacity:.72}
+  input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+  svg{width:23px;height:23px;fill:none;stroke:var(--accent);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  progress{width:100%;accent-color:var(--accent);height:8px;margin:9px 0}
+  #name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #status{font-size:13px;line-height:20px}
+  #actions{display:flex;gap:8px;margin-top:6px}
+  button{padding:8px 6px;color:var(--accent)}
+  [hidden]{display:none!important}
+</style>
+<div id="choices">
+  <label><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="2"/><path d="m4 18 5-5 3 3 5-6 4 5"/></svg>
+    <span>Photos</span><input type="file" accept="image/*" multiple></label>
+  <label><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></svg>
+    <span>Camera</span><input type="file" accept="image/*" capture="environment"></label>
+  <label><svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/></svg>
+    <span>Files</span><input type="file" multiple></label>
+</div>
+<div id="job" hidden>
+  <div id="name"></div><progress max="1"></progress>
+  <div id="status" role="status"></div>
+  <div id="actions" hidden><button id="retry">Retry</button><button id="skip">Skip</button></div>
+</div>
+<script>
+/*sha256*/
+;(function () {
+  const cn = /*language*/false
+  const t = (en,zh)=>cn?zh:en
+  const el = id=>document.getElementById(id)
+  const progress=document.querySelector('progress')
+  if (cn) {
+    document.querySelectorAll('label span').forEach((label,i)=>label.textContent=['相册','拍照','文件'][i])
+    el('retry').textContent='重试'
+    el('skip').textContent='跳过'
+  }
+
+  // There is never more than one block awaiting acknowledgment. Preserve the
+  // selected files for retry, and ignore late replies from a previous attempt.
+  const send=value=>window.parent.postMessage(value,'*')
+  let seq=0, waiting, files=[], index=0, saved=0
+  window.addEventListener('message',e=>{
+    if (e.source!==window.parent || !waiting || e.data?.seq!==waiting.seq) return
+    const w=waiting
+    waiting=null
+    clearTimeout(w.timer)
+    if (e.data.error) w.reject(Error(e.data.error))
+    else w.resolve(e.data)
+  })
+  function call(kind,fields) {
+    return new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>{ waiting=null; reject(Error('TIMEOUT')) },45000)
+      waiting={seq:++seq,resolve,reject,timer}
+      send({seq,kind,...fields})
+    })
+  }
+  function read(blob,base64=false) {
+    return new Promise((resolve,reject)=>{
+      const reader=new FileReader()
+      reader.onerror=reader.onabort=()=>reject(Error('READ'))
+      reader.onload=()=>resolve(base64 ? reader.result.split(',')[1] : new Uint8Array(reader.result))
+      if (base64) reader.readAsDataURL(blob)
+      else reader.readAsArrayBuffer(blob)
+    })
+  }
+  async function thumbnail(file) {
+    if (!/^image\/(jpeg|png|webp|gif|heic|heif|avif|bmp)$/i.test(file.type) &&
+        !/\.(png|jpe?g|webp|gif|heic|heif|avif)$/i.test(file.name)) return ''
+    const src=URL.createObjectURL(file), image=new Image()
+    try {
+      await new Promise((resolve,reject)=>{
+        const timer=setTimeout(reject,12000)
+        image.onload=()=>{clearTimeout(timer);resolve()}
+        image.onerror=()=>{clearTimeout(timer);reject()}
+        image.src=src
+      })
+      const canvas=document.createElement('canvas')
+      for (const edge of [800,480,320]) {
+        const scale=Math.min(1,edge/Math.max(image.naturalWidth,image.naturalHeight))
+        canvas.width=Math.max(1,Math.round(image.naturalWidth*scale))
+        canvas.height=Math.max(1,Math.round(image.naturalHeight*scale))
+        const ctx=canvas.getContext('2d')
+        ctx.fillStyle='#fff'
+        ctx.fillRect(0,0,canvas.width,canvas.height)
+        ctx.drawImage(image,0,0,canvas.width,canvas.height)
+        const jpeg=canvas.toDataURL('image/jpeg',.78)
+        if (jpeg.startsWith('data:image/jpeg;base64,') && jpeg.length<175000) return jpeg.split(',')[1]
+      }
+    } finally { URL.revokeObjectURL(src) }
+    return ''
+  }
+  async function upload(file) {
+    const bytes=file.size, chunk=256*1024
+    progress.removeAttribute('value')
+    el('name').textContent=(index+1)+' / '+files.length+' · '+file.name
+    el('status').textContent=t('Preparing…','准备中…')
+    await call('check',{bytes})
+    // about:blank webviews may lack Web Crypto. Hash slices rather than
+    // allocating a second copy of a large photograph or document.
+    const hash=padHash.sha256.create()
+    for(let start=0;start<bytes;start+=chunk) hash.update(await read(file.slice(start,start+chunk)))
+    const digest=Array.from(hash.digest(),x=>x.toString(16).padStart(2,'0')).join('')
+    const thumb=await thumbnail(file).catch(()=>'')
+    let name=file.name || 'File'
+    if (!/\.[a-z0-9]{1,10}$/i.test(name) && /^image\/(jpeg|png|webp|gif|heic|heif|avif)$/i.test(file.type))
+      name+='.'+file.type.slice(6).toLowerCase()
+    let result=await call('begin',{name,bytes,digest,thumb,index})
+    while (!result.ready) {
+      const offset=result.offset
+      progress.value=offset/bytes
+      el('status').textContent=t('Uploading · ','上传中 · ')+Math.floor(progress.value*100)+'%'
+      const data=await read(file.slice(offset,offset+chunk),true)
+      result=await call('block',{offset,data})
+      if (result.offset<=offset) throw Error('RETRY')
+    }
+    progress.value=1
+  }
+  async function run() {
+    el('choices').hidden=true
+    el('job').hidden=false
+    el('actions').hidden=true
+    while (index<files.length) {
+      try { await upload(files[index]) }
+      catch (e) {
+        const error=String(e.message)
+        const labels={
+          SIZE:t('File exceeds the host limit','文件超过主机大小限制'),
+          QUOTA:t('Host storage full','主机附件空间已满'),
+          LIMIT:t('Note is full','便笺已满'),
+          CHANGED:t('Sync host changed','同步主机已切换'),
+          READ:t('Cannot read file. Choose it again.','无法读取文件，请重新选择'),
+          CONFLICT:t('Resolve the note conflict first','请先解决便笺冲突'),
+          TIMEOUT:t('No reply from host','主机未响应')
+        }
+        el('status').textContent=labels[error] || t('Upload paused · retry to resume','上传暂停 · 重试可续传')
+        el('actions').hidden=false
+        return
+      }
+      saved++
+      files[index++]=null
+    }
+    send({kind:'done',saved})
+  }
+  el('retry').onclick=run
+  el('skip').onclick=()=>{files[index++]=null;run()}
+  document.querySelectorAll('input').forEach(input=>{
+    input.onchange=()=>{
+      if (!input.files?.length || files.length) return
+      files=Array.from(input.files)
+      run()
+    }
+  })
+  send({kind:'ready'})
+})()
+</script>

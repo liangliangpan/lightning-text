@@ -891,6 +891,20 @@ try {
         await selectPad('local');
         await until(async()=>(await list()).hosts[1].connected);
         console.log('Two Hosts and phone: local isolation, forwarding, target switch, notifications, offline, cycles, permissions and background restore passed');
+        // Host selection in UI tests starts a desktop lease. Run after the
+        // headless helper has demonstrated that its last phone lease expires.
+        if (process.env.LT_TEST_PAD_PICKER==='1') {
+            const {testPicker}=await import('./ai_mobile_picker_test.mjs');
+            await selectPad(host);
+            const {client:pickerPhone}=await startLaptop(true);
+            try {
+                await testPicker({bundle:padPlugin.clientBundle,via:pickerPhone,padId,localPad,selectPad,until});
+            } finally {
+                await pickerPhone.close();
+                await hub('remoteStop');
+                await selectPad('local');
+            }
+        }
         const outside=await create(cwd,'full-access');
         await trusted.sendAgentMessage(outside.id,'full',{timeout});
         await until(async()=>(await background()).some(s=>s.id===outside.id && s.unread));

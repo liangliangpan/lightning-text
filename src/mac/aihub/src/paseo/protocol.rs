@@ -17,6 +17,10 @@ const PAD: &str = "lightningtext-scratchpad";
 const PAD_BUNDLE: &str = concat!(
     "(function(require){\n",
     include_str!("../../../../../plugins/aihub/scratch-core.js"),
+    include_str!("../../vendor/picker-sha256.js"),
+    "const pickerPage=String.raw`",
+    include_str!("../../scratch-picker.html"),
+    "`;\n",
     include_str!("../../scratch-mobile.js"),
     "\n})"
 );
