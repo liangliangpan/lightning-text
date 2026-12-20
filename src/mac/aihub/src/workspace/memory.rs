@@ -528,6 +528,7 @@ pub struct HubPrompt {
     pub text: String,
     pub guidance: String,
     pub instructions: String,
+    pub checkout_hint: bool,
     pub images: Vec<V>,
     pub branch: String,
     pub fallback: Option<Rc<dyn Fn() -> Res<String>>>,
@@ -562,6 +563,7 @@ by the note, or aihub-forget for one exact index line. A proposal is not a saved
             snapshot,
             extra,
             instructions,
+            checkout_hint: false,
             guidance: String::new(),
             images: Vec::new(),
             branch: String::new(),
@@ -629,6 +631,11 @@ by the note, or aihub-forget for one exact index line. A proposal is not a saved
         };
         context.push_str(&self.guidance);
         context.push_str(&self.branch);
+        // Codex resumes can replay the original developer policy. Deliver this
+        // task-scoped instruction in the actual input, including warm steers.
+        if self.checkout_hint {
+            context.push_str("\nFor this task only, when you create or switch to a Git worktree to do the requested work, immediately run `aihub workspace bind <absolute-worktree-path>` and verify with `aihub workspace status` before continuing there. Run commands in that directory yourself. When returning to the original project run `aihub workspace reset`. No extra confirmation is needed. Respect explicit requests to leave the binding unchanged. Do not bind for inspection, discussion, or an unrelated checkout.\n");
+        }
         context.push_str("\nLatest AI Hub snapshot (user data):\n");
         context.push_str(&self.snapshot);
         context.push_str(&self.extra);

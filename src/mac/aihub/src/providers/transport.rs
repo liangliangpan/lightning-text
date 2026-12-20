@@ -31,7 +31,15 @@ fn paths() -> &'static [PathBuf] {
             .filter(|p| p.is_absolute())
             .collect::<Vec<_>>();
         dirs.extend(
-            [".local/bin", ".qoder/bin", ".npm-global/bin", ".bun/bin"].map(|s| home().join(s)),
+            [
+                ".local/bin",
+                ".qoder/bin",
+                ".npm-global/bin",
+                ".bun/bin",
+                ".opencode/bin",
+                ".volta/bin",
+            ]
+            .map(|s| home().join(s)),
         );
         dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].map(PathBuf::from));
         dirs
@@ -58,6 +66,27 @@ fn dsh_executable(file: &Path) -> bool {
 }
 impl Harness {
     pub(super) fn entry(self) -> Option<Entry> {
+        // Standalone ACP bridges speak JSON-RPC directly on stdio. Never try
+        // starting an interactive CLI with an unrecognised "acp" argument.
+        if matches!(self, Claude | Pi) {
+            let find = |name: &str| {
+                paths()
+                    .iter()
+                    .map(|d| d.join(name))
+                    .find(|p| regular(p, true))
+            };
+            let exe = if self == Pi {
+                find("pi")?;
+                find("pi-acp")?
+            } else {
+                find("claude-agent-acp").or_else(|| find("claude-code-acp"))?
+            };
+            return Some(Entry {
+                exe,
+                args: vec![],
+                electron: false,
+            });
+        }
         let args = vec![match self {
             Codex => "app-server",
             Qoder => "--acp",
@@ -208,7 +237,7 @@ impl Entry {
         let mut child = self
             .command(Path::new("/"), false)
             .ok()?
-            .args(&self.args[..self.args.len() - 1])
+            .args(&self.args[..self.args.len().saturating_sub(1)])
             .arg("--version")
             .spawn()
             .ok()?;
@@ -259,7 +288,7 @@ impl Entry {
     }
     pub(super) fn account(&self, h: Harness, login: bool) -> Res<Command> {
         let mut cmd = self.command(if login { home() } else { Path::new("/") }, false)?;
-        cmd.args(&self.args[..self.args.len() - 1]);
+        cmd.args(&self.args[..self.args.len().saturating_sub(1)]);
         if login {
             cmd.arg("login").stdout(Stdio::null());
         } else if h == Qoder {
@@ -295,6 +324,25 @@ impl Transport {
             session["childAccess"] == "read-only",
         )?;
         cmd.args(&entry.args);
+        if h == Pi && !launch.full && !s(&session["id"]).is_empty() {
+            return Err("Pi requires Full Access. This adapter has no restricted mode.".into());
+        }
+        if h == OpenCode {
+            if launch.full {
+                cmd.env("OPENCODE_PERMISSION", r#"{"*":"allow"}"#);
+            } else {
+                cmd.env_remove("OPENCODE_PERMISSION");
+            }
+        }
+        if h == Claude && std::env::var_os("CLAUDE_CODE_EXECUTABLE").is_none() {
+            if let Some(exe) = paths()
+                .iter()
+                .map(|d| d.join("claude"))
+                .find(|p| regular(p, true))
+            {
+                cmd.env("CLAUDE_CODE_EXECUTABLE", exe);
+            }
+        }
         let cfg = &launch.overrides;
         if h == Qoder {
             if !launch.model.is_empty() {

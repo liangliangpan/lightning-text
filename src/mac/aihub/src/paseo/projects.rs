@@ -92,6 +92,8 @@ struct Registry {
     projects: Vec<Project>,
     spaces: Vec<Space>,
     bindings: HashMap<String, String>,
+    // Public workspace -> (checkout directory, representative chat).
+    checkouts: HashMap<String, (String, String)>,
     hidden: HashMap<String, String>,
     titles: HashMap<String, String>,
     pins: HashMap<String, String>,
@@ -138,31 +140,49 @@ impl Catalog {
         r.spaces.clear();
         r.bindings.clear();
         r.receipts.clear();
+        r.checkouts.clear();
+        let mut splits = std::collections::HashSet::new();
+        for row in ws.store.run("SELECT * FROM phone_bindings", [])? {
+            let chat = row["sessionId"].as_str().ok_or(INVALID)?;
+            let workspace = row["workspaceId"].as_str();
+            if let Some(id) = workspace {
+                r.bindings.insert(chat.to_owned(), id.to_owned());
+            }
+            if let Some(dir) = row["worktree"].as_str() {
+                let id = match workspace {
+                    Some(id) => id.to_owned(),
+                    None => key("wks", row["cwd"].as_str().ok_or(INVALID)?),
+                };
+                if row["backing"] == id {
+                    splits.insert(id.clone());
+                }
+                if row["archived"] == false || row["archived"] == 0 {
+                    r.checkouts.insert(id, (dir.to_owned(), chat.to_owned()));
+                }
+            }
+        }
         for row in ws.store.run(
-            "SELECT id,cwd,title,receipt,worktree FROM paseo_spaces w WHERE worktree IS NULL OR EXISTS(
-                SELECT 1 FROM paseo_bindings b JOIN sessions s ON s.id=b.sessionId WHERE b.workspaceId=w.id AND s.parentId IS NULL)
-                ORDER BY rowid",
+            "SELECT id,cwd,title,receipt,worktree FROM paseo_spaces ORDER BY rowid",
             [],
         )? {
             let sid = row["id"].as_str().ok_or(INVALID)?.to_owned();
+            if row["worktree"].is_string() && !splits.contains(&sid) {
+                continue;
+            }
             if let Some(receipt) = row["receipt"].as_str() {
                 r.receipts.insert(receipt.to_owned(), sid.clone());
             }
+            let worktree = r
+                .checkouts
+                .get(&sid)
+                .map(|(dir, _)| dir.clone())
+                .or_else(|| row["worktree"].as_str().map(str::to_owned));
             r.spaces.push(Space {
                 id: sid,
-                worktree: row["worktree"].as_str().map(str::to_owned),
+                worktree,
                 project: key("prj", row["cwd"].as_str().ok_or(INVALID)?),
                 title: row["title"].as_str().ok_or(INVALID)?.to_owned(),
             });
-        }
-        for row in ws
-            .store
-            .run("SELECT sessionId,workspaceId FROM paseo_bindings", [])?
-        {
-            r.bindings.insert(
-                row["sessionId"].as_str().ok_or(INVALID)?.into(),
-                row["workspaceId"].as_str().ok_or(INVALID)?.into(),
-            );
         }
         Ok(())
     }
@@ -204,11 +224,16 @@ impl Catalog {
     pub fn checkout_project(&self, path: &str, space: &V) -> Option<Project> {
         if let Some(id) = space.as_str() {
             let r = self.registry.borrow();
-            if let Some(s) = r.spaces.iter().find(|s| s.id == id && s.worktree.is_some()) {
-                if s.worktree.as_deref() != Some(path) {
+            if let Some((dir, _)) = r.checkouts.get(id) {
+                if dir != path {
                     return None;
                 }
-                return r.projects.iter().find(|p| p.id == s.project).cloned();
+                let extra = r.spaces.iter().find(|s| s.id == id);
+                return r
+                    .projects
+                    .iter()
+                    .find(|p| p.home == id || extra.is_some_and(|s| s.project == p.id))
+                    .cloned();
             }
         }
         self.registered(path)
@@ -383,7 +408,12 @@ impl Catalog {
             .iter()
             .map(|p| Space {
                 project: p.id.clone(),
-                worktree: None,
+                worktree: self
+                    .registry
+                    .borrow()
+                    .checkouts
+                    .get(&p.home)
+                    .map(|(dir, _)| dir.clone()),
                 id: p.home.clone(),
                 title: p.name.clone(),
             })
@@ -472,25 +502,32 @@ impl Catalog {
             .cloned()
             .unwrap_or_else(|| p.home.clone())
     }
-    pub fn bind(&self, ws: &Workspace, p: &Project, session: &str, space: &str) -> Res<()> {
-        if space != p.home {
-            ws.store.transaction(|| {
-                ws.store.run(
-                    "INSERT INTO paseo_bindings(sessionId,workspaceId) VALUES(?,?)",
-                    params![session, space],
-                )?;
-                ws.store.run(
-                    "UPDATE sessions SET launchDir=(SELECT worktree FROM paseo_spaces WHERE id=?) WHERE id=?",
-                    params![space, session],
-                )?;
-                Ok(())
-            })?;
-            self.registry
-                .borrow_mut()
-                .bindings
-                .insert(session.into(), space.into());
+    pub fn checkout_source(&self, space: &str, path: &str) -> Option<String> {
+        self.registry
+            .borrow()
+            .checkouts
+            .get(space)
+            .filter(|(dir, _)| dir == path)
+            .map(|(_, id)| id.clone())
+    }
+    pub fn bind(
+        &self,
+        ws: &Workspace,
+        p: &Project,
+        session: &str,
+        space: &str,
+        source: Option<&str>,
+    ) -> Res<()> {
+        if let Some(source) = source {
+            ws.store
+                .transaction(|| ws.store.inherit_checkout(source, session))?;
+        } else if space != p.home {
+            ws.store.run(
+                "INSERT INTO paseo_bindings(sessionId,workspaceId) VALUES(?,?)",
+                params![session, space],
+            )?;
         }
-        Ok(())
+        self.reload_bindings(ws)
     }
     pub fn check_space(&self, p: &Project, requested: &V) -> Res<String> {
         if requested.as_str().is_some_and(|key| self.hidden(key)) {

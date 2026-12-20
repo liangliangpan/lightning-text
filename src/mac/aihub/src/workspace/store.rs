@@ -366,6 +366,29 @@ impl Store {
                      coalesce(w.worktree,s.cwd) AS workingDir,b.previous AS priorWorkspace
               FROM sessions s LEFT JOIN paseo_bindings b ON b.sessionId=s.id
               LEFT JOIN paseo_spaces w ON w.id=b.workspaceId;
+            -- Build 65 stored a private checkout workspace per path. Present the
+            -- original room to Paseo whenever all its active chats agree.
+            -- NULL origin denotes the project home, including legacy bindings.
+            CREATE TEMP VIEW phone_bindings AS
+              WITH roots AS (
+                SELECT s.id,s.cwd,s.archived,w.worktree,b.workspaceId AS backing,
+                       CASE WHEN w.worktree IS NULL THEN b.workspaceId ELSE b.previous END AS origin
+                FROM sessions s LEFT JOIN paseo_bindings b ON b.sessionId=s.id
+                LEFT JOIN paseo_spaces w ON w.id=b.workspaceId
+                WHERE s.parentId IS NULL AND s.cwd IN (SELECT cwd FROM paseo_spaces WHERE worktree IS NOT NULL)
+              ), shared AS (
+                SELECT cwd, origin, min(worktree) AS path FROM roots WHERE archived=0
+                GROUP BY cwd,origin HAVING count(*)=count(worktree) AND min(worktree)=max(worktree)
+              )
+              SELECT b.sessionId,b.workspaceId AS backing,r.cwd,r.worktree,
+                CASE WHEN a.sessionId IS NOT NULL THEN CASE WHEN h.isHome=1 THEN NULL ELSE a.workspaceId END
+                     WHEN r.worktree IS NOT NULL AND (r.archived=1 OR r.worktree=g.path) THEN r.origin
+                     ELSE b.workspaceId END AS workspaceId,
+                r.archived
+              FROM paseo_bindings b LEFT JOIN roots r ON r.id=b.sessionId
+              LEFT JOIN shared g ON g.cwd=r.cwd AND g.origin IS r.origin
+              LEFT JOIN paseo_archive_members a ON a.sessionId=b.sessionId
+              LEFT JOIN paseo_archives h ON a.workspaceId=h.workspaceId;
             CREATE TEMP TRIGGER drop_empty_checkout AFTER DELETE ON paseo_bindings
             WHEN EXISTS(SELECT 1 FROM paseo_spaces WHERE id=OLD.workspaceId AND worktree IS NOT NULL)
              AND NOT EXISTS(SELECT 1 FROM paseo_bindings WHERE workspaceId=OLD.workspaceId) BEGIN

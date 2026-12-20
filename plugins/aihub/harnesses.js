@@ -54,7 +54,7 @@ const harnessPrefs = (() => {
   function probe(p,model) {
     if (!model || isRemoteHost() || !visible || p.discovering || p.signingIn || !p.models?.includes(model)) return
     if (p.id==='qoder') return loadEfforts(p,model)
-    if (!p.modelControls || own(p.modelControls,model) || !['dsh','dsh-desktop','antigravity'].includes(p.id)) return
+    if (!p.modelControls || own(p.modelControls,model) || !['dsh','dsh-desktop','antigravity','opencode','claude','pi'].includes(p.id)) return
     const key=JSON.stringify([pageHost,p.id,model])
     if (probes.has(key)) return
     probes.add(key)

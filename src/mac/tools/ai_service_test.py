@@ -133,6 +133,17 @@ def fake_codex():
                 complete('completed')
                 continue
             prompt = check_prompt(blocks,'codex')
+            if prompt == '开个新的worktree，在里面创建下test3.txt文档，写点测试文本':
+                assert 'aihub workspace bind' in blocks[0]['text']
+                command="set -e\ngit worktree add -b worktree/test3 ../de_vtest-test3 HEAD\nprintf hello >../de_vtest-test3/test3.txt"
+                item=dict(type='commandExecution',id='auto-add',cwd=os.getcwd(),command="/bin/zsh -lc '"+command+"'")
+                notify('item/started',turnId=turn,item={**item,'status':'inProgress'})
+                subprocess.run(['/bin/zsh','-fc',command],check=True,env=dict(PATH='/usr/bin:/bin',
+                    GIT_CONFIG_GLOBAL='/dev/null',GIT_CONFIG_NOSYSTEM='1'),capture_output=True)
+                notify('item/completed',turnId=turn,item={**item,'status':'completed','exitCode':0})
+                notify('item/agentMessage/delta',turnId=turn,itemId='a',delta='created without CLI')
+                complete('completed')
+                continue
             if prompt.startswith('test-workspace '):
                 assert 'cwd' not in request['params']
                 notify('item/agentMessage/delta', turnId=turn, itemId='a', delta=workspace_command(prompt,policy))
@@ -336,9 +347,12 @@ def fake_acp(agy=False):
         assert route['models'][0]['contextWindow'] == 4096
     elif overlay:
         model = 'large'
+    bridge = os.getenv('TEST_ACP_BRIDGE')
+    if bridge:
+        assert sys.argv[2:] == (['acp'] if bridge == 'OpenCode' else [])
     launch_full = agy and sys.argv[2:] == ['acp', '--dangerously-skip-permissions']
-    modern = overlay or launch_full or sys.argv[2:] == ['acp']
-    harness = ('Antigravity' if agy else 'Qoder' if not modern else
+    modern = bool(bridge) or overlay or launch_full or sys.argv[2:] == ['acp']
+    harness = bridge or ('Antigravity' if agy else 'Qoder' if not modern else
                'DSH Desktop' if os.getenv('TEST_DESKTOP') or os.getenv('ELECTRON_RUN_AS_NODE') else 'DeepSeek Harness')
     if agy:
         assert launch_full or sys.argv[2:] == ['acp']
@@ -357,6 +371,14 @@ def fake_acp(agy=False):
         update('agent_message_chunk', content=dict(type='text', text=text))
 
     def config():
+        if bridge:
+            def choice(key, *values):
+                return dict(id=key,type='select',currentValue=selected[key],options=[dict(value=x) for x in values])
+            options = [choice('model','small','large'),choice('thought_level','low','high')]
+            if bridge == 'Pi':
+                return dict(configOptions=options, modes=dict(currentModeId='low',availableModes=[dict(id='low'),dict(id='high')]))
+            options.append(choice('mode','ask','plan',*(['bypassPermissions'] if bridge=='Claude Code' else [])))
+            return dict(configOptions=options)
         if not modern:
             return dict(models=dict(currentModelId=selected['model'], availableModels=[dict(modelId='large')]),
                         modes=dict(currentModeId=selected['mode'], availableModes=[dict(id=x) for x in ('default', 'plan', 'yolo')]))
@@ -386,6 +408,8 @@ def fake_acp(agy=False):
         if method == 'initialize':
             assert params['protocolVersion'] == 1
             caps = dict(sessionCapabilities=dict(resume={})) if modern else dict(loadSession=True)
+            if bridge=='Pi':
+                caps=dict(loadSession=True)
             if (home/'model-controls').exists():
                 assert params['clientCapabilities']['session']['configOptions']['boolean']=={}
             forms = request['params']['clientCapabilities'].get('elicitation')
@@ -419,7 +443,7 @@ def fake_acp(agy=False):
                     update('config_option_update', **result)
                     continue
             if resumed:
-                assert method == ('session/resume' if modern else 'session/load') and params['sessionId'].startswith('native-')
+                assert method == ('session/resume' if modern and bridge!='Pi' else 'session/load') and params['sessionId'].startswith('native-')
                 sid = params['sessionId']
                 if not modern:
                     chunk('replay must be ignored')
@@ -451,6 +475,19 @@ def fake_acp(agy=False):
                 assert selected['reasoning_effort']=='high'
             check_memory_policy(params['prompt'][0]['text'], harness)
             prompt = check_prompt(params['prompt'],vision)
+            if bridge and prompt in ('full','resume','plan'):
+                if bridge == 'Claude Code':
+                    assert selected['mode'] == ('plan' if prompt=='plan' else 'bypassPermissions')
+                if bridge == 'OpenCode':
+                    assert os.environ.get('OPENCODE_PERMISSION') == (None if prompt=='plan' else '{"*":"allow"}')
+                if prompt=='resume':
+                    assert resumed and selected['thought_level']=='high'
+                chunk('verified '+prompt)
+                finish = dict(stopReason='end_turn')
+                if bridge != 'Pi':
+                    finish['usage']=dict(inputTokens=300,cachedReadTokens=44,outputTokens=6,totalTokens=350)
+                emit(id=key, result=finish)
+                continue
             if prompt.startswith('test-workspace '):
                 chunk(workspace_command(prompt,params['prompt'][0]['text']))
                 emit(id=key,result=dict(stopReason='end_turn'))
@@ -662,6 +699,16 @@ def desktop_dsh(root):
     return cli
 
 
+def install_bridges(root):
+    command = shlex.join([sys.executable, str(Path(__file__).resolve()), '--acp-fake'])
+    for name, harness in [('opencode','OpenCode'), ('claude-agent-acp','Claude Code'), ('pi-acp','Pi')]:
+        cli = root / name
+        cli.write_text('#!/bin/sh\nexport TEST_ACP_BRIDGE=' + shlex.quote(harness) + '\nexec ' + command + ' "$@"\n')
+        cli.chmod(0o700)
+    (root / 'pi').write_text('#!/bin/sh\nexit 42\n')
+    (root / 'pi').chmod(0o700)
+
+
 def install_acp(root):
     command = shlex.join([sys.executable, str(Path(__file__).resolve()), '--acp-fake'])
     for name in ('dsh', 'qodercli', 'agy'):
@@ -846,8 +893,8 @@ def check_acp(binary, root, path):
                     time.sleep(.05)
                 assert agy['quotas'][0]['remaining'] == 37.5
                 usage = call('tokenUsage', range='today', harness='antigravity')
-                assert usage['unsupported'] == ['qoder']
-                assert [row['id'] for row in usage['harnesses']] == ['codex', 'dsh', 'dsh-desktop', 'antigravity']
+                assert usage['unsupported'] == ['qoder', 'pi']
+                assert [row['id'] for row in usage['harnesses']] == ['codex', 'dsh', 'dsh-desktop', 'antigravity', 'opencode', 'claude']
                 assert usage['harnesses'][3]['id'] == 'antigravity'
                 for field, delta in [('input',140),('cached',40),('output',20),('total',160),
                                      ('turns',1),('sessions',1),('calls',1)]:
@@ -1637,7 +1684,36 @@ def check_startup_defaults(binary):
         print('Startup limits for DSH, Qoder and Antigravity, isolation and resume passed')
 
 
+def check_bridges(binary, root):
+    install_bridges(root)
+    sessions = {}
+    for turn in ('full', 'resume'):
+        with Service(binary,root,'bridges') as client:
+            call = client.call
+            cwd = call('addDirectory',path=str(root))['path']
+            for h in ['opencode','claude','pi']:
+                if turn=='full':
+                    sessions[h] = call('create',provider=h,model='large',effort='high',cwd=cwd)['id']
+                sid = sessions[h]
+                call('send',id=sid,text=turn)
+                assert client.event('done')['status']=='idle'
+                assert call('history',id=sid)['messages'][-1]['text']=='verified '+turn
+                info=next(p for p in call('stats')['providers'] if p['id']==h)
+                assert info['efforts']==['low','high']
+                if h=='pi':
+                    assert info['chatModes']==['full-access']
+                else:
+                    totals=call('tokenUsage',range='all',harness=h)['summary']
+                    assert totals['total']==(350 if turn=='full' else 700)
+                    if turn=='resume':
+                        call('send',id=sid,text='plan',mode='plan')
+                        assert client.event('done')['status']=='idle'
+    print('OpenCode, Claude Code and Pi ACP discovery, modes, efforts, usage and resume passed')
+
+
 def check(binary, root):
+    with tempfile.TemporaryDirectory() as folder:
+        check_bridges(binary, Path(folder))
     check_model_defaults(binary)
     check_startup_defaults(binary)
     # The helper looks up absolute PATH entries first. Keep both HOME and CWD isolated.

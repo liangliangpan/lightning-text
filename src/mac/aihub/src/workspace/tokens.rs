@@ -4,8 +4,15 @@
 use super::*;
 use rusqlite::{params, types::Value as Sql};
 
-const SUPPORTED: [&str; 4] = ["codex", "dsh", "dsh-desktop", "antigravity"];
-const UNSUPPORTED: [&str; 1] = ["qoder"];
+const SUPPORTED: [&str; 6] = [
+    "codex",
+    "dsh",
+    "dsh-desktop",
+    "antigravity",
+    "opencode",
+    "claude",
+];
+const UNSUPPORTED: [&str; 2] = ["qoder", "pi"];
 const TOKEN_MAX: u64 = 1_000_000_000_000;
 const LEDGER_MAX: usize = 200;
 
@@ -235,7 +242,7 @@ impl Workspace {
                     COUNT(DISTINCT CASE WHEN t.turn<>'' AND t.turn<>'0' THEN t.session_id||':'||t.turn END) AS turns,
                     COUNT(DISTINCT t.session_id) AS sessions, COUNT(*) AS calls
              FROM token_usage t
-             WHERE t.at>=? AND t.at<?{scope_sql} AND t.harness IN ('codex','dsh','dsh-desktop','antigravity')
+             WHERE t.at>=? AND t.at<?{scope_sql} AND t.harness IN ('codex','dsh','dsh-desktop','antigravity','opencode','claude')
              GROUP BY t.harness");
         let summary_rows = self.token_query(&summary_sql, &args(start, end, None))?;
         let previous_sql = summary_sql.replacen(
@@ -291,16 +298,18 @@ impl Workspace {
             "day" => "strftime('%Y-%m-%d', t.at, 'unixepoch', 'localtime')",
             _ => "date(t.at, 'unixepoch', 'localtime', '-' || ((CAST(strftime('%w', t.at, 'unixepoch', 'localtime') AS INTEGER)+6)%7) || ' days')",
         };
-        let bucket_sql = |period: &str| format!(
+        let bucket_sql = |period: &str| {
+            format!(
             "SELECT t.harness AS harness, {} AS bucket,
                     COALESCE(SUM(t.input),0) AS input, COALESCE(SUM(t.cached),0) AS cached,
                     COALESCE(SUM(t.output),0) AS output,
                     COUNT(DISTINCT CASE WHEN t.turn<>'' AND t.turn<>'0' THEN t.session_id||':'||t.turn END) AS turns
              FROM token_usage t
-             WHERE t.at>=? AND t.at<?{scope_sql} AND t.harness IN ('codex','dsh','dsh-desktop','antigravity')
+             WHERE t.at>=? AND t.at<?{scope_sql} AND t.harness IN ('codex','dsh','dsh-desktop','antigravity','opencode','claude')
              GROUP BY t.harness, bucket",
             period
-        );
+        )
+        };
         let bucket_rows = self.token_query(&bucket_sql(bucket_expr), &args(start, end, None))?;
         let mut raw: HashMap<&str, std::collections::BTreeMap<String, Counts>> = HashMap::new();
         for id in SUPPORTED {
@@ -418,7 +427,7 @@ impl Workspace {
                     COALESCE(SUM(t.input),0) AS input, COALESCE(SUM(t.cached),0) AS cached,
                     COALESCE(SUM(t.output),0) AS output, MAX(t.at) AS updated
              FROM token_usage t LEFT JOIN sessions s ON s.id=t.session_id
-             WHERE t.at>=? AND t.at<?{scope_sql} AND t.harness IN ('codex','dsh','dsh-desktop','antigravity'){}
+             WHERE t.at>=? AND t.at<?{scope_sql} AND t.harness IN ('codex','dsh','dsh-desktop','antigravity','opencode','claude'){}
              GROUP BY t.session_id, t.harness
              ORDER BY (SUM(t.input)+SUM(t.output)) DESC, updated DESC
              LIMIT {}",
@@ -447,7 +456,7 @@ impl Workspace {
                     COALESCE(SUM(t.input),0) AS input, COALESCE(SUM(t.cached),0) AS cached,
                     COALESCE(SUM(t.output),0) AS output, MAX(t.at) AS updated
              FROM token_usage t
-             WHERE t.at>=? AND t.at<?{scope_sql} AND t.harness IN ('codex','dsh','dsh-desktop','antigravity'){}
+             WHERE t.at>=? AND t.at<?{scope_sql} AND t.harness IN ('codex','dsh','dsh-desktop','antigravity','opencode','claude'){}
              GROUP BY t.harness, t.model
              ORDER BY (SUM(t.input)+SUM(t.output)) DESC, updated DESC
              LIMIT {}",
@@ -497,7 +506,9 @@ impl Workspace {
                 }
             }
             report["dailyBuckets"] = V::Array(
-                days.into_iter().map(|(key, value)| bucket_json(&key, value)).collect()
+                days.into_iter()
+                    .map(|(key, value)| bucket_json(&key, value))
+                    .collect(),
             );
         }
         Ok(report)

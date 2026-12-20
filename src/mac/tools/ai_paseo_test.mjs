@@ -74,7 +74,7 @@ relay.on('connection', (socket, request) => {
 });
 writeFileSync(join(root, 'codex'), '#!/bin/sh\nexec /usr/bin/python3 -B "$FIXTURE" --fake "$@"\n', {mode: 0o700});
 execFileSync('/usr/bin/python3', ['-B', '-c',
-    'import runpy,sys,pathlib;runpy.run_path(sys.argv[1])["install_acp"](pathlib.Path(sys.argv[2]))', fixture, root]);
+    'import runpy,sys,pathlib;f=runpy.run_path(sys.argv[1]);p=pathlib.Path(sys.argv[2]);f["install_acp"](p);f["install_bridges"](p)', fixture, root]);
 function launch(home = root, events) {
     const helper = spawn(binary, [join(home, 'data')], {
         cwd: home, stdio: ['pipe','pipe','inherit'],
@@ -193,6 +193,7 @@ try {
     assert.deepEqual((await client.fetchAgents({timeout})).entries.map(r => r.agent.id).sort(), [id,sibling.id].sort());
     assert.equal((await client.fetchAgent(id,{timeout})).agent.cwd, cwd);
     await assert.rejects(client.fetchAgent(blocked.id, {timeout}), /disabled/);
+    assert(!(await client.getProvidersSnapshot({timeout})).entries.some(p=>p.provider==='pi'));
     assert((await client.getProvidersSnapshot({timeout})).entries.some(p => p.provider === 'codex'));
     console.log('Workspace, restricted session list and provider snapshot passed');
     await assert.rejects(client.listDirectory(cwd,'.'),/AI_FILE_ACCESS/);
@@ -534,7 +535,7 @@ try {
         console.log('SDK checkout status, live diff, branch comparison, rename, binary and size limits passed');
     }
     const entries = (await trusted.getProvidersSnapshot({timeout})).entries;
-    assert.equal(entries.length, 5);
+    assert.equal(entries.length, 8);
     for (const p of entries) {
         assert.equal(p.defaultModeId,'full-access');
         assert.equal(p.modes[0].label,'Full Access');
@@ -550,7 +551,7 @@ try {
     await trusted.setAgentMode(id,'full-access');
     assert.equal((await trusted.fetchAgent(id,{timeout})).agent.currentModeId,'full-access');
     await trusted.setAgentMode(id,'read-only');
-    console.log('Full Access default and explicit overrides passed for all four providers');
+    console.log('Full Access default and explicit overrides passed for all eight providers');
     const flags = trusted.getLastServerInfoMessage().features;
     assert(flags.agentProfiles && flags.agentConfigApply);
     const profiles=async phone=>(await phone.getDaemonConfig()).config.agentProfiles;
@@ -1085,7 +1086,7 @@ try {
         await until(async () => (await onServer('state')).sessions.some(s=>s.id===sharedTeam.id && s.teamed));
         assert(!remote.sessions.find(s=>s.id===blocked.id).teamed);
         console.log('Remote team icon flag without team roster passed');
-        for (const provider of ['codex','dsh','dsh-desktop','qoder','antigravity']) {
+        for (const provider of ['codex','dsh','dsh-desktop','qoder','antigravity','opencode','claude','pi']) {
             const p=remote.providers.find(p=>p.id===provider);
             assert.equal(p.defaultChatMode,'full-access');
             const created=await onServer('create',{cwd,provider,title:'Remote defaults'});
@@ -1353,7 +1354,7 @@ try {
                     }
                 };
                 await call('stats',{refresh:true});
-                await until(async()=> (await call('stats')).providers.filter(p=>p.models?.includes('large')).length===4);
+                await until(async()=> (await call('stats')).providers.filter(p=>p.models?.includes('large')).length===7);
                 const stopped=once(helper,'exit');
                 helper.stdin.end();
                 await stopped;
@@ -1375,16 +1376,40 @@ try {
                         assert(msg?.text?.startsWith('{'),JSON.stringify(msg));
                         return JSON.parse(msg.text);
                     };
+                    // Same command shape as a phone turn. The fixture deliberately skips the CLI.
+                    const solo=await trusted.createAgent({provider:'codex',cwd:repo});
+                    const origin=await trusted.fetchWorkspace(solo.workspaceId,{timeout});
+                    const autoPath=join(cwd,'de_vtest-test3');
+                    await trusted.sendAgentMessage(solo.id,'开个新的worktree，在里面创建下test3.txt文档，写点测试文本',{timeout});
+                    await until(async()=> (await trusted.fetchAgent(solo.id,{timeout})).agent.status!=='running');
+                    const autoAgent=(await trusted.fetchAgent(solo.id,{timeout})).agent;
+                    assert.equal(autoAgent.cwd,autoPath);
+                    assert.equal(autoAgent.workspaceId,solo.workspaceId);
+                    const stable=await trusted.fetchWorkspace(solo.workspaceId,{timeout});
+                    assert.equal(stable.name,origin.name);
+                    assert.equal(stable.workspaceDirectory,autoPath);
+                    assert.equal(stable.projectRootPath,repo);
+                    assert.equal(Buffer.from((await trusted.readFile(autoPath,'test3.txt')).bytes).toString(),'hello');
+                    assert.equal((await trusted.getCheckoutStatus(autoPath)).currentBranch,'worktree/test3');
+                    await until(()=>changes.some(m=>m.kind==='upsert' && m.workspace.id===solo.workspaceId && m.workspace.workspaceDirectory===autoPath));
+                    const shared=await trusted.createAgent({provider:'codex',cwd:autoPath,workspaceId:solo.workspaceId});
+                    assert.equal(shared.workspaceId,solo.workspaceId);
+                    assert.equal((await runTree(trusted,shared.id,'status')).reply.workingDir,autoPath);
+                    await trusted.deleteAgent(shared.id);
+                    assert((await runTree(trusted,solo.id,'reset')).ok);
+                    assert.equal((await trusted.fetchWorkspace(solo.workspaceId,{timeout})).workspaceDirectory,repo);
+                    await trusted.deleteAgent(solo.id);
+                    console.log('Implicit workspace retains ID and name through automatic binding, folder sharing and reset');
                     const plain=join(cwd,'Plain folder');
                     mkdirSync(plain);
                     await trusted.addProject(plain);
-                    for(const provider of ['codex','dsh','dsh-desktop','qoder','antigravity']){
+                    for(const provider of ['codex','dsh','dsh-desktop','qoder','antigravity','opencode','claude','pi']){
                         const chat=await trusted.createAgent({cwd:plain,provider,...(provider==='codex'?{}:{model:'large'})});
                         const result=await runTree(trusted,chat.id,'status');
                         assert.equal(result.hinted,false,provider+' should omit worktree guidance in a plain folder');
                         await trusted.deleteAgent(chat.id);
                     }
-                    console.log('Non-Git projects omit worktree instructions across all five harnesses');
+                    console.log('Non-Git projects omit worktree instructions across all eight harnesses');
                     mkdirSync(join(repo,'nested'));
                     for(const folder of [join(repo,'nested'),join(linked,'sub')]){
                         await trusted.addProject(folder);
@@ -1395,7 +1420,7 @@ try {
                     console.log('Git hint reaches subfolders of ordinary repositories and linked worktrees');
                     const readonly=await trusted.createAgent({...configForTree,modeId:'read-only'});
                     assert.equal((await runTree(trusted,readonly.id,'bind',linked)).ok,false);
-                    for(const provider of ['dsh','dsh-desktop','qoder','antigravity']){
+                    for(const provider of ['dsh','dsh-desktop','qoder','antigravity','opencode','claude','pi']){
                         const chat=await trusted.createAgent({...configForTree,provider,model:'large'});
                         const bound=await runTree(trusted,chat.id,'bind',linked);
                         assert.equal(bound.hinted,true,provider);
@@ -1405,7 +1430,7 @@ try {
                         assert.equal(reset.reply.workingDir,repo);
                         await trusted.deleteAgent(chat.id);
                     }
-                    console.log('ACP worktree binding on four harness fixtures and read-only guards passed');
+                    console.log('ACP worktree binding on seven harness fixtures and read-only guards passed');
                     const firstStatus=await runTree(trusted,active.id,'status');
                     assert.equal(firstStatus.hinted,true);
                     assert.deepEqual(firstStatus.reply,{projectDir:repo,workingDir:repo,harnessCwd:repo,bound:false});
@@ -1446,7 +1471,14 @@ try {
                     assert(!(await trusted.fetchWorkspaces({timeout})).entries.some(w=>w.id===treeSpace.id));
                     await assert.rejects(trusted.readFile(linked,'marker.md'),/AI_FILE_ACCESS/);
                     assert((await runTree(trusted,active.id,'bind',linked)).ok);
+                    await trusted.deleteAgent(untouched.id);
+                    await trusted.deleteAgent(readonly.id);
                     const savedWorkspace=(await trusted.fetchAgent(active.id,{timeout})).agent.workspaceId;
+                    assert.equal(savedWorkspace,sourceSpace.id);
+                    const folded=await trusted.fetchWorkspace(savedWorkspace,{timeout});
+                    assert.equal(folded.name,sourceSpace.name);
+                    assert.equal(folded.workspaceDirectory,linked);
+                    console.log('Named workspace splits only for divergent directories and regroups when alone');
                     assert.equal(readFileSync(join(repo,'marker.md'),'utf8'),'original');
                     console.log('Worktree CLI, warm process, isolation, mobile workspace, Files, Changes and reset passed');
                     await trusted.close();
@@ -1457,7 +1489,7 @@ try {
                     assert.equal(stateBound.cwd,repo);
                     assert.equal(stateBound.workingDir,linked);
                     assert.equal((await call('directory',{id:active.id})).path,linked);
-                    assert.equal((await call('directory',{id:untouched.id})).path,repo);
+                    await assert.rejects(call('directory',{id:untouched.id}),/AI_NOT_FOUND/);
                     renameSync(linked,linked+'.old');
                     mkdirSync(linked);
                     await assert.rejects(call('directory',{id:active.id}), /AI_WORKTREE_MISSING/);

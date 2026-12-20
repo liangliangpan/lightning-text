@@ -23,8 +23,8 @@ impl Catalog {
             let active = ws.store.run(
                 "SELECT DISTINCT a.workspaceId FROM paseo_archives a
                 JOIN sessions s ON s.cwd=a.cwd AND s.parentId IS NULL AND s.archived=0
-                LEFT JOIN paseo_bindings b ON b.sessionId=s.id
-                WHERE b.workspaceId=a.workspaceId OR (a.isHome=1 AND b.sessionId IS NULL)",
+                LEFT JOIN phone_bindings b ON b.sessionId=s.id
+                WHERE b.workspaceId=a.workspaceId OR (a.isHome=1 AND b.workspaceId IS NULL)",
                 [],
             )?;
             for row in records {
@@ -82,9 +82,9 @@ impl Catalog {
         ws.store.transaction(|| {
             let rows = ws.store.run(
                 "SELECT s.id,s.status,s.team,s.mode FROM sessions s
-                LEFT JOIN paseo_bindings b ON b.sessionId=s.id
+                LEFT JOIN phone_bindings b ON b.sessionId=s.id
                 WHERE s.cwd=? AND s.parentId IS NULL AND s.archived=0
-                AND (b.workspaceId=? OR (? AND b.sessionId IS NULL))",
+                AND (b.workspaceId=? OR (? AND b.workspaceId IS NULL))",
                 params![p.path, key, home],
             )?;
             for row in &rows {
@@ -109,6 +109,7 @@ impl Catalog {
             .borrow_mut()
             .hidden
             .insert(key.into(), stamp.clone());
+        self.reload_bindings(ws)?;
         ws.changed();
         Ok(stamp)
     }
@@ -136,6 +137,7 @@ impl Catalog {
             ws.store.run("DELETE FROM paseo_archives WHERE workspaceId=?", [key])?;
             Ok(())
         })?;
+        self.reload_bindings(ws)?;
         self.registry.borrow_mut().hidden.remove(key);
         ws.changed();
         Ok(())
@@ -180,6 +182,8 @@ impl Catalog {
         } else {
             r.hidden.remove(key);
         }
+        drop(r);
+        self.reload_bindings(ws)?;
         ws.changed();
         Ok(())
     }

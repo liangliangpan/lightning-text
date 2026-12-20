@@ -356,6 +356,39 @@ fn insert_session(ws: &Workspace, root: &Profile) {
 }
 
 #[test]
+fn worktree_hint_tracks_live_project_and_turn_input() {
+    let root = Profile::new();
+    let memory = Memory::new(root.path(), Store::open(root.path()).unwrap());
+    let project = Profile::new();
+    let session = json!({"projectDir":project.path()});
+    let git = project.0.join(".git");
+    let text = "开个新的worktree，在里面创建下test3.txt文档，写点测试文本";
+    assert!(!worktree::hint(text, &session));
+    fs::create_dir_all(git.join("objects")).unwrap();
+    fs::write(git.join("HEAD"), "ref: refs/heads/main").unwrap();
+    for (task, expected) in [
+        (text, true),
+        ("使用 Git 工作树", true),
+        ("switch WORKTREE", true),
+        ("hi", false),
+    ] {
+        let mut p = memory.prompt(task, None).unwrap();
+        p.checkout_hint = worktree::hint(task, &session);
+        for codex in [true, false] {
+            let blocks = p.blocks(codex, false);
+            assert_eq!(
+                blocks[0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("aihub workspace bind"),
+                expected
+            );
+            assert_eq!(blocks[1]["text"], task);
+        }
+    }
+}
+
+#[test]
 fn checkout_binding_keeps_project_and_native_dir_and_recovers_missing_paths() {
     use std::os::unix::fs::MetadataExt;
     let profile = Profile::new();
@@ -872,7 +905,7 @@ fn token_usage_aggregates_filters_and_outlives_sessions() {
     assert_eq!(today["harnesses"][2]["total"], 0);
     assert_eq!(today["harnesses"][3]["id"], "antigravity");
     assert_eq!(today["harnesses"][3]["total"], 0);
-    assert_eq!(today["unsupported"], json!(["qoder"]));
+    assert_eq!(today["unsupported"], json!(["qoder", "pi"]));
     assert_eq!(today["harnessSeries"]["antigravity"].as_array().unwrap().len(), 24);
     assert!(today["previous"].is_null());
     let sum = |rows: &V| -> u64 {
@@ -905,7 +938,7 @@ fn token_usage_aggregates_filters_and_outlives_sessions() {
     assert_eq!(filtered["conversations"][0]["id"], "b");
     assert_eq!(filtered["models"].as_array().unwrap().len(), 1);
     assert_eq!(sum(&filtered["buckets"]), 920);
-    assert_eq!(filtered["harnesses"].as_array().unwrap().len(), 4);
+    assert_eq!(filtered["harnesses"].as_array().unwrap().len(), 6);
     assert_eq!(filtered["harnesses"][0]["total"], 1650);
     assert_eq!(filtered["harnesses"][1]["total"], 920);
     assert_eq!(filtered["harnesses"][3]["total"], 0);
@@ -1002,7 +1035,7 @@ fn token_usage_aggregates_filters_and_outlives_sessions() {
 }
 
 #[test]
-fn token_usage_records_antigravity_and_keeps_only_qoder_unsupported() {
+fn token_usage_records_antigravity_and_excludes_unreported_harnesses() {
     let root = Profile::new();
     let mut ws = Workspace::new(root.path()).unwrap();
     ws.store
@@ -1030,15 +1063,15 @@ fn token_usage_records_antigravity_and_keeps_only_qoder_unsupported() {
     let today = ws
         .request("tokenUsage", json!({"range":"today","harness":"antigravity"}))
         .unwrap();
-    assert_eq!(today["unsupported"], json!(["qoder"]));
-    assert_eq!(today["harnesses"].as_array().unwrap().len(), 4);
+    assert_eq!(today["unsupported"], json!(["qoder", "pi"]));
+    assert_eq!(today["harnesses"].as_array().unwrap().len(), 6);
     let ids: Vec<&str> = today["harnesses"]
         .as_array()
         .unwrap()
         .iter()
         .map(|row| row["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["codex", "dsh", "dsh-desktop", "antigravity"]);
+    assert_eq!(ids, ["codex", "dsh", "dsh-desktop", "antigravity", "opencode", "claude"]);
     assert_eq!(today["harnesses"][3]["total"], 12008);
     assert_eq!(today["harnesses"][3]["turns"], 2);
     assert_eq!(today["summary"]["input"], 11976);
@@ -1266,4 +1299,31 @@ fn scratchpad_retries_conflicts_restore_and_retention() {
     let state = next.pad_request(&json!({"op":"get"}), "test").unwrap();
     assert_eq!(state["record"]["revision"], 42);
     assert_eq!(state["record"]["content"], "41");
+}
+
+#[test]
+fn checkout_candidate_requires_success_and_literal_target() {
+    let path = |cmd: &str, code: i32| {
+        worktree::completed_add(
+            &json!({"status":"completed",
+        "detail":{"type":"shell","command":cmd,"exitCode":code}}),
+            "/repo",
+        )
+    };
+    let cmd="/bin/zsh -lc 'set -e\ngit worktree add -b worktree/test3 ../de_vtest-test3 HEAD\nprintf hello >../de_vtest-test3/test3.txt'";
+    assert_eq!(path(cmd, 0).unwrap(), Path::new("/repo/../de_vtest-test3"));
+    assert_eq!(
+        path("git -C /repo worktree add --detach '/one two'", 0).unwrap(),
+        Path::new("/one two")
+    );
+    assert!(path(cmd, 1).is_none());
+    for skip in [
+        "echo git worktree add ../x",
+        "git worktree list",
+        "git worktree add $TARGET",
+        "git worktree add ../x && git worktree add ../y",
+        "git worktree add ../x || true",
+    ] {
+        assert!(path(skip, 0).is_none());
+    }
 }

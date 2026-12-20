@@ -8,6 +8,26 @@ use tokio::process::Command;
 const INVALID_TREE: &str = "Expected an existing Git worktree root of this project";
 const LOST: &str = "AI_WORKTREE_MISSING";
 
+pub(super) fn mentioned(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        "worktree",
+        "work tree",
+        "work-tree",
+        "工作树",
+        "工作区绑定",
+        "aihub workspace",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+pub(super) fn hint(text: &str, session: &V) -> bool {
+    mentioned(text)
+        && session["projectDir"]
+            .as_str()
+            .is_some_and(crate::providers::git_project)
+}
+
 fn identity(path: &str) -> Res<String> {
     let meta = fs::symlink_metadata(path).map_err(|_| LOST)?;
     if !meta.is_dir() || canonical_directory(path).as_deref() != Ok(path) {
@@ -197,6 +217,11 @@ impl Workspace {
                     return Err(INVALID_TREE.into());
                 }
             }
+            if op != "status" {
+                if let Some(t) = ws.turns.get_mut(&id) {
+                    t.skip_checkout = true
+                }
+            }
             if op != "status" && row["workingDir"] != path {
                 ws.store
                     .move_checkout(&id, project, &path, stamp.as_deref())?;
@@ -207,5 +232,180 @@ impl Workspace {
                 json!({"projectDir":project,"harnessCwd":row["harnessCwd"],"workingDir":path,"bound":path!=project}),
             )
         })
+    }
+}
+
+// Observe only structured, successful command executions. Never evaluate
+// the shell string. Unclear commands or multiple creations require the CLI.
+pub(super) fn keep_binding(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    [
+        "不要绑定",
+        "不用绑定",
+        "无需绑定",
+        "别绑定",
+        "不要切换",
+        "不用切换",
+        "不要自动",
+        "不要改",
+        "仅创建",
+        "只创建",
+        "保持当前",
+        "取消绑定",
+        "解除绑定",
+        "do not bind",
+        "don't bind",
+        "without binding",
+        "no bind",
+        "do not switch",
+        "don't switch",
+        "only create",
+    ]
+    .iter()
+    .any(|s| text.contains(s))
+}
+
+fn add_path(cmd: &str, cwd: &Path) -> Option<PathBuf> {
+    let shell = shlex::split(cmd)?;
+    let script = match shell.as_slice() {
+        [sh, flag, body]
+            if matches!(sh.rsplit('/').next()?, "bash" | "zsh" | "sh")
+                && matches!(flag.as_str(), "-c" | "-lc") =>
+        {
+            body.as_str()
+        }
+        _ => cmd,
+    };
+    let script = script
+        .trim()
+        .strip_prefix("set -e\n")
+        .unwrap_or(script)
+        .trim_start();
+    if script.matches("worktree add").count() != 1 || script.contains("||") {
+        return None;
+    }
+    let args = shlex::split(script)?;
+    let mut it = args.iter().map(String::as_str).peekable();
+    let mut base = cwd.to_owned();
+    if it.peek() == Some(&"cd") {
+        it.next();
+        base.push(it.next()?);
+        if it.next()? != "&&" {
+            return None;
+        }
+    }
+    if !matches!(
+        it.next()?,
+        "git" | "/usr/bin/git" | "/opt/homebrew/bin/git" | "/usr/local/bin/git"
+    ) {
+        return None;
+    }
+    if it.peek() == Some(&"-C") {
+        it.next();
+        base.push(it.next()?);
+    }
+    if it.next()? != "worktree" || it.next()? != "add" {
+        return None;
+    }
+    let path = loop {
+        match it.next()? {
+            "-b" | "-B" | "--reason" => {
+                it.next()?;
+            }
+            "--detach" | "-d" | "--force" | "-f" | "-q" | "--quiet" | "--lock" | "--track"
+            | "--no-track" => (),
+            "--" => break it.next()?,
+            opt if opt.starts_with('-') => return None,
+            path => break path,
+        }
+    };
+    if path.is_empty() || path.contains(['$', '~', '|', ';', '&', '*', '?', '<', '>']) {
+        return None;
+    }
+    Some(base.join(path))
+}
+
+pub(super) fn completed_add(item: &V, cwd: &str) -> Option<PathBuf> {
+    let d = &item["detail"];
+    if item["status"] != "completed"
+        || d["type"] != "shell"
+        || item["metadata"]["limited"] == true
+        || d["exitCode"].as_i64().is_some_and(|code| code != 0)
+        || !item["error"].is_null()
+    {
+        return None;
+    }
+    let cmd = d["command"].as_str()?;
+    if !cmd.contains("worktree add") {
+        return None;
+    }
+    add_path(cmd, Path::new(d["cwd"].as_str().unwrap_or(cwd)))
+}
+
+impl Workspace {
+    // Delay the done event only for an unbound candidate. Let explicit CLI
+    // actions win, and reject stale callbacks after cancellation or a new turn.
+    pub(super) fn auto_checkout(
+        &self,
+        id: &str,
+        path: PathBuf,
+        since: SystemTime,
+        event: &V,
+    ) -> bool {
+        let Some(target) = path.to_str().and_then(|p| canonical_directory(p).ok()) else {
+            return false;
+        };
+        let Ok(row) = self.store.session(id) else {
+            return false;
+        };
+        let Some(project) = row["cwd"].as_str() else {
+            return false;
+        };
+        if target == project
+            || target == row["workingDir"]
+            || target.len() > 1024
+            || target.chars().any(char::is_control)
+            || Path::new(&target).starts_with(&self.profile_dir)
+        {
+            return false;
+        }
+        let Ok(gitfile) = fs::symlink_metadata(Path::new(&target).join(".git")) else {
+            return false;
+        };
+        if !gitfile.is_file() || !gitfile.created().is_ok_and(|t| t >= since) {
+            return false;
+        }
+        let id = id.to_owned();
+        let event = event.clone();
+        let project = project.to_owned();
+        let started = self.turns[&id].started;
+        tokio::task::spawn_local(async move {
+            let result =
+                tokio::time::timeout(std::time::Duration::from_secs(5), verify(&project, &target))
+                    .await;
+            post(move |ws| {
+                let Some(t) = ws.turns.get(&id).filter(|t| t.started == started) else {
+                    return;
+                };
+                if let Ok(Ok(stamp)) = result {
+                    if !t.cancelling
+                        && !t.skip_checkout
+                        && identity(&target).is_ok_and(|v| v == stamp)
+                        && ws
+                            .store
+                            .session(&id)
+                            .is_ok_and(|s| s["workingDir"] == row["workingDir"])
+                        && ws
+                            .store
+                            .move_checkout(&id, &project, &target, Some(&stamp))
+                            .is_ok()
+                    {
+                        let _ = crate::paseo::bindings_changed(ws);
+                    }
+                }
+                ws.receive(&id, event)
+            });
+        });
+        true
     }
 }

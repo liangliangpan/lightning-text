@@ -35,7 +35,8 @@ fn codex_token_delta_skips_replay_and_records_only_new_totals() {
 
 #[test]
 fn dsh_usage_adds_cache_to_uncached_input_and_clamps_cached() {
-    let raw = json!({"inputTokens":8186,"outputTokens":794,"totalTokens":15252,"cacheReadTokens":6272});
+    let raw =
+        json!({"inputTokens":8186,"outputTokens":794,"totalTokens":15252,"cacheReadTokens":6272});
     assert_eq!(dsh_usage(&raw), Some([14458, 6272, 794]));
     let write = json!({"inputTokens":10,"cacheReadTokens":5,"cacheWriteTokens":3,"outputTokens":2});
     assert_eq!(dsh_usage(&write), Some([18, 5, 2]));
@@ -49,15 +50,16 @@ fn dsh_usage_adds_cache_to_uncached_input_and_clamps_cached() {
 fn antigravity_usage_normalizes_cached_input_and_ignores_thought_tokens() {
     let raw = json!({"inputTokens":2292,"outputTokens":22,"cachedReadTokens":9584,
                      "cachedWriteTokens":0,"thoughtTokens":20,"totalTokens":11898});
-    assert_eq!(agy_usage(&raw), Some([11876, 9584, 22]));
-    let write = json!({"inputTokens":10,"cachedReadTokens":5,"cachedWriteTokens":3,"outputTokens":2});
-    assert_eq!(agy_usage(&write), Some([18, 5, 2]));
+    assert_eq!(acp_usage(&raw), Some([11876, 9584, 22]));
+    let write =
+        json!({"inputTokens":10,"cachedReadTokens":5,"cachedWriteTokens":3,"outputTokens":2});
+    assert_eq!(acp_usage(&write), Some([18, 5, 2]));
     let odd = json!({"inputTokens":1,"cachedReadTokens":9,"outputTokens":4});
-    assert_eq!(agy_usage(&odd), Some([10, 9, 4]));
-    assert_eq!(agy_usage(&json!({})), None);
-    assert_eq!(agy_usage(&json!({"totalTokens":100})), None);
+    assert_eq!(acp_usage(&odd), Some([10, 9, 4]));
+    assert_eq!(acp_usage(&json!({})), None);
+    assert_eq!(acp_usage(&json!({"totalTokens":100})), None);
     assert_eq!(
-        agy_usage(&json!({"inputTokens":0,"cachedReadTokens":0,"outputTokens":0})),
+        acp_usage(&json!({"inputTokens":0,"cachedReadTokens":0,"outputTokens":0})),
         None
     );
 }

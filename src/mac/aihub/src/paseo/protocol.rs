@@ -499,7 +499,7 @@ impl<'a> Session<'a> {
         modes
     }
     fn providers(&self, ws: &Workspace) -> V {
-        let entries:Vec<_>=ws.provider_list().into_iter().map(|p|{
+        let entries:Vec<_>=ws.provider_list().into_iter().filter(|p|self.s.full || p["id"]!="pi").map(|p|{
             let models:Vec<_>=array(&p["models"]).iter().map(|id|{
                 let specific=&p["modelEfforts"][text(id)];
                 let options:Vec<_>=array(if specific.is_array(){specific}else{&p["efforts"]}).iter().map(|v|json!({"id":v,"label":v})).collect();
@@ -1376,10 +1376,15 @@ impl<'a> Session<'a> {
             }
             opts["systemPrompt"] = prompt.clone();
         }
+        let source = self.s.catalog.checkout_source(&space, path);
         let row = ws.request("create", opts)?;
         let id = text(&row["id"]);
         // Make the workspace visible to all clients before the first turn.
-        if let Err(error) = self.s.catalog.bind(ws, &project, id, &space) {
+        if let Err(error) = self
+            .s
+            .catalog
+            .bind(ws, &project, id, &space, source.as_deref())
+        {
             let _ = ws.request("delete", json!({"id":id}));
             return Err(error);
         }
@@ -1436,6 +1441,7 @@ impl<'a> Session<'a> {
             Ok(out)
         })?;
         if !result.is_empty() {
+            self.s.catalog.reload_bindings(ws)?;
             ws.changed()
         }
         Ok(result)

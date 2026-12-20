@@ -203,7 +203,7 @@ impl Cache {
         let name = w["name"].as_str().or(w["title"].as_str()).unwrap_or(cwd);
         self.groups.insert(
             id.into(),
-            json!({"id":id,"name":name,"cwd":cwd,"worktree":w["workspaceKind"]=="worktree"}),
+            json!({"id":id,"name":name,"cwd":cwd,"projectDir":w["projectRootPath"],"worktree":w["workspaceKind"]=="worktree"}),
         );
     }
     fn remove(&mut self, id: &str) {

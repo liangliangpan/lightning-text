@@ -472,6 +472,22 @@ enum AIWorkspaceTest {
             try "secret-test-marker".write(to: memory, atomically: true, encoding: .utf8)
             js("window.elById = id => document.getElementById(id);window.fontOf = s=>parseFloat(getComputedStyle(document.querySelector(s)).fontSize)")
             expect("providers.length===5 && providers.every(p=>!p.discovering && (p.id==='antigravity' ? p.signedIn===false && !p.checkingLogin : p.models?.length)) && !sessions.length", "discover signed-out Antigravity and other catalogs without a prompt")
+            expect("""
+                (()=>{
+                  const before=providers, draft=selected
+                  const ids=['opencode','claude','pi']
+                  try {
+                    providers=before.concat(ids.map(id=>({id,name:id,available:true,models:['sample'],
+                      chatModes:['full-access'],defaultChatMode:'full-access',efforts:['low','high']})))
+                    selected={cwd:draft.cwd,provider:'pi'}
+                    controls()
+                    return ids.every(id=>harnessIcon(id,true).firstChild.getAttribute('href')==='#harness-'+id &&
+                      Array.from(elById('provider').options).some(o=>o.value===id)) &&
+                      elById('mode').disabled && elById('mode').value==='full-access' &&
+                      elById('effort').querySelector('option[value=high]')!==null
+                  } finally { providers=before; selected=draft; controls() }
+                })()
+                """, "OpenCode, Claude Code and Pi icons, picker, Pi thinking and Full Access only")
             check(!fm.fileExists(atPath: home.appendingPathComponent("agy.signed").path) && !fm.fileExists(atPath: home.appendingPathComponent("requested-login").path), "discovery never signs in")
             expect("fontOf('#prompt')===17.5 && fontOf('#newSession')===16.75 && LT.ai.fonts.editor===17.5","initial editor and interface font sizes")
             SettingsStore.shared.mutate { $0.fontSize = 14; $0.uiFontSize = 13 }

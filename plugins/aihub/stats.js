@@ -2,8 +2,10 @@
 
 // Host-scoped report, fetched on demand. Never combine different ledgers.
 const tokenStats = (() => {
-  const HARNESS_ORDER = ['codex', 'dsh', 'dsh-desktop', 'antigravity']
-  const UNSUPPORTED = ['qoder']
+  const HARNESS_ORDER = ['codex', 'dsh', 'dsh-desktop', 'antigravity', 'opencode', 'claude']
+  const UNSUPPORTED = ['qoder', 'pi']
+  const inUse = id => providers.some(p => p.id === id)
+  const visibleIds = map => HARNESS_ORDER.filter(id => map[id].total || inUse(id))
   const DIALOG_METRICS = ['total', 'input', 'output', 'cached', 'turns']
   const ZH_WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
   const EN_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -84,12 +86,15 @@ const tokenStats = (() => {
       case 'dsh-desktop': return 'DSH Desktop'
       case 'qoder': return 'Qoder'
       case 'antigravity': return 'Antigravity'
+      case 'opencode': return 'OpenCode'
+      case 'claude': return 'Claude Code'
+      case 'pi': return 'Pi'
       default: return String(id || '')
     }
   }
   const harnessIcon = id => {
     const symbol = id === 'dsh-desktop' ? 'dsh' : id
-    if (!['codex', 'dsh', 'qoder', 'antigravity'].includes(symbol)) return icon('chip')
+    if (!['codex', 'dsh', 'qoder', 'antigravity', 'opencode', 'claude', 'pi'].includes(symbol)) return icon('chip')
     const svg = icon(symbol)
     svg.dataset.harness = id
     return svg
@@ -544,7 +549,7 @@ const tokenStats = (() => {
     const root = $id('tsHarnessList')
     root.replaceChildren()
     const map = harnessMap(data)
-    const rows = HARNESS_ORDER.map((id, index) => ({ ...map[id], order: index }))
+    const rows = visibleIds(map).map((id, index) => ({ ...map[id], order: index }))
     const totalAll = rows.reduce((sum, row) => sum + row.total, 0)
     rows.sort((a, b) => b.total - a.total || a.order - b.order)
 
@@ -579,7 +584,7 @@ const tokenStats = (() => {
 
     const unreported = el('div', 'tsUnreported')
     unreported.append(el('span', 'tsULabel', l('Unreported', '未上报')))
-    for (const id of UNSUPPORTED) {
+    for (const id of UNSUPPORTED.filter(inUse)) {
       const item = el('span', 'tsUItem')
       item.append(harnessIcon(id), el('span', '', harnessName(id)))
       const hint = l(
@@ -590,7 +595,7 @@ const tokenStats = (() => {
       item.setAttribute('aria-label', hint)
       unreported.append(item)
     }
-    root.append(unreported)
+    if (unreported.childElementCount > 1) root.append(unreported)
   }
 
   function sessionAvailable(id) {
@@ -794,7 +799,7 @@ const tokenStats = (() => {
     const metric = DIALOG_METRICS.includes(state.dialogMetric) ? state.dialogMetric : 'total'
     state.dialogMetric = metric
     const map = harnessMap(data)
-    const rows = HARNESS_ORDER.map((id, index) => ({ ...map[id], order: index }))
+    const rows = visibleIds(map).map((id, index) => ({ ...map[id], order: index }))
     const metricValue = row => metric === 'total' ? row.total : num(row[metric])
     const chartRows = [...rows].sort((a, b) => metricValue(b) - metricValue(a) || a.order - b.order)
     const max = Math.max(...rows.map(metricValue), 0)
@@ -950,7 +955,7 @@ const tokenStats = (() => {
     const data = readyData()
     if (!data || state.loading || !tokenSupport) return
     const map = harnessMap(data)
-    const rows = HARNESS_ORDER.map(id => map[id])
+    const rows = visibleIds(map).map(id => map[id])
     const totalAll = rows.reduce((sum, row) => sum + row.total, 0)
     const summary = data.summary || {}
     const csvRows = [

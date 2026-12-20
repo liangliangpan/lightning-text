@@ -104,6 +104,9 @@ const paths = {
   // Compact silhouettes for 14–17 px: the whale's belly and eye are cutouts.
   dsh:'M1 10.4C1 6 4.5 3.8 9 4.5q2.1-1 3.7-.5-1.3 1.1-.3 1.9c2.3 1.2 3.2 3.1 5.3 3.6l.4-1.3Q15.3 6 16.5 2.9c1.6 1.6 3 1 3.6 3 1.2-1.3 2-.6 3.5-1.8q-.1 4-3.6 4.7-.4 4.4-3.3 7.1l2.4 1.1c.7.4.5 1.1-.3 1.2l-3.6.2C9.6 23.3 1 18.3 1 10.4Zm1.8-.9c0 3.4 2.5 7.6 6.3 7.9q-.8-1.4-.4-2.2c1.6.1 3.6 3.1 6.3 2.8C11.6 16.4 9.5 9.5 2.8 9.5Zm9.2 1.3a1.1 1.1 0 1 0 2.2 0 1.1 1.1 0 1 0-2.2 0Z',
   qoder:'M11.6 21.1 4.9 17.7A4.5 4.5 0 0 1 2.5 13.7V10C2.5 4.6 8.1 1 12.2 3L19 6.4M10 17C10 13 9.5 9.9 13.7 7.2 17.5 4.8 21.5 6.8 21.5 10.9V20a1.35 1.35 0 0 1-2 1.2l-1.7-.9C13.3 22.7 10 21 10 17ZM14.6 6.7v3.4q0 4.2-4.6 6.7',
+  opencode:'M4 2.5h16v19H4zM9 8h6v8H9zM10 12h4M10 14h4',
+  claude:'M12 2v20M2 12h20M7 3.34l10 17.32M3.34 7l17.32 10M3.34 17 20.66 7M7 20.66 17 3.34',
+  pi:'M3 18V6h18v12h-5V10H8v8H3zM12 13v5',
   antigravity:'M2 18C7 18 7 5 12 5s5 13 10 13M4 18c4-1 5-6 8-6s4 5 8 6',
   fork:'M6 8v8m0-8a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Zm0 8a2.5 2.5 0 1 0 0 5 2.5 2.5 0 1 0 0-5Zm0 0c0-6 12 0 12-8m0 0a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Z',
   settings:'M10 3h4l.6 2.6 2.4 1.3 2.6-.7 2 3.5-1.9 1.9v1.9l1.9 1.8-2 3.5-2.7-.7-2.3 1.3L14 22h-4l-.6-2.6-2.3-1.3-2.7.7-2-3.5 1.9-1.8v-1.9L2.4 9.7l2-3.5 2.6.7 2.4-1.3ZM15.5 12.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
@@ -426,7 +429,7 @@ function bindPinMoves() {
 const harnessGlyphs=new Map()
 function harnessIcon(provider,session=false) {
   const id=provider==='dsh-desktop' ? 'dsh' : provider
-  if (!['codex','dsh','qoder','antigravity'].includes(id)) {
+  if (!['codex','dsh','qoder','antigravity','opencode','claude','pi'].includes(id)) {
     const fallback=session ? el('i','harnessInitial',Array.from(id||'?')[0].toUpperCase()) : icon('chip')
     fallback.dataset.harness=id
     return fallback
@@ -602,7 +605,7 @@ function renderSessions() {
   // A paired AI Hub reports the true checkout to Paseo, with the original
   // workspace as a display hint. Keep the actual workspace ID for requests.
   const projectGroups = new Set(groups.map(g=>g.id))
-  const linked = new Set(sessions.filter(s=>s.projectGroup && projectGroups.has(s.projectGroup)).map(s=>s.groupId))
+  const linked = new Set(sessions.filter(s=>s.projectGroup && s.projectGroup!==s.groupId && projectGroups.has(s.projectGroup)).map(s=>s.groupId))
   for (const g of groups) if (!linked.has(g.id)) section('g'+g.id,g.name,'folder',g)
   for (const s of sessions) {
     if (s.archived) continue
@@ -616,7 +619,7 @@ function renderSessions() {
   // created on another client. Search results stay limited to matching chats.
   if (!$('search').value.trim()) {
     for (const path of [defaultDirectory,...directories]) {
-      if (path && (!isRemoteHost() || !groups.some(g=>g.cwd===path))) section(path,folderLabel(path),'folder')
+      if (path && (!isRemoteHost() || !groups.some(g=>g.cwd===path || g.projectDir===path))) section(path,folderLabel(path),'folder')
     }
   }
   if (recent.length && !$('search').value.trim()) section('recent',t('Recent','最近会话'),'history').items = recent
@@ -1003,8 +1006,9 @@ function controls() {
     const preferred = key === 'model' ? p?.modelLabels?.[p?.preferredModel] :
       key === 'effort' && (!selected.model || selected.model === p?.preferredModel) ? p?.preferredEffort : ''
     const label = key === 'mode' ? t('Harness default','智能体默认模式') : t('Default ','默认')+word(key)+(preferred ? ' · '+preferred : '')
-    const explicitMode = isRemoteHost() && key === 'mode' && selected.mode && opts?.includes(p.defaultChatMode)
-    choose(key,explicitMode ? rows : [['',label,preferred || word(key)],...rows],lock || running || !opts?.length)
+    const onlyFull = p?.id === 'pi' && key === 'mode' && opts?.length===1 && fullAccess(p,opts[0])
+    const explicitMode = onlyFull || isRemoteHost() && key === 'mode' && selected.mode && opts?.includes(p.defaultChatMode)
+    choose(key,explicitMode ? rows : [['',label,preferred || word(key)],...rows],lock || running || onlyFull || !opts?.length)
     if (!opts?.length) {
       const qoder = key==='effort' && p?.id==='qoder'
       $(key).parentElement.title = p?.discovering ? t('Loading options…','正在加载选项…') :

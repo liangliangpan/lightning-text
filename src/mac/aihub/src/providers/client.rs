@@ -25,7 +25,7 @@ impl Client {
             grant,
             workspace_grant: (!id.is_empty()).then(uuid),
             input_grant: (h.is_dsh() && !id.is_empty()).then(uuid),
-            full: (h == Agy || h.is_dsh()) && unrestricted(session),
+            full: h.launch_permissions() && unrestricted(session),
             tracking: WeakClient::default(),
         };
         let desktop = if h.is_dsh() { owner.desktop(h) } else { None };
@@ -279,12 +279,12 @@ impl Client {
         let r = &msg["result"];
         let err = msg.get("error").filter(|e| !e.is_null());
         if method == "session/prompt"
-            && self.h == Agy
+            && matches!(self.h, Agy | OpenCode | Claude)
             && self.busy
             && self.prompting
             && err.is_none()
         {
-            self.agy_tokens(&r["usage"]);
+            self.acp_tokens(&r["usage"]);
         }
         if method == "initialize" && err.is_none() {
             let mut info = self.info.borrow_mut();
@@ -563,7 +563,7 @@ impl Client {
         self.emit(event);
     }
     pub(super) fn prompt_acp(&mut self, blocks: Vec<V>) {
-        if self.h == Agy {
+        if matches!(self.h, Agy | OpenCode | Claude) {
             self.turn = uuid();
         }
         self.call(
@@ -571,13 +571,21 @@ impl Client {
             json!({"sessionId":self.native,"prompt":blocks}),
         );
     }
-    // Antigravity reports one cumulative turn total in the session/prompt
+    // These ACP agents report one cumulative turn total in the session/prompt
     // result; intermediate usage_update notifications only track context size.
-    pub(super) fn agy_tokens(&mut self, usage: &V) {
-        let Some([input, cached, output]) = agy_usage(usage) else {
+    pub(super) fn acp_tokens(&mut self, usage: &V) {
+        let Some([input, cached, output]) = acp_usage(usage) else {
             return;
         };
-        let model = token_text(s(&self.session["model"]), 256);
+        let selected = s(&self.session["model"]);
+        let model = token_text(
+            if selected.is_empty() {
+                self.acp.value("model")
+            } else {
+                selected
+            },
+            256,
+        );
         let mut event = json!({
             "type":"tokens","harness":self.h.id(),"turn":self.turn,
             "input":input,"cached":cached,"output":output

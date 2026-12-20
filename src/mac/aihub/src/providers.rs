@@ -39,7 +39,7 @@ fn s(v: &V) -> &str {
 }
 // A prompt hint only. Check once when opening a provider, without spawning
 // Git or probing every chat in the sidebar. Binding still verifies with Git.
-fn git_project(project: &str) -> bool {
+pub(crate) fn git_project(project: &str) -> bool {
     use std::{fs, io::Read, os::unix::fs::OpenOptionsExt};
     if !Path::new(project).is_absolute() {
         return false;
@@ -172,9 +172,9 @@ fn cached_usage(usage: &V, read_key: &str, write_key: &str) -> Option<[u64; 3]> 
 fn dsh_usage(usage: &V) -> Option<[u64; 3]> {
     cached_usage(usage, "cacheReadTokens", "cacheWriteTokens")
 }
-// Antigravity's thoughtTokens are already included in outputTokens; its
-// totalTokens equals inclusive input plus output, so use the reported parts.
-fn agy_usage(usage: &V) -> Option<[u64; 3]> {
+// ACP prompt results report uncached input plus separate cache counters.
+// Thought tokens, when present, are already included in outputTokens.
+fn acp_usage(usage: &V) -> Option<[u64; 3]> {
     cached_usage(usage, "cachedReadTokens", "cachedWriteTokens")
 }
 
@@ -185,10 +185,16 @@ enum Harness {
     DshDesktop,
     Qoder,
     Agy,
+    OpenCode,
+    Claude,
+    Pi,
 }
 use Harness::*;
-const ALL: [Harness; 5] = [Codex, Dsh, DshDesktop, Qoder, Agy];
+const ALL: [Harness; 8] = [Codex, Dsh, DshDesktop, Qoder, Agy, OpenCode, Claude, Pi];
 impl Harness {
+    fn launch_permissions(self) -> bool {
+        matches!(self, Agy | OpenCode | Pi) || self.is_dsh()
+    }
     fn is_dsh(self) -> bool {
         matches!(self, Dsh | DshDesktop)
     }
@@ -199,6 +205,9 @@ impl Harness {
             DshDesktop => "dsh-desktop",
             Qoder => "qoder",
             Agy => "antigravity",
+            OpenCode => "opencode",
+            Claude => "claude",
+            Pi => "pi",
         }
     }
     fn name(self) -> &'static str {
@@ -208,6 +217,9 @@ impl Harness {
             DshDesktop => "DSH Desktop",
             Qoder => "Qoder",
             Agy => "Antigravity",
+            OpenCode => "OpenCode",
+            Claude => "Claude Code",
+            Pi => "Pi",
         }
     }
 }
@@ -504,7 +516,10 @@ impl Providers {
         true
     }
     pub fn probe_controls(&self, id: &str, model: &str) -> bool {
-        let Some(h) = [Dsh, DshDesktop, Agy].into_iter().find(|h| h.id() == id) else {
+        let Some(h) = [Dsh, DshDesktop, Agy, OpenCode, Claude, Pi]
+            .into_iter()
+            .find(|h| h.id() == id)
+        else {
             return false;
         };
         let info = self.0.details[&h].borrow();
@@ -750,7 +765,7 @@ impl Providers {
                 return Err(BUSY.into());
             }
             let permission_change =
-                c.launch.full != ((h == Agy || h.is_dsh()) && unrestricted(&session));
+                c.launch.full != (h.launch_permissions() && unrestricted(&session));
             let config_change = c.launch.overrides != session["overrides"];
             if config_change && !resumable {
                 return Err(

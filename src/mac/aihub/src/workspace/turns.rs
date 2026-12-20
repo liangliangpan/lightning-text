@@ -6,7 +6,10 @@ use std::{
 };
 
 pub struct Turn {
-    started: Instant,
+    pub(super) started: Instant,
+    pub(super) skip_checkout: bool,
+    checkout: Option<PathBuf>,
+    checkout_since: SystemTime,
     pub submitted: usize,
     pub revoked: bool,
     pub authorized: HashSet<String>,
@@ -30,6 +33,9 @@ impl Turn {
     pub(super) fn new(seq: i64, members: &[V], starting_branch: bool) -> Self {
         Self {
             started: Instant::now(),
+            skip_checkout: false,
+            checkout: None,
+            checkout_since: SystemTime::now(),
             submitted: 0,
             revoked: false,
             authorized: members
@@ -315,6 +321,7 @@ impl Workspace {
             }
         }
         let mut prompt = self.prepare_prompt(o, child.is_some())?;
+        prompt.checkout_hint = worktree::hint(&prompt.text, &session);
         // A restart restores history only. An explicit recovery must still
         // refer to this exact stopped turn, even with several editor windows.
         let recovery = o.get("recovery");
@@ -393,6 +400,9 @@ impl Workspace {
         let t = now();
         let mut started = false;
         let text = o["text"].as_str().ok_or(INVALID)?;
+        let skip_checkout = session["mode"] == "read-only"
+            || session["childAccess"] == "read-only"
+            || worktree::keep_binding(text);
         let seq = self.store.transaction(|| {
             self.store.run(
                 "UPDATE sessions SET model=?,effort=?,mode=?,updated=?,status='running',unread=0,
@@ -420,10 +430,9 @@ impl Workspace {
             self.providers.close(&id)
         }
         let seq = seq?;
-        self.turns.insert(
-            id.clone(),
-            Turn::new(seq, &members, portable || branch.is_some()),
-        );
+        let mut turn = Turn::new(seq, &members, portable || branch.is_some());
+        turn.skip_checkout = skip_checkout;
+        self.turns.insert(id.clone(), turn);
         if child.is_none() {
             self.message(&id, seq, "user", text, Some(t))
         }
@@ -439,7 +448,10 @@ impl Workspace {
         if !answering && self.store.session(id)?["parentId"].is_string() {
             return Err(DENIED.into());
         }
-        let input = self.prepare_prompt(o, false)?;
+        let mut input = self.prepare_prompt(o, false)?;
+        if worktree::mentioned(&input.text) {
+            input.checkout_hint = worktree::hint(&input.text, &self.store.session(id)?);
+        }
         let deliver = self.providers.prepare_steer(id, input)?;
         let turn = self.turns.get_mut(id).ok_or(BUSY)?;
         // Flush the previous message before inserting the steer, even if the
@@ -455,6 +467,7 @@ impl Workspace {
             )?;
             Ok(seq)
         })?;
+        turn.skip_checkout |= worktree::keep_binding(text);
         turn.request_seq = seq;
         turn.last_answer = None;
         turn.role.clear();
@@ -577,6 +590,22 @@ impl Workspace {
             "toolCall" => {
                 // Canonical snapshots are separate timeline events, including
                 // when concurrent calls finish in a different order.
+                let item = &event["item"];
+                if !turn.skip_checkout
+                    && item["status"] == "completed"
+                    && item["detail"]["command"]
+                        .as_str()
+                        .is_some_and(|cmd| cmd.contains("worktree add"))
+                {
+                    let row = self.store.session(id)?;
+                    if let Some(path) =
+                        worktree::completed_add(item, row["harnessCwd"].as_str().ok_or(DIRECTORY)?)
+                    {
+                        if turn.checkout.replace(path).is_some() {
+                            turn.skip_checkout = true
+                        }
+                    }
+                }
                 let data = format!("{}{}", crate::providers::tool_trace::PREFIX, event["item"]);
                 turn.flush(id, &self.store)?;
                 turn.role.clear();
@@ -668,12 +697,25 @@ impl Workspace {
             }
             "done" => {
                 turn.flush(id, &self.store)?;
-                let status = if turn.cancelling {
+                let cancelled = turn.cancelling;
+                let status = if cancelled {
                     "interrupted"
                 } else {
                     event["status"].as_str().unwrap_or("error")
                 };
-                if !turn.cancelling {
+                if status == "idle"
+                    && !turn.skip_checkout
+                    && !turn.cancelling
+                    && event["error"].is_null()
+                {
+                    if let Some(path) = turn.checkout.take() {
+                        let since = turn.checkout_since;
+                        if self.auto_checkout(id, path, since, &event) {
+                            return Ok(());
+                        }
+                    }
+                }
+                if !cancelled {
                     if let Some(error) = event["error"].as_str().filter(|s| !s.is_empty()) {
                         self.delta(id, "error", error, "")?;
                         self.flush(id)?;

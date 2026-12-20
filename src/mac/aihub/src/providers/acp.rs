@@ -15,7 +15,7 @@ impl Acp {
             self.ids.insert(k.into(), id.into());
         }
     }
-    fn value(&self, k: &str) -> &str {
+    pub(super) fn value(&self, k: &str) -> &str {
         self.values.get(k).map(String::as_str).unwrap_or("")
     }
     fn choices(&self, k: &str) -> &[String] {
@@ -201,8 +201,22 @@ impl Client {
             return;
         }
         let labels = self.acp.configure(r);
+        if self.h == Pi {
+            // pi-acp duplicates thought_level as legacy modes. These are not permissions.
+            self.acp.values.remove("mode");
+            self.acp.defaults.remove("mode");
+            self.acp.choices.remove("mode");
+            self.acp.ids.remove("mode");
+        }
         let model = self.acp.value("model");
         let mut info = self.info.borrow_mut();
+        if matches!(self.h, OpenCode | Claude | Pi)
+            && !model.is_empty()
+            && self.discovering
+            && self.launch.model.is_empty()
+        {
+            info["preferredModel"] = json!(model);
+        }
         let report = || self.emit(json!({"type":"state","capabilities":self.h.id()}));
         if !model.is_empty() && r["configOptions"].is_array() {
             if self.acp.controls.as_object().is_some_and(|o| !o.is_empty())

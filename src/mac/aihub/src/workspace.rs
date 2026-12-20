@@ -86,12 +86,12 @@ pub fn full_access_mode(p: &V) -> Option<String> {
     if let Some(native) = advertised {
         return Some(native.to_owned());
     }
-    // DSH and agy opt in at launch, even without a mode selector. Qoder
+    // Launch-level permissions can work without a mode selector. Qoder and Claude
     // must choose and verify the native ACP mode before sending a prompt.
     if matches!(
         p["id"].as_str(),
-        Some("dsh" | "dsh-desktop" | "antigravity")
-    ) || (p["id"] == "qoder" && p["modes"].is_null())
+        Some("dsh" | "dsh-desktop" | "antigravity" | "opencode" | "pi")
+    ) || (matches!(p["id"].as_str(), Some("qoder" | "claude")) && p["modes"].is_null())
     {
         return Some(DEFAULT_MODE.into());
     }
@@ -167,7 +167,12 @@ fn choices(p: &V) -> V {
                 .as_object()
                 .is_some_and(|m| m.values().all(V::is_string)),
             "modelEfforts" => p[key].as_object().is_some_and(|m| m.values().all(strings)),
-            "preferredModel" => p["id"] == "qoder" && p[key].is_string(),
+            "preferredModel" => {
+                matches!(
+                    p["id"].as_str(),
+                    Some("qoder" | "opencode" | "claude" | "pi")
+                ) && p[key].is_string()
+            }
             "qoderModelFlag" => p["id"] == "qoder" && p[key].is_boolean(),
             _ => strings(&p[key]),
         };
@@ -484,6 +489,7 @@ impl Workspace {
             Ok(())
         })?;
         self.changed();
+        crate::paseo::bindings_changed(self)?;
         let mut created = self.store.session(&id)?;
         created.as_object_mut().unwrap().remove("profilePrompt");
         created["temporary"] = V::Array(self.temporary(&created)?);
@@ -588,6 +594,9 @@ impl Workspace {
             &format!("UPDATE sessions SET {} WHERE id=?", fields.join(",")),
             rusqlite::params_from_iter(values),
         )?;
+        if o["archived"].is_boolean() {
+            crate::paseo::bindings_changed(self)?;
+        }
         if fields.len() != draft_fields {
             self.changed();
         }

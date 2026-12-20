@@ -234,7 +234,7 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 
 智能体运行中，输入补充指令并按 **回车** 即可发送。**Shift + 回车** 换行。方形停止按钮会保留未发送的草稿。Codex 和支持原生追加的 ACP 智能体可接收本轮补充指令。其他 ACP 智能体会先中断本轮回复，再在同一会话中继续，正在执行的工具可能停止。如有授权请求，请先处理。
 
-点击标签栏的星光图标打开 AI Hub。插件默认启用并显示图标。默认在打开 AI Hub 时启动后台服务。可在「设置 → 插件」中停用，已有的插件启用和固定偏好会保留。支持本机的 Codex、DeepSeek Harness、DSH Desktop、Qoder 和 Antigravity CLI，可识别兼容的桌面应用内置 CLI。各 CLI 需自行登录或配置 API。请仅使用可信目录，并核对工具授权请求。
+点击标签栏的星光图标打开 AI Hub。插件默认启用并显示图标。默认在打开 AI Hub 时启动后台服务。可在「设置 → 插件」中停用，已有的插件启用和固定偏好会保留。支持本机的 Codex、DeepSeek Harness、DSH Desktop、Qoder、Antigravity、OpenCode、Claude Code 和 Pi CLI，可识别兼容的桌面应用内置 CLI。各 CLI 需自行登录或配置 API。请仅使用可信目录，并核对工具授权请求。
 
 1. 在输入框下打开模型菜单，每行显示来源图标、括号内的智能体名称和模型名。可跨智能体搜索，点选模型即可同时选定智能体。工作目录在旁边选择。新会话预选 **default**（`~/Documents/aihub/`），首次使用时自动创建。已有会话继续使用原目录。「新增目录…」会记住选择，下次可直接使用。首条消息发送后，智能体和工作目录会锁定，仍可在该智能体内切换模型。模型和思考强度由 CLI 提供。打开 AI Hub 时先显示已缓存的模型，再异步查询各个已安装的 CLI。DSH 合并官方模型和桌面版中受支持的自定义模型，优先使用 ACP 明确指定的配置。
 2. 点击 **+** 可多选图片和文件，发送前可预览或移除。小型文本文件附带正文，图片附带本地路径，支持图片的智能体会同时收到缩放后的预览图。标记为「仅路径」的文件需要智能体有本地读取权限。重开草稿和重试消息时，图片只保留路径。右键选择「发送到 AI」，或输入 **@** 附加上下文。核对草稿后再发送。鼠标悬停在回复中的网页链接上可查看网址，点击标题即可在系统默认浏览器打开。点击本地 Markdown 链接，在独立窗口预览。按住 Option 点击工作目录内的 Markdown 链接可在右侧预览。HTML 用系统默认浏览器打开，工作目录外的其他本地文件在 LightningText 窗口中打开。可用原生差异窗口比较建议。点击完整回复下方的「在新标签页中打开」即可预览 Markdown，按 Esc 可编辑原文。代码块上的同名按钮直接打开可编辑的代码。
@@ -250,11 +250,23 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 
 会话搜索框默认收起。点击「新建分组」旁的放大镜或按 **⌘F** 展开并聚焦搜索框。再次点击高亮的放大镜，或在搜索框内按 **Esc**，即可清除筛选并恢复完整列表。
 
-**Git 工作树。** 可以让智能体创建工作树，然后在当前会话里运行 `aihub workspace bind /absolute/path/to/checkout` 绑定它。会话留在原分组，标题旁显示分支图标，悬停可查看路径。Mac 和 Paseo 的文件与变更视图跟随工作树。智能体仍需自行切换到目标目录执行命令。会话空闲时，点击菜单中的「恢复项目目录」即可解除绑定，磁盘上的工作树会保留。
+**Git 工作树。** 在 Git 项目里，涉及工作树的请求会附带绑定说明，续聊也有效。如果智能体漏掉绑定命令，AI Hub 可识别本轮成功执行的单条 `git worktree add`，在确认目标是同仓库中新创建的工作树后，自动绑定当前会话。路径不明确、创建多棵工作树或明确要求保留当前绑定时，会跳过自动绑定。Paseo 中，同一工作区的活跃会话共用目录时保留原名称和 ID，使用不同目录时分开展示，目录一致后重新合并。
+
+可以让智能体创建工作树，然后在当前会话里运行 `aihub workspace bind /absolute/path/to/checkout` 绑定它。会话留在原分组，标题旁显示分支图标，悬停可查看路径。Mac 和 Paseo 的文件与变更视图跟随工作树。智能体仍需自行切换到目标目录执行命令。会话空闲时，点击菜单中的「恢复项目目录」即可解除绑定，磁盘上的工作树会保留。
 
 悬停在工作区标题上，点击右侧的「＋」可在该目录新建对话。自定义分组中的新对话自动归入该组。工作区下方的「最近会话」默认折叠，展开后可按最后活动时间查看最近 7 个未归档会话。拖动会话栏右沿或预览面板左沿可独立调整宽度，双击分隔线可恢复默认。也可以按 Tab 键聚焦分隔线，用方向键微调。
 
 展开「资源与额度」后，每个智能体名称右侧显示各周期的剩余额度进度条和百分比。鼠标悬停或用键盘聚焦该行，可查看 CPU 使用率、驻留内存、已用和剩余百分比，以及可用的本地重置时间。未上报额度时显示短横线。
+
+**OpenCode、Claude Code 和 Pi。** AI Hub 通过 ACP 启动本机工具。按需安装，在对应 CLI 中完成登录或配置 API，然后在「Harness 偏好设置」中重新检测。应用不会自动安装依赖，也不会在工具间复制密钥。
+
+| Harness | PATH 中需要的命令 | 模式与权限 |
+| --- | --- | --- |
+| OpenCode | [`opencode`](https://opencode.ai/docs/acp/) | 使用内置 `opencode acp`。完全访问只给本次进程设置 `OPENCODE_PERMISSION`。也可以选择工具返回的 Plan 等模式。 |
+| Claude Code | [`claude-agent-acp`](https://github.com/agentclientprotocol/claude-agent-acp) 和兼容的 Claude Code 运行时 | 采用适配器返回的模型、思考强度和权限模式。完全访问需要 `bypassPermissions`。 |
+| Pi | `pi` 和 [`pi-acp`](https://www.npmjs.com/package/pi-acp) | 只支持完全访问。思考强度单独选择。受限权限的手机连接不能启动 Pi。 |
+
+适配器可分别通过 `npm install -g @agentclientprotocol/claude-agent-acp` 和 `npm install -g pi-acp` 安装。OpenCode、Claude Code 上报的逐轮用量计入 Token 统计。Pi 只显示上下文占用。
 
 **DeepSeek Harness** 和 [**DSH Desktop**](https://github.com/dataelement/dsh-desktop) 共用鲸鱼图标，可在模型菜单中分别选择。前者优先使用 DeepSeek Harness.app 内置的 CLI，再查找全局 `dsh`。后者使用 DSH Desktop.app 自带的运行时，读取 `~/Library/Application Support/dsh-desktop/harness/` 下的模型。未安装的选项自动隐藏。请在对应应用里配置账号和模型。两者的默认值、会话和密钥独立管理。
 
@@ -266,7 +278,7 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 
 AI Hub 优先在 PATH 和 `~/.local/bin`、`~/.gemini/bin` 等常用位置查找 [Antigravity CLI](https://antigravity.google/docs/cli/acp/)，也会检查 `/Applications` 和 `~/Applications` 下的桌面应用是否内置 `agy`。只有编辑器启动器时不会显示 Antigravity。AI Hub 按需启动 `agy acp`，复用 CLI 登录状态。需要授权时，点击「连接 Antigravity」使用 Google 账号登录。确认连接后按钮自动隐藏。
 
-**新建主会话默认使用完全访问（Full Access）。** Codex、DeepSeek Harness、DSH Desktop、Qoder 和 Antigravity 可以无需逐次确认执行命令、联网和修改工作目录外的文件。仅在可信项目中使用，需要限制权限时请在发送前切换运行模式。已有会话保留原设置，分支继承原会话当前的完全访问设置，子智能体单独授权。Qoder 需要提供兼容的权限模式。
+**新建主会话默认使用完全访问（Full Access）。** Codex、DeepSeek Harness、DSH Desktop、Qoder、Antigravity、OpenCode、Claude Code 和 Pi 可以无需逐次确认执行命令、联网和修改工作目录外的文件。仅在可信项目中使用，需要限制权限时请在发送前切换运行模式。已有会话保留原设置，分支继承原会话当前的完全访问设置，子智能体单独授权。Qoder 需要提供兼容的权限模式。
 
 对话正文、输入框和预览实时跟随编辑器字号。按 **⌘+** 放大，**⌘−** 缩小，**⌘0** 还原。侧栏和控件以界面字号为基准，随编辑器字号同步缩放。
 
