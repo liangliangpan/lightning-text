@@ -940,3 +940,17 @@ if (first) {
 - `summary` 含 `input`、`cached`、`output`、`total`、`turns`、`sessions`、`calls`；`harnesses` 每项另含 `id` 和 `calls`。`buckets` 每项按本地时间 `key` 聚合，含 `input`、`cached`、`output`、`total` 和 `turns`：`today` 为 24 个整点（`YYYY-MM-DD HH`），`7d`、`30d` 为 7 或 30 个自然日（`YYYY-MM-DD`），`all` 为从最早一周周一到当前周的周一日期，无记录时为空数组。`conversations` 按 `total` 降序最多 200 条，含 `id`、`harness`、`title`、`model`、`updated`、`turns`、`input`、`cached`、`output`、`total`；`models` 最多 200 条，含 `harness`、`model`、`turns`、`sessions`、`input`、`cached`、`output`、`total`、`updated`。
 - 仅累计 Codex、DeepSeek Harness 和 DSH Desktop 上报的用量；`unsupported` 固定为 `["qoder","antigravity"]`，页面对两者显示未上报而不是 0。统计写入本机数据库且不依赖会话表，删除或归档会话保留已有统计。旧会话不回溯，1.18 起产生的新用量才开始累计。
 - 统计响应和页面仅在本机可用，远端 Host 不转发此操作。本机 Antigravity 启动时优先使用已安装 Antigravity App 内的 `agy`，其次 `PATH` 中的 `agy`，最后才使用 `~/.gemini/bin/agy`。从图形界面启动且缺少代理环境变量时，AI Hub 会解析系统 PAC 并为 `agy` 传入代理。
+
+### 11.19 AI Hub 1.19 Antigravity Token 统计
+
+本地 Antigravity 的 Token 用量纳入既有统计页面。API 2 清单、第三方权限和 SDK 保持不变；当前清单版本为 `1.19.0`，没有新增清单字段或权限。
+
+```js
+const {summary, unsupported} = await LT.ai.request('tokenUsage', {range:'7d', harness:'antigravity'})
+if (unsupported.includes('qoder')) {
+  // Qoder 当前没有逐轮明细。
+}
+```
+
+- `tokenUsage` 的 `harness` 额外接受 `antigravity`。`harnesses` 与 `harnessSeries` 始终按 `codex`、`dsh`、`dsh-desktop`、`antigravity` 顺序返回全部四项；`unsupported` 固定为 `["qoder"]`，页面仅对 Qoder 显示未上报而不是 0。旧版后台仍把 `antigravity` 视为无效筛选并返回 `AI_INVALID_REQUEST`，需与新版后台一起使用。
+- Antigravity CLI 1.6.1 在 ACP `session/prompt` 结果中上报该轮累计的 `usage`。AI Hub 仅在轮次成功结束时记录一次：输入为未缓存输入、缓存读取和缓存写入之和，缓存读取是输入的子集，输出包含思考 Token。此前已有的 Antigravity 轮次不会回溯，升级后产生的新轮次才开始累计。统计仍写入本机数据库，删除或归档会话保留已有记录；`summary`、`buckets`、`conversations`、`models` 和 CSV 导出字段不变。

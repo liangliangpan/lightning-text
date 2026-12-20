@@ -119,11 +119,12 @@ fn codex_token_delta(
     let out = (delta[0] > 0 || delta[2] > 0).then_some([delta[0], cached, delta[2]]);
     (Some(t), out)
 }
-// DSH reports uncached input; normalize to inclusive input plus cached subset.
-fn dsh_usage(usage: &V) -> Option<[u64; 3]> {
+// DSH and Antigravity report uncached input separately from cache reads/writes;
+// normalize both to inclusive input plus the cached-read subset.
+fn cached_usage(usage: &V, read_key: &str, write_key: &str) -> Option<[u64; 3]> {
     let raw = token_count(&usage["inputTokens"]);
-    let read = token_count(&usage["cacheReadTokens"]);
-    let write = token_count(&usage["cacheWriteTokens"]);
+    let read = token_count(&usage[read_key]);
+    let write = token_count(&usage[write_key]);
     let output = token_count(&usage["outputTokens"]);
     let input = raw
         .saturating_add(read)
@@ -133,6 +134,14 @@ fn dsh_usage(usage: &V) -> Option<[u64; 3]> {
         return None;
     }
     Some([input, read.min(input), output])
+}
+fn dsh_usage(usage: &V) -> Option<[u64; 3]> {
+    cached_usage(usage, "cacheReadTokens", "cacheWriteTokens")
+}
+// Antigravity's thoughtTokens are already included in outputTokens; its
+// totalTokens equals inclusive input plus output, so use the reported parts.
+fn agy_usage(usage: &V) -> Option<[u64; 3]> {
+    cached_usage(usage, "cachedReadTokens", "cachedWriteTokens")
 }
 
 #[derive(PartialEq, Eq, Hash, Clone, Copy)]

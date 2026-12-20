@@ -4,8 +4,8 @@
 use super::*;
 use rusqlite::{params, types::Value as Sql};
 
-const SUPPORTED: [&str; 3] = ["codex", "dsh", "dsh-desktop"];
-const UNSUPPORTED: [&str; 2] = ["qoder", "antigravity"];
+const SUPPORTED: [&str; 4] = ["codex", "dsh", "dsh-desktop", "antigravity"];
+const UNSUPPORTED: [&str; 1] = ["qoder"];
 const TOKEN_MAX: u64 = 1_000_000_000_000;
 const LEDGER_MAX: usize = 200;
 
@@ -199,7 +199,7 @@ impl Workspace {
                     COUNT(DISTINCT CASE WHEN t.turn<>'' AND t.turn<>'0' THEN t.session_id||':'||t.turn END) AS turns,
                     COUNT(DISTINCT t.session_id) AS sessions, COUNT(*) AS calls
              FROM token_usage t
-             WHERE t.at>=? AND t.at<? AND t.harness IN ('codex','dsh','dsh-desktop')
+             WHERE t.at>=? AND t.at<? AND t.harness IN ('codex','dsh','dsh-desktop','antigravity')
              GROUP BY t.harness".to_owned();
         let summary_rows = self.token_query(&summary_sql, &args(None))?;
         let previous_sql = format!(
@@ -267,7 +267,7 @@ impl Workspace {
                     COALESCE(SUM(t.output),0) AS output,
                     COUNT(DISTINCT CASE WHEN t.turn<>'' AND t.turn<>'0' THEN t.session_id||':'||t.turn END) AS turns
              FROM token_usage t
-             WHERE t.at>=? AND t.at<? AND t.harness IN ('codex','dsh','dsh-desktop')
+             WHERE t.at>=? AND t.at<? AND t.harness IN ('codex','dsh','dsh-desktop','antigravity')
              GROUP BY t.harness, bucket",
             bucket_expr
         );
@@ -389,7 +389,7 @@ impl Workspace {
                     COALESCE(SUM(t.input),0) AS input, COALESCE(SUM(t.cached),0) AS cached,
                     COALESCE(SUM(t.output),0) AS output, MAX(t.at) AS updated
              FROM token_usage t LEFT JOIN sessions s ON s.id=t.session_id
-             WHERE t.at>=? AND t.at<? AND t.harness IN ('codex','dsh','dsh-desktop'){}
+             WHERE t.at>=? AND t.at<? AND t.harness IN ('codex','dsh','dsh-desktop','antigravity'){}
              GROUP BY t.session_id, t.harness
              ORDER BY (SUM(t.input)+SUM(t.output)) DESC, updated DESC
              LIMIT {}",
@@ -418,7 +418,7 @@ impl Workspace {
                     COALESCE(SUM(t.input),0) AS input, COALESCE(SUM(t.cached),0) AS cached,
                     COALESCE(SUM(t.output),0) AS output, MAX(t.at) AS updated
              FROM token_usage t
-             WHERE t.at>=? AND t.at<? AND t.harness IN ('codex','dsh','dsh-desktop'){}
+             WHERE t.at>=? AND t.at<? AND t.harness IN ('codex','dsh','dsh-desktop','antigravity'){}
              GROUP BY t.harness, t.model
              ORDER BY (SUM(t.input)+SUM(t.output)) DESC, updated DESC
              LIMIT {}",

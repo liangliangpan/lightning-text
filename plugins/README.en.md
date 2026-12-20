@@ -940,3 +940,17 @@ Built-in `tool` messages can include numbered previews of arguments and text res
 - `summary` contains `input`, `cached`, `output`, `total`, `turns`, `sessions` and `calls`; each `harnesses` row also has `id` and `calls`. Each `buckets` row aggregates by local-time `key` with `input`, `cached`, `output`, `total` and `turns`. `today` has 24 hourly keys (`YYYY-MM-DD HH`); `7d` and `30d` have 7 or 30 daily keys (`YYYY-MM-DD`); `all` has weekly Monday keys from the earliest week through the current week, or an empty array when there are no records. `conversations` is sorted by `total` descending, capped at 200, and contains `id`, `harness`, `title`, `model`, `updated`, `turns`, `input`, `cached`, `output` and `total`. `models` is capped at 200 and contains `harness`, `model`, `turns`, `sessions`, `input`, `cached`, `output`, `total` and `updated`.
 - Usage is collected only from Codex, DeepSeek Harness and DSH Desktop. `unsupported` is always `["qoder","antigravity"]`; the page labels them as unreported instead of zero. Stats live in the local database without a session foreign key, so deleting or archiving a conversation preserves them. Existing conversations are not backfilled; from 1.18 onward, new usage starts accumulating.
 - Stats responses and the page are local-only; remote hosts do not forward this operation. Local Antigravity starts with the `agy` inside an installed Antigravity app, then an `agy` on `PATH`, and only then `~/.gemini/bin/agy`. When launched from the GUI without proxy environment variables, AI Hub resolves the system PAC and passes the proxy to `agy`.
+
+### 11.19 AI Hub 1.19 Antigravity token statistics
+
+Antigravity usage on this Mac is now included in the existing token statistics page. The API 2 manifest, third-party permissions and SDK are unchanged; the current manifest version is `1.19.0` and adds no manifest fields or permissions.
+
+```js
+const {summary, unsupported} = await LT.ai.request('tokenUsage', {range:'7d', harness:'antigravity'})
+if (unsupported.includes('qoder')) {
+  // Qoder does not report per-turn details yet.
+}
+```
+
+- `tokenUsage` now accepts `antigravity` as `harness`. `harnesses` and `harnessSeries` always return all four supported harnesses in `codex`, `dsh`, `dsh-desktop`, `antigravity` order. `unsupported` is always `["qoder"]`; the page labels only Qoder as unreported instead of zero. Older helpers still reject the `antigravity` filter with `AI_INVALID_REQUEST`; use the new page and helper together.
+- Antigravity CLI 1.6.1 reports one cumulative `usage` value for the turn in the ACP `session/prompt` result. AI Hub records each successful turn once: input is the sum of uncached input, cache reads and cache writes; cached reads are a subset of input; output includes thought tokens. Earlier Antigravity turns are not backfilled; new turns accumulate after upgrading. Stats remain in the local database and survive deleting or archiving conversations. `summary`, `buckets`, `conversations`, `models` and CSV export keep their existing fields.

@@ -46,6 +46,23 @@ fn dsh_usage_adds_cache_to_uncached_input_and_clamps_cached() {
 }
 
 #[test]
+fn antigravity_usage_normalizes_cached_input_and_ignores_thought_tokens() {
+    let raw = json!({"inputTokens":2292,"outputTokens":22,"cachedReadTokens":9584,
+                     "cachedWriteTokens":0,"thoughtTokens":20,"totalTokens":11898});
+    assert_eq!(agy_usage(&raw), Some([11876, 9584, 22]));
+    let write = json!({"inputTokens":10,"cachedReadTokens":5,"cachedWriteTokens":3,"outputTokens":2});
+    assert_eq!(agy_usage(&write), Some([18, 5, 2]));
+    let odd = json!({"inputTokens":1,"cachedReadTokens":9,"outputTokens":4});
+    assert_eq!(agy_usage(&odd), Some([10, 9, 4]));
+    assert_eq!(agy_usage(&json!({})), None);
+    assert_eq!(agy_usage(&json!({"totalTokens":100})), None);
+    assert_eq!(
+        agy_usage(&json!({"inputTokens":0,"cachedReadTokens":0,"outputTokens":0})),
+        None
+    );
+}
+
+#[test]
 fn child_access_precedes_session_default() {
     assert!(unrestricted(&json!({"mode":"yolo"})));
     assert!(!unrestricted(

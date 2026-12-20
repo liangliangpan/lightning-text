@@ -11,8 +11,16 @@ final class AIWorkspace {
     private let pages = NSHashTable<WebEditorView>.weakObjects()
     private let writer = DispatchQueue(label: "LightningText.AI.input")
     #if DEBUG || LIGHTNINGTEXT_TESTS
+    struct PanelTestConfiguration {
+        let isSave: Bool
+        let canChooseDirectories: Bool
+        let canChooseFiles: Bool
+        let allowsMultipleSelection: Bool
+        let nameFieldStringValue: String
+        let directoryURL: URL?
+    }
     var pidForTest: pid_t { service?.pid ?? 0 }
-    var chooseForTest: ((String, NSSavePanel) -> URL?)?
+    var chooseForTest: ((String, PanelTestConfiguration) -> URL?)?
     #endif
     var openInBrowser: (URL, @escaping (Bool) -> Void) -> Void = { url, completion in
         // Resolve the browser for HTTPS, regardless of the user's .html file association.
@@ -413,22 +421,15 @@ final class AIWorkspace {
     private func panel(_ action: String, _ text: String, _ suggestedName: String, _ host: MainWindowController,
                        _ editor: WebEditorView, _ result: @escaping (Object?, String?) -> Void) {
         guard let window = editor.window, window.attachedSheet == nil else { result(nil, "BUSY"); return }
-        let panel: NSSavePanel
+        var exportName = ""
         if action == "export" {
-            panel = NSSavePanel()
             let name = suggestedName.trimmingCharacters(in: .whitespacesAndNewlines)
             let control = name.unicodeScalars.contains { $0.value < 32 || $0.value == 127 }
             let safe = !name.isEmpty && name.count <= 80 && !name.contains("/") && !name.contains("\\")
                 && !name.contains(":") && !control
-            panel.nameFieldStringValue = safe ? name : "Conversation.md"
-        } else {
-            let open = NSOpenPanel()
-            open.canChooseDirectories = action == "pickDirectory"
-            open.canChooseFiles = !open.canChooseDirectories
-            open.allowsMultipleSelection = action == "pickAttachments"
-            panel = open
+            exportName = safe ? name : "Conversation.md"
         }
-        panel.directoryURL = host.projectRoot ?? host.aiSource?.url?.deletingLastPathComponent()
+        let directory = host.projectRoot ?? host.aiSource?.url?.deletingLastPathComponent()
         let complete: ([URL]) -> Void = { [weak editor] urls in
             guard let url = urls.first else { result([:], nil); return }
             guard let editor, editor.window != nil, PluginLibrary.shared.enabled(PluginLibrary.aiID)?.isAI == true
@@ -447,8 +448,30 @@ final class AIWorkspace {
             }
         }
         #if DEBUG || LIGHTNINGTEXT_TESTS
-        if let chooseForTest { complete([chooseForTest(action, panel)].compactMap { $0 }); return }
+        if let chooseForTest {
+            let configuration = PanelTestConfiguration(
+                isSave: action == "export",
+                canChooseDirectories: action == "pickDirectory",
+                canChooseFiles: action != "export" && action != "pickDirectory",
+                allowsMultipleSelection: action == "pickAttachments",
+                nameFieldStringValue: exportName,
+                directoryURL: directory)
+            complete([chooseForTest(action, configuration)].compactMap { $0 })
+            return
+        }
         #endif
+        let panel: NSSavePanel
+        if action == "export" {
+            panel = NSSavePanel()
+            panel.nameFieldStringValue = exportName
+        } else {
+            let open = NSOpenPanel()
+            open.canChooseDirectories = action == "pickDirectory"
+            open.canChooseFiles = !open.canChooseDirectories
+            open.allowsMultipleSelection = action == "pickAttachments"
+            panel = open
+        }
+        panel.directoryURL = directory
         panel.beginSheetModal(for: window) { response in
             guard response == .OK else { complete([]); return }
             complete((panel as? NSOpenPanel)?.urls ?? [panel.url].compactMap { $0 })

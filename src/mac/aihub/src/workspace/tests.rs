@@ -755,7 +755,6 @@ fn token_usage_aggregates_filters_and_outlives_sessions() {
     );
     ws.receive("b", event("dsh", "0", 200, 0, 20));
     ws.receive("a", event("qoder", "q1", 999, 0, 1));
-    ws.receive("a", event("antigravity", "q2", 999, 0, 1));
     ws.receive("a", event("codex", "t2", 0, 0, 0));
 
     let today = ws.request("tokenUsage", json!({"range":"today"})).unwrap();
@@ -776,6 +775,10 @@ fn token_usage_aggregates_filters_and_outlives_sessions() {
     assert_eq!(today["harnesses"][1]["turns"], 1);
     assert_eq!(today["harnesses"][2]["id"], "dsh-desktop");
     assert_eq!(today["harnesses"][2]["total"], 0);
+    assert_eq!(today["harnesses"][3]["id"], "antigravity");
+    assert_eq!(today["harnesses"][3]["total"], 0);
+    assert_eq!(today["unsupported"], json!(["qoder"]));
+    assert_eq!(today["harnessSeries"]["antigravity"].as_array().unwrap().len(), 24);
     assert!(today["previous"].is_null());
     let sum = |rows: &V| -> u64 {
         rows.as_array()
@@ -807,10 +810,15 @@ fn token_usage_aggregates_filters_and_outlives_sessions() {
     assert_eq!(filtered["conversations"][0]["id"], "b");
     assert_eq!(filtered["models"].as_array().unwrap().len(), 1);
     assert_eq!(sum(&filtered["buckets"]), 920);
-    assert_eq!(filtered["harnesses"].as_array().unwrap().len(), 3);
+    assert_eq!(filtered["harnesses"].as_array().unwrap().len(), 4);
     assert_eq!(filtered["harnesses"][0]["total"], 1650);
     assert_eq!(filtered["harnesses"][1]["total"], 920);
+    assert_eq!(filtered["harnesses"][3]["total"], 0);
     assert_eq!(sum(&filtered["harnessSeries"]["codex"]), 1650);
+    let empty_agy = ws
+        .request("tokenUsage", json!({"range":"today","harness":"antigravity"}))
+        .unwrap();
+    assert_eq!(empty_agy["summary"]["total"], 0);
     assert_eq!(
         ws.request("tokenUsage", json!({"range":"year"}))
             .unwrap_err(),
@@ -890,4 +898,83 @@ fn token_usage_aggregates_filters_and_outlives_sessions() {
         .unwrap()
         .iter()
         .any(|row| row["id"] == "gone" && row["title"] == "Old chat"));
+}
+
+#[test]
+fn token_usage_records_antigravity_and_keeps_only_qoder_unsupported() {
+    let root = Profile::new();
+    let mut ws = Workspace::new(root.path()).unwrap();
+    ws.store
+        .run("INSERT INTO directories VALUES(?)", [root.path()])
+        .unwrap();
+    ws.store
+        .run(
+            "INSERT INTO sessions(id,title,provider,cwd,model,effort,mode,updated) VALUES('g','Antigravity chat','antigravity',?,'gemini-demo','high','',1)",
+            [root.path()],
+        )
+        .unwrap();
+    ws.receive(
+        "g",
+        json!({"type":"tokens","harness":"antigravity","turn":"turn-1","input":11876,"cached":9584,"output":22,"model":"gemini-demo"}),
+    );
+    ws.receive(
+        "g",
+        json!({"type":"tokens","harness":"antigravity","turn":"turn-2","input":100,"cached":0,"output":10}),
+    );
+    ws.receive(
+        "g",
+        json!({"type":"tokens","harness":"qoder","turn":"q1","input":999,"cached":0,"output":1}),
+    );
+
+    let today = ws
+        .request("tokenUsage", json!({"range":"today","harness":"antigravity"}))
+        .unwrap();
+    assert_eq!(today["unsupported"], json!(["qoder"]));
+    assert_eq!(today["harnesses"].as_array().unwrap().len(), 4);
+    let ids: Vec<&str> = today["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["codex", "dsh", "dsh-desktop", "antigravity"]);
+    assert_eq!(today["harnesses"][3]["total"], 12008);
+    assert_eq!(today["harnesses"][3]["turns"], 2);
+    assert_eq!(today["summary"]["input"], 11976);
+    assert_eq!(today["summary"]["cached"], 9584);
+    assert_eq!(today["summary"]["output"], 32);
+    assert_eq!(today["summary"]["total"], 12008);
+    assert_eq!(today["summary"]["turns"], 2);
+    assert_eq!(today["summary"]["sessions"], 1);
+    assert_eq!(today["summary"]["calls"], 2);
+    let conversations = today["conversations"].as_array().unwrap();
+    assert_eq!(conversations.len(), 1);
+    assert_eq!(conversations[0]["id"], "g");
+    assert_eq!(conversations[0]["harness"], "antigravity");
+    assert_eq!(conversations[0]["title"], "Antigravity chat");
+    assert_eq!(conversations[0]["model"], "gemini-demo");
+    assert_eq!(conversations[0]["turns"], 2);
+    assert_eq!(conversations[0]["total"], 12008);
+    let models = today["models"].as_array().unwrap();
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0]["harness"], "antigravity");
+    assert_eq!(models[0]["total"], 12008);
+    assert_eq!(models[0]["turns"], 2);
+    let series = today["harnessSeries"]["antigravity"].as_array().unwrap();
+    assert_eq!(series.len(), 24);
+    assert_eq!(
+        series
+            .iter()
+            .map(|row| row["total"].as_u64().unwrap())
+            .sum::<u64>(),
+        12008
+    );
+
+    ws.store.run("DELETE FROM sessions", []).unwrap();
+    let after = ws
+        .request("tokenUsage", json!({"range":"today"}))
+        .unwrap();
+    assert_eq!(after["summary"]["total"], 12008);
+    assert_eq!(after["conversations"][0]["id"], "g");
+    assert_eq!(after["conversations"][0]["title"], "Antigravity chat");
 }

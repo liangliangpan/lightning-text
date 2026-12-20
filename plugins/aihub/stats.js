@@ -3,8 +3,8 @@
 // Local-only token statistics view. Usage is queried on demand and stays on
 // this machine; the entry point is hidden and disabled on remote hosts.
 const tokenStats = (() => {
-  const HARNESS_ORDER = ['codex', 'dsh', 'dsh-desktop']
-  const UNSUPPORTED = ['qoder', 'antigravity']
+  const HARNESS_ORDER = ['codex', 'dsh', 'dsh-desktop', 'antigravity']
+  const UNSUPPORTED = ['qoder']
   const DIALOG_METRICS = ['total', 'input', 'output', 'cached', 'turns']
   const ZH_WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
   const EN_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -137,7 +137,7 @@ const tokenStats = (() => {
     byModels: l('By model', '按模型'),
     emptyTitle: l('No token records yet', '还没有 Token 记录'),
     emptyBody1: l('Start a conversation and token usage reported by harnesses will be collected here.', '开始一段对话后，Harness 上报的 Token 用量会统计在这里。'),
-    emptyBody2: l('Qoder and Antigravity do not report token details yet, so they are not shown as zero.', 'Qoder、Antigravity 当前未上报明细，不会显示为 0。'),
+    emptyBody2: l('Qoder does not report token details yet, so it is not shown as zero.', 'Qoder 当前未上报明细，不会显示为 0。'),
     emptyStart: l('Start a new conversation', '开始新对话'),
     footnote: l('Data stays on this Mac · Only token usage reported by harnesses is counted', '数据仅保存在本机 · 仅统计 Harness 上报的 Token 用量'),
     back: l('Back to chat', '返回对话'),
@@ -778,8 +778,8 @@ const tokenStats = (() => {
     }
     table.append(thead, tbody)
     $id('tsHarnessNote').textContent = l(
-      'Qoder and Antigravity do not report token details · Data stays on this Mac',
-      'Qoder、Antigravity 当前未上报明细 · 数据仅保存在本机',
+      'Qoder does not report token details · Data stays on this Mac',
+      'Qoder 当前未上报明细 · 数据仅保存在本机',
     )
     dialog.setAttribute('aria-label', l('Token usage by harness', '按 Harness 查看 Token'))
   }

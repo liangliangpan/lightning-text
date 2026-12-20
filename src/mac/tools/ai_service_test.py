@@ -484,7 +484,15 @@ def fake_acp(agy=False):
                 else:
                     assert selected['mode'] == ('yolo' if prompt == 'full' else 'plan')
                 chunk('verified ' + prompt)
-                emit(id=key, result=dict(stopReason='end_turn'))
+                result = dict(stopReason='end_turn')
+                if agy:
+                    update('usage_update', used=60, size=1048576,
+                           _meta=dict(antigravity=dict(turnUsage=dict(inputTokens=40, outputTokens=10,
+                                cachedReadTokens=20, cachedWriteTokens=0, thoughtTokens=2, totalTokens=70))))
+                    result['usage'] = dict(inputTokens=100, outputTokens=20,
+                                           cachedReadTokens=40, cachedWriteTokens=0,
+                                           thoughtTokens=5, totalTokens=160)
+                emit(id=key, result=result)
                 continue
             if prompt=='transfer':
                 prior = params['prompt'][0]['text']
@@ -803,6 +811,7 @@ def check_acp(binary, root, path):
             call = client.call
             auto = call('create', provider=provider, cwd=path, model='large', effort=settings.get('effort',''))
             assert auto['mode']=='full-access'
+            baseline = call('tokenUsage', range='today', harness='antigravity') if provider == 'antigravity' else None
             call('send',id=auto['id'],text='full')
             assert client.event('done')['status']=='idle',call('history',id=auto['id'])['messages'][-1]
             assert call('history',id=auto['id'])['messages'][-1]['text']=='verified full'
@@ -815,6 +824,29 @@ def check_acp(binary, root, path):
                         break
                     time.sleep(.05)
                 assert agy['quotas'][0]['remaining'] == 37.5
+                usage = call('tokenUsage', range='today', harness='antigravity')
+                assert usage['unsupported'] == ['qoder']
+                assert [row['id'] for row in usage['harnesses']] == ['codex', 'dsh', 'dsh-desktop', 'antigravity']
+                assert usage['harnesses'][3]['id'] == 'antigravity'
+                for field, delta in [('input',140),('cached',40),('output',20),('total',160),
+                                     ('turns',1),('sessions',1),('calls',1)]:
+                    assert usage['summary'][field] - baseline['summary'][field] == delta, field
+                assert usage['harnesses'][3]['total'] - baseline['harnesses'][3]['total'] == 160
+                assert usage['harnesses'][3]['turns'] - baseline['harnesses'][3]['turns'] == 1
+                assert usage['harnesses'][3]['calls'] - baseline['harnesses'][3]['calls'] == 1
+                row = next(row for row in usage['conversations'] if row['id'] == auto['id'])
+                assert row['harness'] == 'antigravity' and row['turns'] == 1 and row['total'] == 160
+                assert row['input'] == 140 and row['cached'] == 40 and row['output'] == 20
+                assert row['model']
+                model = next(item for item in usage['models']
+                             if item['harness'] == 'antigravity' and item['model'] == row['model'])
+                prior_model = next((item for item in baseline['models']
+                                    if item['harness'] == 'antigravity' and item['model'] == row['model']), None)
+                assert model['total'] - (prior_model['total'] if prior_model else 0) == 160
+                assert model['turns'] - (prior_model['turns'] if prior_model else 0) == 1
+                series = usage['harnessSeries']['antigravity']
+                prior_series = baseline['harnessSeries']['antigravity']
+                assert sum(item['total'] for item in series) - sum(item['total'] for item in prior_series) == 160
             # The same Full Access must reach ACP when delegated through a saved role.
             role=call('agentSave',name='Helper',description='',prompt='',provider=provider,enabled=True,model='large')['id']
             job=call('agentRun',id=auto['id'],agents=[role],query='full')['ids'][0]
@@ -835,6 +867,9 @@ def check_acp(binary, root, path):
                 assert 'demo.txt' in trace and '↳ #1 Output "missing file"' in trace and '✕ #1' in trace
                 assert '↳ #2 Output "result-1\\nresult-2"' in trace and trace==streamed[-1]
             call('delete',id=auto['id'])
+            if provider == 'antigravity':
+                retained = call('tokenUsage', range='today', harness='antigravity')
+                assert any(row['id'] == auto['id'] for row in retained['conversations']), retained
             settings.setdefault('mode','')
             sid = call('create', provider=provider, cwd=path, model='large', **settings)['id']
             assert call('history',id=sid)['session']['mode']==settings['mode']

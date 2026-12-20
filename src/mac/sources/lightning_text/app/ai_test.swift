@@ -1086,12 +1086,12 @@ enum AIWorkspaceTest {
             var chosen = [binary, picture, md, picture, md]
             AIWorkspace.shared.chooseForTest = { action, panel in
                 if action == "export" { return export }
-                guard let open = panel as? NSOpenPanel else { return nil }
+                guard !panel.isSave else { return nil }
                 if action == "pickAttachments" {
-                    return open.canChooseFiles && open.allowsMultipleSelection && !chosen.isEmpty ? chosen.removeFirst() : nil
+                    return panel.canChooseFiles && panel.allowsMultipleSelection && !chosen.isEmpty ? chosen.removeFirst() : nil
                 }
-                if action == "pick" { return open.canChooseFiles && !open.canChooseDirectories ? md : nil }
-                return open.canChooseDirectories && !open.canChooseFiles ? other : nil
+                if action == "pick" { return panel.canChooseFiles && !panel.canChooseDirectories ? md : nil }
+                return panel.canChooseDirectories && !panel.canChooseFiles ? other : nil
             }
             expect("elById('cwd').value.endsWith('/Documents/aihub')","new chat resets directory to default")
             js("elById('cwd').value='+';elById('cwd').dispatchEvent(new Event('change'))")
