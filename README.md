@@ -279,7 +279,7 @@ Choose **Agent** below the composer or click **+** next to a role under **Settin
 
 ### Pair a phone (experimental)
 
-Open **AI Hub → Settings → Phone pairing** and click **Start sharing**. Add a server in Paseo, scan the QR code and enter the password shown separately on the Mac. Paseo and the desktop use the same AI Hub project registry, including the default folder. On the phone, `~` represents your Mac home directory. Add existing folders, create new ones or start multiple workspaces per project. Removing a project archives its chats and keeps its files. Terminal, file and Git services are unavailable.
+Open **AI Hub → Settings → Phone pairing** and click **Start sharing**. Add a server in Paseo, scan the QR code and enter the password shown separately on the Mac. Paseo and the desktop use the same AI Hub project registry, including the default folder. On the phone, `~` represents your Mac home directory. Add existing folders, create new ones or start multiple workspaces per project. Removing a project archives its chats and keeps its files. In Build 60, open **Files** on a Full Access connection to browse registered folders and read files up to 4 MiB. Open **Changes** to inspect uncommitted changes or compare with the base branch. The diff refreshes while subscribed. Both panels are read-only. Remote terminals and Git write operations are unavailable.
 
 To pair another Mac, choose **Copy pairing link** on the QR screen and paste it into **Hosts → +** on that Mac. Then choose **Show password → Copy password** and paste it into the password field. Keep the clipboard private. To correct a saved password, choose **Update connection** on the host row and re-enter both values. **Reconnect** retries the saved credentials.
 

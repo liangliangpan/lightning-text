@@ -196,6 +196,8 @@ try {
     assert((await client.getProvidersSnapshot({timeout})).entries.some(p => p.provider === 'codex'));
     console.log('Workspace, restricted session list and provider snapshot passed');
     await assert.rejects(client.listDirectory(cwd,'.'),/AI_FILE_ACCESS/);
+    assert.equal((await client.getCheckoutStatus(cwd)).error.code,'NOT_ALLOWED');
+    assert.equal((await client.getCheckoutDiff(cwd,{mode:'uncommitted'})).error.code,'NOT_ALLOWED');
     const padId='lightningtext-scratchpad';
     await assert.rejects(client.getPluginCatalog());
     await assert.rejects(client.invokePluginRpc(padId,'scratchpad',{op:'get'}));
@@ -423,6 +425,16 @@ try {
     writeFileSync(join(cwd,'other/empty.txt'),'');
     writeFileSync(join(cwd,'other/small.png'),Buffer.from([137,80,78,71,0]));
     symlinkSync(target,join(cwd,'link'));
+    // Active mobile tree caches by directory.path, then looks up ".".
+    const rootListing=await trusted.listDirectory(cwd,'.');
+    const tree=new Map([[rootListing.path,rootListing]]);
+    const child=tree.get('.')?.entries.find(e=>e.name==='other' && e.kind==='directory');
+    assert.equal(child?.path,'other');
+    const nested=await trusted.listDirectory(cwd,child.path);
+    tree.set(nested.path,nested);
+    assert.equal(tree.get(child.path).entries.find(e=>e.name==='笔记.md').path,doc);
+    assert.equal((await trusted.listDirectory(cwd,cwd)).path,'.');
+    assert.equal((await trusted.listDirectory(cwd,'')).path,'.');
     assert((await trusted.listDirectory(cwd,'other')).entries.some(e=>e.path===doc && e.kind==='file'));
     const fileSuggestions=await trusted.getDirectorySuggestions({cwd,query:'笔记',includeFiles:true});
     assert(fileSuggestions.entries.some(e=>e.path===doc));
@@ -452,6 +464,75 @@ try {
     await until(()=>versions.at(-1)?.size===13);
     await watching.unsubscribe();
     console.log('SDK workspace listing, search, reads, limits, download and atomic save subscriptions passed');
+    // Real SDK path behind Paseo 0.21.5's Changes pane, including its
+    // JSON fallback when a host does not enable binary diff subscriptions.
+    {
+        const status=await trusted.getCheckoutStatus(other);
+        assert.equal(status.isGit,false);
+        assert.equal(status.error,null);
+        assert.equal((await trusted.getCheckoutStatus(join(other,'missing'))).error.code,'NOT_ALLOWED');
+        assert.equal(trusted.getLastServerInfoMessage().features.checkoutDiffAll,true);
+        const git=(...args)=>execFileSync('/usr/bin/git',['-C',other,
+            '-c','user.name=Fixture','-c','user.email=test@example.invalid',
+            '-c','commit.gpgsign=false','-c','core.hooksPath=/dev/null',...args],
+            {env:{PATH:'/usr/bin:/bin',GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1'}});
+        const write=(name,data)=>writeFileSync(join(other,name),data);
+        const head={kind:'rev',rev:'HEAD'}, work={cwd:other,base:head,head:{kind:'worktree'}};
+        git('init','-q','-b','main');
+        write('.gitignore','*.dat\n*.bin\n*.png\n');
+        write('old name','renamed\n');
+        write('diff 中文.md','before');
+        write('a-type','normal');
+        write('gap','one two\n');
+        const initial=await trusted.getCheckoutDiff(other,{mode:'uncommitted'});
+        assert.equal(initial.error,null);
+        assert(initial.files.some(f=>f.path==='笔记.md' && f.isNew));
+        git('add','.');
+        git('commit','-qm','first');
+        assert.deepEqual((await trusted.readDiff(work)).files,[]);
+        git('checkout','-qb','feature');
+        write('commit.txt','committed\n');
+        git('add','commit.txt');
+        git('commit','-qm','second');
+        git('mv','old name','改名 test');
+        git('rm','-q','empty.txt');
+        rmSync(join(other,'a-type'));
+        symlinkSync('new file',join(other,'a-type'));
+        write('diff 中文.md','变更\nnext\n');
+        write('gap','one    two\n');
+        write('new file','new\n');
+        write('data',Buffer.from([1,0,2]));
+        write('large',Buffer.alloc(400*1024,65));
+        symlinkSync(join(other,'new file'),join(other,'linked'));
+        const s=await trusted.getCheckoutStatus(other);
+        assert.deepEqual([s.error,s.isGit,s.currentBranch,s.isDirty,s.baseRef],[null,true,'feature',true,'main']);
+        const base={...work,base:{kind:'rev',rev:'main'},mergeBase:true};
+        assert.deepEqual((await trusted.readDiff({...base,head})).files.map(f=>f.path),['commit.txt']);
+        assert((await trusted.readDiff(base)).files.some(f=>f.path==='commit.txt'));
+        assert((await trusted.getCheckoutDiff(other,{mode:'base',baseRef:'--help'})).error);
+        const changes=await trusted.getCheckoutDiff(other,{mode:'uncommitted',ignoreWhitespace:true});
+        assert.equal(changes.error,null);
+        assert(!changes.files.some(f=>['a-type','linked','commit.txt','gap'].includes(f.path)));
+        const item=name=>changes.files.find(f=>f.path===name);
+        assert.equal(item('改名 test').oldPath,'old name');
+        assert.equal(item('empty.txt').isDeleted,true);
+        assert.equal(item('data').status,'binary');
+        assert.equal(item('large').status,'too_large');
+        assert.equal(item('new file').isNew,true);
+        const md=item('diff 中文.md');
+        assert.deepEqual([md.additions,md.deletions],[2,1]);
+        assert.deepEqual(md.hunks[0].lines.slice(1).map(l=>[l.type,l.content]),
+            [['remove','before'],['add','变更'],['add','next']]);
+        const updates=[], sub=trusted.observeDiff(work);
+        sub.subscribe({snapshot:v=>updates.push(v),update(){}});
+        await until(()=>updates.at(-1)?.phase==='ready');
+        assert(updates.at(-1).files.some(f=>f.path==='gap'));
+        write('new file','first\nsecond\n');
+        await until(()=>updates.at(-1)?.files?.some(f=>f.path==='new file' && f.additions===2));
+        assert.equal((await trusted.checkoutRefresh(other)).success,true);
+        await sub.release();
+        console.log('SDK checkout status, live diff, branch comparison, rename, binary and size limits passed');
+    }
     const entries = (await trusted.getProvidersSnapshot({timeout})).entries;
     assert.equal(entries.length, 5);
     for (const p of entries) {

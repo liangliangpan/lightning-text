@@ -382,7 +382,7 @@ impl<'a> Session<'a> {
             "hostname":"LightningText AI Hub","passwordConfigured":true,"desktopManaged":false,
             "permissions":permissions,
             "features":{"schedules":self.s.full,"scheduleRevision":self.s.full,"agentProfiles":self.s.full,"agentConfigApply":true,"workspaceMultiplicity":true,"workspaceArchiveList":true,"workspaceArchiveUndo":true,"workspaceRecovery":true,"archivedAgentsFilter":true,"projectAdd":true,"projectRemove":true,"projectList":true,
-            "workspacePinning":self.s.full,"stableProjectIdentity":true,"projectCreateDirectory":true,"workspaceRequestReceipts":true,"agentRequestReceipts":true,"daemonStatusRpc":true,"providersSnapshot":true,"agentActiveTurnBehaviors":false,
+            "workspacePinning":self.s.full,"checkoutDiffAll":self.s.full,"stableProjectIdentity":true,"projectCreateDirectory":true,"workspaceRequestReceipts":true,"agentRequestReceipts":true,"daemonStatusRpc":true,"providersSnapshot":true,"agentActiveTurnBehaviors":false,
             "ownedSubscriptions":pad.is_some(),"plugins":pad.is_some(),"pluginSubscriptions":pad.is_some(),"lightningtextScratchpad":pad,"lightningtextBinaryUpload":self.s.full,
             "lightningtextTokenUsage":true,"lightningtextProviderQuotas":true}}),
         )
@@ -1915,6 +1915,10 @@ impl<'a> Session<'a> {
             }
             Ok(out)
         }).unwrap_or_default();
+        self.route(frames)
+    }
+
+    pub(super) fn route(&self, frames: Vec<V>) -> Vec<V> {
         if !self.owned {
             return frames;
         }

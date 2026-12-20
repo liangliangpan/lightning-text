@@ -626,6 +626,7 @@ async fn data_socket(s: Rc<Share>, mut ws: Socket) -> Option<()> {
     s.devices.borrow_mut().push(client.1.clone());
     s.notify("connected");
     let (files, mut updates) = crate::files::Session::new();
+    let (mut git, mut changes) = crate::files::checkout::Session::new();
     let mut events = subscribe();
     let mut notes = futures_util::stream::FuturesUnordered::new();
     // Forwarding can take a full network round trip. Keep the mobile upload
@@ -647,6 +648,9 @@ async fn data_socket(s: Rc<Share>, mut ws: Socket) -> Option<()> {
                 drop(data);
                 match frame["type"].as_str()?{
                     "ping"=>vec![json!({"type":"pong"})],
+                    "session" if crate::files::checkout::accepts(&frame["message"])=>{
+                        git.request(frame["message"].take(),s.full)
+                    },
                     "session" if crate::files::accepts(&frame["message"])=>{
                         let m=&frame["message"];
                         match files.respond(m,s.full).await{
@@ -691,7 +695,7 @@ async fn data_socket(s: Rc<Share>, mut ws: Socket) -> Option<()> {
                             continue
                         } else {
                             if m["type"]=="subscription.release.request"{
-                                if let Some(id)=m["subscriptionId"].as_str(){files.release(id)}
+                                if let Some(id)=m["subscriptionId"].as_str(){files.release(id);git.release(id)}
                             }
                             state.request(m)
                         }
@@ -701,6 +705,11 @@ async fn data_socket(s: Rc<Share>, mut ws: Socket) -> Option<()> {
             },
             Some(reply)=notes.next(),if !notes.is_empty()=>vec![reply],
             Some(reply)=uploads.next(),if !uploads.is_empty()=>vec![reply],
+            Some(reply)=changes.recv()=>match reply.current(){
+                Some(frame) if frame["message"]["type"]=="checkout_status_update"=>state.route(vec![frame]),
+                Some(frame)=>vec![frame],
+                None=>continue,
+            },
             Some(update)=updates.recv()=>vec![json!({"type":"session","message":{"type":"fs.file.update","payload":update}})],
             event=events.recv()=>state.event(event.ok()?.as_ref()),
         };

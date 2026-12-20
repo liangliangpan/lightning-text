@@ -82,7 +82,7 @@ It does not bundle a Rust toolchain, Node, Paseo or any model CLI.
   steering, cancellation and chat settings. Retry identifiers for the last 512
   sends and creations are kept only for the life of that share. A new connection
   reloads the timeline with a new epoch. Unsupported RPCs return an error.
-  The adapter does not implement remote shell, file editing, Git, worktree,
+  The adapter does not implement remote shell, file editing, Git writes, worktree management,
   audio, attachment uploads or Paseo account management.
 
 ## Outbound Paseo connections
@@ -109,6 +109,20 @@ clients can use `file_explorer_request`, `directory_suggestions_request`,
 downloads use `file_download_token_request` followed by a protected file
 read. No public download endpoint is opened. Both ends implement chunked
 Paseo file frames and accept inline responses from older implementations.
+
+Paseo caches root listings under `.`. In Build 60, the phone's Changes panel
+uses the same Full Access and directory checks as Files. It reads local Git
+status via `checkout_status_request` and the 0.21.5 SDK's JSON comparison
+path (`checkout.diff.get.request` or `subscribe_checkout_diff_request`).
+The working tree includes untracked files. Base compares the merge base to
+HEAD, and All includes working tree changes. No fetch or Git writes occur.
+Each socket can hold four comparisons. FSEvents coalesces changes while
+subscribed. Explicit refresh also invalidates active comparisons. Unsubscribe,
+owned subscription release and socket close discard pending updates.
+Limits are 512 files, 2 MiB of raw diff and 20,000 lines per comparison.
+Individual patches over 384 KiB or 6,000 lines and binary files show a status
+instead of inline content. Repositories with external clean filters are
+declined to avoid running checkout-specific programs.
 
 A Host advertising `features.lightningtextTokenUsage` accepts
 `lightningtext_token_usage_request` with `requestId`, `range` (today, 7d,

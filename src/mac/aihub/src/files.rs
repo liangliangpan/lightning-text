@@ -1,5 +1,6 @@
 //! Read-only workspace files shared by the local editor and paired Paseo clients.
 //! Each socket owns its subscriptions. Disk reads never run on the agent event loop.
+pub mod checkout;
 use crate::{with_hub, Res, V};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use serde_json::json;
@@ -269,7 +270,13 @@ impl Target {
                 .collect();
             Ok(json!({"entries":entries,"directories":dirs,"error":null}))
         } else {
-            Ok(json!({"path":self.path,"entries":entries}))
+            // Paseo indexes the tree by the returned key and looks up ".".
+            let path = if self.path.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                &self.path
+            };
+            Ok(json!({"path":path,"entries":entries}))
         }
     }
     fn read(&self, m: &V) -> Res<Reply> {
