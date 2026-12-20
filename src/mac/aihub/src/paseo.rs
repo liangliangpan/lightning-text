@@ -626,12 +626,13 @@ async fn data_socket(s: Rc<Share>, mut ws: Socket) -> Option<()> {
     s.notify("connected");
     let (files, mut updates) = crate::files::Session::new();
     let mut events = subscribe();
+    let mut notes = futures_util::stream::FuturesUnordered::new();
     let hello = state.info();
     send(&mut ws, channel.seal(&hello)?).await?;
     loop {
         let output = tokio::select! {
             packet=next(&mut ws)=>{
-                let frame=channel.open(packet?)?;
+                let mut frame=channel.open(packet?)?;
                 if s.revoked.get(){return None}
                 match frame["type"].as_str()?{
                     "ping"=>vec![json!({"type":"pong"})],
@@ -665,15 +666,24 @@ async fn data_socket(s: Rc<Share>, mut ws: Socket) -> Option<()> {
                         }
                     },
                     "session"=>{
-                        let m=&frame["message"];
-                        if m["type"]=="subscription.release.request"{
-                            if let Some(id)=m["subscriptionId"].as_str(){files.release(id)}
+                        let m=&mut frame["message"];
+                        if m["type"]=="plugin.rpc.invoke.request" && notes.len()>=4 {
+                            vec![json!({"type":"session","message":{"type":"rpc_error",
+                                "payload":{"requestId":m["requestId"],"error":"AI_BUSY"}}})]
+                        } else if let Some(call)=state.pad_call(m) {
+                            notes.push(call);
+                            continue
+                        } else {
+                            if m["type"]=="subscription.release.request"{
+                                if let Some(id)=m["subscriptionId"].as_str(){files.release(id)}
+                            }
+                            state.request(m)
                         }
-                        state.request(m)
                     },
                     _=>return None
                 }
             },
+            Some(reply)=notes.next(),if !notes.is_empty()=>vec![reply],
             Some(update)=updates.recv()=>vec![json!({"type":"session","message":{"type":"fs.file.update","payload":update}})],
             event=events.recv()=>state.event(event.ok()?.as_ref()),
         };

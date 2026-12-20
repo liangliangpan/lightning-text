@@ -344,7 +344,7 @@ pub async fn serve(listener: UnixListener) {
                         editor_left(&editors);
                     }
                     count.set(count.get()-1);
-                    if count.get()==0 {crate::hosts::close()}
+                    if count.get()==0 {crate::hosts::editor_idle()}
                     wake();
                 });
             }

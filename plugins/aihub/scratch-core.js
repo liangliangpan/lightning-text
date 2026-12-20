@@ -179,7 +179,9 @@ function createScratchpad({request, persist, render}) {
       // Definitive rejections can be corrected. On an uncertain outcome
       // preserve the exact operation ID for retry, even across Mac restarts.
       if (/AI_PAD_LIMIT|AI_INVALID|AI_NOT_FOUND/.test(error)) pending = null
-      queued = refresh = false
+      // A target switch or reconnect may have arrived while this call
+      // was in flight. Consume that refresh once, without a retry timer.
+      queued = false
       notification = 0
       cache()
     } finally {

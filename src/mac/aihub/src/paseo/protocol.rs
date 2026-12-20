@@ -237,6 +237,7 @@ pub(super) struct Session<'a> {
     pub(super) device: String,
     pad_client: bool,
     pad_subs: HashSet<String>,
+    pad_watch: Option<crate::hosts::PadLease>,
     known_projects: HashSet<String>,
     last_spaces: HashMap<String, V>,
 }
@@ -260,6 +261,7 @@ impl<'a> Session<'a> {
             device: String::new(),
             pad_client: false,
             pad_subs: HashSet::new(),
+            pad_watch: None,
             known_projects: s.catalog.projects().into_iter().map(|p| p.id).collect(),
             last_spaces: HashMap::new(),
         }
@@ -496,6 +498,34 @@ impl<'a> Session<'a> {
             .map(|r| self.snapshot(ws, r, &providers))
             .collect())
     }
+    // Snapshot the destination before scheduling. Never take a Host ID from
+    // the mobile client. Await network I/O outside the Workspace borrow.
+    pub fn pad_call(&self, m: &mut V) -> Option<impl std::future::Future<Output = V>> {
+        if !self.s.full
+            || m["type"] != "plugin.rpc.invoke.request"
+            || m["pluginId"] != PAD
+            || m["method"] != "scratchpad"
+        {
+            return None;
+        }
+        let target = with_hub(|ws| ws.pad_target());
+        let device = self.device.clone();
+        let input = m["input"].take();
+        let id = m["requestId"].take();
+        Some(async move {
+            let result = match target {
+                Ok(host) => crate::hosts::mobile_pad(&host, &input, &device).await,
+                Err(error) => Err(error),
+            };
+            match result {
+                Ok(output) => message(
+                    "plugin.rpc.invoke.response",
+                    json!({"requestId":id,"output":output}),
+                ),
+                Err(error) => message("rpc_error", json!({"requestId":id,"error":error})),
+            }
+        })
+    }
     pub fn request(&mut self, m: &V) -> Vec<V> {
         let id = &m["requestId"];
         match with_hub(|ws| self.handle(ws, m)) {
@@ -611,12 +641,6 @@ impl<'a> Session<'a> {
                 )
             }
             "plugin.catalog.get.request" if self.s.full => catalog(m),
-            "plugin.rpc.invoke.request"
-                if self.s.full && m["pluginId"] == PAD && m["method"] == "scratchpad" =>
-            {
-                let result = ws.pad_request(&m["input"], &self.device)?;
-                message("plugin.rpc.invoke.response", json!({"output":result}))
-            }
             "plugin.rpc.subscribe.request"
                 if self.s.full && m["pluginId"] == PAD && m["method"] == "changes" =>
             {
@@ -624,6 +648,8 @@ impl<'a> Session<'a> {
                     return Err("AI_LIMIT".into());
                 }
                 let id = super::id();
+                self.pad_watch
+                    .get_or_insert_with(crate::hosts::PadLease::new);
                 self.pad_subs.insert(id.clone());
                 message(
                     "plugin.rpc.subscribe.response",
@@ -631,15 +657,22 @@ impl<'a> Session<'a> {
                 )
             }
             "lightningtext_scratchpad_request" if self.s.full => {
-                let result = ws.pad_request(&m["input"], &self.device)?;
-                if m["input"]["op"] == "get" {
-                    self.pad_client = true;
+                // This inter-Hub RPC terminates here. A relay must never
+                // recursively route another Hub's request (including A ⇄ B).
+                // Reconnecting clients may replay an unacknowledged write
+                // before their first get. They need subsequent hints too.
+                self.pad_client = true;
+                if ws.pad_target()? != "local" {
+                    return Err("AI_PAD_NOT_PRIMARY".into());
                 }
+                let result = ws.pad_request(&m["input"], &self.device)?;
                 message("lightningtext_scratchpad_response", result)
             }
             "subscription.release.request" => {
                 if let Some(k) = m["subscriptionId"].as_str() {
-                    self.pad_subs.remove(k);
+                    if self.pad_subs.remove(k) && self.pad_subs.is_empty() {
+                        self.pad_watch = None;
+                    }
                     self.event_subs.remove(k);
                     self.stream_subs.remove(k);
                     if self.workspace_sub.as_deref() == Some(k) {
@@ -1622,15 +1655,36 @@ impl<'a> Session<'a> {
     }
 
     pub fn event(&mut self, e: &V) -> Vec<V> {
-        if self.s.full && e["type"] == "scratchpad" && e.get("_host").is_none() {
+        if matches!(
+            text(&e["type"]),
+            "scratchpad" | "scratchpadTarget" | "scratchpadLink"
+        ) {
             let mut out = Vec::new();
-            if self.pad_client {
-                out.push(message("lightningtext_scratchpad_changed", e.clone()))
+            if !self.s.full || (self.pad_subs.is_empty() && !self.pad_client) {
+                return out;
+            }
+            let Ok(target) = with_hub(|ws| ws.pad_target()) else {
+                return out;
+            };
+            let switched = e["type"] == "scratchpadTarget";
+            let origin = e["_host"].as_str().unwrap_or("local");
+            if !switched && origin != target {
+                return out;
+            }
+            // Only expose revision hints. A target change or reconnect needs
+            // a fresh read even if the previous revision happened to match.
+            let hint = if e["type"] == "scratchpad" && e["revision"].is_number() {
+                json!({"book":e["book"],"revision":e["revision"]})
+            } else {
+                json!({"refresh":true})
+            };
+            if self.pad_client && (switched || origin == "local") {
+                out.push(message("lightningtext_scratchpad_changed", hint.clone()))
             }
             for id in &self.pad_subs {
                 out.push(message(
                     "plugin.rpc.event",
-                    json!({"subscriptionId":id,"event":e}),
+                    json!({"subscriptionId":id,"event":hint}),
                 ))
             }
             return out;

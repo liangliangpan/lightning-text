@@ -24,21 +24,23 @@ async function until(predicate) {
 }
 const relay = new WebSocketServer({ host: '127.0.0.1', port: 0 });
 await once(relay, 'listening');
-let control;
+const controls = new Map();
 const pending = new Map();
 const frames = [];
 relay.on('connection', (socket, request) => {
     const query = new URL(request.url, 'ws://localhost').searchParams;
     const key = query.get('connectionId');
+    const server = query.get('serverId');
     assert(!request.headers.authorization);
     assert.equal(query.get('v'), '2');
     socket.on('error', () => {});
     if (!key && query.get('role') === 'server') {
-        control = socket;
+        controls.set(server,socket);
         socket.send(JSON.stringify({ type: 'sync', connectionIds: [] }));
         return;
     }
     assert(key);
+    const control = controls.get(server);
     if (query.get('role') === 'client') {
         const pair = { client: socket, queue: [] };
         pending.set(key, pair);
@@ -127,12 +129,12 @@ try {
     assert.equal(offer.relay.endpoint, endpoint);
     assert(!share.offer.includes(share.password));
     assert(share.qr.length > 20);
-    const open = (password, metadata={}) => {
-        const url = 'ws://' + endpoint + '/ws?serverId=' + offer.serverId +
+    const open = (password, metadata={}, endpointOffer=offer) => {
+        const url = 'ws://' + endpoint + '/ws?serverId=' + endpointOffer.serverId +
                     '&role=client&v=2&connectionId=' + crypto.randomUUID();
         const client = new DaemonClient({
             url, clientId:crypto.randomUUID(), clientType:'mobile', password,...metadata,
-            e2ee:{ enabled:true, daemonPublicKeyB64:offer.daemonPublicKeyB64, minimumMode:'protected' },
+            e2ee:{ enabled:true, daemonPublicKeyB64:endpointOffer.daemonPublicKeyB64, minimumMode:'protected' },
             reconnect:{enabled:false}, connectTimeout:timeout,
         });
         clients.push(client);
@@ -765,6 +767,96 @@ try {
         await hub('scratchpad',{op:'select',target:'local'});
         assert.equal((await hub('scratchpad',{op:'sync',target:'local',input:{op:'get'}})).record.content,'');
         console.log('Independent desktop scratchpad target, push and book isolation passed');
+
+        // The phone can reach both hosts. Without an explicit selection the
+        // second Mac has its own book, even when its chat Host is remote.
+        const startLaptop=async fullAccess=>{
+            const share=await hub('remoteStart',{scope,relay:endpoint,fullAccess});
+            await until(async()=>(await hub('remoteStatus')).status==='ready');
+            const client=open(share.password,{},parseConnectionOfferFromUrl(share.offer));
+            await client.connect();
+            return {client,share};
+        };
+        const selectPad=target=>hub('scratchpad',{op:'select',target});
+        const viaPhone=(client,input)=>client.invokePluginRpc(padId,'scratchpad',input);
+        const get={op:'get'};
+        const {client:via,share:laptopShare}=await startLaptop(true);
+        const changesVia=[];
+        const observe=via.observePluginRpc(padId,'changes',{});
+        observe.subscribe({snapshot(){},update:m=>changesVia.push(m.payload.event)});
+        await observe.ready;
+        const otherBook=(await viaPhone(via,get)).record.book;
+        assert.notEqual(otherBook,book);
+        const localOnly={...padChange('laptop only',0),book:otherBook};
+        await viaPhone(via,localOnly);
+        await until(()=>changesVia.some(e=>e.book===otherBook && e.revision===1));
+        changesVia.length=0;
+        await selectPad(host);
+        await until(()=>changesVia.some(e=>e.refresh));
+        const fromPrimary=await viaPhone(via,{...get,book:otherBook,revision:1});
+        assert.equal(fromPrimary.syncHost,'测试 Mac');
+        assert.equal(fromPrimary.record.book,book);
+        assert.equal(fromPrimary.record.revision,4);
+        assert(fromPrimary.record.content.endsWith('laptop'));
+        await assert.rejects(viaPhone(via,{...localOnly,content:'wrong host'}),/PAD_CHANGED/);
+        const write=padChange('via laptop',4);
+        await viaPhone(via,write);
+        assert((await mobilePad(write)).duplicate);
+        assert((await localPad(get)).record.content.endsWith('via laptop'));
+        await mobilePad(padChange('via phone',5));
+        await until(()=>changesVia.some(e=>e.book===book && e.revision===6));
+        assert(!changesVia.some(e=>'content' in e || '_host' in e));
+        assert.equal((await viaPhone(via,{...get,book,revision:6})).status,'same');
+        assert.deepEqual(await viaPhone(via,{op:'history',book}).then(r=>r.items),
+                         await mobilePad({op:'history',book}).then(r=>r.items));
+        await hub('hostEdit',{id:host,name:'测试 Mac',address,password:'bad'});
+        await until(async()=>(await list()).hosts[1].status==='auth');
+        await assert.rejects(viaPhone(via,get),/OFFLINE/);
+        await assert.rejects(viaPhone(via,padChange('offline',6)),/OFFLINE/);
+        changesVia.length=0;
+        await hub('hostEdit',{id:host,name:'测试 Mac',address,password});
+        await until(async()=>(await list()).hosts[1].connected);
+        await until(()=>changesVia.some(e=>e.refresh));
+        assert.equal((await viaPhone(via,get)).record.revision,6);
+
+        // No transitive grants: two Macs selecting each other fail closed.
+        const reverse=(await call('hostAdd',{name:'Second Mac',address:laptopShare.offer,
+            password:laptopShare.password})).hosts[1].id;
+        await until(async()=>(await call('hostList')).hosts[1].connected);
+        await call('scratchpad',{op:'select',target:reverse});
+        await assert.rejects(viaPhone(via,get),/NOT_PRIMARY/);
+        await assert.rejects(mobilePad(get),/NOT_PRIMARY/);
+        await call('scratchpad',{op:'select',target:'local'});
+        await call('hostDelete',{id:reverse});
+        assert.equal((await viaPhone(via,get)).record.revision,6);
+        await selectPad('local');
+        assert.equal((await viaPhone(via,{...get,book,revision:6})).record.content,'laptop only');
+        await assert.rejects(viaPhone(via,write),/PAD_CHANGED/);
+        await observe.release();
+        await via.close();
+        await hub('remoteStop');
+        await selectPad(host);
+        const {client:limitedPhone}=await startLaptop(false);
+        await assert.rejects(viaPhone(limitedPhone,get));
+        await limitedPhone.close();
+        await hub('remoteStop');
+
+        // Simulate a background restart. No editor hostList call may be
+        // needed to restore the mobile path or to release the last link.
+        await stopViewer();
+        viewer=launch(laptop,hostEvents);
+        const {client:bootPhone}=await startLaptop(true);
+        const phoneWatch=bootPhone.observePluginRpc(padId,'changes',{});
+        phoneWatch.subscribe({snapshot(){},update(){}});
+        await phoneWatch.ready;
+        assert.equal((await viaPhone(bootPhone,get)).record.revision,6);
+        await phoneWatch.release();
+        await until(async()=>(await call('remoteStatus')).connections===1);
+        await bootPhone.close();
+        await hub('remoteStop');
+        await selectPad('local');
+        await until(async()=>(await list()).hosts[1].connected);
+        console.log('Two Hosts and phone: local isolation, forwarding, target switch, notifications, offline, cycles, permissions and background restore passed');
         const outside=await create(cwd,'full-access');
         await trusted.sendAgentMessage(outside.id,'full',{timeout});
         await until(async()=>(await background()).some(s=>s.id===outside.id && s.unread));

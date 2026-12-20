@@ -134,10 +134,23 @@ Compaction status is transient. The [Codex app-server](https://developers.openai
 
 ## Shared scratchpad
 
-The Notes tab and the Paseo sidebar entry edit a single Markdown note per AI Hub
-database. Settings → Shared scratchpad selects a sync host independently of the
-active chat host. Switching does not transfer notes between hosts. Full Access
-Paseo clients can read and edit the note, including history. The built-in
+Each AI Hub database holds one versioned Markdown note. Settings → Shared
+scratchpad selects the sync host for this Mac and its Full Access Paseo clients
+independently of the chat host. Choose Local (default) on the primary Mac and
+select that Mac on each other Mac. Existing notes and histories stay in their
+original databases. Full Access devices paired to a forwarding Mac can read and
+edit the selected note and access its history.
+
+The paired Mac resolves the target from its own settings. Only scratchpad
+operations can be forwarded. The inter-Hub RPC is terminal. A destination
+running Build 55 or later rejects chains and cycles with AI_PAD_NOT_PRIMARY.
+An unavailable target never falls back to a different book. A stale write is
+rejected before forwarding if the book ID differs. Only hints from the selected
+host reach mobile subscribers. Reconnects and target changes trigger a refresh.
+A background server opens just the selected link when needed and releases it
+when the final subscriber and pending request are gone.
+
+The built-in
 `lightningtext-scratchpad` client bundle has no npm or server-side installation
 step. Use Paseo 0.21.5 or newer. Approve that host's plugin when prompted,
 then open **Plugins → Shared scratchpad** at the top of the phone sidebar.

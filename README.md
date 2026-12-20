@@ -218,6 +218,14 @@ During a turn, AI Hub streams replies, shows plans and groups tool calls. Click 
 
 Quit with AI Hub selected to reopen it on the same conversation. Each window can have one AI Hub tab. LightningText processes using the same profile share one local connection manager. Closing the tab keeps running and pending turns alive. Reopen AI Hub to rejoin a live chat. With background service off, the helper exits once sharing is off, all clients have disconnected and all tasks have ended.
 
+### Shared scratchpad
+
+Open **Shared scratchpad** in AI Hub’s right panel to edit a Markdown note, review its history or append a reply. Changes sync automatically. Each Mac starts with a separate local note.
+
+To share one note, open **AI Hub → Settings → Shared scratchpad**. Choose **Local** on the primary Mac. On every other Mac, add the primary Mac under **Hosts** and select it as the scratchpad sync host. Connect directly to the primary Mac. Switching leaves original notes and histories in place. Changing the chat host has no effect.
+
+In Paseo 0.21.5 or later, approve `lightningtext-scratchpad` for each trusted host and open **Plugins → Shared scratchpad** in the sidebar. Check **Sync host** above the note. Every Full Access client paired with a forwarding Mac can read and edit the selected note and access its history. Keep Paseo open until edits sync. If the primary Mac is offline, syncing pauses.
+
 ### Switch Paseo hosts (experimental)
 
 Choose **Hosts** in the lower left, then **+**. Enter a name, paste a pairing link or the text from a Paseo QR code, and enter the password if required. Direct connections accept a trusted `wss://` server or a loopback address such as `ws://127.0.0.1:6767`. Hover over a connected host and choose **Set as default**. A checkmark and the name at the bottom show the current host. The green dot indicates a connection and the number is the latest round-trip time. A gray dot means disconnected. **Local** starts selected and cannot be renamed or removed.

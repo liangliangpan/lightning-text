@@ -568,8 +568,8 @@ const crew = (() => {
       check.id = 'remoteFull'
       check.checked = full ?? true
       box.append(check,t('Allow Full Access','允许完全访问（Full Access）'))
-      body.append(box,el('p','note',t('Full Access enables project file browsing and is the default for new phone chats. Turn it off to block file browsing and hide elevated and team chats.',
-        '允许浏览项目文件，手机新会话默认使用完全访问。取消勾选后禁用文件浏览，隐藏完全访问和多智能体协作会话。')))
+      body.append(box,el('p','note',t('Full Access allows browsing project files and editing the selected scratchpad, including on a remote sync host. It is the default for new chats. Turning it off also hides elevated and team chats.',
+        '完全访问允许浏览项目文件、读写所选便笺（包括远程便笺），手机新会话默认使用此权限。关闭后同时隐藏完全访问和多智能体协作会话。')))
       const save = el('input')
       save.id = 'remoteRemember'
       save.type = 'checkbox'

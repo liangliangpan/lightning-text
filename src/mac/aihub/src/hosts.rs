@@ -9,7 +9,7 @@ use crate::{publish, Res, V};
 use adapter::Adapter;
 use serde_json::json;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
     time::{Duration, Instant},
@@ -152,8 +152,10 @@ struct Hosts {
     config: V,
     storage: Storage,
     links: HashMap<String, Link>,
+    background: bool,
 }
 thread_local! {
+    static PAD_USERS: Cell<usize> = const {Cell::new(0)};
     static HOSTS: RefCell<Option<Hosts>> = const {RefCell::new(None)};
 }
 fn update(id: &str, change: impl FnOnce(&mut Link)) {
@@ -161,7 +163,11 @@ fn update(id: &str, change: impl FnOnce(&mut Link)) {
         let mut guard = slot.borrow_mut();
         if let Some(manager) = guard.as_mut() {
             if let Some(link) = manager.links.get_mut(id) {
+                let connected = link.status == "connected";
                 change(link);
+                if connected != (link.status == "connected") {
+                    pad_link_changed(id);
+                }
                 manager.changed();
             }
         }
@@ -226,18 +232,25 @@ async fn supervise(id: String, address: String, password: String) {
     }
 }
 impl Hosts {
-    fn new(root: &str) -> Res<Self> {
+    fn new(root: &str, only: Option<&str>) -> Res<Self> {
         let storage = Storage::open(root)?;
         let config = storage.load()?;
         let mut manager = Self {
             config,
             storage,
             links: HashMap::new(),
+            background: only.is_some(),
         };
-        for row in manager.config["hosts"].as_array().unwrap() {
-            Self::launch(&mut manager.links, row)
-        }
+        manager.connect_missing(only);
         Ok(manager)
+    }
+    fn connect_missing(&mut self, only: Option<&str>) {
+        for row in self.config["hosts"].as_array().unwrap() {
+            let id = row["id"].as_str().unwrap();
+            if only.is_none_or(|target| target == id) && !self.links.contains_key(id) {
+                Self::launch(&mut self.links, row)
+            }
+        }
     }
     fn launch(links: &mut HashMap<String, Link>, row: &V) {
         let id = row["id"].as_str().unwrap().to_owned();
@@ -345,6 +358,9 @@ impl Hosts {
                 .ok_or(INVALID)?;
             Self::launch(&mut self.links, row);
         }
+        if launch || matches!(action, "hostDelete" | "hostRename") {
+            pad_link_changed(&id);
+        }
         self.changed();
         Ok(self.snapshot())
     }
@@ -362,10 +378,111 @@ pub fn manage(action: &str, o: &V) -> Res<V> {
                     .nth(1)
                     .ok_or_else(|| "AI_STORAGE_ERROR".into())
             })?;
-            *guard = Some(Hosts::new(&root)?);
+            *guard = Some(Hosts::new(&root, None)?);
         }
-        guard.as_mut().unwrap().manage(action, o)
+        let hosts = guard.as_mut().unwrap();
+        if hosts.background {
+            hosts.connect_missing(None);
+            hosts.background = false;
+        }
+        hosts.manage(action, o)
     })
+}
+
+fn pad_link_changed(id: &str) {
+    publish(json!({"type":"scratchpadLink","_host":id}));
+}
+
+// The last editor can leave while a phone is subscribed. Keep only the
+// upstream note connection, and only while a reader or RPC still needs it.
+pub fn editor_idle() {
+    let target = crate::with_hub(|ws| ws.pad_target()).ok();
+    HOSTS.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        if PAD_USERS.get() == 0 || target.as_deref().is_none_or(|id| id == LOCAL) {
+            guard.take();
+        } else if let Some(hosts) = guard.as_mut() {
+            hosts.background = true;
+            hosts.links.retain(|id, _| Some(id) == target.as_ref());
+        }
+    });
+}
+
+pub struct PadLease;
+impl PadLease {
+    pub fn new() -> Self {
+        PAD_USERS.set(PAD_USERS.get() + 1);
+        Self
+    }
+}
+impl Drop for PadLease {
+    fn drop(&mut self) {
+        PAD_USERS.set(PAD_USERS.get() - 1);
+        if PAD_USERS.get() == 0 {
+            HOSTS.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                if guard.as_ref().is_some_and(|h| h.background) {
+                    guard.take();
+                }
+            });
+        }
+    }
+}
+
+pub async fn mobile_pad(target: &str, input: &V, author: &str) -> Res<V> {
+    if target == LOCAL {
+        return crate::with_hub(|ws| {
+            if ws.pad_target()? != target {
+                return Err("AI_PAD_CHANGED".into());
+            }
+            ws.pad_request(input, author)
+        });
+    }
+    let _lease = PadLease::new();
+    // A server restored without a desktop must not dial unrelated Hosts.
+    HOSTS.with(|slot| -> Res<()> {
+        let mut guard = slot.borrow_mut();
+        if guard.is_none() {
+            let root = std::env::args().nth(1).ok_or("AI_STORAGE_ERROR")?;
+            *guard = Some(Hosts::new(&root, Some(target))?);
+        }
+        Ok(())
+    })?;
+    let mut events = crate::subscribe();
+    let source = timeout(RPC_LIMIT, async {
+        loop {
+            if crate::with_hub(|ws| ws.pad_target())? != target {
+                return Err::<String, String>("AI_PAD_CHANGED".into());
+            }
+            let source = HOSTS.with(|slot| -> Res<Option<String>> {
+                let guard = slot.borrow();
+                let hosts = guard.as_ref().ok_or(OFFLINE)?;
+                let link = hosts.links.get(target).ok_or(OFFLINE)?;
+                if link.status == "connecting" {
+                    return Ok(None);
+                }
+                let row = hosts.config["hosts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|v| v["id"] == target)
+                    .ok_or(OFFLINE)?;
+                Ok(Some(row["name"].as_str().unwrap_or("").into()))
+            })?;
+            if let Some(name) = source {
+                return Ok(name);
+            }
+            events.recv().await.map_err(|_| OFFLINE)?;
+        }
+    })
+    .await
+    .map_err(|_| OFFLINE)??;
+    let mut reply = remote_pad(target, input).await?;
+    if crate::with_hub(|ws| ws.pad_target())? != target {
+        return Err("AI_PAD_CHANGED".into());
+    }
+    reply["syncHost"] = source.into();
+    Ok(reply)
 }
 
 /// The note sync target is independent of the chat destination. Only this
@@ -397,12 +514,16 @@ pub async fn scratchpad(o: &V) -> Res<V> {
         let name = o["name"].as_str().unwrap_or("Mac");
         return crate::with_hub(|ws| ws.pad_request(input, name));
     }
+    remote_pad(&host, input).await
+}
+
+async fn remote_pad(host: &str, input: &V) -> Res<V> {
     let peer = HOSTS
         .with(|slot| {
             slot.borrow()
                 .as_ref()?
                 .links
-                .get(&host)
+                .get(host)
                 .filter(|l| l.status == "connected")?
                 .client
                 .clone()
@@ -411,11 +532,24 @@ pub async fn scratchpad(o: &V) -> Res<V> {
     let book = peer.0.info["features"]["lightningtextScratchpad"]
         .as_str()
         .ok_or("AI_HOST_UNSUPPORTED")?;
-    if input["book"].is_string() && input["book"] != book {
+    // A clean reader may move to a different book. Never forward a stale
+    // write (or its contents) to the new destination.
+    let read = json!({"op":"get"});
+    let input = if input["book"] == book {
+        input
+    } else if input["op"] == "get" {
+        &read
+    } else {
         return Err("AI_PAD_CHANGED".into());
-    }
-    peer.rpc(json!({"type":"lightningtext_scratchpad_request","input":input}))
-        .await
+    };
+    let mut reply = peer
+        .rpc(json!({"type":"lightningtext_scratchpad_request","input":input}))
+        .await?;
+    reply
+        .as_object_mut()
+        .ok_or("AI_HOST_PROTOCOL")?
+        .remove("requestId");
+    Ok(reply)
 }
 
 /// Read-only aggregate projection. Never bypass destination() for workspace actions.

@@ -33,6 +33,7 @@ const scratchpad = (() => {
       s.cacheError ? t('Local backup failed','本地备份失败') :
       s.saving ? t('Syncing…','同步中…') :
       s.error.includes('UNSUPPORTED') ? t('Host needs an update','请更新此主机') :
+      s.error.includes('PAD_NOT_PRIMARY') ? t('Select the primary host','请选择主便笺所在的主机') :
       s.error.includes('PAD_CHANGED') ? t('Host changed · draft held','主机已变更 · 草稿已保留') :
       s.error ? (s.dirty ? t('Local draft · retry','本地草稿 · 重试') : t('Offline · retry','离线 · 重试')) :
       s.dirty ? t('Pending','待同步') : !s.base ? t('Connecting…','连接中…') : t('Synced','已同步')
@@ -166,10 +167,10 @@ const scratchpad = (() => {
   }
   async function settings(body) {
     const list = el('section','padTargets')
-    body.append(el('p','',t('Sync with this host independently of your chats. Switching hosts keeps notes separate.',
-      '便笺与所选主机同步，不跟随聊天主机切换。每台主机的内容互相独立。')),list,
-      el('p','note',t('Full Access devices can read and edit this note. It is never added to AI memory or sent automatically.',
-      '有完全访问权限的设备可以读写便笺。便笺不会自动发送给 AI 或写入全局记忆。')))
+    body.append(el('p','',t('Choose where this Mac and its paired Paseo clients sync notes. On the primary Mac, choose Local. On other Macs, choose that primary Mac.',
+      '本机和通过本机连接的 Paseo 客户端共用此同步目标。主设备选择「本机」，其他 Mac 选择该主设备。')),list,
+      el('p','note',t('Full Access devices paired here can read and edit the selected note and its history. Switching leaves previous notes in place. Notes stay separate from chats and AI memory.',
+      '与本机配对且有完全访问权限的设备可以读写所选便笺、查看历史。切换不会迁移旧内容。便笺独立于会话和 AI 记忆。')))
     const config = await call({op:'config'})
     function paint(items,current) {
       if (!list.isConnected) return
