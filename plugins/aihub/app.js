@@ -1237,14 +1237,34 @@ function steps(m, prior) {
   return box
 }
 const answerRole = role => role === 'assistant' || role === 'commentary'
+let messageDay, midnightTimer
+function setMessageTime(stamp, date, today) {
+  const clock = date.toTimeString().slice(0,8)
+  const prefix = date.toDateString() === today ? '' :
+    [date.getFullYear(), date.getMonth()+1, date.getDate()].map(n=>String(n).padStart(2,'0')).join('-')+' '
+  stamp.textContent = prefix+clock
+  stamp.title = date.toLocaleDateString()+' '+clock
+}
 function messageTime(sentAt) {
   const date = new Date(sentAt*1000)
-  const day = [date.getFullYear(), date.getMonth()+1, date.getDate()].map(n=>String(n).padStart(2,'0')).join('-')
-  const clock = date.toTimeString().slice(0,8)
-  const stamp = el('time','',day+' '+clock)
+  const stamp = el('time')
   stamp.dateTime = date.toISOString()
-  stamp.title = date.toLocaleDateString()+' '+clock
+  setMessageTime(stamp,date,new Date().toDateString())
   return stamp
+}
+// Use the next local midnight, including days with a daylight-saving change.
+function refreshMessageDay() {
+  clearTimeout(midnightTimer)
+  if (!visible) return
+  const now = new Date()
+  const today = now.toDateString()
+  if (today !== messageDay) {
+    messageDay = today
+    for (const stamp of $('messages').querySelectorAll('.userMeta time,.replyMeta time'))
+      setMessageTime(stamp,new Date(stamp.dateTime),today)
+  }
+  const next = new Date(now.getFullYear(),now.getMonth(),now.getDate()+1)
+  midnightTimer = setTimeout(refreshMessageDay,next-now)
 }
 function duration(elapsed) {
   if (elapsed < 1) return '<1s'
@@ -2185,6 +2205,7 @@ async function eventReceived(event) {
   if (event.type === 'visibility') {
     crew.event(event)
     visible = event.visible
+    refreshMessageDay()
     explorer.visibility()
     updateProgress()
     if (!visible) {
@@ -2316,7 +2337,8 @@ function bind() {
   }
   $('back').onclick = attempt(() => openFile(files[files.length-1],true))
   $('more').onclick = attempt(older)
-  window.addEventListener('focus',() => viewed())
+  refreshMessageDay()
+  window.addEventListener('focus',() => { refreshMessageDay(); viewed() })
   $('feed').onscroll = () => {
     $('latest').hidden = bottom() || !current
     if (current?.unread) viewed()

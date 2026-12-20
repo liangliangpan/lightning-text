@@ -1933,7 +1933,7 @@ enum AIWorkspaceTest {
             js("q('permission').querySelector('.submitAnswer').click()")
             expect("current.status==='idle' && q('permission').hidden && q('messages').textContent.includes('Answer received') && q('prompt').value==='保留草稿'", "Codex answer round trip preserves draft")
             expect("document.querySelector('[data-bucket=waiting] b').textContent==='0'","answer removes the task from waiting")
-            expect("['.userMeta time','.replyMeta time'].every(sel=>/^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$/.test(q('messages').querySelector(sel)?.textContent)) && q('messages').querySelector('.replyActions .fork ~ .replyMeta:last-child span') && duration(3675)==='1h 1m 15s'", "date, second precision and turn duration follow reply actions")
+            expect("['.userMeta time','.replyMeta time'].every(sel=>/^\\d{2}:\\d{2}:\\d{2}$/.test(q('messages').querySelector(sel)?.textContent)) && q('messages').querySelector('.replyActions .fork ~ .replyMeta:last-child span') && duration(3675)==='1h 1m 15s'", "today shows only the clock and keeps the turn duration")
             expect("messageTime(new Date(2024,1,29,0,3,5).getTime()/1000).textContent==='2024-02-29 00:03:05'", "message date uses the same local calendar as the clock")
             expect("q('messages').querySelector('.userMeta button + .retry') && !q('messages').querySelector('.assistant .retry')", "send again sits beside user copy, never under a reply")
             js("window.userHeight=q('messages').offsetHeight")
