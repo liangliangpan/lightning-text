@@ -43,13 +43,70 @@ fn item(row: &V) -> V {
         "summary" | "reasoning" | "thinking" => "reasoning",
         _ => "assistant_message",
     };
-    // A tool transcript is append-only like an assistant message. Preserve its
-    // plain-text role between AI Hub hosts, including incremental fragments.
-    let mut item = json!({"type":role,"text":row["text"],"messageId":row["seq"].to_string()});
     if row["role"] == "tool" {
-        item["aiHubRole"] = "tool".into();
+        use crate::providers::tool_trace;
+        return row
+            .get("tool")
+            .cloned()
+            .or_else(|| tool_trace::decode(row))
+            .unwrap_or_else(|| tool_trace::legacy(row));
     }
-    item
+    json!({"type":role,"text":row["text"],"messageId":row["seq"].to_string()})
+}
+
+// Official projected timelines replace a tool in its original position. Its
+// source ranges can be disjoint and seqEnd need not be monotonically increasing.
+fn project(entries: Vec<V>, limit: usize, after: bool) -> Vec<V> {
+    let mut calls = HashMap::<String, usize>::new();
+    let mut out: Vec<V> = Vec::with_capacity(entries.len());
+    for mut entry in entries {
+        if entry["item"]["type"] == "tool_call" {
+            let id = text(&entry["item"]["callId"]);
+            if let Some(&i) = calls.get(id) {
+                let prior = &mut out[i];
+                prior["item"] = entry["item"].take();
+                prior["seqEnd"] = entry["seqEnd"].take();
+                prior["collapsed"] = json!(["tool_lifecycle"]);
+                let ranges = prior["sourceSeqRanges"].as_array_mut().unwrap();
+                let next = entry["sourceSeqRanges"][0].take();
+                if let Some(last) = ranges.last_mut().filter(|v| {
+                    v["endSeq"].as_i64().unwrap_or(0) + 1 == next["startSeq"].as_i64().unwrap_or(0)
+                }) {
+                    last["endSeq"] = next["endSeq"].clone();
+                } else {
+                    ranges.push(next);
+                }
+                continue;
+            }
+            calls.insert(id.to_owned(), out.len());
+        }
+        out.push(entry);
+    }
+    // A page boundary may not cut through overlapping call lifecycles.
+    // Entries are in first-seen order; each component spans a contiguous
+    // interval, even when tools finish in reverse order.
+    if out.len() > limit {
+        let boundary = if after { limit - 1 } else { out.len() - limit };
+        let mut start = 0;
+        let mut end = 0;
+        for i in 0..out.len() {
+            let entry = &out[i];
+            if entry["seqStart"].as_i64().unwrap_or_default() > end {
+                if i > boundary {
+                    if after {
+                        out.truncate(i);
+                    }
+                    break;
+                }
+                start = i;
+            }
+            end = end.max(entry["seqEnd"].as_i64().unwrap_or_default());
+        }
+        if !after {
+            out.drain(..start);
+        }
+    }
+    out
 }
 fn permission(p: &V, provider: &V) -> V {
     if p["kind"] == "question" {
@@ -111,6 +168,7 @@ impl Projection {
         let mut item = item(m);
         let n = match self.last {
             Some((last, _, _)) if last > key => return Ok(None),
+            Some((last, _, _)) if last == key && m["role"] == "tool" => return Ok(None),
             Some((last, n, bytes)) if last == key => {
                 if bytes >= body.len() {
                     return Ok(None);
@@ -1373,8 +1431,15 @@ impl<'a> Session<'a> {
             0
         };
         let order = if after { "ASC" } else { "DESC" };
+        // Allow room for starts and finishes. The byte limit also bounds very
+        // long runs; clients join snapshots across windows by the same ID.
+        let fetch = if m["projection"] == "canonical" {
+            limit
+        } else {
+            2 * limit + 8
+        };
         let mut rows=ws.store.run_budget(&format!("SELECT seq,role,text,sentAt FROM messages WHERE sessionId=? ORDER BY seq {order} LIMIT ? OFFSET ?"),
-            params![id,limit,offset],1024*1024)?;
+            params![id,fetch,offset],1024*1024)?;
         if !after {
             rows.reverse()
         }
@@ -1384,7 +1449,28 @@ impl<'a> Session<'a> {
             total - offset - rows.len() as i64 + 1
         };
         let last = first + rows.len() as i64 - 1;
-        if last == total {
+        let entries:Vec<_>=rows.iter().enumerate().map(|(i,row)|{
+            let n=first+i as i64;
+            let from=projection.end(n-1)+1;
+            let through=projection.end(n);
+            json!({"provider":agent["provider"],"item":item(row),"timestamp":date(&row["sentAt"]),"seqStart":from,"seqEnd":through,
+                "sourceSeqRanges":[{"startSeq":from,"endSeq":through}],"collapsed":["identity"]})
+        }).collect();
+        let entries = if m["projection"] == "canonical" {
+            entries
+        } else {
+            project(entries, limit as usize, after)
+        };
+        let lo = entries
+            .first()
+            .and_then(|r| r["seqStart"].as_i64())
+            .unwrap_or(projection.end(first - 1) + 1);
+        let hi = entries
+            .iter()
+            .filter_map(|r| r["seqEnd"].as_i64())
+            .max()
+            .unwrap_or(projection.end(last));
+        if hi == end {
             if let Some(row) = rows.last() {
                 projection.last = Some((
                     row["seq"].as_i64().ok_or(DENY)?,
@@ -1393,13 +1479,6 @@ impl<'a> Session<'a> {
                 ));
             }
         }
-        let entries:Vec<_>=rows.iter().enumerate().map(|(i,row)|{
-            let n=first+i as i64;
-            let from=projection.end(n-1)+1;
-            let through=projection.end(n);
-            json!({"provider":agent["provider"],"item":item(row),"timestamp":date(&row["sentAt"]),"seqStart":from,"seqEnd":through,
-                "sourceSeqRanges":[{"startSeq":from,"endSeq":through}],"collapsed":["identity"]})
-        }).collect();
         let cursor = |n| {
             if entries.is_empty() {
                 V::Null
@@ -1413,7 +1492,7 @@ impl<'a> Session<'a> {
             "direction":if after{"after"}else if before{"before"}else{"tail"},
             "projection":if m["projection"]=="canonical"{"canonical"}else{"projected"},"epoch":self.epoch,
             "reset":stale,"staleCursor":stale,"gap":false,"window":{"minSeq":if total>0{1}else{0},"maxSeq":end,"nextSeq":end+1},
-            "startCursor":cursor(projection.end(first-1)+1),"endCursor":cursor(projection.end(last)),"hasOlder":first>1,"hasNewer":last<total,"entries":entries,"error":null}),
+            "startCursor":cursor(lo),"endCursor":cursor(hi),"hasOlder":lo>1,"hasNewer":hi<end,"entries":entries,"error":null}),
         ))
     }
 
@@ -1536,6 +1615,41 @@ impl<'a> Session<'a> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn legacy_tools_are_never_assistant_text() {
+        let row =
+            json!({"seq":7,"role":"tool","text":"#1 read\n#2 bash\n↳ #1 Output \"ok\"\n✕ #2\n"});
+        let call = item(&row);
+        assert_eq!(call["type"], "tool_call");
+        assert_eq!(call["status"], "failed");
+        assert_eq!(call["detail"]["output"], row["text"]);
+        assert_eq!(call["callId"], "legacy-7");
+        assert!(call.get("text").is_none());
+        let secret = item(&json!({"seq":9,"role":"tool","text":"password=private"}));
+        assert!(!secret.to_string().contains("private"));
+        assert_eq!(
+            item(&json!({"seq":7,"role":"assistant","text":row["text"]}))["type"],
+            "assistant_message"
+        );
+    }
+    #[test]
+    fn overlapping_sources_do_not_leave_cursor_gaps() {
+        let rows: Vec<_> = ["a", "b", "a", "b", "c"]
+            .iter()
+            .enumerate()
+            .map(|(i, id)| {
+                let seq = i + 1;
+                json!({"seqStart":seq,"seqEnd":seq,"item":{"type":"tool_call","callId":id},
+            "sourceSeqRanges":[{"startSeq":seq,"endSeq":seq}]})
+            })
+            .collect();
+        let page = project(rows.clone(), 1, true);
+        assert_eq!(page.len(), 2);
+        assert_eq!(page[0]["seqEnd"], 3);
+        assert_eq!(page[1]["seqEnd"], 4);
+        assert_eq!(project(rows.clone(), 1, false)[0]["seqStart"], 5);
+        assert_eq!(project(rows, 2, false).len(), 3);
+    }
     #[test]
     fn lightningtext_quota_entries_keep_only_quota_fields() {
         let rows = Session::quota_entries(vec![

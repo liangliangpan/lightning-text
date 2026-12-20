@@ -86,6 +86,9 @@ impl Turn {
 
 fn emit_message(id: &str, seq: i64, role: &str, text: &str, at: Option<f64>) {
     let mut event = json!({"type":"message","id":id,"message":{"seq":seq,"role":role,"text":text}});
+    if let Some(call) = crate::providers::tool_trace::decode(&event["message"]) {
+        crate::providers::tool_trace::desktop(&mut event["message"], call);
+    }
     if let Some(time) = at {
         event["message"]["sentAt"] = time.into()
     }
@@ -567,6 +570,14 @@ impl Workspace {
                         params![native, resumable, id],
                     )?;
                 }
+            }
+            "toolCall" => {
+                // Canonical snapshots are separate timeline events, including
+                // when concurrent calls finish in a different order.
+                let data = format!("{}{}", crate::providers::tool_trace::PREFIX, event["item"]);
+                turn.flush(id, &self.store)?;
+                turn.role.clear();
+                self.delta(id, "tool", &data, "")?;
             }
             "delta" => {
                 let role = event["role"].as_str().ok_or(INVALID)?;

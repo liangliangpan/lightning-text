@@ -256,7 +256,9 @@ impl Client {
             "item/mcpToolCall/progress" => {
                 let message = s(&p["message"]);
                 if !message.is_empty() {
-                    self.delta(&format!("↳ {}\n", prefix(message, 300)), "tool", "")
+                    if let Some(call) = self.trace.progress(key, message) {
+                        self.emit(json!({"type":"toolCall","item":call}));
+                    }
                 }
             }
             "item/reasoning/summaryTextDelta" => self.delta(
@@ -364,18 +366,6 @@ impl Client {
             }
             return;
         }
-        let failed = matches!(s(&item["status"]), "failed" | "declined");
-        if done {
-            if let Some(title) = self.tools.remove(key) {
-                if failed {
-                    self.delta(&format!("✕ {ty} · {}\n", prefix(&title, 120)), "tool", "")
-                }
-                if self.tools.is_empty() {
-                    self.progress("working", 0)
-                }
-                return;
-            }
-        }
         let summary = match ty {
             "commandExecution" => s(&item["command"]).into(),
             "fileChange" => arr(&item["changes"])
@@ -388,15 +378,17 @@ impl Client {
             "dynamicToolCall" => s(&item["tool"]).into(),
             _ => return,
         };
-        let title = prefix(&summary, 500).lines().collect::<Vec<_>>().join(" ");
-        if !done {
+        if let Some(call) = self.trace.codex(key, ty, &summary, item, done) {
+            self.emit(json!({"type":"toolCall","item":call}));
+        }
+        if done {
+            self.tools.remove(key);
+            if self.tools.is_empty() {
+                self.progress("working", 0)
+            }
+        } else {
             self.tools.insert(key.into(), summary);
             self.progress("tool", 0);
         }
-        self.delta(
-            &format!("{}{ty} · {title}\n", if failed { "✕ " } else { "" }),
-            "tool",
-            "",
-        );
     }
 }

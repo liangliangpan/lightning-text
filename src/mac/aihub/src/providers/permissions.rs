@@ -36,6 +36,7 @@ impl Client {
             key.clone(),
             Permission {
                 rpc: V::Null,
+                denied_tools: HashMap::new(),
                 choices: json!({}),
                 question: Some(question.clone()),
             },
@@ -81,6 +82,15 @@ impl Client {
     pub(super) fn approve(&mut self, request: &str, option: &str) -> Res<()> {
         let pending = self.permissions.get(request).ok_or(EXPIRED)?;
         let result = pending.choices.get(option).ok_or(EXPIRED)?;
+        // Some ACP harnesses never send a final notification after a denial.
+        // Close it before the assistant reply so that reply remains forkable.
+        if let Some(key) = pending.denied_tools.get(option) {
+            if self.tools.remove(key).is_some() {
+                if let Some(call) = self.trace.acp(key, "", &json!({"status":"cancelled"})) {
+                    self.emit(json!({"type":"toolCall","item":call}));
+                }
+            }
+        }
         self.reply(&pending.rpc, result.clone());
         self.permissions.remove(request);
         Ok(())
@@ -99,6 +109,7 @@ impl Client {
                 key,
                 Permission {
                     rpc: rpc.clone(),
+                    denied_tools: HashMap::new(),
                     choices: json!({}),
                     question: Some(question.clone()),
                 },
@@ -116,6 +127,7 @@ impl Client {
         }
         let mut details = vec![self.launch.cwd.clone()];
         let mut choices = json!({});
+        let mut denied_tools = HashMap::new();
         let mut options = vec![];
         if self.h != Codex {
             if s(&p["sessionId"]) != self.native {
@@ -163,6 +175,9 @@ impl Client {
                     "reject_once" | "reject_always" => Some("deny"),
                     _ => None,
                 };
+                if behavior == Some("deny") && !id.is_empty() {
+                    denied_tools.insert(key.to_string(), id.to_string());
+                }
                 if let Some(value) = behavior {
                     option["behavior"] = json!(value);
                     option["kind"] = json!(kind);
@@ -230,6 +245,7 @@ impl Client {
             Permission {
                 rpc: rpc.clone(),
                 choices,
+                denied_tools,
                 question: None,
             },
         );

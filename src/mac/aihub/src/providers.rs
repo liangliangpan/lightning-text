@@ -22,7 +22,7 @@ pub(crate) use desktop::model_key;
 mod permissions;
 mod proxy;
 mod questions;
-mod tool_trace;
+pub(crate) mod tool_trace;
 mod transport;
 use desktop::Desktop;
 pub use questions::question_response;
@@ -846,13 +846,13 @@ struct Launch {
     tracking: WeakClient,
 }
 struct Permission {
+    denied_tools: HashMap<String, String>,
     rpc: V,
     choices: V,
     question: Option<V>,
 }
 #[derive(Default)]
 struct Acp {
-    trace: tool_trace::Trace,
     controls: V,
     ids: HashMap<String, String>,
     values: HashMap<String, String>,
@@ -904,6 +904,7 @@ struct Client {
     continuing: bool,
     deferred: Option<String>,
     tools: HashMap<String, String>,
+    trace: tool_trace::Trace,
     compactions: HashMap<String, bool>,
     progress_key: String,
     output_bytes: usize,

@@ -560,6 +560,11 @@ impl Store {
             )?
             .is_empty();
         messages.reverse();
+        for row in &mut messages {
+            if let Some(call) = crate::providers::tool_trace::decode(row) {
+                crate::providers::tool_trace::desktop(row, call);
+            }
+        }
         let mut page = json!({"more":more});
         page["session"] = session;
         page["messages"] = V::Array(messages);

@@ -190,7 +190,7 @@ def fake_codex():
                 event('item/completed', item=dict(type='agentMessage',id='c',text='Checking now'))
                 event('item/started', item=dict(type='commandExecution',id='cmd',command='run check'))
                 event('item/commandExecution/outputDelta',itemId='cmd',delta='private-fixture')
-                event('item/completed', item=dict(type='commandExecution',id='cmd',status='completed'))
+                event('item/completed', item=dict(type='commandExecution',id='cmd',status='completed',aggregatedOutput='check ok',exitCode=0))
                 event('item/agentMessage/delta',itemId='a',delta='First message')
                 event('item/completed',item=dict(type='agentMessage',id='a',text='First message'))
                 event('item/agentMessage/delta',itemId='b',delta='Last')
@@ -436,7 +436,8 @@ def fake_acp(agy=False):
             check_memory_policy(params['prompt'][0]['text'], harness)
             prompt = check_prompt(params['prompt'],vision)
             if prompt=='tool-details':
-                assert 'brief public progress update' in params['prompt'][0]['text']
+                if harness in ('DeepSeek Harness','DSH Desktop'):
+                    assert 'brief public progress update' in params['prompt'][0]['text']
                 chunk('Checking files')
                 update('agent_thought_chunk',content=dict(type='text',text='private-thought'))
                 update('tool_call',toolCallId='a',title='read',rawInput=dict(file_path='demo.txt'),status='in_progress')
@@ -853,19 +854,20 @@ def check_acp(binary, root, path):
             assert client.event('done')['status']=='idle',call('history',id=job)['messages'][-1]
             assert call('history',id=job)['messages'][-1]['text']=='verified full'
             call('agentDelete',id=role)
-            if provider in ('dsh', 'dsh-desktop'):
-                client.events.clear()
-                call('send',id=auto['id'],text='tool-details')
-                assert client.event('done')['status']=='idle'
-                streamed = [e['message']['text'] for e in client.events
-                            if e['type']=='message' and e['message']['role']=='tool']
-                assert any('printf marker' in text and 'result-1' not in text for text in streamed), streamed
-                before, tools, after = call('history',id=auto['id'])['messages'][-3:]
-                assert before['text']=='Checking files' and after['text']=='File checked'
-                trace=tools['text']
-                assert 'private-thought' not in trace and '#1 read' in trace and '#2 bash' in trace
-                assert 'demo.txt' in trace and '↳ #1 Output "missing file"' in trace and '✕ #1' in trace
-                assert '↳ #2 Output "result-1\\nresult-2"' in trace and trace==streamed[-1]
+            client.events.clear()
+            call('send',id=auto['id'],text='tool-details')
+            assert client.event('done')['status']=='idle'
+            streamed = [e['message']['tool'] for e in client.events
+                        if e['type']=='message' and e['message']['role']=='tool']
+            before, *tools, after = call('history',id=auto['id'])['messages'][-6:]
+            assert before['text']=='Checking files' and after['text']=='File checked'
+            assert 'private-thought' not in str(tools) and [m['tool'] for m in tools]==streamed
+            read, shell, result, failed = streamed
+            assert read['callId']==failed['callId']!=shell['callId']==result['callId']
+            assert read['status']==shell['status']=='running' and 'output' not in shell['detail']
+            assert failed['detail']['filePath']=='demo.txt' and failed['error']=='missing file'
+            assert failed['status']=='failed' and result['status']=='completed'
+            assert result['detail']==dict(type='shell',command='printf marker',output='result-1\nresult-2')
             call('delete',id=auto['id'])
             if provider == 'antigravity':
                 retained = call('tokenUsage', range='today', harness='antigravity')
@@ -881,6 +883,7 @@ def check_acp(binary, root, path):
             page = call('history', id=sid)
             assert page['session']['used'] == 42 and page['session']['size'] == 4096
             assert page['messages'][-1]['text'] == '权限已拒绝'
+            assert page['messages'][-2]['tool']['status']=='canceled'
             boundary = page['messages'][-1]['seq']
             assert 'large' in page['provider']['models'] and page['provider']['memory'] > 0
             if provider == 'antigravity':
@@ -1674,10 +1677,14 @@ def check(binary, root):
         assert client.event('activity')['stage'] == 'tool'
         assert client.event('activity')['stage'] == 'output'
         assert client.event('done')['status'] == 'idle'
-        history = call('history', id=sid)['messages'][-6:]
+        history = call('history', id=sid)['messages'][-7:]
+        assert history[3]['tool']['callId']==history[4]['tool']['callId']
+        assert history[3]['tool']['status']=='running' and history[4]['tool']['status']=='completed'
+        assert history[4]['tool']['detail']==dict(type='shell',command='run check',output='check ok',exitCode=0)
         assert [(m['role'], m['text'].strip()) for m in history] == [
             ('summary','Reviewing modules'), ('plan','› Build'), ('commentary','Checking now'),
-            ('tool','commandExecution · run check'), ('assistant','First message'), ('assistant','Last answer')], history
+            ('tool','commandExecution · run check'), ('tool','commandExecution · run check'),
+            ('assistant','First message'), ('assistant','Last answer')], history
         assert any(e.get('message',{}).get('text') == 'Last' for e in client.events)
         assert 'private-fixture' not in str(client.events)
         call('send', id=sid, text='queued')

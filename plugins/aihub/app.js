@@ -1129,11 +1129,45 @@ function toolTrace(lines) {
   }
   return [...calls.values()]
 }
+function toolText(value) {
+  return value==null ? '' : typeof value==='string' ? value : JSON.stringify(value)
+}
+function toolFields(item, prior, id) {
+  const d = item.detail || {}, meta = item.metadata || {}
+  const {type,output,result,log,content,exitCode,...args} = d
+  if (type==='write' && content!=null) args.content = content
+  const input = meta.input ?? d.input ?? (type!=='unknown' && Object.keys(args).length ? args : null)
+  const text = toolText(meta.output ?? output ?? result ?? log ?? (type==='write' ? null : content))
+  const error = toolText(item.error)
+  return {id,name:item.name || prior?.name || 'tool',status:item.status,failed:item.status==='failed',
+    input:toolText(input) || prior?.input || '',output:text ? [text] : prior?.output || [],
+    error:error && !text.startsWith(error) ? error : '',exitCode,limited:meta.limited===true}
+}
+// Each contiguous run owns one <details>. Updates look up the original call
+// even when another tool, a text message or a page boundary intervenes.
+function toolRuns() {
+  const calls = new Map()
+  let tail
+  return m => {
+    const key = m.tool?.callId
+    if (!key) { tail = null; return null }
+    let run = calls.get(key)
+    if (!run) {
+      if (!tail) tail = {seq:m.seq,trace:[]}
+      run = {owner:tail,index:tail.trace.length}
+      calls.set(key,run)
+    }
+    const {owner,index} = run
+    owner.trace[index] = toolFields(m.tool,owner.trace[index],index+1)
+    return owner
+  }
+}
+let addTool = toolRuns()
 function traceSummary(call) {
   let hint = ''
   try {
     const args = JSON.parse(call.input)
-    hint = [args?.description,args?.command,args?.file_path,args?.path,args?.name,args?.pattern]
+    hint = [args?.description,args?.command,args?.file_path,args?.filePath,args?.path,args?.name,args?.pattern,args?.query,args?.url]
       .find(s=>typeof s==='string' && s.trim()) || ''
   } catch {}
   return call.name + (hint ? ' · '+hint.split('\n',1)[0].slice(0,160) : '')
@@ -1147,6 +1181,9 @@ function traceBody(box,calls) {
       const row = el('section')
       row.append(el('strong','',call.name),el('small','','#'+call.id))
       if (call.failed) row.append(el('small','',t('Failed','失败')))
+      if (call.status==='running') row.append(el('small','',t('Running','运行中')))
+      if (call.status==='canceled') row.append(el('small','',t('Canceled','已取消')))
+      if (Number.isInteger(call.exitCode)) row.append(el('small','',t('Exit ','退出码 ')+call.exitCode))
       const field = (label,value) => {
         const line = el('div')
         line.append(el('span','',label),el('pre','',value))
@@ -1154,6 +1191,7 @@ function traceBody(box,calls) {
       }
       if (call.input) field(t('Input','入参'),call.input)
       if (call.output.length) field(t('Result','结果'),call.output.join('\n') || t('Completed without text output','已完成，无文本输出'))
+      if (call.error) field(t('Error','错误'),call.error)
       if (call.limited) row.append(el('small','',t('Preview limit reached','已达预览上限')))
       body.append(row)
     }
@@ -1165,9 +1203,9 @@ function steps(m, prior) {
   const box = el('details'), head = el('summary')
   const lines = m.text.trim().split('\n').filter(Boolean)
   const plan = m.role === 'plan', summary = m.role === 'summary'
-  const trace = m.role==='tool' && /^(?:↳ |✕ )?#\d+\b/.test(lines[0]) ? toolTrace(lines) : null
+  const trace = m.run?.trace ?? (m.role==='tool' && /^(?:↳ |✕ )?#\d+\b/.test(lines[0]) ? toolTrace(lines) : null)
   const last = lines.at(-1) || ''
-  const failed = lines.some(s=>s.startsWith('✕'))
+  const failed = trace ? trace.some(c=>c.failed) : lines.some(s=>s.startsWith('✕'))
   const actions = trace?.length ?? lines.filter(s=>!s.startsWith('↳') && !s.startsWith('✕')).length
   let title = summary ? t('Summary','进度摘要') : plan ? t('Plan','计划') :
     actions > 1 ? t(actions+' actions',actions+' 项操作') : t('Tool','工具')
@@ -1325,21 +1363,23 @@ function merge(page, replace = false) {
   }
   const body = document.createDocumentFragment()
   const data = new Map()
-  for (const m of page.messages) {
+  addTool = toolRuns()
+  const rows = replace ? page.messages : [...page.messages,...messages.values()]
+  for (const m of rows) {
+    const run = addTool(m)
+    data.set(m.seq,{...m,run,node:null})
+  }
+  for (const m of data.values()) {
+    if (m.run && m.run.seq!==m.seq) continue
     const prev = messages.get(m.seq)
-    // Retain unchanged DOM (including expanded tools) on a page refresh.
-    const streaming = replace && page.activeSeq === m.seq && answerRole(m.role)
-    const node = prev && prev.text === m.text && !!prev.streaming === streaming ? prev.node : messageNode(m,streaming,prev?.node)
-    data.set(m.seq,{...m,node,streaming})
-    body.append(node)
+    const streaming = (replace ? page.activeSeq===m.seq : m.streaming) && answerRole(m.role)
+    const keep = !m.run && prev?.node && prev.text===m.text && !!prev.streaming===!!streaming
+    m.node = keep ? prev.node : messageNode(m,streaming,prev?.node)
+    m.streaming = streaming
+    body.append(m.node)
   }
-  if (replace) {
-    messages = data
-    $('messages').replaceChildren(body)
-  } else {
-    messages = new Map([...data,...messages])
-    $('messages').prepend(body)
-  }
+  messages = data
+  $('messages').replaceChildren(body)
   $('more').hidden = !page.more
   decorate()
   crew.schedule()
@@ -1354,7 +1394,12 @@ function scrollLatest() {
 }
 function upsert(m) {
   const follow = bottom() || m.role === 'user'
-  const prev = messages.get(m.seq)
+  const run = addTool(m)
+  const prev = messages.get(run?.seq ?? m.seq)
+  if (run) {
+    if (run.seq!==m.seq) messages.set(m.seq,{...m,run})
+    m = run.seq===m.seq ? {...m,run} : prev
+  }
   const streaming = answerRole(m.role)
   if (!prev) {
     // Render completed paragraphs as Markdown as soon as the next step starts.
@@ -1427,12 +1472,18 @@ async function exportChat() {
   if (!current) return
   const {id,title} = current
   let before, page
-  const chunks = []
+  const chunks = [], seen = new Set()
   const encoder = new TextEncoder()
   let bytes = encoder.encode('# '+title+'\n\n').length + 1
   do {
     page = await api('history',{id,before})
-    const chunk = page.messages.map(m => '## '+m.role+'\n\n'+m.text).join('\n\n')
+    const chunk = [...page.messages].reverse().flatMap(m => {
+      if (!m.tool?.callId) return ['## '+m.role+'\n\n'+m.text]
+      if (seen.has(m.tool.callId)) return []
+      seen.add(m.tool.callId)
+      const c = toolFields(m.tool)
+      return [['## tool',c.name,c.status,c.input,...c.output,c.error].filter(Boolean).join('\n\n')]
+    }).reverse().join('\n\n')
     bytes += encoder.encode(chunk).length + (chunks.length ? 2 : 0)
     if (bytes > 2097152) throw Error('REQUEST_TOO_LARGE')
     chunks.push(chunk)
@@ -1500,6 +1551,7 @@ function reset(cwd = defaultDirectory,groupId = '') {
   file = null
   attachments = []
   messages.clear()
+  addTool = toolRuns()
   $('contexts').replaceChildren()
   $('messages').replaceChildren()
   $('prompt').value = ''
@@ -2056,7 +2108,7 @@ function language() {
   renderContexts()
   if (!$('preview').hidden && $('tasksView').hidden) memoryMode ? loadMemory() : renderFile()
   for (const m of messages.values()) {
-    if ((!answerRole(m.role) && !m.node.classList.contains('steps')) || m.streaming) continue
+    if (!m.node || (!answerRole(m.role) && !m.node.classList.contains('steps')) || m.streaming) continue
     const node = messageNode(m,false,m.node)
     m.node.replaceWith(node)
     m.node = node

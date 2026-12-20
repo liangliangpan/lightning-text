@@ -289,6 +289,17 @@ try {
     assert((await client.fetchAgent(id,{timeout})).agent.id===id);
     console.log('Archive, read history, refresh, batch close, delete active and archived chats, restricted and busy guards passed');
     console.log('Approval, structured user question, steer, cancellation and archiving passed');
+    const codexTools=await client.createAgent({...config,idempotencyKey:crypto.randomUUID()});
+    await client.sendAgentMessage(codexTools.id,'live steps',{timeout});
+    await until(async()=>(await call('history',{id:codexTools.id})).messages.at(-1)?.text==='Last answer');
+    const codexPage=await client.fetchAgentTimeline(codexTools.id,{timeout,projection:'projected'});
+    const commands=codexPage.entries.filter(e=>e.item.type==='tool_call');
+    assert.equal(commands.length,1);
+    assert.deepEqual(commands[0].item.detail,{type:'shell',command:'run check',output:'check ok',exitCode:0});
+    assert(!JSON.stringify(codexPage.entries).includes('private-fixture'));
+    await done(codexTools.id);
+    await client.deleteAgent(codexTools.id);
+    console.log('Codex shell details, exit code and private stream exclusion passed');
     await call('stats', {refresh:true});
     for (const provider of ['dsh','dsh-desktop','antigravity','qoder']) {
         await until(async () => (await call('stats')).providers.find(p => p.id === provider)?.models?.includes('large'));
@@ -298,6 +309,47 @@ try {
         const chat = await client.createAgent(options);
         await client.sendAgentMessage(chat.id,'revert',{timeout});
         await until(async () => (await call('history',{id:chat.id})).messages.some(m => m.text === 'verified revert'));
+        await done(chat.id);
+        events.length=0;
+        await client.sendAgentMessage(chat.id,'tool-details',{timeout});
+        await until(async () => (await call('history',{id:chat.id})).messages.some(m=>m.text==='File checked'));
+        await until(()=>events.some(m=>m.payload?.event?.item?.text==='File checked'));
+        const live=events.filter(m=>m.type==='agent_stream' && m.payload.event.type==='timeline')
+            .map(m=>m.payload.event.item);
+        const calls=live.filter(m=>m.type==='tool_call');
+        assert.deepEqual(calls.map(c=>c.status),['running','running','completed','failed']);
+        assert.equal(calls[0].callId,calls[3].callId);
+        assert.equal(calls[1].callId,calls[2].callId);
+        assert.notEqual(calls[0].callId,calls[1].callId);
+        assert.equal(calls[2].detail.output,'result-1\nresult-2');
+        assert.equal(calls[3].error,'missing file');
+        assert(!JSON.stringify(live).includes('private-thought'));
+        assert(!live.some(i=>i.aiHubRole || i.text?.includes('↳')));
+        const projected=await client.fetchAgentTimeline(chat.id,{timeout,projection:'projected'});
+        const tools=projected.entries.filter(e=>e.item.type==='tool_call');
+        assert.deepEqual(tools.map(e=>e.item),[calls[3],calls[2]]);
+        assert(tools.every(t=>t.collapsed.includes('tool_lifecycle')));
+        assert.equal(tools[0].sourceSeqRanges.length,2);
+        const canonical=await client.fetchAgentTimeline(chat.id,{timeout,projection:'canonical'});
+        assert.deepEqual(canonical.entries.map(e=>e.item).filter(i=>i.type==='tool_call'),calls);
+        const end=await client.fetchAgentTimeline(chat.id,{timeout,limit:1});
+        assert.equal(end.entries[0].item.text,'File checked');
+        const split=await client.fetchAgentTimeline(chat.id,{timeout,direction:'before',cursor:end.startCursor,limit:1});
+        assert.deepEqual(split.entries.map(e=>e.item),tools.map(e=>e.item));
+        assert.equal(split.endCursor.seq,end.startCursor.seq-1);
+        assert.equal(split.startCursor.seq,tools[0].seqStart);
+        const prev=await client.fetchAgentTimeline(chat.id,{timeout,direction:'before',cursor:end.startCursor});
+        assert.deepEqual(prev.entries.filter(e=>e.item.type==='tool_call').map(e=>e.item),tools.map(e=>e.item));
+        assert.deepEqual((await client.fetchAgentTimeline(chat.id,{timeout,direction:'after',cursor:prev.endCursor})).entries.map(e=>e.item),end.entries.map(e=>e.item));
+        if (provider==='dsh') {
+            const reconnected=open(share.password);
+            await reconnected.connect();
+            const replay=await reconnected.fetchAgentTimeline(chat.id,{timeout,direction:'after',cursor:projected.endCursor});
+            assert(replay.reset);
+            assert.deepEqual(replay.entries.filter(e=>e.item.type==='tool_call').map(e=>e.item),[calls[3],calls[2]]);
+            await reconnected.close();
+        }
+        console.log(provider, 'concurrent tool calls, canonical/projected history, cursors and redaction passed');
         console.log(provider, 'ACP model selection and non-elevated turn passed');
     }
     await call('remoteStop');
@@ -669,6 +721,15 @@ try {
             assert.equal(created.mode,'full-access');
             assert.equal((await trusted.fetchAgent(created.id,{timeout})).agent.currentModeId,'full-access');
         }
+        const toolChat=await onServer('create',{cwd,provider:'dsh',model:'large',effort:'high'});
+        await onServer('history',{id:toolChat.id});
+        await onServer('send',{id:toolChat.id,text:'tool-details'});
+        await until(async()=>(await onServer('history',{id:toolChat.id})).messages.at(-1)?.text==='File checked');
+        const toolRows=(await onServer('history',{id:toolChat.id})).messages.filter(m=>m.role==='tool');
+        assert.deepEqual(toolRows.map(r=>r.tool.status),['failed','completed']);
+        assert.equal(toolRows[0].tool.detail.filePath,'demo.txt');
+        assert.equal(toolRows[1].tool.detail.output,'result-1\nresult-2');
+        console.log('Remote AI Hub retains tool details and original call order');
         const transfer=await onServer('create',{cwd,provider:'dsh',mode:'full-access',draft:'reviewed local transfer'});
         const draftPage=await onServer('history',{id:transfer.id});
         assert.equal(draftPage.session.draft,'reviewed local transfer');

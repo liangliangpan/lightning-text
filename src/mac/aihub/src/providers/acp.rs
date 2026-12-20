@@ -454,19 +454,17 @@ impl Client {
             "tool_call" | "tool_call_update" => {
                 let key = s(&update["toolCallId"]);
                 let label = update["title"].as_str().unwrap_or(s(&update["kind"]));
-                let ended = matches!(s(&update["status"]), "failed" | "completed" | "cancelled");
-                let detailed = self.h.is_dsh() && !key.is_empty();
-                if detailed {
-                    let lines = self.acp.trace.update(key, label, update, ended);
-                    self.delta(&lines, "tool", "");
+                let ended = matches!(
+                    s(&update["status"]),
+                    "failed" | "completed" | "cancelled" | "canceled"
+                );
+                if let Some(call) = self.trace.acp(key, label, update) {
+                    self.emit(json!({"type":"toolCall","item":call}));
                 }
                 if !label.is_empty()
                     && self.tools.get(key).and_then(|t| t.lines().next()) != Some(label)
                 {
                     self.progress("tool", 0);
-                    if !detailed {
-                        self.delta(&format!("{}\n", prefix(label, 500)), "tool", "");
-                    }
                     self.tools.insert(key.into(), label.into());
                 }
                 if let Some(input) = update.get("rawInput") {
@@ -478,9 +476,6 @@ impl Client {
                         .insert(key.into(), format!("{}\n{}", title, describe(input)));
                 }
                 if ended {
-                    if !detailed && update["status"] == "failed" {
-                        self.delta(&format!("✕ {label}\n"), "tool", "")
-                    }
                     self.tools.remove(key);
                 }
                 if self.tools.is_empty() {

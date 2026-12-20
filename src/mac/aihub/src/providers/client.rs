@@ -63,6 +63,7 @@ impl Client {
             continuing: false,
             deferred: None,
             tools: HashMap::new(),
+            trace: Default::default(),
             compactions: HashMap::new(),
             progress_key: String::new(),
             output_bytes: 0,
@@ -607,14 +608,23 @@ impl Client {
             self.emit(json!({"type":"compaction","active":false}));
         }
     }
-    fn reset_progress(&mut self) {
+    fn reset_progress(&mut self, status: &str) {
         self.end_compactions();
         self.compactions.clear();
         self.turn.clear();
         self.codex.streamed.clear();
         self.codex.commentary.clear();
         self.tools.clear();
-        self.acp.trace = Default::default();
+        let end = if self.cancelled || status == "interrupted" {
+            "canceled"
+        } else if status == "idle" {
+            "completed"
+        } else {
+            "failed"
+        };
+        for call in std::mem::take(&mut self.trace).finish(end) {
+            self.emit(json!({"type":"toolCall","item":call}));
+        }
         self.progress_key.clear();
     }
     pub(super) fn finish(&mut self, status: &str, error: Option<&str>) {
@@ -654,7 +664,7 @@ impl Client {
         }
         self.prompt = None;
         self.session = V::Null;
-        self.reset_progress();
+        self.reset_progress(status);
         self.output_bytes = 0;
         self.output_time = None;
         self.cancel_local();
@@ -859,7 +869,7 @@ impl Client {
         };
         self.continuing = false;
         self.generation += 1;
-        self.reset_progress();
+        self.reset_progress(status);
         next.guidance.push_str("\nThe user added guidance during this task. Continue in this session, respecting the latest request. Check earlier progress before repeating any operations.\n");
         if self.h == Codex {
             self.prompt = Some(next);

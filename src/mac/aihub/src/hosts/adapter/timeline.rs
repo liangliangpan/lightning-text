@@ -21,6 +21,7 @@ struct Stream {
     through: Option<u64>,
     last: u64,
     prefix: Option<(String, V)>,
+    calls: HashMap<String, u64>,
     compacting: bool,
 }
 
@@ -33,18 +34,13 @@ fn row(item: &V, seq: u64, sent: &V) -> V {
         "error" => ("error", item["message"].clone()),
         "notification" => ("summary", item["message"].clone()),
         "tool_call" => {
-            let marker = if item["status"] == "failed" {
-                "✕ "
+            let mut row = json!({"seq":seq,"role":"tool","sentAt":timestamp(sent)});
+            if item["metadata"]["aiHubTranscript"] == true && item["detail"]["output"].is_string() {
+                row["text"] = item["detail"]["output"].clone();
             } else {
-                ""
-            };
-            let detail = &item["detail"];
-            let name = text(&item["name"]);
-            let detail = ["command", "path", "description", "title"]
-                .iter()
-                .find_map(|k| detail[*k].as_str())
-                .unwrap_or_default();
-            ("tool", format!("{marker}{name} {detail}").trim().into())
+                crate::providers::tool_trace::desktop(&mut row, item.clone());
+            }
+            return row;
         }
         "todo" => {
             let lines: Vec<_> = values(&item["items"])
@@ -80,7 +76,6 @@ fn merge_key(item: &V) -> Option<String> {
     match text(&item["type"]) {
         "reasoning" => Some("reasoning".into()),
         "assistant_message" => Some(format!("message/{}", text(&item["messageId"]))),
-        "tool_call" => Some(format!("tool/{}", item["callId"].as_str()?)),
         _ => None,
     }
 }
@@ -114,12 +109,14 @@ impl Stream {
         }
         self.through = Some(seq);
         let mut m = row(item, seq, &p["timestamp"]);
+        if let Some(id) = m["tool"]["callId"].as_str() {
+            let first = *self.calls.entry(id.to_owned()).or_insert(seq);
+            m["seq"] = first.into();
+        }
         let key = merge_key(item);
         if let Some((prior, mut prev)) = self.prefix.take() {
             if key.as_ref() == Some(&prior) {
-                if item["type"] == "tool_call" {
-                    m["seq"] = prev["seq"].take();
-                } else if let V::String(mut s) = prev["text"].take() {
+                if let V::String(mut s) = prev["text"].take() {
                     if s.len() + text(&m["text"]).len() <= 512 * 1024 {
                         s.push_str(text(&m["text"]));
                         m["text"] = s.into();
@@ -128,7 +125,7 @@ impl Stream {
                 }
             }
         }
-        self.last = m["seq"].as_u64().unwrap_or(seq);
+        self.last = self.last.max(m["seq"].as_u64().unwrap_or(seq));
         if text(&m["text"]).len() <= 512 * 1024 {
             self.prefix = key.map(|k| (k, m.clone()));
         }
@@ -325,7 +322,17 @@ impl Adapter {
             stream.compacting = compacting;
             stream.epoch = text(&r["epoch"]).into();
             stream.prefix = None;
-            stream.through = entries.last().and_then(|e| e["seqEnd"].as_u64());
+            stream.through = entries.iter().filter_map(|e| e["seqEnd"].as_u64()).max();
+            stream.calls.clear();
+            if live {
+                for row in &messages {
+                    if let Some(key) = row["tool"]["callId"].as_str() {
+                        stream
+                            .calls
+                            .insert(key.into(), row["seq"].as_u64().unwrap_or_default());
+                    }
+                }
+            }
             stream.last = messages.last().and_then(|m| m["seq"].as_u64()).unwrap_or(0);
             if let (Some(entry), Some(last)) = (
                 entries
@@ -407,6 +414,7 @@ impl Adapter {
             "turn_started" => {
                 if let Some(stream) = c.timeline.streams.get_mut(id) {
                     stream.prefix = None;
+                    stream.calls.clear();
                     stream.compacting = false;
                 }
                 if let Some(row) = c.sessions.get_mut(id) {
@@ -426,6 +434,7 @@ impl Adapter {
                 };
                 let unread = c.timeline.streams.get_mut(id).map_or(0, |s| {
                     s.prefix = None;
+                    s.calls.clear();
                     s.compacting = false;
                     s.last
                 });
@@ -521,7 +530,23 @@ mod tests {
         native["detail"] = json!({"command":"printf example"});
         let next = send(4, native);
         assert_eq!(next["seq"], first["seq"]);
-        assert_eq!(next["text"], "bash printf example");
+        assert_eq!(next["text"], "bash · printf example");
+    }
+    #[test]
+    fn concurrent_remote_completions_replace_their_original_rows() {
+        let mut stream = Stream::default();
+        for (seq, key, expected) in [(1, "a", 1), (2, "b", 2), (3, "a", 1), (4, "b", 2)] {
+            let item = json!({"type":"tool_call","name":"custom","callId":key,
+                "status":if seq>2 {"completed"}else{"running"},
+                "detail":{"type":"unknown","input":{"file":"notes"},"output":seq}});
+            let frame = json!({"seq":seq,"epoch":"a","event":{"item":item}});
+            let m = stream.accept(&frame).unwrap();
+            assert_eq!(m["seq"], expected);
+            assert_eq!(m["tool"], item);
+            assert!(stream.accept(&frame).is_none());
+        }
+        assert_eq!(stream.last, 2);
+        assert_eq!(stream.through, Some(4));
     }
     #[test]
     fn compaction_uses_timeline_order_and_never_becomes_text() {

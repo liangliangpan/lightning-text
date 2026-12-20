@@ -324,8 +324,8 @@ enum AIWorkspaceTest {
                             push('plan',entries=[dict(status='in_progress',content='Check files')])
                             push('plan',entries=[dict(status='completed',content='Check files'),dict(status='in_progress',content='Verify build')])
                             push('tool_call',toolCallId='01',title='Read project files')
-                            push('tool_call_update',toolCallId='01',status='completed')
                             push('tool_call',toolCallId='02',title='Check dependencies')
+                            push('tool_call_update',toolCallId='01',status='completed',rawOutput='checked files')
                             push('tool_call_update',toolCallId='02',status='completed')
                             push('agent_message_chunk',content=dict(type='text',text='In progress [Reference](https://exam'))
                             time.sleep(.3)
@@ -1904,6 +1904,29 @@ enum AIWorkspaceTest {
                       row.querySelectorAll('pre')[1].textContent==='out '+(i+2))
                 })()
                 ""","DSH trace groups interleaved results, preserves open state and treats output as plain text")
+            expect("""
+                (() => {
+                  const add=toolRuns()
+                  const update=(i,status,output)=>add({seq:i,tool:{type:'tool_call',callId:'id-'+i,
+                    name:'bash',status,error:null,detail:{type:'shell',command:'echo '+i,output}}})
+                  const run=update(1,'running')
+                  const msg={seq:1,role:'tool',text:'bash',run}
+                  for (let i=2;i<=93;i++) if (update(i,'running')!==run) return false
+                  const first=messageNode(msg,false)
+                  if (first.querySelector('.trace section')) return false
+                  first.querySelector('details').open=true
+                  add({seq:100,role:'assistant',text:'progress'})
+                  for (let i=93;i>=1;i--) {
+                    if (update(i,i===2?'canceled':'completed','ok '+i+' <img src=x>')!==run) return false
+                  }
+                  const next=messageNode(msg,false,first)
+                  const rows=next.querySelectorAll('details[open] .trace section')
+                  return rows.length===93 && !next.querySelector('img') &&
+                    rows[1].textContent.includes('已取消') &&
+                    next.querySelector('summary').textContent.includes('93 项操作') &&
+                    Array.from(rows).every((row,i)=>row.querySelectorAll('pre')[1].textContent==='ok '+(i+1)+' <img src=x>')
+                })()
+                ""","structured calls retain order, text safety, cancellation and expansion across interleaved updates")
             screenshot("-stream")
             js("document.getElementById('toggleMonitor').click()")
             check(wait { UserDefaults.standard.bool(forKey: "aihub.usageCollapsed") }, "persist collapsed quota layout")
