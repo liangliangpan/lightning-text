@@ -1238,8 +1238,9 @@ function steps(m, prior) {
 const answerRole = role => role === 'assistant' || role === 'commentary'
 function messageTime(sentAt) {
   const date = new Date(sentAt*1000)
+  const day = [date.getFullYear(), date.getMonth()+1, date.getDate()].map(n=>String(n).padStart(2,'0')).join('-')
   const clock = date.toTimeString().slice(0,8)
-  const stamp = el('time','',clock)
+  const stamp = el('time','',day+' '+clock)
   stamp.dateTime = date.toISOString()
   stamp.title = date.toLocaleDateString()+' '+clock
   return stamp

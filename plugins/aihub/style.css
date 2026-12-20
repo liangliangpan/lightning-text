@@ -201,7 +201,7 @@ article.user {margin-left:auto;width:fit-content;max-width:88%}
 .userMeta svg {width:14px;height:14px}
 article.user:is(:hover,:focus-within) .userMeta {opacity:1;pointer-events:auto}
 article.user+article {margin-top:5px}
-.replyMeta span {white-space:nowrap}
+.userMeta time,.replyMeta time,.replyMeta span {white-space:nowrap}
 .replyMeta span::before {content:"·";margin-right:6px}
 .tools .replyMeta {margin-left:6px}
 article.tool,article.system {font-size:.9rem;color:var(--sub)}
