@@ -644,7 +644,17 @@ try {
         assert.equal(remoteCodex.quotas?.[0]?.label,'5h');
         assert.equal(remoteCodex.quotas?.[0]?.remaining,80);
         assert.equal(typeof remoteCodex.quotaAt,'number');
-        console.log('LightningText remote provider quota RPC passed');
+        // Exercise beyond the manual 2s debounce, inside the automatic 60s TTL.
+        await onServer('stats',{refresh:true,automatic:true});
+        await delay(2750);
+        const catalog = () => readFileSync(join(root,'catalog'),'utf8');
+        const beforeRefresh = catalog();
+        await onServer('stats',{refresh:true,automatic:true});
+        await delay(600);
+        assert.equal(catalog(),beforeRefresh,'host switching must not restart provider CLIs');
+        await onServer('stats',{refresh:true});
+        await until(()=>catalog().length > beforeRefresh.length);
+        console.log('LightningText remote provider quota RPC and refresh throttling passed');
         assert(remote.sessions.some(s=>s.id===blocked.id));
         const sharedTeam = await call('create',{cwd,provider:'codex',agents:[],temporary:[{provider:'dsh',model:'large'}]});
         const sharedSnapshot = (await trusted.fetchAgent(sharedTeam.id,{timeout})).agent;

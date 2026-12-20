@@ -3,6 +3,7 @@ mod hosts;
 mod ipc;
 mod paseo;
 mod providers;
+mod resident;
 mod team;
 mod workspace;
 
@@ -35,7 +36,7 @@ fn subscribe() -> broadcast::Receiver<Rc<V>> {
     EVENTS.with(|tx| tx.subscribe())
 }
 fn wake() {
-    IDLE.with(|n| n.notify_one())
+    IDLE.with(|n| n.notify_waiters())
 }
 fn with_hub<T>(f: impl FnOnce(&mut Workspace) -> Res<T>) -> Res<T> {
     HUB.with(|hub| {
@@ -163,6 +164,9 @@ async fn run(root: &str, shared: bool) -> std::io::Result<()> {
     let hub = Workspace::new(root).ok();
     HUB.with(|cell| cell.replace(hub));
     let _ = with_hub(|ws| {
+        if shared {
+            resident::begin(root);
+        }
         paseo::resume(ws);
         Ok(ws.sync_power())
     });
@@ -173,7 +177,16 @@ async fn run(root: &str, shared: bool) -> std::io::Result<()> {
             ipc::editor(tokio::io::stdin(), tokio::io::stdout(), false).await;
         }
     };
-    tokio::select! { _=term.recv()=>{}, _=service=>{}, _=workspace::schedules::drive()=>{} }
+    let shutdown = async {
+        term.recv().await;
+        // A tool installing a new build can request a restart from inside
+        // its own turn. Drain that turn first. A second TERM still forces exit.
+        let idle = IDLE.with(Clone::clone);
+        while shared && with_hub(|ws| Ok(ws.busy())).unwrap_or(false) {
+            tokio::select! { _ = term.recv() => break, _ = idle.notified() => {} }
+        }
+    };
+    tokio::select! { _=shutdown=>{}, _=service=>resident::end(), _=workspace::schedules::drive()=>{} }
     hosts::close();
     paseo::stop();
     if let Some(mut workspace) = HUB.with(|cell| cell.take()) {
@@ -190,6 +203,13 @@ fn main() {
         || args.get(1).is_some_and(|s| !s.starts_with('/'))
     {
         team::cli(args.into_iter().skip(1).collect());
+    }
+    if args.len() == 3 && args[2] == "--watch-resident" {
+        std::process::exit(if resident::recover(&args[1]).is_ok() {
+            0
+        } else {
+            1
+        });
     }
     let shared = args.len() == 3 && args[2] == "--serve";
     if !shared && args.len() != 2 {

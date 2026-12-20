@@ -18,6 +18,7 @@ mod acp;
 mod client;
 mod codex;
 mod desktop;
+pub(crate) use desktop::model_key;
 mod permissions;
 mod proxy;
 mod questions;
@@ -561,18 +562,23 @@ impl Providers {
     }
     fn query(&self, h: Harness) -> Res<()> {
         use tokio::io::AsyncReadExt;
-        let mut child = h
-            .entry()
-            .ok_or(UNAVAILABLE)?
-            .account(h, false)?
-            .spawn()
-            .map_err(|_| UNAVAILABLE)?;
-        let mut stdout = child.stdout.take().ok_or(UNAVAILABLE)?.take(256 * 1024 + 1);
+        let mut cmd = h.entry().ok_or(UNAVAILABLE)?.account(h, false)?;
         let owner = Rc::downgrade(&self.0);
         let task = spawn_local(async move {
             let mut data = Vec::new();
-            let result = timeout(Duration::from_secs(15), stdout.read_to_end(&mut data)).await;
-            let _ = child.kill().await;
+            let result = timeout(Duration::from_secs(15), async {
+                proxy::apply(&mut cmd, h).await;
+                let mut child = cmd.spawn()?;
+                let mut stdout = child
+                    .stdout
+                    .take()
+                    .ok_or(std::io::ErrorKind::BrokenPipe)?
+                    .take(256 * 1024 + 1);
+                let result = stdout.read_to_end(&mut data).await;
+                let _ = child.kill().await;
+                result
+            })
+            .await;
             let Some(inner) = owner.upgrade() else { return };
             let this = Providers(inner);
             let response = match result {

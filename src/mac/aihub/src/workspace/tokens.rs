@@ -93,11 +93,28 @@ impl Workspace {
             None => (String::new(), String::new()),
         };
         let event_model = event["model"].as_str().unwrap_or("");
-        let model = if event_model.is_empty() {
-            session_model
+        let mut model = if event_model.is_empty() {
+            session_model.clone()
         } else {
             event_model.to_owned()
         };
+        if matches!(harness, "dsh" | "dsh-desktop") {
+            // Assistant messages and compaction summaries use different shapes.
+            // Preserve a reported provider even when the selected route differs.
+            if let Some(pair) = crate::providers::model_key(&model) {
+                model = json!(pair).to_string();
+            } else if !model.is_empty() {
+                let reported = event["provider"].as_str().filter(|p| !p.is_empty());
+                let route = crate::providers::model_key(&session_model);
+                let matched = route.as_ref().filter(|[_, id]| id == &model);
+                if let Some(provider) = reported.or_else(|| matched.map(|p| p[0].as_str())) {
+                    let key = json!([provider, model]).to_string();
+                    if key.chars().count() <= 256 {
+                        model = key;
+                    }
+                }
+            }
+        }
         let turn = event["turn"].as_str().unwrap_or("");
         self.store.run(
             "INSERT INTO token_usage(at,harness,model,session_id,title,turn,input,cached,output) VALUES(?,?,?,?,?,?,?,?,?)",

@@ -16,8 +16,16 @@ It does not bundle a Rust toolchain, Node, Paseo or any model CLI.
   same per-profile Unix socket. CLI operations also require a per-turn grant.
 - One Tokio event loop owns the workspace and SQLite. Sessions and memory use
   the existing AI Hub directory. The CLI of each provider owns its native thread.
-  On restart unfinished turns become interrupted. Killing the helper stops
-  active work.
+  The shared helper defers the first SIGTERM while a task or sign-in is
+  active so an update from within a turn can finish. A second SIGTERM or a
+  forced exit can interrupt work. Recovery never replays a prompt.
+- While either background marker exists, a small `--watch-resident` process
+  waits for EOF on a private pipe. It does no polling and holds no profile
+  lock, listener or SQLite connection. After an exit it checks the profile
+  identity and markers again, then runs the installed helper through the
+  usual exclusive startup path. A concurrently started editor can win the
+  lock instead. Clearing both markers disarms the watcher. This is scoped to
+  the running login session and does not install a login item.
 - The phone connection is opt-in. It makes outbound WebSocket connections to the
   Paseo v2 relay, requires protected Noise NK records and asks for a separate
   password inside the encrypted channel. The relay endpoint can be overridden
@@ -99,7 +107,7 @@ ACP follows [session config options](https://agentclientprotocol.com/protocol/v1
 
 Standalone settings are validated at save and resume. For both DSH providers, combine model metadata and [compaction](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/compaction/compaction-basic/README.md) into a private, temporary `--patch` file. Preserve the shared catalog when the API-key adapter receives a chat-specific model array. The account adapter supports modelOverrides. Only Desktop models imported by the helper can be rewritten in custom routes. With an explicit window, bound output and headroom together to preserve the requested input share or at least half the window when no ratio is specified. [Qoder](https://docs.qoder.com/zh/cli/model) receives `--context-window`. [Antigravity](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.32) receives `AGY_CLI_AUTO_COMPACT_OVERRIDE`. Keep these process settings out of ACP set_config_option requests, probes and account commands.
 
-The `dsh-desktop` provider launches the installed Dataelem app's own CLI with its private Electron profile. A separate cache reads the same profile for model discovery. Desktop 0.15 can reply to ACP initialization before registering its custom providers. AI Hub briefly defers the first session request for that connection. The packaged Electron CLI also omits compaction notifications, so the per-process overlay loads `dsh-events.cjs` for active chats. It forwards only the session ID, compaction ID and phase. It never changes the installed DSH bundles or profile.
+The `dsh-desktop` provider launches the installed Dataelem app's own CLI with its private Electron profile. A separate cache reads the same profile for model discovery. Desktop 0.15 can reply to ACP initialization before registering its custom providers. AI Hub briefly defers the first session request for that connection. The packaged Electron CLI also omits compaction notifications, so the per-process overlay loads `dsh-events.cjs` for active chats. For compaction it forwards the session ID, compaction ID and phase. For token statistics it forwards numeric counters and turn, provider and model identifiers. The ledger keeps provider-qualified model keys for both assistant and compaction events. It never changes the installed DSH bundles or profile.
 
 Compaction status is transient. The [Codex app-server](https://developers.openai.com/codex/app-server/) reports the contextCompaction item lifecycle. ACP can send compaction_update and compaction_summary_chunk when the client advertises session.compaction. AI Hub tracks active IDs per turn, omits internal summaries and forwards Paseo loading/completed status without consuming a message cursor. History requests include live state so an editor can reattach.
 

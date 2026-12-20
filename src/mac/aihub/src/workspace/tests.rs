@@ -978,3 +978,59 @@ fn token_usage_records_antigravity_and_keeps_only_qoder_unsupported() {
     assert_eq!(after["conversations"][0]["id"], "g");
     assert_eq!(after["conversations"][0]["title"], "Antigravity chat");
 }
+
+#[test]
+fn dsh_model_routes_repair_legacy_summaries_and_keep_time_index() {
+    let root = Profile::new();
+    let ws = Workspace::new(root.path()).unwrap();
+    let insert = |id: &str, name: &str| {
+        ws.store.run("INSERT INTO token_usage(at,harness,model,session_id,turn,input,cached,output) VALUES(1,'dsh',?,?,'1',1,0,1)", [name,id]).unwrap();
+    };
+    let route = r#"["bailian","1214"]"#;
+    for id in ["gone", "ambiguous"] {
+        insert(id, route);
+        insert(id, "1214");
+    }
+    insert("ambiguous", r#"["official","1214"]"#);
+    insert("other", "1214");
+    insert("other", "[invalid");
+    ws.store.run("PRAGMA user_version=0", []).unwrap();
+    drop(ws);
+    let ws = Workspace::new(root.path()).unwrap();
+    let rows = ws
+        .store
+        .run("SELECT model FROM token_usage ORDER BY id", [])
+        .unwrap();
+    assert_eq!(rows[1]["model"], route);
+    assert_eq!(rows[3]["model"], "1214");
+    assert_eq!(rows[5]["model"], "1214");
+    insert_session(&ws, &root);
+    ws.store
+        .run("UPDATE sessions SET model=? WHERE id='a'", [route])
+        .unwrap();
+    for harness in ["dsh", "dsh-desktop"] {
+        for (model, provider, want) in [
+            ("", "", route),
+            ("1214", "", route),
+            ("1214", "official", r#"["official","1214"]"#),
+            ("different", "", "different"),
+        ] {
+            ws.record_usage(
+                "a",
+                &json!({"harness":harness,"model":model,"provider":provider,"input":11}),
+            )
+            .unwrap();
+            assert_eq!(
+                ws.store
+                    .run("SELECT model FROM token_usage ORDER BY id DESC LIMIT 1", [])
+                    .unwrap()[0]["model"],
+                want
+            );
+        }
+    }
+    let plan = ws.store.run("EXPLAIN QUERY PLAN SELECT t.harness,t.model,SUM(t.input) FROM token_usage t WHERE t.at>=? AND t.at<? AND t.harness IN ('codex','dsh','dsh-desktop','antigravity') GROUP BY t.harness,t.model",[10,20]).unwrap();
+    assert!(plan.iter().any(|r| r["detail"]
+        .as_str()
+        .unwrap()
+        .contains("SEARCH t USING INDEX token_usage_at")));
+}

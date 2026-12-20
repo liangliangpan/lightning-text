@@ -10,6 +10,17 @@ const tokenStats = (() => {
   const EN_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
   const EN_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
+  function modelLabel({harness, model}) {
+    if ((harness === 'dsh' || harness === 'dsh-desktop') && model?.startsWith('[')) {
+      try {
+        const pair = JSON.parse(model)
+        if (Array.isArray(pair) && pair.length === 2 && pair.every(s=>typeof s === 'string' && s))
+          return pair.join(' · ')
+      } catch {}
+    }
+    return model
+  }
+
   const state = {
     open: false,
     range: '7d',
@@ -612,7 +623,7 @@ const tokenStats = (() => {
         }
         const main = el('span', 'tsDetailMain')
         const title = row.title || l('Untitled conversation', '未命名对话')
-        const model = row.model || '—'
+        const model = modelLabel(row) || '—'
         main.append(el('span', 'tsDetailTitle', title))
         const meta = el('span', 'tsDetailMeta')
         meta.append(harnessIcon(row.harness), el('span', '', `${harnessName(row.harness)} · ${model} · ${turnsText(num(row.turns))}`))
@@ -646,7 +657,7 @@ const tokenStats = (() => {
     for (const row of rows) {
       const item = el('section', 'tsDetailRow tsModelRow tsStatic')
       const main = el('span', 'tsDetailMain')
-      const model = row.model || '—'
+      const model = modelLabel(row) || '—'
       main.append(el('span', 'tsDetailTitle', model))
       const meta = el('span', 'tsDetailMeta')
       meta.append(harnessIcon(row.harness), el('span', '', `${harnessName(row.harness)} · ${conversationsText(num(row.sessions))} · ${turnsText(num(row.turns))}`))
@@ -874,7 +885,7 @@ const tokenStats = (() => {
       ...(Array.isArray(data.conversations) ? data.conversations : []).map(row => [
         row.title || l('Untitled conversation', '未命名对话'),
         harnessName(row.harness),
-        row.model || '',
+        modelLabel(row) || '',
         num(row.total),
         num(row.input),
         num(row.output),
@@ -884,7 +895,7 @@ const tokenStats = (() => {
       [],
       [l('Models', '模型'), 'Harness', l('Total tokens', '总 Token'), l('Input', '输入'), l('Output', '输出'), l('Cached', '缓存命中'), l('Turns', '对话轮次'), l('Conversations', '对话')],
       ...(Array.isArray(data.models) ? data.models : []).map(row => [
-        row.model || '',
+        modelLabel(row) || '',
         harnessName(row.harness),
         num(row.total),
         num(row.input),

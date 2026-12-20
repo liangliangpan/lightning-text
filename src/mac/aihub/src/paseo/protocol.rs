@@ -736,6 +736,9 @@ impl<'a> Session<'a> {
             }
             "lightningtext_provider_quotas_request" => {
                 self.quota_client = true;
+                if m["automatic"] == true {
+                    ws.providers.refresh(true);
+                }
                 let providers = Self::provider_quotas(ws);
                 self.last_quotas = providers.clone();
                 message(

@@ -254,7 +254,6 @@ impl Entry {
     }
     pub(super) fn account(&self, h: Harness, login: bool) -> Res<Command> {
         let mut cmd = self.command(if login { home() } else { Path::new("/") }, false)?;
-        proxy::apply(&mut cmd, h);
         cmd.args(&self.args[..self.args.len() - 1]);
         if login {
             cmd.arg("login").stdout(Stdio::null());
@@ -270,7 +269,6 @@ impl Entry {
 pub(super) struct Transport {
     tx: Option<mpsc::Sender<Vec<u8>>>,
     stop: Option<oneshot::Sender<bool>>,
-    pid: i32,
     sample: Cell<Option<(Instant, u64)>>,
     pub(super) overlay: Option<desktop::Overlay>,
     client: WeakClient,
@@ -291,7 +289,6 @@ impl Transport {
             Path::new(&launch.cwd),
             session["childAccess"] == "read-only",
         )?;
-        proxy::apply(&mut cmd, h);
         cmd.args(&entry.args);
         let cfg = &launch.overrides;
         if h == Qoder {
@@ -357,14 +354,47 @@ impl Transport {
         if let Some(grant) = &launch.grant {
             cmd.env("AIHUB_GRANT", grant);
         }
+        let (tx, rx) = mpsc::channel::<Vec<u8>>(64);
+        let (stop, mut end) = oneshot::channel::<bool>();
+        let tracking = launch.tracking.clone();
+        if h == Agy {
+            // Buffer initialization in the existing bounded queue. Cancellation
+            // during PAC lookup must not start a late CLI or create a session.
+            spawn_local(async move {
+                tokio::select! {
+                    biased;
+                    _ = &mut end => return,
+                    _ = proxy::apply(&mut cmd, h) => {}
+                }
+                if Self::connect(cmd, &tracking, rx, end).is_err() {
+                    tracking.abort(UNAVAILABLE);
+                }
+            });
+        } else {
+            Self::connect(cmd, &tracking, rx, end)?;
+        }
+        let io = Self {
+            tx: Some(tx),
+            stop: Some(stop),
+            sample: Cell::new(None),
+            overlay,
+            client: launch.tracking.clone(),
+        };
+        io.sample();
+        Ok(io)
+    }
+    fn connect(
+        mut cmd: Command,
+        tracking: &WeakClient,
+        mut rx: mpsc::Receiver<Vec<u8>>,
+        end: oneshot::Receiver<bool>,
+    ) -> Res<()> {
         let mut child = cmd.stdin(Stdio::piped()).spawn().map_err(|_| UNAVAILABLE)?;
         let pid = child.id().ok_or(UNAVAILABLE)? as i32;
-        launch.tracking.pid.set(pid);
+        tracking.pid.set(pid);
         let mut output = child.stdout.take().ok_or(UNAVAILABLE)?;
         let mut input = child.stdin.take().ok_or(UNAVAILABLE)?;
-        let (tx, mut rx) = mpsc::channel::<Vec<u8>>(64);
-        let (stop, end) = oneshot::channel::<bool>();
-        let handle = launch.tracking.clone();
+        let handle = tracking.clone();
         let writer = spawn_local(async move {
             while let Some(data) = rx.recv().await {
                 if input.write_all(&data).await.is_err() {
@@ -373,7 +403,7 @@ impl Transport {
                 }
             }
         });
-        let handle = launch.tracking.clone();
+        let handle = tracking.clone();
         let mut reader = spawn_local(async move {
             let mut line = vec![];
             let mut bytes = [0; 32768];
@@ -411,7 +441,7 @@ impl Transport {
             }
             handle.abort("CLI disconnected. Check its installation and sign in from Terminal.");
         });
-        let handle = launch.tracking.clone();
+        let handle = tracking.clone();
         spawn_local(async move {
             tokio::select! {
                 _ = child.wait() => {}
@@ -436,16 +466,7 @@ impl Transport {
                 handle.abort("CLI exited without closing its output.");
             }
         });
-        let io = Self {
-            tx: Some(tx),
-            stop: Some(stop),
-            pid,
-            sample: Cell::new(None),
-            overlay,
-            client: launch.tracking.clone(),
-        };
-        io.sample();
-        Ok(io)
+        Ok(())
     }
     pub(super) fn write(&self, msg: V) {
         let Some(tx) = &self.tx else { return };
@@ -476,7 +497,7 @@ impl Transport {
         let size = std::mem::size_of_val(&task) as i32;
         if unsafe {
             libc::proc_pidinfo(
-                self.pid,
+                self.client.pid.get(),
                 libc::PROC_PIDTASKINFO,
                 0,
                 &mut task as *mut _ as *mut _,

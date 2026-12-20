@@ -2022,6 +2022,17 @@ enum AIWorkspaceTest {
             RunLoop.main.run(until: Date().addingTimeInterval(0.7))
             guard serverPID > 0, serverPID == persistent, kill(serverPID, SIGTERM) == 0,
                   wait({ kill(serverPID, 0) != 0 }) else { print("AI FAIL isolated Paseo process did not survive or exit"); return 1 }
+            // No editor requests here. Prove that a detached service regains
+            // ownership on its own before the startup hint can launch one.
+            let hubPath = paths.plugins.deletingLastPathComponent().appendingPathComponent("aihub")
+            let fd = open(hubPath.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+            check(fd >= 0 && wait {
+                guard let endpoint = try? HubSocket(root: fd),
+                      let client = try? endpoint.client() else { return false }
+                try? client.close()
+                return true
+            }, "detached Paseo listener recovers without a foreground process")
+            if fd >= 0 { close(fd) }
             AIWorkspace.resumeIfRequested()
             var resumedPID: pid_t = 0
             check(wait {
@@ -2032,6 +2043,12 @@ enum AIWorkspaceTest {
             controller.newPlugin(ai)
             expect("$('newSession') && !$('newSession').disabled && !$('remoteIndicator').hidden && document.querySelector('#sessions .row')", "restore phone sharing before opening settings")
             check(resumedPID > 0 && AIWorkspace.shared.pidForTest == resumedPID, "reattach to automatically started server")
+            js("$('prompt').value='Unsaved after interruption';editedDraft()")
+            check(resumedPID > 0 && kill(resumedPID, SIGKILL) == 0, "simulate resident service crash")
+            check(wait { AIWorkspace.shared.pidForTest > 0 && AIWorkspace.shared.pidForTest != resumedPID },
+                  "editor reconnects after abrupt resident exit")
+            expect("hostOnline && $('startupError').hidden && $('prompt').value==='Unsaved after interruption' && !$('remoteIndicator').hidden", "restore page and draft without replay")
+            js("$('prompt').value='';editedDraft()")
             js("$('hubSettings').click();$('manageService').click()")
             expect("$('stopPaseo')?.disabled===false && !$('keepAlive').checked","restarted Paseo does not enable keep-alive")
             js("$('stopPaseo').click()")
@@ -2043,6 +2060,9 @@ enum AIWorkspaceTest {
             let finalManager = AIWorkspace.shared.pidForTest
             guard finishing > 0, finalManager > 0 else { print("AI FAIL missing background CLI"); return 1 }
             controller.closeTab()
+            check(kill(finalManager, SIGTERM) == 0, "request a restart during a live turn")
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            check(kill(finalManager, 0) == 0 && kill(finishing, 0) == 0, "defer shutdown until the turn completes")
             try Data().write(to: home.appendingPathComponent("hold-unseen"))
             check(wait { kill(finalManager, 0) != 0 && kill(finishing, 0) != 0 }, "last background task releases helper")
             controller.newPlugin(ai)

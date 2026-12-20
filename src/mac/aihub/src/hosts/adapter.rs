@@ -308,13 +308,13 @@ impl Adapter {
         self.cache.borrow_mut().providers = providers(&reply["entries"]);
         Ok(())
     }
-    async fn load_quotas(&self) -> Res<()> {
+    async fn load_quotas(&self, automatic: bool) -> Res<()> {
         if self.features["lightningtextProviderQuotas"] != true {
             return Ok(());
         }
         let reply = self
             .client
-            .rpc(json!({"type":"lightningtext_provider_quotas_request"}))
+            .rpc(json!({"type":"lightningtext_provider_quotas_request","automatic":automatic}))
             .await?;
         self.cache.borrow_mut().set_quotas(&reply["providers"]);
         Ok(())
@@ -348,7 +348,7 @@ impl Adapter {
         )?;
         // Quota data is an optional LightningText extension: old Paseo hosts
         // simply do not advertise it and the UI keeps showing "—".
-        let _ = self.load_quotas().await;
+        let _ = self.load_quotas(false).await;
         self.cache.borrow_mut().ready = true;
         Ok(())
     }
@@ -368,15 +368,16 @@ impl Adapter {
             }
             "stats" => {
                 self.load().await?;
-                if o["refresh"] == true {
+                // Only explicit user refresh may invalidate the remote catalog.
+                // Old hosts ignore this optional flag or lack the quota RPC.
+                let automatic = o["refresh"] == true && o["automatic"] == true;
+                if o["refresh"] == true && !automatic {
                     self.client
                         .rpc(json!({"type":"refresh_providers_snapshot_request"}))
                         .await?;
-                    if o["automatic"] != true {
-                        self.load_providers().await?;
-                    }
+                    self.load_providers().await?;
                 }
-                let _ = self.load_quotas().await;
+                let _ = self.load_quotas(automatic).await;
                 Ok(json!({"providers":self.cache.borrow().with_quotas()}))
             }
             "taskList" => Ok(json!({"tasks":[],"team":"","temporary":[]})),
@@ -732,7 +733,10 @@ mod tests {
             );
         }
         let request = async {
-            let stats = adapter.request("stats", json!({})).await.unwrap();
+            let stats = adapter
+                .request("stats", json!({"refresh":true,"automatic":true}))
+                .await
+                .unwrap();
             assert_eq!(stats["providers"][0]["quotas"][0]["label"], "5h");
             assert_eq!(stats["providers"][0]["quotas"][0]["remaining"], 80);
             assert_eq!(stats["providers"][0]["quotaAt"], 1.5);
@@ -740,6 +744,7 @@ mod tests {
         let server = async {
             let q = wire.recv().await.unwrap();
             assert_eq!(q["type"], "lightningtext_provider_quotas_request");
+            assert_eq!(q["automatic"], true);
             client.receive(
                 &adapter,
                 json!({"type":"lightningtext_provider_quotas_response","payload":{
@@ -770,6 +775,10 @@ mod tests {
         }
         let stats = adapter.request("stats", json!({})).await.unwrap();
         assert!(stats["providers"][0].get("quotas").is_none());
+        adapter
+            .request("stats", json!({"refresh":true,"automatic":true}))
+            .await
+            .unwrap();
         assert!(wire.try_recv().is_err());
     }
 

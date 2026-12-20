@@ -32,8 +32,9 @@ module.exports = function (ctx) {
       step: Number.isFinite(step) && step >= 0 ? Math.floor(step) : 0,
       usage: totals
     }
-    const provider = label(data.provider, 128)
-    const model = label(data.model, 256)
+    const source = data.message?.source
+    const provider = label(data.provider || source?.provider, 128)
+    const model = label(data.model || source?.model, 256)
     if (provider) params.provider = provider
     if (model) params.model = model
     process.stdout.write(JSON.stringify({

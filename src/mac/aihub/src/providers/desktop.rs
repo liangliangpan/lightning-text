@@ -257,7 +257,7 @@ impl Desktop {
     }
 }
 
-fn model_key(model: &str) -> Option<[String; 2]> {
+pub(crate) fn model_key(model: &str) -> Option<[String; 2]> {
     let key: [String; 2] = serde_json::from_str(model).ok()?;
     key.iter()
         .all(|s| !s.is_empty() && !s.chars().any(char::is_control))

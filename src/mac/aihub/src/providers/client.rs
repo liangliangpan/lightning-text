@@ -550,8 +550,9 @@ impl Client {
             token_text(&turn, 128)
         };
         let model = token_text(p["model"].as_str().unwrap_or(""), 256);
+        let provider = token_text(s(&p["provider"]), 128);
         let mut event = json!({
-            "type":"tokens","harness":self.h.id(),"turn":turn,
+            "type":"tokens","harness":self.h.id(),"turn":turn,"provider":provider,
             "input":input,"cached":cached,"output":output
         });
         if !model.is_empty() {

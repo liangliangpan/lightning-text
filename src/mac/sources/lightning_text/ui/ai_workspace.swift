@@ -137,12 +137,17 @@ final class AIWorkspace {
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.service === connection else { return }
-                let ids = self.running
-                self.stop()
-                for id in ids { self.broadcast(["type": "done", "id": id, "status": "interrupted"]) }
-                self.broadcast(["type": "serviceClosed"])
+                self.serviceLost(connection)
             }
         }
+    }
+
+    private func serviceLost(_ connection: AIConnection) {
+        guard service === connection else { return }
+        let ids = running
+        stop()
+        for id in ids { broadcast(["type": "done", "id": id, "status": "interrupted"]) }
+        broadcast(["type": "serviceClosed"])
     }
 
     private func request(_ action: String, _ options: Object, completion: @escaping (Object?, String?) -> Void) {
@@ -165,7 +170,7 @@ final class AIWorkspace {
                 }
                 try stream.write(contentsOf: data + [10])
             } catch {
-                DispatchQueue.main.async { if self.service === connection { self.stop() } }
+                DispatchQueue.main.async { self.serviceLost(connection) }
             }
         }
     }

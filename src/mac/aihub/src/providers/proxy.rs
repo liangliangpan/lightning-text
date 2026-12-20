@@ -3,8 +3,7 @@
 use super::{Harness, Agy};
 use std::{
     ffi::{c_char, c_void, CStr, CString},
-    process::Command as StdCommand,
-    sync::{Mutex, OnceLock},
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 
@@ -82,10 +81,16 @@ struct ProxyEnv {
     all: Option<String>,
 }
 
+#[derive(Debug, PartialEq)]
+enum Route {
+    Direct,
+    Proxy(String),
+}
+
 #[derive(Default)]
 struct Resolved {
     done: bool,
-    proxy: Option<String>,
+    proxy: Option<Route>,
 }
 
 fn alloc_string(value: &str) -> Option<CFStringRef> {
@@ -146,7 +151,7 @@ unsafe fn dictionary_number(dictionary: CFDictionaryRef, name: &str) -> Option<i
 }
 // PAC results are a list of proxy dictionaries, best first. Only SOCKS and
 // HTTP proxies have a form the environment variables can carry.
-unsafe fn first_proxy(proxies: CFArrayRef) -> Option<String> {
+unsafe fn first_proxy(proxies: CFArrayRef) -> Option<Route> {
     for index in 0..CFArrayGetCount(proxies) {
         let dictionary = CFArrayGetValueAtIndex(proxies, index);
         if dictionary.is_null() {
@@ -154,6 +159,7 @@ unsafe fn first_proxy(proxies: CFArrayRef) -> Option<String> {
         }
         let kind = dictionary_string(dictionary, "kCFProxyTypeKey")?;
         let scheme = match kind.as_str() {
+            "kCFProxyTypeNone" => return Some(Route::Direct),
             "kCFProxyTypeSOCKS" => "socks5",
             "kCFProxyTypeHTTP" | "kCFProxyTypeHTTPS" => "http",
             _ => continue,
@@ -168,7 +174,7 @@ unsafe fn first_proxy(proxies: CFArrayRef) -> Option<String> {
         } else {
             host
         };
-        return Some(format!("{scheme}://{host}:{port}"));
+        return Some(Route::Proxy(format!("{scheme}://{host}:{port}")));
     }
     None
 }
@@ -186,7 +192,7 @@ extern "C" fn pac_finished(info: *mut c_void, proxies: CFArrayRef, _error: CFErr
     }
 }
 
-fn resolve_pac(pac_url: &str, target_url: &str) -> Option<String> {
+fn resolve_pac(pac_url: &str, target_url: &str) -> Option<Route> {
     let pac = create_url(pac_url)?;
     let target = create_url(target_url)?;
     let mut state = Box::new(Resolved::default());
@@ -268,26 +274,34 @@ fn parse_scutil(text: &str) -> ProxyEnv {
     let https = enabled("HTTPSEnable")
         .then(|| endpoint("HTTPSProxy", "HTTPSPort"))
         .flatten();
-    let socks = enabled("SOCKSEnable").then(|| {
-        let host = *values.get("SOCKSProxy")?;
-        let port: u16 = values.get("SOCKSPort")?.parse().ok()?;
-        (!host.is_empty() && port != 0).then(|| {
-            let host = if host.contains(':') && !host.starts_with('[') {
-                format!("[{host}]")
-            } else {
-                host.to_owned()
-            };
-            format!("socks5://{host}:{port}")
+    let socks = enabled("SOCKSEnable")
+        .then(|| {
+            let host = *values.get("SOCKSProxy")?;
+            let port: u16 = values.get("SOCKSPort")?.parse().ok()?;
+            (!host.is_empty() && port != 0).then(|| {
+                let host = if host.contains(':') && !host.starts_with('[') {
+                    format!("[{host}]")
+                } else {
+                    host.to_owned()
+                };
+                format!("socks5://{host}:{port}")
+            })
         })
-    }).flatten();
+        .flatten();
     ProxyEnv {
-        https: https.clone().or_else(|| http.clone()).or_else(|| socks.clone()),
-        http: http.clone().or_else(|| https.clone()).or_else(|| socks.clone()),
+        https: https
+            .clone()
+            .or_else(|| http.clone())
+            .or_else(|| socks.clone()),
+        http: http
+            .clone()
+            .or_else(|| https.clone())
+            .or_else(|| socks.clone()),
         all: socks.or_else(|| https.or_else(|| http)),
     }
 }
 
-fn pac_proxy(text: &str) -> Option<String> {
+fn pac_url(text: &str) -> Option<String> {
     let mut pac_url = None;
     let mut enabled = false;
     for line in text.lines() {
@@ -302,42 +316,62 @@ fn pac_proxy(text: &str) -> Option<String> {
     if !enabled {
         return None;
     }
-    let url = pac_url.filter(|url| !url.is_empty())?;
-    resolve_pac(&url, "https://daily-cloudcode-pa.googleapis.com/")
+    pac_url.filter(|url| !url.is_empty())
 }
 
-fn detect() -> Option<ProxyEnv> {
-    let output = StdCommand::new("/usr/sbin/scutil")
-        .arg("--proxy")
-        .output()
-        .ok()?;
+async fn route(url: String, target: &'static str) -> Option<Route> {
+    // CFNetwork drives a private run loop for up to two seconds. Never run
+    // it on the thread which serves all other sessions and paired devices.
+    tokio::task::spawn_blocking(move || resolve_pac(&url, target))
+        .await
+        .ok()?
+}
+
+async fn detect() -> Option<ProxyEnv> {
+    let output = tokio::time::timeout(
+        Duration::from_secs(1),
+        tokio::process::Command::new("/usr/sbin/scutil")
+            .arg("--proxy")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
     if !output.status.success() {
         return None;
     }
     let text = String::from_utf8_lossy(&output.stdout);
-    if let Some(proxy) = pac_proxy(&text) {
-        return Some(ProxyEnv {
-            https: Some(proxy.clone()),
-            http: Some(proxy.clone()),
-            all: Some(proxy),
-        });
+    if let Some(url) = pac_url(&text) {
+        match route(url, "https://daily-cloudcode-pa.googleapis.com/").await {
+            Some(Route::Direct) => return None, // Explicit DIRECT also wins over manual settings.
+            Some(Route::Proxy(proxy)) => {
+                return Some(ProxyEnv {
+                    https: Some(proxy.clone()),
+                    http: Some(proxy.clone()),
+                    all: Some(proxy),
+                });
+            }
+            None => {}
+        }
     }
     let explicit = parse_scutil(&text);
     (explicit.https.is_some() || explicit.http.is_some() || explicit.all.is_some())
         .then_some(explicit)
 }
 
-fn system_proxy() -> Option<ProxyEnv> {
+async fn system_proxy() -> Option<ProxyEnv> {
+    use tokio::sync::Mutex;
     static CACHE: OnceLock<Mutex<Option<(Instant, Option<ProxyEnv>)>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(None));
-    let mut guard = cache.lock().unwrap_or_else(|error| error.into_inner());
+    let mut guard = cache.lock().await;
     const TTL: Duration = Duration::from_secs(60);
     if let Some((at, value)) = guard.as_ref() {
         if at.elapsed() < TTL {
             return value.clone();
         }
     }
-    let value = detect();
+    let value = detect().await;
     *guard = Some((Instant::now(), value.clone()));
     value
 }
@@ -357,11 +391,11 @@ fn inherited() -> bool {
 
 /// Add system proxy variables only when the parent has none. The CLI is an
 /// external process; only its own environment changes, never this helper's.
-pub(super) fn apply(cmd: &mut tokio::process::Command, harness: Harness) {
+pub(super) async fn apply(cmd: &mut tokio::process::Command, harness: Harness) {
     if harness != Agy || inherited() {
         return;
     }
-    let Some(proxy) = system_proxy() else {
+    let Some(proxy) = system_proxy().await else {
         return;
     };
     for (name, value) in [
@@ -384,7 +418,6 @@ pub(super) fn apply(cmd: &mut tokio::process::Command, harness: Harness) {
             .env("no_proxy", "localhost,127.0.0.1,::1");
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -404,7 +437,7 @@ mod tests {
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
                         let mut request = [0u8; 2048];
                         let _ = stream.read(&mut request);
-                        let body = "function FindProxyForURL(url, host) {\n  if (host.indexOf(\"googleapis.com\") >= 0) return \"SOCKS5 127.0.0.1:1081; SOCKS 127.0.0.1:1081; DIRECT;\";\n  return \"DIRECT\";\n}\n";
+                        let body = "function FindProxyForURL(url, host) {\n  if (host.indexOf(\"googleapis.com\") >= 0) return \"SOCKS5 127.0.0.1:1081; SOCKS 127.0.0.1:1081; DIRECT;\";\n  return \"DIRECT; PROXY 127.0.0.1:1081\";\n}\n";
                         let response = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: application/x-ns-proxy-autoconfig\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                             body.len(),
@@ -424,8 +457,21 @@ mod tests {
         let direct = resolve_pac(&pac, "https://example.invalid/");
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         server.join().unwrap();
-        assert_eq!(proxy.as_deref(), Some("socks5://127.0.0.1:1081"));
-        assert_eq!(direct, None);
+        assert_eq!(proxy, Some(Route::Proxy("socks5://127.0.0.1:1081".into())));
+        assert_eq!(direct, Some(Route::Direct));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn slow_pac_never_stalls_other_sessions() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/slow.pac", listener.local_addr().unwrap());
+        let pending = tokio::spawn(route(url, "https://example.invalid/"));
+        let start = Instant::now();
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(start.elapsed() < Duration::from_millis(500));
+        assert!(!pending.is_finished());
+        drop(listener);
+        assert_eq!(pending.await.unwrap(), None);
     }
 
     #[test]

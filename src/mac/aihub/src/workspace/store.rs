@@ -236,6 +236,27 @@ impl Store {
             CREATE TABLE IF NOT EXISTS team_preset (id INTEGER PRIMARY KEY, payload TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS agent_limits (key TEXT PRIMARY KEY,value INTEGER NOT NULL);
         ").map_err(sql_error)?;
+        // Older DSH compactions used a bare model name. Repair only an
+        // unambiguous route in that session/harness, even for deleted chats.
+        // This runs once inside the schema transaction, never on range reads.
+        if self.run("PRAGMA user_version", [])?[0]["user_version"] == 0 {
+            self.0.execute_batch("
+                WITH routes AS (
+                    SELECT DISTINCT harness, session_id, model AS key
+                    FROM token_usage
+                    WHERE harness IN ('dsh','dsh-desktop') AND model LIKE '[%' AND json_valid(model)
+                ), unique_routes AS (
+                    SELECT harness, session_id, json_extract(key,'$[1]') AS name, MIN(json(key)) AS canonical
+                    FROM routes
+                    WHERE json_array_length(key)=2 AND json_type(key,'$[0]')='text'
+                        AND json_type(key,'$[1]')='text' AND json_extract(key,'$[1]')<>''
+                    GROUP BY harness, session_id, name HAVING COUNT(DISTINCT json(key))=1
+                )
+                UPDATE token_usage AS t SET model=r.canonical FROM unique_routes AS r
+                WHERE t.harness=r.harness AND t.session_id=r.session_id AND t.model=r.name;
+                PRAGMA user_version=1;
+            ").map_err(sql_error)?;
+        }
         let add_column = |table: &str, column: &str, ty: &str| -> Res<bool> {
             let exists = self
                 .run(&format!("PRAGMA table_info({table})"), [])?
