@@ -55,7 +55,7 @@ const words = {
   back:['Previous file','上一个文件'], source:['View source','查看源码'], close:['Close','关闭'], cancel:['Cancel','取消'],
   provider:['Harness','智能体'], cwd:['Working directory','工作目录'], model:['Model','模型'], effort:['Reasoning','思考强度'],
   mode:['Mode','运行模式'], copy:['Copy','复制'], insert:['Open in a new tab','在新标签页中打开'],
-  diff:['Compare with editor','与编辑器对比'], retry:['Send again','重新生成'], stop:['Stop','停止生成'],
+  diff:['Compare with editor','与编辑器对比'], retry:['Send again','再次发送'], stop:['Stop','停止生成'],
   send:['Send','发送'], rename:['Rename','重命名'], del:['Delete','删除'], ok:['Save','保存'],
   file:['Current file','当前文件'], selection:['Selection','选中内容'], git:['Git changes','Git 更改'],
   tabs:['Open tabs','已打开的标签页'], pick:['Choose file…','选择文件…'],
@@ -940,6 +940,7 @@ function controls() {
   }
   const lock = submitting || loading || !hostOnline
   const running = busy(current)
+  if (running) $('messages').querySelector('.userMeta .retry')?.remove()
   harnessPrefs.apply(p)
   if (!running && !lock) loadEfforts(p,selected.model)
   // A remote catalog may start out incomplete. Follow it for a fresh
@@ -1336,10 +1337,11 @@ function branchMarker(node) {
 function decorate() {
   const nodes = $('messages')
   const remoteFork=isRemoteHost() && !busy(current) && transferTargets().length>0
-  nodes.querySelectorAll('article>.tools .retry').forEach(node => node.remove())
+  nodes.querySelector('.userMeta .retry')?.remove()
   let lastPrompt
-  for (const {role,text,node,streaming,forkable,seq,sentAt,elapsed} of messages.values()) {
-    if (role === 'user') lastPrompt = text
+  for (const message of messages.values()) {
+    const {role,text,node,streaming,forkable,seq,sentAt,elapsed} = message
+    if (role === 'user') lastPrompt = message
     if (role !== 'assistant' || streaming) continue
     let tools = node.querySelector(':scope > .tools')
     if (!tools) {
@@ -1362,14 +1364,11 @@ function decorate() {
     }
     if (seq === current?.forkSeq && !node.querySelector('.branchOrigin')) branchMarker(node)
   }
-  if (lastPrompt && !busy(current) && Number(nodes.lastElementChild?.dataset.seq) > (current?.forkSeq || 0)) {
-    const last = nodes.lastElementChild
-    let tools = last.querySelector(':scope > .tools')
-    if (!tools) last.append(tools = el('div','tools'))
+  if (lastPrompt?.text && !busy(current) && lastPrompt.seq > (current?.forkSeq || 0)) {
     if (continuity && ['interrupted','error'].includes(current.status)) return
-    const retry = button('refresh',word('retry'),() => send(lastPrompt))
+    const retry = button('refresh',word('retry'),() => send(lastPrompt.text))
     retry.className = 'retry'
-    tools.insertBefore(retry,tools.querySelector('.replyMeta'))
+    lastPrompt.node.querySelector('.userMeta').append(retry)
   }
 }
 function merge(page, replace = false) {

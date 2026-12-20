@@ -1935,6 +1935,7 @@ enum AIWorkspaceTest {
             expect("document.querySelector('[data-bucket=waiting] b').textContent==='0'","answer removes the task from waiting")
             expect("['.userMeta time','.replyMeta time'].every(sel=>/^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$/.test(q('messages').querySelector(sel)?.textContent)) && q('messages').querySelector('.replyActions .fork ~ .replyMeta:last-child span') && duration(3675)==='1h 1m 15s'", "date, second precision and turn duration follow reply actions")
             expect("messageTime(new Date(2024,1,29,0,3,5).getTime()/1000).textContent==='2024-02-29 00:03:05'", "message date uses the same local calendar as the clock")
+            expect("q('messages').querySelector('.userMeta button + .retry') && !q('messages').querySelector('.assistant .retry')", "send again sits beside user copy, never under a reply")
             js("window.userHeight=q('messages').offsetHeight")
             hover("#messages article.user")
             expect("getComputedStyle(q('messages').querySelector('.userMeta')).opacity==='1' && q('messages').offsetHeight===userHeight", "reveal message actions without a layout jump")
@@ -1959,6 +1960,7 @@ enum AIWorkspaceTest {
             expect("current?.id===steeredID && current.status==='idle' && !q('prompt').value && q('stopTurn').hidden && document.querySelectorAll('#messages article.user').length===2 && q('messages').textContent.includes('In progress') && q('messages').textContent.includes('追加指令') && q('messages').querySelector('.fork')",
                    "Enter steers a live session without replacing partial output")
             expect("q('messages').querySelectorAll('.replyMeta').length===1 && q('messages').querySelectorAll('.userMeta time').length===2","one duration across steers")
+            expect("q('messages').querySelectorAll('.retry').length===1 && q('messages').querySelector('.userMeta .retry').closest('article').querySelector('.userBubble').textContent==='追加指令'", "only the latest steering input offers send again")
             _ = beginHold("hold-steer-stop")
             js("q('prompt').value='unsent'; q('prompt').dispatchEvent(new Event('input')); q('stopTurn').click()")
             expect("current.status==='interrupted' && q('prompt').value==='unsent' && document.querySelectorAll('#messages article.user').length===1",
