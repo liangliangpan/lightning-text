@@ -123,7 +123,8 @@ subshell above. Before running the SDK test, copy
 `src/mac/tools/ai_mobile_picker_test.mjs` beside `ai_paseo_test.mjs` and
 `export LT_TEST_PAD_PICKER=1`. Look for the `Mobile picker` pass line. The
 test injects selected files into the embedded page, checks byte identity and
-the three-block window, simulates a lost acknowledgment, and verifies JSON
+the adaptive upload window (3 initially, 2–10 in flight), simulates a lost
+acknowledgment, and verifies JSON
 fallback, recovery, and isolation after switching hosts. When measuring
 upload speed, compare identical payload sizes over the same route. Simulate
 round-trip delay and a shared upstream bandwidth cap separately. A loopback

@@ -628,6 +628,9 @@ async fn data_socket(s: Rc<Share>, mut ws: Socket) -> Option<()> {
     let (files, mut updates) = crate::files::Session::new();
     let mut events = subscribe();
     let mut notes = futures_util::stream::FuturesUnordered::new();
+    // Forwarding can take a full network round trip. Keep the mobile upload
+    // window separate so that it cannot consume the ordinary note RPC slots.
+    let mut uploads = futures_util::stream::FuturesUnordered::new();
     let hello = state.info();
     send(&mut ws, channel.seal(&hello)?).await?;
     loop {
@@ -635,6 +638,7 @@ async fn data_socket(s: Rc<Share>, mut ws: Socket) -> Option<()> {
             packet=next(&mut ws)=>{
                 let (kind, data)=channel.open_record(packet?)?;
                 if s.revoked.get(){return None}
+                let fits_block=data.len()<=352*1024;
                 let mut frame:V=if kind==0 {
                     serde_json::from_slice(&data).ok()?
                 } else {
@@ -674,11 +678,16 @@ async fn data_socket(s: Rc<Share>, mut ws: Socket) -> Option<()> {
                     },
                     "session"=>{
                         let m=&mut frame["message"];
-                        if m["type"]=="plugin.rpc.invoke.request" && notes.len()>=4 {
+                        let (queue,limit)=if fits_block && m["input"]["op"]=="filePut" {
+                            (&mut uploads,10)
+                        } else {
+                            (&mut notes,4)
+                        };
+                        if m["type"]=="plugin.rpc.invoke.request" && queue.len()>=limit {
                             vec![json!({"type":"session","message":{"type":"rpc_error",
                                 "payload":{"requestId":m["requestId"],"error":"AI_BUSY"}}})]
                         } else if let Some(call)=state.pad_call(m) {
-                            notes.push(call);
+                            queue.push(call);
                             continue
                         } else {
                             if m["type"]=="subscription.release.request"{
@@ -691,6 +700,7 @@ async fn data_socket(s: Rc<Share>, mut ws: Socket) -> Option<()> {
                 }
             },
             Some(reply)=notes.next(),if !notes.is_empty()=>vec![reply],
+            Some(reply)=uploads.next(),if !uploads.is_empty()=>vec![reply],
             Some(update)=updates.recv()=>vec![json!({"type":"session","message":{"type":"fs.file.update","payload":update}})],
             event=events.recv()=>state.event(event.ok()?.as_ref()),
         };

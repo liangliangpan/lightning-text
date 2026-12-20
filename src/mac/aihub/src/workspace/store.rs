@@ -225,6 +225,8 @@ impl Store {
                 workspaceId TEXT NOT NULL REFERENCES paseo_archives(workspaceId) ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS paseo_titles (
                 workspaceId TEXT PRIMARY KEY, title TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS paseo_pins (
+                workspaceId TEXT PRIMARY KEY, pinnedAt TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS paseo_bindings (
                 sessionId TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
                 workspaceId TEXT NOT NULL REFERENCES paseo_spaces(id) ON DELETE CASCADE);

@@ -151,6 +151,8 @@ impl Catalog {
         ws.store.transaction(|| {
             ws.store
                 .run("DELETE FROM paseo_titles WHERE workspaceId=?", [key])?;
+            ws.store
+                .run("DELETE FROM paseo_pins WHERE workspaceId=?", [key])?;
             if p.home == key {
                 ws.store.run(
                     "DELETE FROM paseo_archive_members WHERE workspaceId=?",
@@ -169,6 +171,7 @@ impl Catalog {
         })?;
         let mut r = self.registry.borrow_mut();
         r.titles.remove(key);
+        r.pins.remove(key);
         r.spaces.retain(|s| s.id != key);
         r.bindings.retain(|_, v| v != key);
         r.receipts.retain(|_, v| v != key);

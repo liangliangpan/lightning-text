@@ -36,6 +36,11 @@ It does not bundle a Rust toolchain, Node, Paseo or any model CLI.
   not sandbox the provider or prevent access to global memory.
 - The sidebar workspace title and each agent's chat title are independent.
   Clearing the workspace title restores the generated display name.
+- Full Access advertises `workspacePinning` and `workspace.manage`. The
+  `workspace.pin.set.request` RPC changes the workspace's `pinnedAt` timestamp
+  and subscribers receive a `workspace_update` upsert. SQLite preserves the
+  timestamp across restarts and archive undo. Deleting workspace metadata
+  or removing the project clears it. Desktop chat pins remain independent.
 - Workspace archive, undo, list and recovery operate on workspace IDs, including
   the implicit directory workspace. The archive and its chat membership are
   saved atomically. Undo skips previously archived and deleted chats. The
@@ -210,7 +215,7 @@ cannot invoke these or change storage preferences.
   forwarding hosts to view attachments in Paseo. The mobile bundle renders
   nearby cards and text. Saving originals and Quick Look require a Mac.
 
-### Experimental phone uploads (Builds 57–58)
+### Experimental phone uploads (Builds 57–59)
 
 The paired Mac supplies the signed helper's embedded client bundle. Opening
 **＋** mounts a Paseo `HtmlFrame` with three native file inputs for photos,
@@ -223,10 +228,14 @@ Files that have already finished remain attached.
 `scratch-picker.html` is embedded as a raw JS template. Keep backticks and JS
 template substitutions out of the page. The page hashes the selected bytes in
 slices. Photos, camera results and documents keep the exact bytes supplied
-by the OS. Only the existing JPEG preview uses a canvas. Build 58 can keep
-three chunks in flight. The window starts with 60 KiB blocks and adapts from
-32 to 256 KiB using acknowledged throughput. The progress line counts newly
-acknowledged bytes per second, excluding any previous partial transfer.
+by the OS. Only the existing JPEG preview uses a canvas. Build 59 starts each
+file with three 60 KiB blocks. It measures acknowledged throughput, round-trip
+delay and the spacing between replies to adjust between two and ten blocks
+of 32, 60 or 128 KiB. At most 1.25 MiB of raw file data can be in flight.
+Delayed replies reduce the window and outstanding blocks drain without
+cancellation. The progress line excludes bytes from earlier attempts.
+The paired Mac reserves up to ten requests for upload blocks and keeps four
+separate slots for other note operations when forwarding to a primary.
 
 The isolated frame uses JSON. The outer component sends a top-level Uint8Array
 via Paseo plugin input frames (0x22, method `upload`) when the paired Mac

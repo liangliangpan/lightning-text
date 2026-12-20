@@ -374,6 +374,7 @@ impl<'a> Session<'a> {
         let mut permissions = vec!["daemon.read", "workspace.read", "workspace.write"];
         if self.s.full {
             permissions.push("daemon.manage");
+            permissions.push("workspace.manage");
         }
         message(
             "status",
@@ -381,7 +382,7 @@ impl<'a> Session<'a> {
             "hostname":"LightningText AI Hub","passwordConfigured":true,"desktopManaged":false,
             "permissions":permissions,
             "features":{"schedules":self.s.full,"scheduleRevision":self.s.full,"agentProfiles":self.s.full,"agentConfigApply":true,"workspaceMultiplicity":true,"workspaceArchiveList":true,"workspaceArchiveUndo":true,"workspaceRecovery":true,"archivedAgentsFilter":true,"projectAdd":true,"projectRemove":true,"projectList":true,
-            "stableProjectIdentity":true,"projectCreateDirectory":true,"workspaceRequestReceipts":true,"agentRequestReceipts":true,"daemonStatusRpc":true,"providersSnapshot":true,"agentActiveTurnBehaviors":false,
+            "workspacePinning":self.s.full,"stableProjectIdentity":true,"projectCreateDirectory":true,"workspaceRequestReceipts":true,"agentRequestReceipts":true,"daemonStatusRpc":true,"providersSnapshot":true,"agentActiveTurnBehaviors":false,
             "ownedSubscriptions":pad.is_some(),"plugins":pad.is_some(),"pluginSubscriptions":pad.is_some(),"lightningtextScratchpad":pad,"lightningtextBinaryUpload":self.s.full,
             "lightningtextTokenUsage":true,"lightningtextProviderQuotas":true}}),
         )
@@ -416,6 +417,7 @@ impl<'a> Session<'a> {
                 }
                 w["status"] = status.into();
                 let custom = self.s.catalog.title(&space.id);
+                w["pinnedAt"] = json!(self.s.catalog.pinned_at(&space.id));
                 w["id"] = space.id.into();
                 w["title"] = json!(custom);
                 w["name"] = custom.unwrap_or(space.title).into();
@@ -877,6 +879,25 @@ impl<'a> Session<'a> {
                 message(
                     &kind.replace(".request", ".response"),
                     json!({"workspaceId":key,"accepted":error.is_none(),"error":error}),
+                )
+            }
+            "workspace.pin.set.request" => {
+                let key = text(&m["workspaceId"]);
+                let result = match m["pinned"].as_bool() {
+                    _ if !self.s.full => Err(DENY.into()),
+                    None => Err("Invalid workspace pin".into()),
+                    Some(pin) => self.s.catalog.set_pin(ws, key, pin.then(now)),
+                };
+                message(
+                    "workspace.pin.set.response",
+                    match result {
+                        Ok(stamp) => {
+                            json!({"workspaceId":key,"accepted":true,"pinnedAt":stamp,"error":null})
+                        }
+                        Err(e) => {
+                            json!({"workspaceId":key,"accepted":false,"pinnedAt":null,"error":e})
+                        }
+                    },
                 )
             }
             "workspace.title.set.request" => {

@@ -9,7 +9,7 @@ import React,{act} from 'react'
 import renderer from 'react-test-renderer'
 import {z} from 'zod'
 
-function frame(html,postMessage) {
+function frame(html,postMessage,clock=performance) {
   const elements={}, labels=[{},{},{}], inputs=[{},{},{}]
   const parent={postMessage}
   const element=id=>elements[id]??={removeAttribute(){}}
@@ -27,18 +27,69 @@ function frame(html,postMessage) {
   assert.match(html,/capture="environment"/)
   assert(!html.includes('<form'))
   runInNewContext(html.split('<script>')[1].split('</script>')[0],{
-    window,document,URL,FileReader,Image,clearTimeout,setTimeout:(...args)=>setTimeout(...args).unref()
+    window,document,URL,FileReader,Image,performance:clock,clearTimeout,setTimeout:(...args)=>setTimeout(...args).unref()
   })
   assert.deepEqual(labels.map(x=>x.textContent),['相册','拍照','文件'])
-  return {elements,choose(files,i=0){inputs[i].files=files;inputs[i].onchange()},
+  return {html,elements,choose(files,i=0){inputs[i].files=files;inputs[i].onchange()},
     postMessage:data=>receive({source:parent,data})}
+}
+
+// Advance a virtual clock only on delivery. A single serialized uplink
+// charges each byte once, even when multiple blocks are in flight.
+async function transfer(html,bytes,link) {
+  let now=0,available=0,next=0,done=false
+  const pending=[],trace=[]
+  const ui=frame(html,message=>{
+    const {seq,kind,offset,end}=message
+    if (kind==='ready') return
+    if (kind==='done') {done=true;return}
+    if (kind!=='block') {ui.postMessage({seq,offset:0,ready:false});return}
+    assert.equal(offset,next)
+    assert.equal(Buffer.from(message.data,'base64').length,end-offset)
+    next=end
+    const [rtt,kib]=link(offset)
+    assert(end-offset<=128*1024)
+    available=Math.max(now,available)+(end-offset)*1000/(1024*kib)
+    pending.push({seq,at:available+rtt,end})
+    trace.push({offset,depth:pending.length})
+    assert(pending.length<=10)
+  },{now:()=>now})
+  const data=new Uint8Array(bytes)
+  ui.choose([{name:'test.bin',size:bytes,slice:(a,b)=>({arrayBuffer:()=>data.subarray(a,b)})}],2)
+  while (!done) {
+    await new Promise(resolve=>setImmediate(resolve))
+    if (done) break
+    assert(pending.length,'sender stalled')
+    const {seq,end,at}=pending.shift()
+    now=at
+    ui.postMessage({seq,offset:end,ready:end===bytes})
+  }
+  assert.equal(next,bytes)
+  assert.equal(pending.length,0)
+  return {trace,ms:Math.round(now)}
+}
+
+async function checkFlow(html) {
+  const mib=1024*1024
+  const {trace}=await transfer(html,10*mib,offset=>[650,offset>=3*mib && offset<5*mib?80:4096])
+  const peak=(a,b)=>Math.max(...trace.filter(x=>x.offset>=a*mib && x.offset<b*mib).map(x=>x.depth))
+  assert.deepEqual(trace.slice(0,4).map(x=>x.depth),[1,2,3,3])
+  assert.equal(peak(0,3),10)
+  assert(peak(4.5,5)<=4)
+  assert.equal(peak(8,10),10)
+  const slow=await transfer(html,2849787,()=>[600,22])
+  assert(Math.max(...slow.trace.map(x=>x.depth))<=3)
+  const distant=await transfer(html,2849787,()=>[4500,4096])
+  assert.equal(Math.max(...distant.trace.map(x=>x.depth)),10)
+  assert(distant.ms<45000,'long RTT should allow overlapping requests')
+  console.log('Mobile flow: 3 → 10, backoff, recovery, high latency and slow uplink passed')
 }
 
 export async function testPicker({bundle,via,padId,localPad,selectPad,until}) {
   globalThis.IS_REACT_ACT_ENVIRONMENT=true
   let page,ui,picker,interrupted=false,switchOnPut=false,settled=false
   const offsets=[]
-  let inFlight=0,peak=0,binary=0
+  let inFlight=0,peak=0,binary=0,concurrentRead
   const HtmlFrame=React.forwardRef((props,ref)=>{
     const bridge=React.useMemo(()=>frame(props.html,m=>{
       if (m.kind==='done') settled=true
@@ -65,7 +116,10 @@ export async function testPicker({bundle,via,padId,localPad,selectPad,until}) {
         if (switchOnPut) {switchOnPut=false;await selectPad('local')}
       }
       try {
-        const result=await via.invokePluginRpc(padId,spec.name,spec.input.parse(input))
+        const request=via.invokePluginRpc(padId,spec.name,spec.input.parse(input))
+        if (block && inFlight>=6 && !concurrentRead)
+          concurrentRead=via.invokePluginRpc(padId,'scratchpad',{op:'get'}).catch(()=>null)
+        const result=await request
         if (block) {
           // Lose the first ACK after the entire first window has been sent.
           await delay(!interrupted ? 60 : result.ready ? 5 : 90)
@@ -87,10 +141,14 @@ export async function testPicker({bundle,via,padId,localPad,selectPad,until}) {
   const get=async()=>(await localPad({op:'get'})).record
   try {
     await act(async()=>{ui=renderer.create(React.createElement(page.Component,{theme:{colors:{}},host:{label:'B'}}))})
-    await act(()=>delay(150))
+    await until(async()=>{
+      await act(()=>delay(50))
+      return ui.root.findAllByType('Text').some(x=>x.props.children==='＋')
+    })
     assert(!picker)
     await press('＋')
     assert(picker)
+    await checkFlow(picker.html)
     const chunk=60*1024
     const bytes=Buffer.alloc(3*chunk+123,42)
     const photo=new File([bytes],'手机.jpg',{type:'image/jpeg'})
@@ -129,7 +187,7 @@ export async function testPicker({bundle,via,padId,localPad,selectPad,until}) {
     // Camera and Files retain all bytes just like Photos. Delay a response
     // so that the final commit arrives before a previous acknowledgement.
     for (const i of [1,2]) {
-      const intact=Buffer.alloc(2229716,i)
+      const intact=Buffer.alloc(i===1?2229716:5*1024*1024,i)
       const actual=createHash('sha256').update(intact).digest('hex')
       const name='photo'+i+'.jpg'
       await act(async()=>{
@@ -143,6 +201,8 @@ export async function testPicker({bundle,via,padId,localPad,selectPad,until}) {
       await press('＋')
     }
     assert(binary>10)
+    assert(peak>=6 && peak<=10,'forwarded upload concurrency: '+peak)
+    assert.equal((await concurrentRead)?.record?.book,original.book)
     const afterPhotos=await get()
     switchOnPut=true
     await act(async()=>{
@@ -152,7 +212,7 @@ export async function testPicker({bundle,via,padId,localPad,selectPad,until}) {
     })
     assert.equal((await get()).content,afterPhotos.content)
     assert.equal((await via.invokePluginRpc(padId,'scratchpad',{op:'get'})).record.content,'laptop only')
-    console.log('Mobile picker: exact photos, camera and files, binary window, fallback, lazy frame, multi-file selection, lost ACK, resume, thumbnails, quota and Host switch passed')
+    console.log('Mobile picker: exact photos, camera and files, peak '+peak+', fallback, lazy frame, multi-file selection, lost ACK, resume, thumbnails, quota and Host switch passed')
   } finally {
     await act(async()=>ui?.unmount())
     dispose()

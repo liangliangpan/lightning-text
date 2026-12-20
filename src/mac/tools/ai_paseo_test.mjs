@@ -28,6 +28,7 @@ await once(relay, 'listening');
 const controls = new Map();
 const pending = new Map();
 const frames = [];
+let delayRepliesFrom;
 relay.on('connection', (socket, request) => {
     const query = new URL(request.url, 'ws://localhost').searchParams;
     const key = query.get('connectionId');
@@ -61,7 +62,11 @@ relay.on('connection', (socket, request) => {
         pair.server = socket;
         socket.on('message', (data, binary) => {
             frames.push(data);
-            pair.client.send(data, {binary});
+            // Hold the primary's replies on the wire so the forwarding
+            // helper must actually handle a full window of concurrent RPCs.
+            const send = () => pair.client.send(data, {binary});
+            if (server === delayRepliesFrom) setTimeout(send, 60);
+            else send();
         });
         socket.on('close', () => pair.client.close());
         for (const [data, binary] of pair.queue) socket.send(data, {binary});
@@ -172,6 +177,10 @@ try {
     assert.equal((await sameProjects(client)).length,3);
     assert(!client.getLastServerInfoMessage().features.agentProfiles);
     assert(!client.getLastServerInfoMessage().features.schedules);
+    assert.equal(client.getLastServerInfoMessage().features.workspacePinning,false);
+    const limitedSpace=(await client.fetchWorkspaces({timeout})).entries[0];
+    await assert.rejects(client.setWorkspacePinned(limitedSpace.id,true),/disabled/);
+    assert.equal((await client.fetchWorkspace(limitedSpace.id,{timeout})).pinnedAt,null);
     assert.match((await client.scheduleList()).error,/disabled/);
     assert.equal((await client.getDaemonConfig()).config.agentProfiles,undefined);
     await assert.rejects(client.patchDaemonConfig({agentProfiles:[]}),/disabled/);
@@ -542,10 +551,20 @@ try {
     const workspaces = await trusted.fetchWorkspaces({timeout,subscribe:{}});
     const homeWorkspace=workspaces.entries.find(w=>w.projectId===project.projectId);
     assert(homeWorkspace);
+    assert.equal(flags.workspacePinning,true);
+    assert(trusted.getLastServerInfoMessage().permissions.includes('workspace.manage'));
+    assert.equal(homeWorkspace.pinnedAt,null);
+    const pinnedHome=await trusted.setWorkspacePinned(homeWorkspace.id,true);
+    assert(Number.isFinite(Date.parse(pinnedHome.pinnedAt)));
+    await until(()=>projectEvents.some(m=>m.type==='workspace_update' &&
+        m.payload.subscriptionId===workspaces.subscriptionId && m.payload.workspace?.id===homeWorkspace.id &&
+        m.payload.workspace.pinnedAt===pinnedHome.pinnedAt));
+    await assert.rejects(trusted.setWorkspacePinned('wks_unknown',true),/not found/i);
     assert.equal((await trusted.setWorkspaceTitle(homeWorkspace.id,'  目录里的对话  ')).title,'目录里的对话');
     const renamed=await trusted.fetchWorkspace(homeWorkspace.id,{timeout});
     assert.equal(renamed.name,'目录里的对话');
     assert.equal(renamed.title,'目录里的对话');
+    assert.equal(renamed.pinnedAt,pinnedHome.pinnedAt);
     await until(()=>projectEvents.some(m=>m.payload.workspace?.id===homeWorkspace.id &&
         m.payload.workspace.title==='目录里的对话'));
     await trusted.setWorkspaceTitle(homeWorkspace.id,null);
@@ -631,8 +650,25 @@ try {
     await observer.connect();
     const notices=[];
     observer.subscribeRawMessages(msg=>notices.push(msg));
-    await observer.fetchWorkspaces({timeout,subscribe:{}});
+    const watchSpaces=await observer.fetchWorkspaces({timeout,subscribe:{}});
+    assert.equal(watchSpaces.entries.find(w=>w.id===homeWorkspace.id).pinnedAt,pinnedHome.pinnedAt);
+    assert.equal(watchSpaces.entries.find(w=>w.id===retained.workspace).pinnedAt,null);
+    const afterPin=(events,subscriptionId,key,pinnedAt)=>events.some(m=>m.type==='workspace_update' &&
+        m.payload.kind==='upsert' && m.payload.subscriptionId===subscriptionId &&
+        m.payload.workspace.id===key && m.payload.workspace.pinnedAt===pinnedAt);
+    const pinSnapshot=async()=>(await call('state')).sessions.map(s=>[s.id,s.pinned,s.pinRank]).sort();
+    const chatPins=await pinSnapshot();
+    const pinnedSpace=await trusted.setWorkspacePinned(retained.workspace,true);
+    assert(Number.isFinite(Date.parse(pinnedSpace.pinnedAt)));
+    await until(()=>afterPin(notices,watchSpaces.subscriptionId,retained.workspace,pinnedSpace.pinnedAt));
+    const beforeUnpin=projectEvents.length;
+    assert.equal((await observer.setWorkspacePinned(homeWorkspace.id,false)).pinnedAt,null);
+    await until(()=>afterPin(projectEvents.slice(beforeUnpin),workspaces.subscriptionId,homeWorkspace.id,null));
+    assert.equal((await trusted.fetchWorkspace(homeWorkspace.id,{timeout})).pinnedAt,null);
+    assert.deepEqual(await pinSnapshot(),chatPins);
+    console.log('Paseo workspace pin/unpin, two subscriptions and independent desktop chat pins passed');
     await observer.fetchAgents({timeout,subscribe:{}});
+    const fromArchive=notices.length;
     const archiveResult=await trusted.archiveWorkspace(retained.workspace);
     assert(!archiveResult.error && archiveResult.archivedAt && archiveResult.removedDirectory===false);
     assert.equal((await trusted.archiveWorkspace(retained.workspace)).archivedAt,archiveResult.archivedAt);
@@ -640,6 +676,7 @@ try {
     await until(()=>notices.some(m=>m.type==='workspace_update'&&m.payload.kind==='remove'&&m.payload.id===retained.workspace));
     await until(()=>notices.some(m=>m.type==='agent_update'&&m.payload.kind==='remove'&&m.payload.agentId===tied.id));
     assert.equal(await trusted.fetchWorkspace(retained.workspace,{timeout}),null);
+    await assert.rejects(trusted.setWorkspacePinned(retained.workspace,false),/archived/);
     assert((await stateOf(retained.agent)).archived && (await stateOf(tied.id)).archived);
     assert(!(await stateOf(id)).archived);
     assert((await trusted.fetchWorkspace(homeWorkspace.id,{timeout})).id===homeWorkspace.id);
@@ -649,7 +686,7 @@ try {
     assert.equal((await lookupArchive(trusted,retained.workspace))[0].name,'手机侧栏工作区');
     assert((await trusted.listArchivedWorkspaces({limit:5,query:'手机会话名'})).workspaces[0].agents.some(a=>a.id===retained.agent));
     await trusted.undoWorkspaceArchive(retained.workspace);
-    await until(()=>notices.some(m=>m.type==='workspace_update'&&m.payload.workspace?.id===retained.workspace));
+    await until(()=>afterPin(notices.slice(fromArchive),watchSpaces.subscriptionId,retained.workspace,pinnedSpace.pinnedAt));
     assert(!(await stateOf(tied.id)).archived && !(await stateOf(retained.agent)).archived);
     assert((await stateOf(independent.id)).archived);
     await observer.close();
@@ -694,6 +731,7 @@ try {
     console.log('Workspace archive, undo, restore, member isolation, idle guards, cross-client sync and safe removal passed');
     const extraWorkspace = (await trusted.fetchWorkspaces({timeout})).entries.find(w=>w.projectId===made.project.projectId);
     assert(extraWorkspace);
+    await trusted.setWorkspacePinned(extraWorkspace.id,true);
     await assert.rejects(trusted.createAgent({provider:'codex',cwd,workspaceId:extraWorkspace.id}),/disabled/);
     const another=await trusted.createAgent({provider:'codex',cwd:extraWorkspace.workspaceDirectory,workspaceId:extraWorkspace.id});
     assert.equal(another.workspaceId,extraWorkspace.id);
@@ -705,6 +743,7 @@ try {
     await until(async()=>!(await call('state')).sessions.some(s=>s.cwd===extraWorkspace.workspaceDirectory&&['running','waiting','queued'].includes(s.status)));
     const removed=await trusted.removeProject(made.project.projectId);
     assert(removed.removedWorkspaceIds.includes(extraWorkspace.id));
+    await assert.rejects(trusted.setWorkspacePinned(extraWorkspace.id,true),/not found/i);
     assert(!(await sameProjects(trusted)).some(p=>p.projectId===made.project.projectId));
     await until(()=>projectEvents.some(m=>m.type==='workspace_update' && m.payload.kind==='remove' &&
         m.payload.subscriptionId===workspaces.subscriptionId && m.payload.id===extraWorkspace.id));
@@ -900,8 +939,10 @@ try {
             await selectPad(host);
             const {client:pickerPhone}=await startLaptop(true);
             try {
+                delayRepliesFrom=offer.serverId;
                 await testPicker({bundle:padPlugin.clientBundle,via:pickerPhone,padId,localPad,selectPad,until});
             } finally {
+                delayRepliesFrom=undefined;
                 await pickerPhone.close();
                 await hub('remoteStop');
                 await selectPad('local');
@@ -1211,6 +1252,10 @@ try {
             assert.equal((await reconnected.fetchAgent(retained.agent,{timeout})).agent.workspaceId,retained.workspace);
             assert.equal((await reconnected.fetchWorkspace(retained.workspace,{timeout})).projectId,project.projectId);
             assert.equal((await reconnected.fetchWorkspace(retained.workspace,{timeout})).title,'手机侧栏工作区');
+            assert.equal((await reconnected.fetchWorkspace(retained.workspace,{timeout})).pinnedAt,pinnedSpace.pinnedAt);
+            assert.equal((await reconnected.fetchWorkspace(homeWorkspace.id,{timeout})).pinnedAt,null);
+            assert.equal((await reconnected.setWorkspacePinned(retained.workspace,false)).pinnedAt,null);
+            console.log('Paseo workspace pins survive archive undo, reconnect and service restart');
             assert.equal((await reconnected.fetchAgent(retained.agent,{timeout})).agent.title,'手机会话名');
             await reconnected.setWorkspaceTitle(retained.workspace,'   ');
             assert.equal((await reconnected.fetchWorkspace(retained.workspace,{timeout})).title,null);

@@ -129,16 +129,50 @@
     const result=await call('begin',{name,bytes,digest,thumb,index})
     // A sliding window keeps the radio busy without buffering the whole
     // file. The UI only counts bytes acknowledged by the primary.
-    const queue=[]
+    const pending=new Set()
     let next=result.offset,confirmed=next,error,ready=result.ready
-    const started=Date.now()
-    let chunk=60*1024
+    const started=performance.now()
+    let width=3,chunk=60*1024,wake
+    // Measure a window of acknowledgments at a time. A long round trip can
+    // benefit from pipelining. Growing delay without more goodput means the
+    // extra blocks are just queuing behind one another on the same socket.
+    let since=started,last=started,first=0,count=0,received=0,delay=0
+    let previous=0,baseline=Infinity,hold=0
+    function sample(length,sent) {
+      const now=performance.now()
+      const latency=now-sent
+      if (!count) first=now
+      const stalled=latency>8000 || (latency>baseline*2+400 && now-last>Math.max(500,baseline))
+      last=now
+      received+=length
+      delay+=latency
+      if (++count<width && !stalled) return
+      const rate=received/1024*1000/Math.max(1,now-since)
+      const mean=delay/count
+      baseline=Math.min(baseline,mean)
+      // A burst of replies after a long wait indicates spare bandwidth.
+      // Do not treat that path like a continuously saturated uplink.
+      const burst=now-first<mean*0.25
+      const slowing=rate<previous*0.7 || (mean>baseline*1.5+150 && rate<previous*1.1)
+      if (stalled || (!burst && (mean>4000 || slowing))) {
+        width=stalled?2:Math.max(2,Math.floor(width*0.65))
+        hold=2
+        baseline=mean
+      } else if (hold) --hold
+      else {
+        // Bound the queue on slow uplinks even after the delay stabilizes.
+        const limit=burst || rate>=96 ? 10 : rate>=48 ? 5 : 3
+        width=Math.min(limit,width+(width===3?3:2))
+      }
+      // Keep even a full ten-block window at or below 1.25 MiB of raw payload.
+      chunk=stalled || (!burst && rate<48) ? 32*1024 : rate<192 ? 60*1024 : 128*1024
+      previous=rate
+      since=now
+      count=received=delay=0
+    }
     function show() {
-      const elapsed=Math.max(1,Date.now()-started)
+      const elapsed=Math.max(1,performance.now()-started)
       const rate=(confirmed-result.offset)*1000/elapsed
-      // Start with small frames for slow uplinks. Keep at most three RPCs
-      // active and scale up to the existing 256 KiB limit on fast links.
-      if (rate>0) chunk=rate<32768 ? 32*1024 : rate<98304 ? 60*1024 : rate<196608 ? 128*1024 : 256*1024
       const speed=rate>=1048576?(rate/1048576).toFixed(1)+' MiB/s':(rate/1024).toFixed(1)+' KiB/s'
       progress.value=bytes ? confirmed/bytes : 1
       el('status').textContent=t('Uploading · ','上传中 · ')+Math.floor(progress.value*100)+'%'+
@@ -147,20 +181,29 @@
     show()
     try {
       while (!error && !ready && next<bytes) {
+        // A smaller window drains naturally. Any acknowledgment can wake
+        // the sender, including one that arrives out of order.
+        while (pending.size>=width && !ready && !error) await new Promise(resolve=>{wake=resolve})
+        if (ready || error) break
         const offset=next,end=Math.min(bytes,offset+chunk)
         const data=await read(file.slice(offset,end),true)
         if (ready || error) break
         next=end
-        queue.push(call('block',{offset,end,data,index}).then(reply=>{
+        const sent=performance.now()
+        const task=call('block',{offset,end,data,index}).then(reply=>{
+          if (reply.offset<end) throw Error('RETRY')
           confirmed=Math.max(confirmed,reply.offset)
+          sample(end-offset,sent)
           show()
           if (reply.ready) ready=true
-          else if (reply.offset<end) error=Error('RETRY')
-        }).catch(e=>{error=e}))
-        if (queue.length===3) await queue.shift()
+        }).catch(e=>{error=e}).finally(()=>{
+          pending.delete(task)
+          if (wake) {wake();wake=null}
+        })
+        pending.add(task)
       }
     } finally {
-      await Promise.all(queue)
+      await Promise.all(pending)
     }
     if (!ready) throw error || Error('RETRY')
     progress.value=1

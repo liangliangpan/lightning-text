@@ -93,6 +93,7 @@ struct Registry {
     bindings: HashMap<String, String>,
     hidden: HashMap<String, String>,
     titles: HashMap<String, String>,
+    pins: HashMap<String, String>,
     receipts: HashMap<String, String>,
 }
 pub(super) struct Catalog {
@@ -118,6 +119,14 @@ impl Catalog {
                 let key = row["workspaceId"].as_str().ok_or(INVALID)?;
                 let title = row["title"].as_str().ok_or(INVALID)?;
                 r.titles.insert(key.into(), title.into());
+            }
+            for row in ws
+                .store
+                .run("SELECT workspaceId,pinnedAt FROM paseo_pins", [])?
+            {
+                let key = row["workspaceId"].as_str().ok_or(INVALID)?;
+                let stamp = row["pinnedAt"].as_str().ok_or(INVALID)?;
+                r.pins.insert(key.into(), stamp.into());
             }
             for row in ws.store.run(
                 "SELECT id,cwd,title,receipt FROM paseo_spaces ORDER BY rowid",
@@ -236,6 +245,8 @@ impl Catalog {
             for key in &ids {
                 ws.store
                     .run("DELETE FROM paseo_titles WHERE workspaceId=?", [key])?;
+                ws.store
+                    .run("DELETE FROM paseo_pins WHERE workspaceId=?", [key])?;
             }
             ws.store.run(
                 "INSERT OR IGNORE INTO removed_projects(cwd) VALUES(?)",
@@ -251,6 +262,7 @@ impl Catalog {
         let mut r = self.registry.borrow_mut();
         r.spaces.retain(|s| s.project != p.id);
         r.titles.retain(|k, _| !ids.contains(k));
+        r.pins.retain(|k, _| !ids.contains(k));
         r.receipts.retain(|_, v| !ids.contains(v));
         r.bindings.retain(|_, v| !ids.contains(v));
         ws.changed();
@@ -366,6 +378,30 @@ impl Catalog {
     // the implicit folder workspace and persistent extra workspaces.
     pub fn title(&self, key: &str) -> Option<String> {
         self.registry.borrow().titles.get(key).cloned()
+    }
+    // One Paseo workspace may contain several independently pinned AI Hub chats.
+    pub fn pinned_at(&self, key: &str) -> Option<String> {
+        self.registry.borrow().pins.get(key).cloned()
+    }
+    pub fn set_pin(&self, ws: &Workspace, key: &str, stamp: Option<String>) -> Res<Option<String>> {
+        self.lookup(key)?;
+        if self.hidden(key) {
+            return Err("Workspace is archived".into());
+        }
+        let mut r = self.registry.borrow_mut();
+        if let Some(value) = &stamp {
+            ws.store.run(
+                "INSERT OR REPLACE INTO paseo_pins(workspaceId,pinnedAt) VALUES(?,?)",
+                params![key, value],
+            )?;
+            r.pins.insert(key.into(), value.clone());
+        } else {
+            ws.store
+                .run("DELETE FROM paseo_pins WHERE workspaceId=?", [key])?;
+            r.pins.remove(key);
+        }
+        ws.changed();
+        Ok(stamp)
     }
     fn parse_title(raw: &V) -> Res<Option<String>> {
         if raw.is_null() {

@@ -119,7 +119,7 @@ return {default(client) {
       if (!Number.isSafeInteger(m.seq)) return
       const reply=fields=>ref.current?.postMessage({seq:m.seq,...fields})
       const block=m.kind==='block'
-      if (s.busy && (!block || s.busy>=3)) { reply({error:'RETRY'}); return }
+      if (s.busy && (!block || s.busy>=10)) { reply({error:'RETRY'}); return }
       ++s.busy
       const invoke=async(op,fields)=>{
         if (!available()) throw Error('CHANGED')
