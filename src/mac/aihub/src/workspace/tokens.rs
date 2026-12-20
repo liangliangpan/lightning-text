@@ -159,6 +159,7 @@ impl Workspace {
             .store
             .run(
                 "SELECT date('now','localtime') AS hostDay,
+                        CAST(strftime('%H','now','localtime') AS INTEGER) AS hostHour,
                         CAST(strftime('%s','now','localtime','start of day','utc') AS REAL) AS today,
                         CAST(strftime('%s','now','localtime','start of day','+1 day','utc') AS REAL) AS tomorrow,
                         CAST(strftime('%s','now','localtime','start of day','-1 day','utc') AS REAL) AS yesterday,
@@ -290,7 +291,7 @@ impl Workspace {
             "day" => "strftime('%Y-%m-%d', t.at, 'unixepoch', 'localtime')",
             _ => "date(t.at, 'unixepoch', 'localtime', '-' || ((CAST(strftime('%w', t.at, 'unixepoch', 'localtime') AS INTEGER)+6)%7) || ' days')",
         };
-        let bucket_sql = format!(
+        let bucket_sql = |period: &str| format!(
             "SELECT t.harness AS harness, {} AS bucket,
                     COALESCE(SUM(t.input),0) AS input, COALESCE(SUM(t.cached),0) AS cached,
                     COALESCE(SUM(t.output),0) AS output,
@@ -298,9 +299,9 @@ impl Workspace {
              FROM token_usage t
              WHERE t.at>=? AND t.at<?{scope_sql} AND t.harness IN ('codex','dsh','dsh-desktop','antigravity')
              GROUP BY t.harness, bucket",
-            bucket_expr
+            period
         );
-        let bucket_rows = self.token_query(&bucket_sql, &args(start, end, None))?;
+        let bucket_rows = self.token_query(&bucket_sql(bucket_expr), &args(start, end, None))?;
         let mut raw: HashMap<&str, std::collections::BTreeMap<String, Counts>> = HashMap::new();
         for id in SUPPORTED {
             raw.insert(id, std::collections::BTreeMap::new());
@@ -468,11 +469,11 @@ impl Workspace {
             })
             .collect();
 
-        Ok(json!({
+        let mut report = json!({
             "range": range,
             "harness": filter_arg.unwrap_or(""),
             "bucket": bucket,
-            "generatedAt": now(), "hostDay": bounds["hostDay"],
+            "generatedAt": now(), "hostDay": bounds["hostDay"], "hostHour": bounds["hostHour"],
             "summary": selected.json(),
             "previous": previous,
             "harnesses": harnesses,
@@ -481,6 +482,24 @@ impl Workspace {
             "conversations": conversations,
             "models": models,
             "unsupported": UNSUPPORTED
-        }))
+        });
+        // Keep the overview's weekly distinct turns. Send only non-empty
+        // calendar days for the selected metric trend, with the same grants.
+        if bucket == "week" {
+            let mut days = std::collections::BTreeMap::<String, Counts>::new();
+            let query = bucket_sql("date(t.at, 'unixepoch', 'localtime')");
+            for row in self.token_query(&query, &args(start, end, None))? {
+                if filter_arg.is_some() && row["harness"].as_str() != filter_arg {
+                    continue;
+                }
+                if let Some(key) = row["bucket"].as_str() {
+                    days.entry(key.to_owned()).or_default().add(counts(&row));
+                }
+            }
+            report["dailyBuckets"] = V::Array(
+                days.into_iter().map(|(key, value)| bucket_json(&key, value)).collect()
+            );
+        }
+        Ok(report)
     }
 }

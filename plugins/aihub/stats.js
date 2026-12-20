@@ -155,7 +155,7 @@ const tokenStats = (() => {
     refresh: l('Refresh statistics', '刷新统计数据'),
     export: l('Export CSV', '导出 CSV'),
     entry: l('Token statistics', 'Token 统计'),
-    metricHint: l('View breakdown by harness', '按 Harness 查看分布'),
+    metricHint: l('View trend and breakdown by harness', '查看趋势和 Harness 分布'),
   })
 
   const metricLabel = metric => {
@@ -317,7 +317,9 @@ const tokenStats = (() => {
       ? harnessName(state.harness) + l(' token usage', ' Token 消耗')
       : l('Total token usage', '总 Token 消耗')
     const totalNode = $id('tsHeroTotal')
-    totalNode.textContent = fmt(total)
+    totalNode.textContent = (total / 1_000_000).toLocaleString('en-US', {
+      minimumFractionDigits: 2, maximumFractionDigits: 2,
+    })
     totalNode.title = fmt(total) + ' tokens'
 
     const inPct = total > 0 ? input / total * 100 : 0
@@ -689,6 +691,102 @@ const tokenStats = (() => {
     }
   }
 
+  // Calendar keys belong to the reporting host. Step through dates in UTC
+  // so a DST change on this Mac cannot drop or duplicate a calendar day.
+  function trendPoints(data, metric) {
+    if (data.range === 'all' && Array.isArray(data.dailyBuckets)) {
+      const days = data.dailyBuckets
+      const start = Date.parse(days[0]?.key)
+      const end = Date.parse(data.hostDay)
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || end - start > 36525 * 86400000) return []
+      const values = new Map(days.map(row => [row.key, num(row[metric])]))
+      const points = []
+      for (let time = start; time <= end; time += 86400000) {
+        const key = new Date(time).toISOString().slice(0, 10)
+        points.push({ label: fmtShort(parseKey(key)), tooltip: key, value: values.get(key) || 0 })
+      }
+      return points
+    }
+    // Older hosts only supply weekly buckets for All. Keep their true resolution.
+    const bins = binsFor(data)
+    if (data.range === 'today' && Number.isInteger(data.hostHour))
+      bins.splice(Math.max(0, data.hostHour + 1))
+    return bins.map(bin => ({ label: bin.label, tooltip: bin.tooltip, value: bin[metric] }))
+  }
+
+  function renderTrend(data, metric) {
+    const root = $id('tsTrend')
+    root.replaceChildren()
+    const points = trendPoints(data, metric)
+    root.hidden = !points.length
+    if (!points.length) return
+    const last = points.length - 1
+    const peak = points.reduce((max, point) => Math.max(max, point.value), 0)
+    const top = Math.max(2, Math.ceil(niceCeil(peak) / 2) * 2)
+    const x = i => last ? 100 * i / last : 50
+    const y = i => 100 - points[i].value / top * 100
+    const interval = data.range === 'today' ? l('Hourly', '按小时')
+      : data.range === 'all' && !Array.isArray(data.dailyBuckets) ? l('Weekly', '按周') : l('Daily', '按日')
+    const heading = metricLabel(metric) + ' · ' + interval
+    const header = el('div', 'tsTrendHead')
+    const readout = el('span')
+    header.append(el('strong', '', heading), readout)
+    const scale = el('div', 'tsTrendScale')
+    for (const n of [top, top / 2, 0]) scale.append(el('span', '', compact(n)))
+    const plot = el('div', 'tsTrendPlot')
+    plot.tabIndex = 0
+    plot.setAttribute('role', 'slider')
+    plot.setAttribute('aria-label', heading)
+    plot.setAttribute('aria-valuemin', '0')
+    plot.setAttribute('aria-valuemax', String(last))
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    svg.setAttribute('viewBox', '0 0 100 100')
+    svg.setAttribute('preserveAspectRatio', 'none')
+    svg.setAttribute('aria-hidden', 'true')
+    const line = points.map((_, i) => (i ? 'L' : 'M') + x(i).toFixed(3) + ' ' + y(i).toFixed(3)).join('')
+    for (const d of [line + 'V100H0Z', line]) {
+      const path = document.createElementNS(svg.namespaceURI, 'path')
+      path.setAttribute('d', d)
+      path.setAttribute('vector-effect', 'non-scaling-stroke')
+      svg.append(path)
+    }
+    const cursor = el('i', 'tsTrendCursor')
+    plot.append(svg, cursor)
+    const axis = el('div', 'tsTrendAxis')
+    const ticks = last <= 6 ? last : 4
+    for (let i = 0; i <= ticks; ++i) {
+      const index = ticks ? Math.round(last * i / ticks) : 0
+      const label = el('span', '', points[index].label)
+      label.style.left = x(index) + '%'
+      axis.append(label)
+    }
+    let index = -1
+    const select = i => {
+      i = Math.max(0, Math.min(last, i))
+      if (i === index) return
+      index = i
+      const point = points[i]
+      const value = metric === 'turns' ? turnsText(point.value) : fmt(point.value) + ' tokens'
+      readout.textContent = point.tooltip + ' · ' + value
+      cursor.style.left = x(i) + '%'
+      cursor.style.setProperty('--point', y(i) + '%')
+      plot.setAttribute('aria-valuenow', String(i))
+      plot.setAttribute('aria-valuetext', readout.textContent)
+    }
+    plot.addEventListener('pointermove', event => {
+      const rect = plot.getBoundingClientRect()
+      if (rect.width) select(Math.round(last * (event.clientX - rect.left) / rect.width))
+    })
+    plot.addEventListener('keydown', event => {
+      const target = {ArrowLeft:index-1, ArrowRight:index+1, Home:0, End:last}[event.key]
+      if (target === undefined) return
+      event.preventDefault()
+      select(target)
+    })
+    select(last)
+    root.append(header, scale, plot, axis)
+  }
+
   function renderDialog() {
     const data = readyData()
     if (!data) return
@@ -702,8 +800,9 @@ const tokenStats = (() => {
     const max = Math.max(...rows.map(metricValue), 0)
     const sum = rows.reduce((total, row) => total + metricValue(row), 0)
 
-    $id('tsHarnessTitle').textContent = l('By harness', '按 Harness')
-    $id('tsHarnessDesc').textContent = `${rangeLabel(state.range)} · ${rangeText(state.range, data)} · ${state.harness ? harnessName(state.harness) : l('All harnesses', '全部 Harness')}`
+    $id('tsHarnessTitle').textContent = l('Metric details', '指标详情')
+    const period = state.range === 'all' ? rangeLabel('all') : rangeText(state.range, data)
+    $id('tsHarnessDesc').textContent = `${period} · ${state.harness ? harnessName(state.harness) : l('All harnesses', '全部 Harness')}`
 
     const tabs = $id('tsHarnessTabs')
     tabs.replaceChildren()
@@ -718,6 +817,7 @@ const tokenStats = (() => {
       tabs.append(button)
     }
 
+    renderTrend(data, metric)
     const chart = $id('tsHarnessChart')
     chart.replaceChildren()
     if (sum === 0) {
@@ -791,7 +891,6 @@ const tokenStats = (() => {
       'Qoder does not report token details · Data stays on this Mac',
       'Qoder 当前未上报明细 · 数据仅保存在本机',
     )
-    dialog.setAttribute('aria-label', l('Token usage by harness', '按 Harness 查看 Token'))
   }
 
   function openDialog(metric, trigger) {
@@ -1047,7 +1146,7 @@ const tokenStats = (() => {
     })
     bindTablistKeyboard($id('tsDetailTabs'), 'tab', () => state.tab, selectDetail)
 
-    $id('tsHeroMetrics').addEventListener('click', event => {
+    document.querySelector('#statsView .tsHero').addEventListener('click', event => {
       const button = event.target instanceof Element ? event.target.closest('[data-metric]') : null
       if (!button) return
       openDialog(button.dataset.metric, button)
@@ -1118,7 +1217,7 @@ const tokenStats = (() => {
     showTip($id('statsExport'), map.export)
     showTip($id('tokenStats'), map.entry)
     showTip($id('tsHarnessClose'), l('Close', '关闭'))
-    for (const button of $id('tsHeroMetrics').querySelectorAll('[data-metric]')) button.title = map.metricHint
+    for (const button of document.querySelectorAll('#statsView .tsHero [data-metric]')) button.title = map.metricHint
     if (state.open) render()
     if ($id('tsHarnessDialog').open) renderDialog()
   }

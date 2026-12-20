@@ -777,6 +777,9 @@ fn token_usage_aggregates_filters_and_outlives_sessions() {
         .token_report(&json!({"range":"all"}), Some("[]".into()))
         .unwrap();
     assert_eq!(none["summary"]["total"], 0);
+    assert_eq!(none["dailyBuckets"], json!([]));
+    assert!(today["hostHour"].as_u64().unwrap() < 24);
+    assert!(today.get("dailyBuckets").is_none());
     assert_eq!(today["summary"]["input"], 2300);
     assert_eq!(today["summary"]["cached"], 900);
     assert_eq!(today["summary"]["output"], 270);
@@ -904,6 +907,12 @@ fn token_usage_aggregates_filters_and_outlives_sessions() {
     assert_eq!(all["bucket"], "week");
     assert_eq!(all["previous"], V::Null);
     assert_eq!(sum(&all["buckets"]), 8070);
+    assert_eq!(sum(&all["dailyBuckets"]), 8070);
+    assert_eq!(all["dailyBuckets"][0]["total"], 5500);
+    let filtered = ws.request("tokenUsage", json!({"range":"all","harness":"dsh"})).unwrap();
+    assert_eq!(sum(&filtered["dailyBuckets"]), 920);
+    let scoped = ws.token_report(&json!({"range":"all"}), Some(json!(["a"]).to_string())).unwrap();
+    assert_eq!(sum(&scoped["dailyBuckets"]), 1650);
     let keys: Vec<&str> = all["buckets"]
         .as_array()
         .unwrap()

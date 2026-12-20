@@ -229,7 +229,7 @@
           <section class="tsPanel tsHero" aria-labelledby="tsHeroEyebrow">
             <div class="tsHeroMain">
               <div class="tsEyebrow" id="tsHeroEyebrow"></div>
-              <div class="tsHeroNumber"><strong id="tsHeroTotal">—</strong><span>tokens</span></div>
+              <button type="button" class="tsHeroNumber" data-metric="total" aria-haspopup="dialog" aria-controls="tsHarnessDialog"><strong id="tsHeroTotal">—</strong><span>M Tokens</span></button>
               <div class="tsHeroSub" id="tsHeroSub"></div>
             </div>
             <div class="tsHeroMetrics" id="tsHeroMetrics">
@@ -474,6 +474,8 @@
     <section id="tsHarnessBody">
       <p id="tsHarnessDesc" class="tsDialogDesc"></p>
       <section class="tsSegmented tsSmall" id="tsHarnessTabs" role="tablist"></section>
+      <section id="tsTrend"></section>
+      <strong class="tsBreakdown" data-ts="byHarness"></strong>
       <section id="tsHarnessChart" class="tsDialogChart"></section>
       <section id="tsHarnessTableWrap" class="tsDialogTableWrap"><table id="tsHarnessTable"></table></section>
     </section>

@@ -1045,7 +1045,7 @@ try {
             const expected=await call('tokenUsage',filters);
             const actual=await onServer('tokenUsage',filters);
             assert(actual.summary.total>0);
-            for(const key of ['hostDay','summary','previous','buckets','harnessSeries','conversations','models']) assert.deepEqual(actual[key],expected[key]);
+            for(const key of ['hostDay','hostHour','summary','previous','buckets','dailyBuckets','harnessSeries','conversations','models']) assert.deepEqual(actual[key],expected[key]);
         }
         assert((await onServer('fileList',{cwd,path:'other'})).directory.entries.some(e=>e.path===doc));
         assert.equal((await onServer('fileRead',{cwd,path:target})).file.content,'restored file');

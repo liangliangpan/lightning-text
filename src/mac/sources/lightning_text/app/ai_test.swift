@@ -705,6 +705,13 @@ enum AIWorkspaceTest {
                   if(action==='fileUnwatch') return {}
                   if(action==='tokenUsage') {
                     window.reportHost=pageHost
+                    if(window.testTrend) {
+                      const buckets=[0,800000,1600000,500000,2300000,2050000,5512463].map((total,i)=>({
+                        key:'2024-04-'+(10+i),total,input:total*.8,output:total*.2,cached:0,turns:i
+                      }))
+                      const summary={total:12762463,input:10209970,output:2552493,turns:21,calls:24,sessions:2}
+                      return {range:o.range,hostDay:'2024-04-16',summary,buckets,harnesses:[{...summary,id:'codex'}]}
+                    }
                     return {range:o.range,hostDay:'2024-04-16',summary:{total:0},conversations:[],models:[],buckets:[]}
                   }
                   if(action==='state') return {tokenUsage:!!window.hasTokenUsage,sessions:window.deleted ? [] : [remoteChat()],providers:remoteProviders(),
@@ -755,6 +762,16 @@ enum AIWorkspaceTest {
             expect("!$('tokenStats').hidden && !$('tokenStats').disabled", "remote token capability enables report")
             js("$('tokenStats').click()")
             expect("window.reportHost==='office' && !$('statsView').hidden && document.querySelector('.tsHostChip span').textContent==='Office Mac' && !$('tsEmpty').hidden", "remote report shows its own Host")
+            js("window.testTrend=true; $('statsRefresh').click()")
+            expect("$('tsHeroTotal').textContent==='12.76' && $('tsHeroTotal').title==='12,762,463 tokens' && $('tsHeroTotal').nextElementSibling.textContent==='M Tokens'", "million tokens with exact hover total")
+            js("$('tsHeroTotal').click()")
+            expect("$('tsHarnessDialog').open && $('tsTrend').querySelector('svg path:last-child').getAttribute('d').split('L').length===7 && $('tsTrend').innerText.includes('5,512,463')", "daily selected metric at the host date")
+            screenshot("-token-trend")
+            js("$('tsHarnessTabs').querySelector('[data-metric=turns]').click(); $('tsTrend').querySelector('[role=slider]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft'}))")
+            expect("$('tsTrend').querySelector('[role=slider]').getAttribute('aria-valuenow')==='5' && $('tsTrend').querySelector('.tsTrendHead span').textContent.includes('5')", "metric switch and keyboard navigation")
+            js("$('tsHarnessClose').click(); $('tsMetricCached').click()")
+            expect("$('tsHarnessDialog').open && $('tsTrend').innerText.includes('0 tokens') && !$('tsTrend').innerHTML.includes('NaN')", "empty cached trend displays zero")
+            js("$('tsHarnessClose').click(); delete window.testTrend")
             js("$('statsBack').click(); $('togglePreview').click()")
             expect("!$('fileTree').hidden && $('fileRows').querySelector('button')?.dataset.path==='note.md' && !$('memoryTab').offsetWidth", "remote tree and private memory boundary")
             js("void openFile('/remote/note.md')")
