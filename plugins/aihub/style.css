@@ -352,7 +352,31 @@ svg[data-harness=antigravity] {color:#8654d5}
   user-select:text;background:var(--bg);padding:10px;border-radius:9px}
 #padVersions button:has(small) {display:grid;width:100%;grid-template-columns:auto minmax(0,1fr);text-align:left}
 #padVersions small {grid-column:2;color:var(--sub)}
-#padHistory[aria-pressed=true] {color:var(--accent);background:var(--tint)}
+#padView.dropping {outline:2px dashed var(--accent);outline-offset:-5px;background:var(--tint)}
+#padRich {margin:0;flex:1;overflow:auto;min-height:0;padding:12px 14px;line-height:1.65;outline:none}
+.padCard {margin:9px 0;background:var(--side);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.padCard>button {display:block;padding:0;width:100%;cursor:zoom-in}
+.padCard img {display:block;width:100%;max-height:330px;object-fit:contain}
+.padCard>div,.padJob,.padDocument header {display:flex;align-items:center;gap:5px;padding:5px 7px}
+.padCard>div>button:first-child,.padJob span,.padDocument strong {flex:1;min-width:0;justify-content:flex-start}
+.padCard span,.padJob span,.padDocument strong {text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.padCard svg {flex:none}
+.padCard small,.padStorage small {color:var(--sub);font-size:var(--small)}
+#padJobs {max-height:25%;overflow:auto;background:var(--side);border-bottom:1px solid var(--line)}
+.padJob {font-size:var(--small)}
+.padJob progress {width:32%;height:6px;accent-color:var(--accent)}
+.padJob small {max-width:58%;overflow-wrap:anywhere}
+dialog.padDocument {width:min(720px,87vw);padding:12px;overflow:hidden}
+.padDocument article {padding:5px 12px;margin:6px 0;max-height:70vh;overflow:auto;line-height:1.65}
+.padDocument article div {display:block}
+.padDocument article pre {white-space:pre-wrap}
+.padStorage {margin-top:18px;padding-top:15px;border-top:1px solid var(--line)}
+.padStorage>div {display:flex;gap:10px;align-items:end;margin-block:12px;flex-wrap:wrap}
+.padStorage label {flex:1;min-width:74px;color:var(--sub);font-size:var(--small)}
+.padStorage label input {margin:4px 0 0;border:1px solid var(--line);color:var(--ink)}
+.padStorage button {margin-top:4px}
+.padStorage small {display:block;margin-bottom:8px}
+#padRender[aria-pressed=true],#padHistory[aria-pressed=true] {color:var(--accent);background:var(--tint)}
 .padTargets {border:1px solid var(--line);border-radius:12px;padding:5px}
 .padTargets button {width:100%;justify-content:flex-start;padding:10px}
 .padTargets small {margin-left:auto;color:var(--sub)}

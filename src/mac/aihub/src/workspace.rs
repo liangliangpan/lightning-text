@@ -3,6 +3,7 @@
 mod branches;
 mod harness;
 mod memory;
+mod pad_files;
 mod power;
 pub(crate) mod schedules;
 mod scratchpad;

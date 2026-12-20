@@ -191,3 +191,38 @@ function createScratchpad({request, persist, render}) {
   }
   return {start,edit,flush,append,restore,resolve,invalidate,state,size}
 }
+
+// Portable links are the only attachment data in the note. Treat displayed
+// names as untrusted labels; file identity always comes from the digest.
+function padParts(content) {
+  const out = [], pattern = /!?\[([^\[\]\r\n]{1,256})\]\(attachment:\/\/([0-9a-f]{64})\)/g
+  let start = 0, match
+  while ((match=pattern.exec(content))) {
+    if (start<match.index) out.push({text:content.slice(start,match.index)})
+    const name = padFilename(match[1])
+    out.push({start:match.index,raw:match[0],name,digest:match[2],
+      textFile:/\.(?:md|markdown|txt|json|csv|tsv|log|yaml|yml|toml|xml|html|css|js|ts|rs|swift|py|sql|ini|sh|svg)$/i.test(name)})
+    start=pattern.lastIndex
+  }
+  if (start<content.length) out.push({text:content.slice(start)})
+  return out
+}
+function padFilename(name) {
+  const clean = name.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\[\]\/\\:]/g,'_').trim().replace(/^\.+/,'')
+  const chars = Array.from(clean)
+  return chars.length>60 ? chars.slice(0,40).join('')+'…'+chars.slice(-19).join('') : clean || 'File'
+}
+function padLink(name,digest) {
+  const image = /\.(?:gif|jpe?g|png|webp|heic|heif|avif|svg)$/i.test(name)
+  return (image?'!':'')+'['+padFilename(name)+'](attachment://'+digest+')'
+}
+function padBytes(n) {
+  return n<1024 ? n+' B' : n<1048576 ? (n/1024).toFixed(1)+' KiB' : (n/1048576).toFixed(1)+' MiB'
+}
+function padRemove(pad,part) {
+  const {content,conflict} = pad.state()
+  if (conflict || !content.startsWith(part.raw,part.start)) return false
+  pad.edit(content.slice(0,part.start)+content.slice(part.start+part.raw.length))
+  pad.flush()
+  return true
+}

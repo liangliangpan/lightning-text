@@ -16,6 +16,7 @@
   <script defer src="stats.js"></script>
   <script defer src="files.js"></script>
   <script defer src="scratch-core.js"></script>
+  <script defer src="pad-files.js"></script>
   <script defer src="scratchpad.js"></script>
   <script defer src="app.js"></script>
 </head>
@@ -134,6 +135,8 @@
     <section id="padView" hidden>
       <div class="bar">
         <button id="padHost" aria-haspopup="menu"></button>
+        <button id="padAttach" data-icon="clip" disabled></button>
+        <button id="padRender" data-icon="padEye" aria-pressed="false"></button>
         <button id="padHistory" data-icon="history" aria-pressed="false"></button>
         <button id="padOpen" data-icon="tabs" data-tip="insert"></button>
         <button id="padContext" data-icon="at" data-tip="addToDraft"></button>
@@ -141,6 +144,8 @@
       </div>
       <section id="padVersions" hidden></section>
       <section id="padConflict" hidden></section>
+      <div id="padJobs" hidden></div>
+      <article id="padRich" hidden></article>
       <textarea id="padText" spellcheck="false" autocomplete="off" disabled></textarea>
       <footer><span id="padStatus" role="status"></span><span id="padSize"></span></footer>
     </section>

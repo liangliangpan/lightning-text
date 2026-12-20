@@ -29,7 +29,7 @@ fn sql_error(error: rusqlite::Error) -> String {
         _ => STORAGE.into(),
     }
 }
-fn private_file(path: &Path, exclusive: bool) -> Res<File> {
+pub(super) fn private_file(path: &Path, exclusive: bool) -> Res<File> {
     let f = OpenOptions::new()
         .read(true)
         .write(true)
@@ -181,6 +181,13 @@ impl Store {
             CREATE TABLE IF NOT EXISTS scratchpad_cache (
                 host TEXT NOT NULL, draft TEXT NOT NULL, data TEXT NOT NULL, modified REAL NOT NULL,
                 PRIMARY KEY(host,draft));
+            CREATE TABLE IF NOT EXISTS pad_files (
+                digest TEXT PRIMARY KEY, bytes INTEGER NOT NULL, ready INTEGER NOT NULL,
+                thumb TEXT NOT NULL, unused REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS pad_refs (
+                digest TEXT NOT NULL, rev INTEGER NOT NULL, PRIMARY KEY (digest,rev));
+            CREATE TABLE IF NOT EXISTS pad_limits (
+                id INTEGER PRIMARY KEY CHECK(id=1), singleMiB INTEGER, totalMiB INTEGER, days INTEGER);
             CREATE TABLE IF NOT EXISTS scratchpad_target (id INTEGER PRIMARY KEY CHECK(id=1), host TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS directories (path TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, name TEXT NOT NULL);

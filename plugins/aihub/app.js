@@ -125,6 +125,8 @@ const paths = {
   copy:'M9 9h11v12H9zM5 15H3V3h11v2',diff:'M9 6h12m-4-4 4 4-4 4M15 18H3m4 4-4-4 4-4',
   pin:'M7 4h10M9 4v6l-4 5h14l-4-5V4M12 15v6',edit:'M4 16 17 3l4 4L8 20l-5 1zm10-10 4 4',
   del:'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+  padEye:'M2 12Q12-4 22 12Q12 28 2 12ZM15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0',
+  clip:'M20 11 11 20a6 6 0 0 1-8-8l9-9a4 4 0 1 1 6 6l-9 9a2 2 0 0 1-3-3l9-9',
   history:'M3 5v5h5M3.4 10a9 9 0 1 1 1 6M12 7v5l3 2',
   archive:'M3 4h18v5H3zM5 9v11h14V9M10 13h4',check:'M4 12l5 5L20 6'
 }
@@ -1730,6 +1732,9 @@ async function send(retry,recovery) {
 async function pickFiles() {
   const token = generation
   const {files} = await api('pickAttachments')
+  addPickedFiles(files,token)
+}
+function addPickedFiles(files,token) {
   if (generation !== token || !files?.length || submitting || loading) return
   const items = attachments.concat(files)
   if (items.filter(a=>a.kind).length>8 || items.reduce((sum,a)=>sum+(a.data?.length||0),0)>2097152)

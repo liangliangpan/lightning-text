@@ -32,6 +32,7 @@ final class AIWorkspace {
         }
     }
     private static let scratchpadDevice = ProcessInfo.processInfo.hostName
+    private lazy var padFiles = AIPadFiles(directory: hubDirectory)
     private var service: AIConnection?
     private var disconnected = false
     private var replies: [String: (Object?, String?) -> Void] = [:]
@@ -254,6 +255,17 @@ final class AIWorkspace {
         let remote = (fields["_host"] as? String ?? "local") != "local"
         // Drafts are delivered within this window, never over the remote
         // connection. Native editor excerpts remain local-only.
+        if action == "padLocal" || action == "padPick" {
+            guard !remote, host.activeWebEditor === editor else { reply(nil, "PERMISSION_DENIED"); return }
+            if action == "padPick" { panel(action, "", "", host, editor, result) }
+            else {
+                padFiles.perform(options, result) { [weak host, weak editor] url in
+                    guard let host, let editor, host.activeWebEditor === editor else { result(nil, "CANCELLED"); return }
+                    self.panel("export", "", url.lastPathComponent, host, editor, result, source: url)
+                }
+            }
+            return
+        }
         if action == "scratchpad" {
             fields["name"] = Self.scratchpadDevice
             request(action, fields, completion: result)
@@ -468,7 +480,7 @@ final class AIWorkspace {
     }
 
     private func panel(_ action: String, _ text: String, _ suggestedName: String, _ host: MainWindowController,
-                       _ editor: WebEditorView, _ result: @escaping (Object?, String?) -> Void, bytes: Data? = nil) {
+                       _ editor: WebEditorView, _ result: @escaping (Object?, String?) -> Void, bytes: Data? = nil, source: URL? = nil) {
         guard let window = editor.window, window.attachedSheet == nil else { result(nil, "BUSY"); return }
         var exportName = ""
         if action == "export" {
@@ -485,13 +497,19 @@ final class AIWorkspace {
                 else { result(nil, "CANCELLED"); return }
             switch action {
             case "pickDirectory": self.request("addDirectory", ["path": url.path], completion: result)
+            case "padPick": self.padFiles.picked(urls, result)
             case "pickAttachments": AIContext.attachments(urls, result: result)
             case "pick": AIContext.read(path: url.path, in: nil, result: result)
             default:
                 guard !host.tabs.contains(where: { $0.document.url?.standardizedFileURL == url.standardizedFileURL })
                 else { result(nil, "DOCUMENT_CONFLICT"); return }
                 DispatchQueue.global().async {
-                    let ok = (try? (bytes ?? Data(text.utf8)).write(to: url, options: .atomic)) != nil
+                    let ok: Bool
+                    do {
+                        let contents = try source.map { try Data(contentsOf: $0, options: .mappedIfSafe) }
+                        try (contents ?? bytes ?? Data(text.utf8)).write(to: url, options: .atomic)
+                        ok = true
+                    } catch { ok = false }
                     DispatchQueue.main.async { result(ok ? ["path": url.path] : nil, ok ? nil : "WRITE_FAILED") }
                 }
             }
@@ -502,7 +520,7 @@ final class AIWorkspace {
                 isSave: action == "export",
                 canChooseDirectories: action == "pickDirectory",
                 canChooseFiles: action != "export" && action != "pickDirectory",
-                allowsMultipleSelection: action == "pickAttachments",
+                allowsMultipleSelection: action == "pickAttachments" || action == "padPick",
                 nameFieldStringValue: exportName,
                 directoryURL: directory)
             complete([chooseForTest(action, configuration)].compactMap { $0 })
@@ -517,7 +535,7 @@ final class AIWorkspace {
             let open = NSOpenPanel()
             open.canChooseDirectories = action == "pickDirectory"
             open.canChooseFiles = !open.canChooseDirectories
-            open.allowsMultipleSelection = action == "pickAttachments"
+            open.allowsMultipleSelection = action == "pickAttachments" || action == "padPick"
             panel = open
         }
         panel.directoryURL = directory

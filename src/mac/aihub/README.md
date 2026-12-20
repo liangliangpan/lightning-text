@@ -182,6 +182,35 @@ successive edits from the same client for up to a minute. Restoring a version
 creates a new revision. Notes and Mac drafts stay in the local AI Hub SQLite
 database and are never included in the AI prompt unless explicitly attached.
 
+### Scratchpad attachments (Build 56)
+
+Both transports use the same book-scoped Full Access operations. The primary
+stores original bytes in a private `scratchpad-files/<sha256>` directory under
+its AI Hub profile. Markdown holds `[name](attachment://<sha256>)` or an image
+link with the same URI. A name is a display label, never a path. The local
+Mac picker and drag/paste staging use opaque private handles. A paired client
+cannot invoke these or change storage preferences.
+
+- `fileBegin` reserves space for a digest, size and optional JPEG thumbnail.
+  The reply gives the existing offset or reports a completed duplicate.
+  `filePut` accepts base64 blocks up to 256 KiB at that offset. The primary
+  verifies the entire SHA-256 before publishing the object. Incomplete files
+  cannot be downloaded. Clients insert links only after completion.
+- `fileInfo` returns size and thumbnail on demand. `fileText` reads UTF-8 up
+  to 256 KiB. `fileRead` returns an original in bounded chunks. The Mac
+  checks the digest before use. Cache cleanup evicts old downloads first
+  with a 200 MiB target. Partial transfers can be resumed while retained.
+- `fileUsage` reports the primary's limits and reserved space. Local settings
+  default to 50 MiB per file, 1 GiB total and 7 days. Admission also caps the
+  store at 4,096 objects. Reference changes force a history checkpoint.
+  New uploads and settings visits collect expired objects without polling.
+  Manual cleanup protects the live note, its retained history and uploads
+  touched in the last hour. A removed link does not immediately erase bytes.
+- Older clients can preserve links as text. Update both the primary and
+  forwarding hosts to view attachments in Paseo. The mobile bundle renders
+  nearby cards and text, supports removal and leaves native picking, saving
+  and Quick Look to the desktop.
+
 ## Local verification
 
 Run from the repository root.

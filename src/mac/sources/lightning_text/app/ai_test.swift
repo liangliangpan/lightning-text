@@ -1114,6 +1114,7 @@ enum AIWorkspaceTest {
             AIWorkspace.shared.chooseForTest = { action, panel in
                 if action == "export" { return export }
                 guard !panel.isSave else { return nil }
+                if action == "padPick" && panel.allowsMultipleSelection { return picture }
                 if action == "pickAttachments" {
                     return panel.canChooseFiles && panel.allowsMultipleSelection && !chosen.isEmpty ? chosen.removeFirst() : nil
                 }
@@ -1153,7 +1154,43 @@ enum AIWorkspaceTest {
             expect("$('padVersions').querySelector('pre')?.textContent==='Initial'", "note snapshot")
             js("$('padVersions').querySelectorAll('button')[1].click()")
             expect("$('padStatus').textContent.includes('v3') && $('padText').value==='Initial'", "restoring creates another version")
-            js("$('padText').setSelectionRange(0,4);$('padContext').click()")
+            js("$('padText').setSelectionRange(7,7);$('padAttach').click()")
+            expect("$('padStatus').textContent.includes('v4') && $('padRich').querySelector('img')?.naturalWidth>0", "picker inserts verified photo and loads thumbnail")
+            js("$('padRich').querySelector('.padCard div button:last-child').click()")
+            expect("!$('menu').hidden && $('menu').children.length===4", "attachment actions")
+            js("$('menu').firstElementChild.click()")
+            check(wait { (try? Data(contentsOf: export)) == (try? Data(contentsOf: picture)) }, "pad download verifies original bytes")
+            js("const dt=new DataTransfer();dt.items.add(new File(['# Pad file'], 'Example.md'));dt.items.add(new File(['zip'], 'archive.zip'));$('padRich').dispatchEvent(new DragEvent('drop',{bubbles:true,dataTransfer:dt}));void 0")
+            expect("$('padJobs').hidden && $('padRich').querySelectorAll('.padCard').length===3", "multiple dropped files retain order")
+            js("$('padRich').querySelectorAll('.padCard')[1].querySelector('div button').click()")
+            expect("document.querySelector('.padDocument h1')?.textContent==='Pad file'", "attachment Markdown uses safe renderer")
+            js("document.querySelector('.padDocument').close();$('padRich').querySelector('.padCard div button:last-child').click()")
+            expect("!$('menu').hidden", "show attachment removal action")
+            js("$('menu').lastElementChild.click()")
+            expect("$('dialog').open", "removing an attachment requires confirmation")
+            js("$('accept').click()")
+            expect("$('padRich').querySelectorAll('.padCard').length===2 && !$('padRich').querySelector('img')", "only selected reference removed")
+            js("""
+               (() => {
+                 const paste=new Event('paste',{bubbles:true,cancelable:true})
+                 const data=new Uint8Array(300000)
+                 data[299999]=42
+                 Object.defineProperty(paste,'clipboardData',{value:{files:[new File([data],'pasted.bin')]}})
+                 $('padRich').dispatchEvent(paste)
+               })()
+               """)
+            expect("$('padJobs').hidden && $('padRich').textContent.includes('pasted.bin')", "paste a multi-chunk binary file")
+            js("$('padRich').querySelectorAll('.padCard')[2].querySelector('div button').click()")
+            var pasted = Data(count: 300000)
+            pasted[299999] = 42
+            check(wait { (try? Data(contentsOf: export)) == pasted }, "chunked binary round trip")
+            js("$('padRich').querySelector('.padCard div button:last-child').click()")
+            expect("!$('menu').hidden", "draft action visible on local Host")
+            js("$('menu').children[2].click()")
+            expect("attachments.length===1 && attachments[0].name==='Example.md'", "verified attachment added to draft")
+            js("document.querySelector('#contexts .chip button:last-child').click()")
+            expect("attachments.length===0", "remove local file from draft without sending")
+            js("$('padRender').click();$('padText').setSelectionRange(0,4);$('padContext').click()")
             expect("attachments.length===1 && attachments[0].text==='Init'", "only selected text added to the draft")
             js("document.querySelector('#contexts .chip button:last-child').click();$('closePreview').click()")
             expect("attachments.length===0 && $('padView').hidden", "leave note and remove excerpt")

@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 
 const [binary, fixture] = process.argv.slice(2).map(arg => resolve(arg));
@@ -829,6 +830,38 @@ try {
         await call('scratchpad',{op:'select',target:'local'});
         await call('hostDelete',{id:reverse});
         assert.equal((await viaPhone(via,get)).record.revision,6);
+        // The same binary can travel through either Host, independently of
+        // note saves. Disconnects and lost acknowledgments must not duplicate it.
+        const payload=Buffer.alloc(300001,123);
+        const digest=createHash('sha256').update(payload).digest('hex');
+        const begin={op:'fileBegin',digest,book,bytes:payload.length};
+        const part=(offset,end)=>({...begin,op:'filePut',offset,data:payload.subarray(offset,end).toString('base64')});
+        const info={op:'fileInfo',book,digest};
+        await assert.rejects(remotePad({...begin,digest:'../unsafe'}));
+        await assert.rejects(localPad({...begin,bytes:51<<20}),/SIZE/);
+        await assert.rejects(viaPhone(via,{...begin,book:otherBook}));
+        assert.equal((await remotePad(begin)).offset,0);
+        assert.equal((await remotePad(part(0,262144))).offset,262144);
+        await assert.rejects(mobilePad(info));
+        assert.equal((await remotePad(begin)).offset,262144);
+        assert.equal((await remotePad(part(0,262144))).offset,262144);
+        assert((await remotePad(part(262144))).ready);
+        assert((await localPad(begin)).ready);
+        assert.equal((await viaPhone(via,info)).bytes,payload.length);
+        const fetchChunk={op:'fileRead',offset:0,book,digest};
+        const first=await viaPhone(via,fetchChunk);
+        const rest=await mobilePad({...fetchChunk,offset:first.offset});
+        assert.deepEqual(Buffer.concat([first,rest].map(r=>Buffer.from(r.data,'base64'))),payload);
+        const bad={...begin,digest:'1'.repeat(64),bytes:1};
+        await localPad(bad);
+        await assert.rejects(localPad({...bad,op:'filePut',offset:0,data:'QQ=='}),/DIGEST/);
+        assert.equal((await localPad({op:'fileUsage',book})).stats.files,1);
+        const attached=await remotePad(padChange('[archive.zip](attachment://'+digest+')',6));
+        const remove={...padChange('clean',7),op:'save'};
+        assert.equal((await viaPhone(via,remove)).record.revision,8);
+        assert.equal((await localPad({op:'fileUsage',book})).stats.unlinked,0);
+        const restored=await localPad({...padChange('',8),op:'restore',revision:7});
+        assert.equal(restored.record.content,attached.record.content);
         await selectPad('local');
         assert.equal((await viaPhone(via,{...get,book,revision:6})).record.content,'laptop only');
         await assert.rejects(viaPhone(via,write),/PAD_CHANGED/);
@@ -849,7 +882,8 @@ try {
         const phoneWatch=bootPhone.observePluginRpc(padId,'changes',{});
         phoneWatch.subscribe({snapshot(){},update(){}});
         await phoneWatch.ready;
-        assert.equal((await viaPhone(bootPhone,get)).record.revision,6);
+        assert.equal((await viaPhone(bootPhone,get)).record.revision,9);
+        assert.equal((await viaPhone(bootPhone,info)).bytes,payload.length);
         await phoneWatch.release();
         await until(async()=>(await call('remoteStatus')).connections===1);
         await bootPhone.close();

@@ -222,6 +222,10 @@ Quit with AI Hub selected to reopen it on the same conversation. Each window can
 
 Open **Shared scratchpad** in AI Hub’s right panel to edit a Markdown note, review its history or append a reply. Changes sync automatically. Each Mac starts with a separate local note.
 
+On Mac, click the paperclip, drop files or paste an image into the note. Switch between Markdown and preview with the eye or pencil. In preview, click an image or document to view it. Use the attachment menu to save a copy, copy the file, add it to a local AI draft, or remove that occurrence from all synced devices. Attachments are separate from the 256 KiB text limit. If a transfer stops, retry it or select the same file again to resume.
+
+Update the primary Mac and any forwarding Macs to Build 56 or later. Paseo 0.21.5 can show image thumbnails, file cards and small text files. Tap to expand or hold to remove. Use a Mac to upload files, save originals or preview Office documents. Under **Settings → Shared scratchpad** on the primary Mac, adjust the default 50 MiB per file, 1 GiB total and seven-day retention after the last reference disappears from the note and its history. Clearing the local download cache leaves the primary files intact.
+
 To share one note, open **AI Hub → Settings → Shared scratchpad**. Choose **Local** on the primary Mac. On every other Mac, add the primary Mac under **Hosts** and select it as the scratchpad sync host. Connect directly to the primary Mac. Switching leaves original notes and histories in place. Changing the chat host has no effect.
 
 In Paseo 0.21.5 or later, approve `lightningtext-scratchpad` for each trusted host and open **Plugins → Shared scratchpad** in the sidebar. Check **Sync host** above the note. Every Full Access client paired with a forwarding Mac can read and edit the selected note and access its history. Keep Paseo open until edits sync. If the primary Mac is offline, syncing pauses.

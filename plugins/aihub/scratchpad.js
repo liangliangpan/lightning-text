@@ -7,7 +7,9 @@ const scratchpad = (() => {
   const time = r => [r.updatedBy,r.updatedAt && new Date(r.updatedAt*1000).toLocaleString()].filter(Boolean).join(' · ')
   let pad, host, target, opening, generation = 0, history = 0, lastConflict
   const sync = (id,input) => call({op:'sync',target:id,input})
+  const files = padAttachments(()=>pad,()=>target,sync)
   function language() {
+    files.language()
     tip($('padSave'),t('Sync now (⌘S)','立即同步 (⌘S)'))
     tip($('padHistory'),t('Version history','版本历史'))
     tip($('padText'),word('sharedPad'))
@@ -19,6 +21,7 @@ const scratchpad = (() => {
     const field = $('padText'), status = $('padStatus')
     if (field.value!==s.content) field.value = s.content
     field.disabled = !s.base
+    files.draw(s)
     $('padHistory').disabled = !s.base
     $('padOpen').disabled = $('padContext').disabled = !s.content
     $('padSave').disabled = !!s.conflict
@@ -54,6 +57,7 @@ const scratchpad = (() => {
   }
   function reset() {
     if (pad?.state().dirty) pad.flush()
+    files.reset()
     ++generation
     opening = pad = target = host = null
     versions(false)
@@ -185,6 +189,7 @@ const scratchpad = (() => {
       }))
     }
     paint(config.hosts,config.target)
+    await files.settings(body)
   }
   function event(e) {
     if (e.type==='scratchpadTarget') {
@@ -207,6 +212,7 @@ const scratchpad = (() => {
     }
   }
   function bind() {
+    files.bind()
     $('padTab').onclick = attempt(show)
     $('padText').oninput = e=>pad?.edit(e.target.value)
     $('padText').onblur = ()=>{ if (pad?.state().dirty) pad.flush() }

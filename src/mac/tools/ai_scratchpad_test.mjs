@@ -148,3 +148,19 @@ assert(pad.state().dirty && pad.state().error.includes('PAD_CHANGED'))
 assert.equal(requests.length,0)
 assert.equal(max,1)
 console.log('Scratchpad passed: 24h idle, 300/800/5000ms, single flight, lost ACK, restart, conflicts, concurrent read')
+
+const {padParts,padLink,padRemove} = runInNewContext(readFileSync(new URL('../../../plugins/aihub/scratch-core.js',import.meta.url),'utf8')+'\n({padParts,padLink,padRemove})')
+const key = 'f'.repeat(64)
+const imageLink = padLink('照片.png',key)
+const docLink = padLink('../a]\n(b).docx',key)
+const mixed = 'before'+imageLink+'middle'+docLink+imageLink+'after'
+const parts = padParts(mixed)
+assert.equal(parts.map(p=>p.raw||p.text).join(''),mixed)
+assert.equal(parts[3].name,'_a__(b).docx')
+assert.equal(parts[1].digest,key)
+assert.equal(padParts('[x](attachment://../bad)')[0].digest,undefined)
+let updated = mixed
+const editor = {state:()=>({content:updated}),edit:s=>updated=s,flush:()=>{}}
+assert(padRemove(editor,parts[4]))
+assert(!padRemove(editor,parts[4]))
+assert.equal(updated,'before'+imageLink+'middle'+docLink+'after')

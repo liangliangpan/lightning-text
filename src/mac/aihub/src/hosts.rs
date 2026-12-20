@@ -495,6 +495,10 @@ pub async fn scratchpad(o: &V) -> Res<V> {
         list["target"] = target.into();
         return Ok(list);
     }
+    if op == "fileSettings" {
+        // Only this Mac may administer its own store, never a paired client.
+        return crate::with_hub(|ws| ws.pad_file_settings(o));
+    }
     let host = crate::workspace::string(o, "target", None, 256)?;
     if op == "select" {
         if !manage("hostList", &json!({}))?["hosts"]

@@ -1055,6 +1055,49 @@ fn dsh_model_routes_repair_legacy_summaries_and_keep_time_index() {
 }
 
 #[test]
+fn scratchpad_files_quota_integrity_and_collection() {
+    let profile = Profile::new();
+    let ws = Workspace::new(profile.path()).unwrap();
+    let book = ws.pad_book().unwrap();
+    let call = |o: V| ws.pad_request(&o, "Mac");
+    let set = json!({"limits":{"singleMiB":1,"totalMiB":1,"days":2}});
+    assert_eq!(ws.pad_file_settings(&set).unwrap()["days"], 2);
+    assert!(call(json!({"op":"fileSettings","book":book,"clean":true})).is_err());
+    let id = "a".repeat(64);
+    let partial = json!({"op":"fileBegin","digest":id,"book":book,"bytes":1048576});
+    call(partial.clone()).unwrap();
+    let empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    let start = json!({"op":"fileBegin","digest":empty,"book":book,"bytes":0});
+    assert!(call(json!({"op":"fileBegin","digest":"b".repeat(64),"book":book,"bytes":1})).is_err());
+    assert_eq!(call(start.clone()).unwrap()["ready"], true);
+    assert_eq!(call(json!({"op":"fileText","book":book,"digest":empty})).unwrap()["text"], "");
+    let change = |revision:i64, content:String| {
+        call(json!({"op":"save","book":book,"operationId":new_id(),"device":new_id(),
+              "content":content,"baseRevision":revision})).unwrap();
+    };
+    change(0, format!("[empty](attachment://{empty})"));
+    change(1, "next".into());
+    let clean = json!({"clean":true});
+    assert_eq!(ws.pad_file_settings(&clean).unwrap()["stats"]["files"], 2);
+    ws.store.run("UPDATE pad_files SET unused=1 WHERE unused>0", []).unwrap();
+    assert_eq!(ws.pad_file_settings(&clean).unwrap()["stats"]["files"], 1);
+    let path = profile.0.join("scratchpad-files").join(empty);
+    assert!(path.exists());
+    for n in 2..35 { change(n, n.to_string()) }
+    assert_eq!(ws.pad_file_settings(&clean).unwrap()["stats"]["files"], 1);
+    ws.store.run("UPDATE pad_files SET unused=1 WHERE unused>0", []).unwrap();
+    call(partial).unwrap();
+    assert!(!path.exists());
+    let other = profile.0.join("sentinel");
+    fs::write(&other, "untouched").unwrap();
+    let link = profile.0.join("scratchpad-files").join(&id);
+    fs::remove_file(&link).unwrap();
+    symlink(&other, link).unwrap();
+    assert!(call(json!({"op":"filePut","book":book,"digest":id,"offset":0,"data":"YQ=="})).is_err());
+    assert_eq!(fs::read_to_string(other).unwrap(), "untouched");
+}
+
+#[test]
 fn scratchpad_drafts_survive_restart_and_stay_on_the_selected_host() {
     let root = Profile::new();
     let ws = Workspace::new(root.path()).unwrap();

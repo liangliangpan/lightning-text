@@ -167,6 +167,7 @@ impl Workspace {
             return Err(CHANGED.into());
         }
         match op {
+            op if op.starts_with("file") => return self.pad_file(o, op),
             "history" => {
                 return Ok(
                     json!({"items":self.store.run("SELECT revision,modified AS updatedAt,author AS updatedBy, substr(content,1,100) AS preview FROM scratchpad_history ORDER BY revision DESC LIMIT 30",[])?}),
@@ -228,7 +229,9 @@ impl Workspace {
             if server != content {
                 let at = now();
                 // Coalesce typing by one client into one-minute undo groups.
-                let checkpoint = revision==1 || op!="save" || base_rev!=revision ||
+                let refs = pad_files::references(&content);
+                let attachments_changed = refs != pad_files::references(server);
+                let checkpoint = attachments_changed || revision==1 || op!="save" || base_rev!=revision ||
                     self.store.run(
                         "SELECT 1 FROM scratchpad WHERE device=? AND checkpoint BETWEEN ? AND ?",
                         params![device, at-60., at]
@@ -253,6 +256,9 @@ impl Workspace {
                      author=?,device=?,checkpoint=CASE WHEN ? THEN ? ELSE checkpoint END",
                     params![content,hash(&content),at,author,device,checkpoint,at]
                 )?;
+                if checkpoint || attachments_changed {
+                    self.pad_references(&refs, revision, at)?;
+                }
                 changed = true;
             }
             let saved = self.pad_current()?;
