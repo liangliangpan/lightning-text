@@ -61,6 +61,7 @@ const picker = (() => {
     if (!p) return
     if (loading || submitting || busy(current) || (current && current.provider!==p.id)) return
     if (id && !p.models?.includes(id)) return
+    overrideDraftTarget('model')
     const changed = p.id !== selected.provider
     if (changed) Object.assign(selected,{provider:p.id,mode:undefined,leadAgent:undefined})
     if (changed || selected.model!==id || !id) harnessPrefs.pick(p,id)

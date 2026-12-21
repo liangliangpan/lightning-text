@@ -283,9 +283,15 @@ enum PluginV2Test {
             check(PluginLibrary(directory: root).enabled(id)?.aiComposeAllowed == true, "draft grant persisted")
             let malformed = ["{}", "{text:1}", "{text:'  '}", "{text:'x',title:1}",
                              "{text:'x',title:'a\\nb'}", "{text:'x',sessionId:'existing'}",
-                             "{text:'x',send:true}", "{text:'x',mode:'full-access'}"]
+                             "{text:'x',send:true}", "{text:'x',mode:'full-access'}",
+                             "{text:'x',host:'remote'}", "{text:'x',cwd:'../x'}", "{text:'x',cwd:'/tmp/../x'}",
+                             "{text:'x',cwd:'//example.org'}", "{text:'x',model:5}", "{text:'x',model:'\\n'}",
+                             "{text:'x',harness:'codex --foo'}", "{text:'x',harness:null}"]
             for value in malformed {
                 check(promise("LT.aiHub.compose(\(value))").contains("INVALID_REQUEST"), "reject untrusted draft fields " + value)
+            }
+            for field in ["model:'字'.repeat(86)", "harness:'a'.repeat(65)", "cwd:'/'+'x'.repeat(1024)"] {
+                check(promise("LT.aiHub.compose({text:'x',\(field)})").contains("REQUEST_TOO_LARGE"), "draft option bounds")
             }
             check(promise("LT.aiHub.compose({title:'字'.repeat(171),text:'x'})").contains("REQUEST_TOO_LARGE") &&
                   promise("LT.aiHub.compose({text:'字'.repeat(174763)})").contains("REQUEST_TOO_LARGE"), "UTF-8 draft bounds")

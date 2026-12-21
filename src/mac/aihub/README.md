@@ -95,8 +95,14 @@ Paseo Agents are conversations. Agent Profiles are reusable roles and only share
 
 ## Per-chat Git worktrees
 
-AI Hub introduces these commands only when opening a harness connection
-for a Git project. The check covers subdirectories and linked checkouts.
+AI Hub describes the workspace CLI when opening a connection for a Git
+project and on worktree requests, including resumed turns and steering.
+The check covers subdirectories and linked checkouts. The original repository
+stays primary. The agent manages other checkouts using explicit paths.
+When no explicit bind or reset wins, a successful turn can select a single
+new primary checkout from up to 16 literal add targets. One Git listing
+filters out auxiliary repositories before checking for ambiguity.
+The fallback does not run on cancellation, read-only turns or opt-out.
 During an active turn, `aihub workspace status` reports the original project
 (`projectDir`), the provider's launch directory (`harnessCwd`) and the current
 file view (`workingDir`). A writable agent can run `aihub workspace bind PATH`

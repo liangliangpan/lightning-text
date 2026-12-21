@@ -517,7 +517,11 @@ final class AIWorkspace {
                 && !name.contains(":") && !control
             exportName = safe && name != "." && name != ".." ? name : (bytes == nil ? "Conversation.md" : "Download")
         }
-        let directory = host.projectRoot ?? host.aiSource?.url?.deletingLastPathComponent()
+        // A draft may suggest a new local folder. Only the user's selection
+        // in this panel can register it with the service.
+        let directory = action == "pickDirectory" && text.hasPrefix("/") && !text.hasPrefix("//")
+            ? URL(fileURLWithPath: text, isDirectory: true)
+            : host.projectRoot ?? host.aiSource?.url?.deletingLastPathComponent()
         let complete: ([URL]) -> Void = { [weak editor] urls in
             guard let url = urls.first else { result([:], nil); return }
             guard let editor, editor.window != nil, PluginLibrary.shared.enabled(PluginLibrary.aiID)?.isAI == true

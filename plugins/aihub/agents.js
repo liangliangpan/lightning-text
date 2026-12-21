@@ -697,6 +697,7 @@ const crew = (() => {
   }
   function chooseLead(agent) {
     if (current || loading || submitting) return
+    overrideDraftTarget('model')
     if (agent) {
       Object.assign(selected,{leadAgent:agent.id,profileRevision:agent.profileRevision,provider:agent.provider,model:agent.model,
         effort:agent.effort,mode:agent.profileMode || undefined})

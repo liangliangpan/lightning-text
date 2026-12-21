@@ -75,22 +75,32 @@ async fn git(dir: &str, args: &[&str]) -> Res<Vec<u8>> {
     Ok(out)
 }
 
+async fn registered(project: &str) -> Res<Vec<u8>> {
+    git(project, &["worktree", "list", "--porcelain", "-z"]).await
+}
+
+fn contains_checkout(list: &[u8], target: &str) -> bool {
+    list.split(|b| *b == 0)
+        .any(|line| line.strip_prefix(b"worktree ") == Some(target.as_bytes()))
+}
+
 async fn verify(project: &str, target: &str) -> Res<String> {
     let stamp = identity(target)?;
-    let list = git(project, &["worktree", "list", "--porcelain", "-z"]).await?;
-    if !list
-        .split(|b| *b == 0)
-        .any(|line| line.strip_prefix(b"worktree ") == Some(target.as_bytes()))
-    {
+    if !contains_checkout(&registered(project).await?, target) {
         return Err(INVALID_TREE.into());
     }
+    verify_root(project, target).await?;
+    Ok(stamp)
+}
+
+async fn verify_root(project: &str, target: &str) -> Res<()> {
     let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
     if git(project, &common).await? != git(target, &common).await?
         || git(target, &["rev-parse", "--show-toplevel"]).await? != format!("{target}\n").as_bytes()
     {
         return Err(INVALID_TREE.into());
     }
-    Ok(stamp)
+    Ok(())
 }
 
 impl Store {
@@ -235,8 +245,7 @@ impl Workspace {
     }
 }
 
-// Observe only structured, successful command executions. Never evaluate
-// the shell string. Unclear commands or multiple creations require the CLI.
+// An explicit request to keep the current view wins over automatic selection.
 pub(super) fn keep_binding(text: &str) -> bool {
     let text = text.to_ascii_lowercase();
     [
@@ -265,7 +274,12 @@ pub(super) fn keep_binding(text: &str) -> bool {
     .any(|s| text.contains(s))
 }
 
-fn add_path(cmd: &str, cwd: &Path) -> Option<PathBuf> {
+// Bound per-turn storage and lookup cost even on long-running agent tasks.
+pub(super) const MAX_CHECKOUTS: usize = 16;
+
+// Parse literal destinations from successful tool records only. Never
+// execute shell text. Accept a chain only when every add can be identified.
+fn add_paths(cmd: &str, cwd: &Path) -> Option<Vec<PathBuf>> {
     let shell = shlex::split(cmd)?;
     let script = match shell.as_slice() {
         [sh, flag, body]
@@ -276,14 +290,43 @@ fn add_path(cmd: &str, cwd: &Path) -> Option<PathBuf> {
         }
         _ => cmd,
     };
-    let script = script
-        .trim()
+    let script = script.trim();
+    let strict = script
         .strip_prefix("set -e\n")
-        .unwrap_or(script)
-        .trim_start();
-    if script.matches("worktree add").count() != 1 || script.contains("||") {
+        .or_else(|| script.strip_prefix("set -e;"));
+    let script = strict.unwrap_or(script).trim();
+    let count = script.matches("worktree add").count();
+    if !(1..=MAX_CHECKOUTS).contains(&count) || script.contains("||") {
         return None;
     }
+    if count == 1 {
+        return Some(vec![add_path(script, cwd)?]);
+    }
+    let mut base = cwd.to_owned();
+    let mut paths = Vec::new();
+    for line in script.lines().map(str::trim).filter(|s| !s.is_empty()) {
+        if strict.is_none() && line != script {
+            return None;
+        }
+        for part in line.split("&&").map(str::trim) {
+            if part.starts_with("cd ") {
+                let args = shlex::split(part)?;
+                if args.len() != 2
+                    || args[1].starts_with('-')
+                    || args[1].contains(['$', '~', ';', '&', '|'])
+                {
+                    return None;
+                }
+                base.push(&args[1]);
+            } else {
+                paths.push(add_path(part, &base)?);
+            }
+        }
+    }
+    (paths.len() == count).then_some(paths)
+}
+
+fn add_path(script: &str, cwd: &Path) -> Option<PathBuf> {
     let args = shlex::split(script)?;
     let mut it = args.iter().map(String::as_str).peekable();
     let mut base = cwd.to_owned();
@@ -325,7 +368,7 @@ fn add_path(cmd: &str, cwd: &Path) -> Option<PathBuf> {
     Some(base.join(path))
 }
 
-pub(super) fn completed_add(item: &V, cwd: &str) -> Option<PathBuf> {
+pub(super) fn completed_adds(item: &V, cwd: &str) -> Option<Vec<PathBuf>> {
     let d = &item["detail"];
     if item["status"] != "completed"
         || d["type"] != "shell"
@@ -339,7 +382,22 @@ pub(super) fn completed_add(item: &V, cwd: &str) -> Option<PathBuf> {
     if !cmd.contains("worktree add") {
         return None;
     }
-    add_path(cmd, Path::new(d["cwd"].as_str().unwrap_or(cwd)))
+    add_paths(cmd, Path::new(d["cwd"].as_str().unwrap_or(cwd)))
+}
+
+// One Git listing of the originating repository filters out every auxiliary
+// checkout, independent of tool completion order. Verify only the sole match.
+async fn select_checkout(project: &str, targets: Vec<(String, String)>) -> Res<(String, String)> {
+    let list = registered(project).await?;
+    let mut matches = targets
+        .into_iter()
+        .filter(|(path, _)| contains_checkout(&list, path));
+    let (target, stamp) = matches.next().ok_or(INVALID_TREE)?;
+    if matches.next().is_some() {
+        return Err(INVALID_TREE.into());
+    }
+    verify_root(project, &target).await?;
+    Ok((target, stamp))
 }
 
 impl Workspace {
@@ -348,31 +406,40 @@ impl Workspace {
     pub(super) fn auto_checkout(
         &self,
         id: &str,
-        path: PathBuf,
+        paths: Vec<PathBuf>,
         since: SystemTime,
         event: &V,
     ) -> bool {
-        let Some(target) = path.to_str().and_then(|p| canonical_directory(p).ok()) else {
-            return false;
-        };
         let Ok(row) = self.store.session(id) else {
             return false;
         };
         let Some(project) = row["cwd"].as_str() else {
             return false;
         };
-        if target == project
-            || target == row["workingDir"]
-            || target.len() > 1024
-            || target.chars().any(char::is_control)
-            || Path::new(&target).starts_with(&self.profile_dir)
-        {
-            return false;
+        let mut targets = Vec::new();
+        for path in paths {
+            let Some(target) = path.to_str().and_then(|p| canonical_directory(p).ok()) else {
+                continue;
+            };
+            if target == project
+                || target.len() > 1024
+                || target.chars().any(char::is_control)
+                || Path::new(&target).starts_with(&self.profile_dir)
+                || targets.iter().any(|(path, _)| *path == target)
+            {
+                continue;
+            }
+            let Ok(gitfile) = fs::symlink_metadata(Path::new(&target).join(".git")) else {
+                continue;
+            };
+            if gitfile.is_file() && gitfile.created().is_ok_and(|t| t >= since) {
+                let Ok(stamp) = identity(&target) else {
+                    return false;
+                };
+                targets.push((target, stamp));
+            }
         }
-        let Ok(gitfile) = fs::symlink_metadata(Path::new(&target).join(".git")) else {
-            return false;
-        };
-        if !gitfile.is_file() || !gitfile.created().is_ok_and(|t| t >= since) {
+        if targets.is_empty() {
             return false;
         }
         let id = id.to_owned();
@@ -380,15 +447,18 @@ impl Workspace {
         let project = project.to_owned();
         let started = self.turns[&id].started;
         tokio::task::spawn_local(async move {
-            let result =
-                tokio::time::timeout(std::time::Duration::from_secs(5), verify(&project, &target))
-                    .await;
+            let result = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                select_checkout(&project, targets),
+            )
+            .await;
             post(move |ws| {
                 let Some(t) = ws.turns.get(&id).filter(|t| t.started == started) else {
                     return;
                 };
-                if let Ok(Ok(stamp)) = result {
-                    if !t.cancelling
+                if let Ok(Ok((target, stamp))) = result {
+                    if target != row["workingDir"]
+                        && !t.cancelling
                         && !t.skip_checkout
                         && identity(&target).is_ok_and(|v| v == stamp)
                         && ws

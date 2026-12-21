@@ -256,6 +256,8 @@ footer.column {padding-top:8px;position:relative}
 #permission button {border:1px solid var(--edge);margin:4px 6px 0 0;white-space:normal}
 #composer {border:1px solid var(--edge);border-radius:16px;box-shadow:0 1px 6px #0001;position:relative;padding:10px}
 #composer:focus-within {border-color:var(--accent)}
+#draftReview {display:block;max-width:100%;padding:6px 9px;margin:0 0 7px;background:var(--field);color:var(--accent);text-align:left;font-size:var(--small);border-radius:7px;white-space:normal;overflow-wrap:anywhere;max-height:12vh;overflow:auto}
+#draftReview:hover {text-decoration:underline}
 #contexts {flex-wrap:wrap;max-height:15vh;overflow:auto}
 #contexts button {max-width:100%;padding:4px 6px;font-size:var(--small)}
 #contexts .chip {display:flex;min-width:0;background:var(--field);margin-bottom:5px;border-radius:7px;align-items:center}

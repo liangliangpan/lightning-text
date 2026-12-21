@@ -383,6 +383,15 @@ fn worktree_hint_tracks_live_project_and_turn_input() {
                     .contains("aihub workspace bind"),
                 expected
             );
+            let policy = blocks[0]["text"].as_str().unwrap();
+            for rule in [
+                "projectDir",
+                "auxiliary worktrees",
+                "git -C",
+                "Never bind or reset",
+            ] {
+                assert_eq!(policy.contains(rule), expected);
+            }
             assert_eq!(blocks[1]["text"], task);
         }
     }
@@ -1304,24 +1313,38 @@ fn scratchpad_retries_conflicts_restore_and_retention() {
 #[test]
 fn checkout_candidate_requires_success_and_literal_target() {
     let path = |cmd: &str, code: i32| {
-        worktree::completed_add(
+        worktree::completed_adds(
             &json!({"status":"completed",
         "detail":{"type":"shell","command":cmd,"exitCode":code}}),
             "/repo",
         )
     };
     let cmd="/bin/zsh -lc 'set -e\ngit worktree add -b worktree/test3 ../de_vtest-test3 HEAD\nprintf hello >../de_vtest-test3/test3.txt'";
-    assert_eq!(path(cmd, 0).unwrap(), Path::new("/repo/../de_vtest-test3"));
+    assert_eq!(
+        path(cmd, 0).unwrap(),
+        [Path::new("/repo/../de_vtest-test3")]
+    );
     assert_eq!(
         path("git -C /repo worktree add --detach '/one two'", 0).unwrap(),
-        Path::new("/one two")
+        [Path::new("/one two")]
     );
     assert!(path(cmd, 1).is_none());
+    for command in [
+        "git -C /repo worktree add -b topic '/front tree' && git -C /api worktree add /back",
+        "set -e\ncd /repo && git worktree add '/front tree'\ncd /api && git worktree add /back",
+    ] {
+        assert_eq!(
+            path(command, 0).unwrap(),
+            [Path::new("/front tree"), Path::new("/back")]
+        );
+    }
     for skip in [
         "echo git worktree add ../x",
         "git worktree list",
         "git worktree add $TARGET",
-        "git worktree add ../x && git worktree add ../y",
+        "git worktree add ../x && git worktree add $TARGET",
+        "git worktree add ../x && echo git worktree add ../y",
+        "git worktree add ../x\ngit worktree add ../y",
         "git worktree add ../x || true",
     ] {
         assert!(path(skip, 0).is_none());

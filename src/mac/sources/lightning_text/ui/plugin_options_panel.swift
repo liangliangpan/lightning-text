@@ -48,8 +48,8 @@ final class PluginOptionsPanel: NSPanel, NSWindowDelegate {
             section(T("Permissions", "权限"))
             if manifest.usesAICompose {
                 permission("aihub.compose", T("Create drafts in AI Hub", "在 AI Hub 中创建草稿"),
-                           T("Can open AI Hub with a new title and message for your review. Only you can send it.",
-                             "可打开 AI Hub 并填入新对话的标题和正文。请核对内容后手动发送。"), caution: false)
+                           T("Can draft a message and suggest a folder, harness and model in AI Hub. Only you can send it.",
+                             "可在 AI Hub 创建草稿并预选目录、Harness 和模型。请核对后手动发送。"), caution: false)
             }
             if manifest.usesFiles {
                 permission("filesystem.read", T("Read project files", "读取项目文件"),

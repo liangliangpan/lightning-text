@@ -183,7 +183,7 @@ function theme({dark, colors}) {
 }
 
 let visible = true, sessions = [], groups = [], providers = [], directories = [], defaultDirectory = ''
-let current = null, draftTitle = '', permission = null, selected = {}, loading = false, submitting = false
+let current = null, draftTarget, draftTitle = '', permission = null, selected = {}, loading = false, submitting = false
 let generation = 0, stateRequest = 0, stateTimer, statsTimer, draftTimer
 let loadingHost = false, hostChangedDuringLoad = false
 let permissionBusy = false, atIndex = null, composing = false, queuedCompose = false
@@ -970,10 +970,58 @@ function updateProgress() {
   if (text.textContent !== label) text.textContent = label
   progressTimer = setTimeout(updateProgress,1000)
 }
+// A plug-in suggests settings, never a host or access mode. Reconcile with
+// the current catalog on refresh, including delayed discovery and recall.
+// A user choice replaces that part of the suggestion permanently.
+function overrideDraftTarget(key) {
+  if (!draftTarget || current) return
+  if (key==='cwd') delete draftTarget.cwd
+  else if (key==='provider' || key==='model') {
+    delete draftTarget.harness
+    delete draftTarget.model
+  }
+}
+function resolveDraftTarget(choices) {
+  const review = $('draftReview')
+  review.hidden = true
+  if (current || !draftTarget) return
+  const {cwd,harness,model} = draftTarget
+  const warn = (key,message) => {
+    review.dataset.field = key
+    review.textContent = message
+    review.hidden = false
+  }
+  if (cwd) {
+    // Foundation exposes /var and /tmp where the local service returns
+    // canonical /private paths. Never translate paths on remote hosts.
+    const path = !isRemoteHost() && /^\/(?:var|tmp|etc)(?:\/|$)/.test(cwd) ? '/private'+cwd : cwd
+    if (path===defaultDirectory || directories.includes(path)) {
+      if (selected.cwd!==path) explorer.reset()
+      selected.cwd = path
+      selected.groupId = isRemoteHost() ? groups.find(g=>g.cwd===path)?.id || '' : ''
+    } else warn('cwd',t('Confirm folder on this host · ','确认此主机上的目录 · ')+cwd)
+  }
+  if (!harness && !model) return
+  const matches = choices.filter(p=>harness ? p.id===harness : p.models?.includes(model))
+  const p = matches.length===1 ? matches[0] : null
+  if (p && selected.provider!==p.id) {
+    Object.assign(selected,{provider:p.id,mode:undefined,leadAgent:undefined})
+    harnessPrefs.fresh()
+  }
+  if (!p || model && !p.models?.includes(model)) {
+    if (review.hidden) warn('model', (matches.length>1
+      ? t('Choose a harness for this model · ','多个 Harness 支持此模型，请选择 · ')
+      : t('Unavailable on this host. Choose a model · ','此主机暂不可用，请选择模型 · '))+
+      [harness,model].filter(Boolean).join(' / '))
+  } else if (model && (selected.model!==model || selected.autoModel!==false)) {
+    harnessPrefs.pick(p,model)
+  }
+}
 function controls() {
   // Filter the composer, not the host catalog. A bound chat must never
   // switch providers when its harness is hidden or uninstalled.
   const choices = providers.filter(p => harnessPrefs.displayed(p) && (!current || current.provider===p.id))
+  resolveDraftTarget(choices)
   let p = selectedProvider()
   if (!current && (p ? !harnessPrefs.displayed(p) : !selected.leadAgent)) {
     p = choices[0]
@@ -1072,7 +1120,7 @@ function controls() {
 function canSend() {
   const empty = !attachments.length && !$('prompt').value.trim()
   $('send').hidden = busy(current) && empty
-  $('send').disabled = !hostOnline || (!current && crew.staleLead()) || submitting || loading || empty || current?.status === 'waiting' ||
+  $('send').disabled = !$('draftReview').hidden || !hostOnline || (!current && crew.staleLead()) || submitting || loading || empty || current?.status === 'waiting' ||
     (!busy(current) && (!selectedProvider()?.available || selectedProvider()?.signingIn || !selected.cwd))
 }
 async function refresh() {
@@ -1593,7 +1641,7 @@ function promptText() {
   return [$('prompt').value,...attachments.map(a => a.text)].join('\n\n')
 }
 function tooLarge(text) { return text.length > 524288 || new TextEncoder().encode(text).length > 524288 }
-const draftOptions = () => ({...edited(),draftTitle:current ? '' : draftTitle,autoModel:selected.autoModel!==false,autoEffort:selected.autoEffort!==false})
+const draftOptions = () => ({...edited(),draftTarget:!current && draftTarget ? {...draftTarget} : undefined,draftTitle:current ? '' : draftTitle,autoModel:selected.autoModel!==false,autoEffort:selected.autoEffort!==false})
 function remember() {
   if (loading || !hostOnline) return
   api('remember',{...draftOptions(),id:current?.id||'',draft:promptText()}).catch(report)
@@ -1619,6 +1667,7 @@ function reset(cwd = defaultDirectory,groupId = '') {
   clearTimeout(draftTimer)
   current = permission = activity = null
   draftTitle = ''
+  draftTarget = undefined
   delete selected.leadAgent
   harnessPrefs.fresh()
   if (cwd) selected.cwd = cwd
@@ -1740,6 +1789,7 @@ async function reconcile() {
 }
 async function send(retry,recovery) {
   if (loading || submitting || !hostOnline) return
+  if (!current && !$('draftReview').hidden) return $('draftReview').focus()
   if (!current && crew.staleLead()) return notify(word('AI_HOST_PROFILE_CHANGED'))
   const epoch = hostEpoch
   const steer = busy(current)
@@ -1757,6 +1807,7 @@ async function send(retry,recovery) {
       const title = draftTitle || Array.from(text.trim().slice(0,512).replace(/[\x00-\x1f]+/g,' ')).slice(0,60).join('') || selected.provider
       current = await api('create',{...edited(),title,...crew.selection()})
       draftTitle = ''
+      draftTarget = undefined
       $('welcome').hidden = true
       $('search').value = ''
       collapsed.delete(current.groupId ? 'g'+current.groupId : current.cwd)
@@ -1895,6 +1946,8 @@ function composeNewDraft(pending) {
     if (epoch!==hostEpoch || token!==generation || submitting || loading) return
     save()
     reset()
+    const {cwd,harness,model} = pending
+    if (cwd || harness || model) draftTarget = {cwd,harness,model}
     draftTitle=pending.title || ''
     $('prompt').value=pending.text
     resizePrompt()
@@ -2455,22 +2508,24 @@ function bind() {
       $(key).value = selected.cwd
       const token = generation
       if (isRemoteHost()) {
-        return ask(t('Add a project on this Host','在此 Host 添加项目'),'',async path => {
+        return ask(t('Add a project on this Host','在此 Host 添加项目'),draftTarget?.cwd || '',async path => {
           const result = await api('addDirectory',{path})
           if (token !== generation || current) return
           explorer.reset()
+          overrideDraftTarget('cwd')
           selected.cwd = result.path
           selected.groupId = ''
           await refresh()
           remember()
         })
       }
-      const result = await api('pickDirectory')
+      const result = await api('pickDirectory',{text:draftTarget?.cwd || ''})
       if (!result.path || token !== generation || current) return
       value = result.path
       if (!directories.includes(value)) directories.unshift(value)
     }
     if (key === 'cwd') explorer.reset()
+    overrideDraftTarget(key)
     selected[key] = value
     if (key === 'mode') selected.autoMode = false
     if (key === 'cwd' && isRemoteHost()) selected.groupId = groups.find(g=>g.cwd===value)?.id || ''
@@ -2483,6 +2538,11 @@ function bind() {
     controls()
     saveOptions()
   })
+  $('draftReview').onclick = () => {
+    if (loading || submitting || current || !hostOnline) return
+    if ($('draftReview').dataset.field==='cwd') changeSetting('cwd','+')
+    else $('modelChoice').click()
+  }
   for (const key of settings) $(key).onchange = () => changeSetting(key,$(key).value)
   document.addEventListener('pointerdown',e => {
     if (!e.target.closest('#menu')) closeMenu()
@@ -2644,8 +2704,9 @@ async function applyHost(force = false) {
   const restore = (target && target!==hostDrafts.get(pageHost)?.id ? {id:target} : hostDrafts.get(pageHost)) || {}
   try {
     if (!visible) { hostOnline = false; return }
+    if (!restore.id && restore.draftTarget) draftTarget = {...restore.draftTarget}
     if (restore.provider) {
-      const {attachments,draft,draftTitle,...options} = restore
+      const {attachments,draft,draftTitle,draftTarget:_,...options} = restore
       selected = options
     }
     await refresh()

@@ -186,7 +186,7 @@ extension MainWindowController {
     // Accept only a new draft. Never pass the caller's dictionary on to the
     // private AI bridge, even for an already authorized plug-in.
     func composePluginDraft(_ options: [String: Any]) -> String? {
-        guard options.keys.allSatisfy({ $0 == "title" || $0 == "text" }),
+        guard Set(options.keys).isSubset(of: ["title", "text", "cwd", "harness", "model"]),
               let text = options["text"] as? String,
               let title = (options["title"] ?? "") as? String else { return "INVALID_REQUEST" }
         guard text.utf8.count <= 512 * 1024, title.utf8.count <= 512 else { return "REQUEST_TOO_LARGE" }
@@ -194,10 +194,32 @@ extension MainWindowController {
               !text.contains("\0"),
               title.rangeOfCharacter(from: CharacterSet.controlCharacters.union(.newlines)) == nil
         else { return "INVALID_REQUEST" }
+        var draft: [String: Any] = ["title": title.trimmingCharacters(in: .whitespaces), "text": text, "newChat": true]
+        // Treat all three fields as untrusted suggestions. Only AI Hub knows
+        // the selected host's catalog. Do not probe paths on the sender's Mac.
+        for (key, limit) in [("cwd", 1024), ("harness", 64), ("model", 256)] {
+            guard let raw = options[key] else { continue }
+            guard let value = raw as? String, !value.isEmpty,
+                  value.rangeOfCharacter(from: CharacterSet.controlCharacters.union(.newlines)) == nil
+            else { return "INVALID_REQUEST" }
+            guard value.utf8.count <= limit else { return "REQUEST_TOO_LARGE" }
+            if key == "cwd" {
+                guard value.hasPrefix("/"), !value.contains("//"),
+                      !value.split(separator: "/").contains(where: { $0 == "." || $0 == ".." })
+                else { return "INVALID_REQUEST" }
+                draft[key] = value.count > 1 && value.hasSuffix("/") ? String(value.dropLast()) : value
+            } else {
+                guard value == value.trimmingCharacters(in: .whitespaces),
+                      key != "harness" || value.utf8.allSatisfy({ (97...122).contains($0) ||
+                          (48...57).contains($0) || $0 == 45 || $0 == 95 || $0 == 46 })
+                else { return "INVALID_REQUEST" }
+                draft[key] = value
+            }
+        }
         guard let hub = PluginLibrary.shared.enabled(PluginLibrary.aiID), hub.isAI, hub.canOpen
         else { return "AI_HUB_UNAVAILABLE" }
         guard aiPending == nil else { return "AI_BUSY" }
-        aiPending = ["title": title.trimmingCharacters(in: .whitespaces), "text": text, "newChat": true]
+        aiPending = draft
         newPlugin(PluginLibrary.aiID)
         guard let editor = activeWebEditor, activeDocument.webDocument?.plugin.isAI == true else {
             aiPending = nil

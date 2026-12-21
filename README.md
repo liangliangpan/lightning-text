@@ -196,7 +196,7 @@ Open **Harness preferences** and click the chart beside a harness for diagnostic
 
 Chat search starts hidden. Click the magnifying glass beside **New group** or press **⌘F** to focus the search box. Click the highlighted button again or press **Esc** in the box to clear the filter and show all chats.
 
-**Git worktrees.** In Git projects, requests about worktrees also carry binding instructions on resumed turns. When an agent omits the bind command, AI Hub can recognize a single successful `git worktree add` with a literal path, verify that this turn created a checkout in the same repository, and bind the chat on completion. Ambiguous commands and explicit requests to keep the current directory skip this fallback. Paseo keeps the workspace ID and name when the active chats share a directory. Different checkouts appear separately under the project until their paths match again.
+**Git worktrees.** In Git projects, requests about worktrees also carry binding instructions on resumed turns. For a task spanning repositories, the chat follows the repository where you started it. The agent manages auxiliary worktrees with explicit paths. When the agent omits the bind command, AI Hub checks successful `git worktree add` operations at the end of the turn. Only one newly created checkout from the original repository can be selected automatically. Multiple matches, ambiguous commands and requests to keep the current directory skip this fallback. Paseo keeps the workspace ID and name when the active chats share a directory. Different checkouts appear separately under the project until their paths match again.
 
 Ask your agent to create a worktree and bind the chat to it. The agent runs `aihub workspace bind /absolute/path/to/checkout` inside the active chat. The chat stays in its original group and a branch icon marks it in the list. Hover over the title to see the path. Files and Changes follow the checkout on Mac and Paseo. The agent must still run commands in the intended directory. Use **Return to project directory** in the idle chat’s menu to clear the binding without deleting the worktree.
 
@@ -351,7 +351,7 @@ On first use, AI Hub copies the old SQLite history from `~/.lightning-text/ai/` 
 
 Install trusted ZIPs from **Settings → Plug-ins**. To try the optional [Markdown Polish example](plugins/examples/markdown_polish/), install `markdown_polish.zip` from the DMG and review the requested text permissions. Right-click a selection for formatting commands or insert a table of contents from Tools. JavaScript text commands can appear in Tools, shortcuts and the context menu. Web plug-ins can provide document editors or tool tabs. Review the requested permissions before enabling them.
 
-Starting with Build 49, API v2 tools and editors can request the optional `aihub.compose` permission and call `LT.aiHub.compose({title, text})`. AI Hub opens an editable draft. You review and send it yourself.
+Starting with Build 49, API v2 tools and editors can request the optional `aihub.compose` permission and call `LT.aiHub.compose({title, text})`. Build 68 adds optional `cwd`, `harness` and `model` fields. AI Hub preselects matching options on the current host. You can change them before sending. [Draft API](plugins/README.md#31-向-ai-hub-投递草稿)
 
 The [English plug-in protocol](plugins/README.en.md) covers manifests, grants, SDK examples, limits and compatibility. Sublime Text Python plug-ins and project files cannot be imported directly.
 

@@ -8,7 +8,7 @@ use std::{
 pub struct Turn {
     pub(super) started: Instant,
     pub(super) skip_checkout: bool,
-    checkout: Option<PathBuf>,
+    checkouts: Vec<PathBuf>,
     checkout_since: SystemTime,
     pub submitted: usize,
     pub revoked: bool,
@@ -34,7 +34,7 @@ impl Turn {
         Self {
             started: Instant::now(),
             skip_checkout: false,
-            checkout: None,
+            checkouts: Vec::new(),
             checkout_since: SystemTime::now(),
             submitted: 0,
             revoked: false,
@@ -598,12 +598,16 @@ impl Workspace {
                         .is_some_and(|cmd| cmd.contains("worktree add"))
                 {
                     let row = self.store.session(id)?;
-                    if let Some(path) =
-                        worktree::completed_add(item, row["harnessCwd"].as_str().ok_or(DIRECTORY)?)
-                    {
-                        if turn.checkout.replace(path).is_some() {
-                            turn.skip_checkout = true
+                    match worktree::completed_adds(
+                        item,
+                        row["harnessCwd"].as_str().ok_or(DIRECTORY)?,
+                    ) {
+                        Some(paths)
+                            if turn.checkouts.len() + paths.len() <= worktree::MAX_CHECKOUTS =>
+                        {
+                            turn.checkouts.extend(paths);
                         }
+                        _ => turn.skip_checkout = true,
                     }
                 }
                 let data = format!("{}{}", crate::providers::tool_trace::PREFIX, event["item"]);
@@ -708,9 +712,10 @@ impl Workspace {
                     && !turn.cancelling
                     && event["error"].is_null()
                 {
-                    if let Some(path) = turn.checkout.take() {
+                    if !turn.checkouts.is_empty() {
+                        let paths = std::mem::take(&mut turn.checkouts);
                         let since = turn.checkout_since;
-                        if self.auto_checkout(id, path, since, &event) {
+                        if self.auto_checkout(id, paths, since, &event) {
                             return Ok(());
                         }
                     }

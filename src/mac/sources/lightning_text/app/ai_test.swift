@@ -829,9 +829,10 @@ enum AIWorkspaceTest {
             js("$('fileContext').click()")
             expect("promptText().includes('# Remote note') && !current && attachments.length===1", "remote file is an unsent context")
             js("attachments=[];renderContexts();$('closePreview').click();window.hasTokenUsage=false")
-            controller.aiPending = ["title":"Offline check", "text":"Remote draft", "newChat":true]
+            controller.aiPending = ["title":"Offline check", "text":"Remote draft", "newChat":true,
+                                    "cwd":"/remote", "harness":"codex"]
             controller.activeWebEditor?.aiEvent(["type":"compose"])
-            expect("!current && $('title').textContent==='Offline check' && $('prompt').value==='Remote draft' && selected.mode==='review' && sessions.length===1", "compose on restricted host stays in the local UI")
+            expect("!current && $('title').textContent==='Offline check' && $('prompt').value==='Remote draft' && selected.mode==='review' && selected.cwd==='/remote' && selected.groupId==='remote' && selected.provider==='codex' && $('draftReview').hidden && sessions.length===1", "compose on restricted host stays in the local UI")
             js("""
                 mockHosts.hosts[1].connected=false
                 hosts.event(mockHosts)
@@ -2371,9 +2372,12 @@ enum AIWorkspaceTest {
             guard let sender = controller.activeWebEditor, wait({ sender.ready }),
                   let sourceIndex = controller.tabs.firstIndex(where: { $0.webEditor === sender })
             else { print("AI FAIL open sender"); return 1 }
-            js("LT.aiHub.compose({title:'  报告 <b>📝  ',text:'plugin-body'}).then(ok=>window.ok=String(ok));void 0")
+            let draftFolder = String(decoding: try JSONEncoder().encode(other.path), as: UTF8.self)
+            js("LT.aiHub.compose({title:'  报告 <b>📝  ',text:'plugin-body',cwd:\(draftFolder)+'/',harness:'dsh',model:'alpha'}).then(ok=>window.ok=String(ok));void 0")
             check(wait { controller.activeWebEditor === hubPage && hubPage?.ready == true && js("String(draftTitle)") == "报告 <b>📝" }, "wait for sender handoff")
             expect("!current && !loading && $('title').textContent==='报告 <b>📝' && !$('title').children.length && $('prompt').value==='plugin-body' && sessions.length===\(previousCount) && document.activeElement===$('prompt')", "compose fills a clean named draft in the existing AI tab")
+            expect("selected.cwd===directories.find(dir=>dir.endsWith('/other project')) && $('cwd').value===selected.cwd && selected.provider==='dsh' && $('model').value==='alpha' && !selected.autoModel && $('draftReview').hidden && !$('send').disabled", "plugin preselects known directory, harness and model")
+            screenshot("-compose-target")
             check(controller.activeWebEditor === hubPage && controller.aiPending == nil &&
                   controller.tabs.filter({$0.document.webDocument?.plugin.isAI == true}).count == 1 &&
                   !fm.fileExists(atPath: sentMarker.path), "one hub, no automatic request")
@@ -2399,8 +2403,9 @@ enum AIWorkspaceTest {
             check(wait { hubPage?.webView == nil }, "evict unsent draft page")
             controller.newPlugin(ai)
             expect("initialized && !loading && !current && $('title').textContent==='报告 <b>📝' && $('prompt').value==='plugin-body'", "restore draft and title together after eviction")
+            expect("selected.cwd===directories.find(dir=>dir.endsWith('/other project')) && selected.provider==='dsh' && selected.model==='alpha' && draftTarget?.model==='alpha' && $('draftReview').hidden", "restore requested settings after eviction")
             js("""
-               $('provider').value='dsh';$('provider').dispatchEvent(new Event('change'))
+               $('model').value='beta';$('model').dispatchEvent(new Event('change'))
                $('prompt').value+=' edited';$('prompt').dispatchEvent(new Event('input'))
                window.originalAPI=api
                api=async(a,o)=>{if(a==='create') {window.triedTitle=o.title;throw Error('AI_BUSY')} return originalAPI(a,o)}
@@ -2410,17 +2415,51 @@ enum AIWorkspaceTest {
             js("api=originalAPI;$('send').click()")
             expect("current?.title==='报告 <b>📝' && !busy(current) && !draftTitle && !submitting && document.querySelector('#messages .fork')", "explicit send creates titled chat")
             check(fm.fileExists(atPath: sentMarker.path), "explicit send reaches harness with edited body only")
+            expect("current?.cwd===directories.find(dir=>dir.endsWith('/other project')) && current?.provider==='dsh' && current?.model==='beta' && !draftTarget", "send uses user override and plugin directory")
             js("$('newSession').click()")
             expect("!draftTitle && $('title').textContent===word('start') && !$('prompt').value", "new chat clears submitted title")
             controller.closeTab()
             check(wait { sender.ready && controller.activeWebEditor === sender }, "return to sender")
-            js("LT.aiHub.compose({title:'cold',text:'unsent'});void 0")
+            js("LT.aiHub.compose({title:'cold',text:'unsent',model:'test-codex'});void 0")
             expect("initialized && !loading && !current && $('title').textContent==='cold' && $('prompt').value==='unsent' && !sessions.some(s=>s.title==='cold')", "deliver through pending on cold tab launch")
+            expect("selected.provider==='codex' && selected.model==='test-codex' && $('draftReview').hidden", "model alone chooses a unique visible harness on cold launch")
             controller.aiPending = ["text":"No title", "newChat":true]
             controller.activeWebEditor?.aiEvent(["type":"compose"])
             expect("$('dialog').open && $('prompt').value==='unsent'", "ask before replacing a new chat")
             js("$('accept').click()")
             expect("!$('dialog').open && !current && !draftTitle && $('title').textContent===word('start') && $('prompt').value==='No title'", "explicit replacement resets prior title without appending")
+            js("""
+              reset();composeNewDraft({text:'missing',cwd:'/unknown-test-project',harness:'absent',model:'not-installed'})
+              send()
+            """)
+            expect("!current && !$('draftReview').hidden && $('draftReview').dataset.field==='cwd' && $('send').disabled && !directories.includes('/unknown-test-project')", "unregistered path needs confirmation before sending")
+            js("$('draftReview').click()")
+            expect("selected.cwd===directories.find(dir=>dir.endsWith('/other project')) && $('draftReview').dataset.field==='model' && !$('draftReview').hidden && $('send').disabled", "native chooser overrides unregistered suggestion, unavailable harness still blocks")
+            js("""
+              $('draftReview').click()
+            """)
+            expect("!$('picker').hidden","unavailable suggestion opens model picker")
+            js("""
+              picker.close()
+              reset();composeNewDraft({text:'ambiguous',model:'alpha'})
+            """)
+            expect("!$('draftReview').hidden && $('send').disabled","duplicate model requires explicit user choice")
+            js("""
+              $('provider').value='dsh';$('provider').dispatchEvent(new Event('change'))
+            """)
+            expect("$('draftReview').hidden && !$('send').disabled && selected.provider==='dsh'", "explicit user selection resolves ambiguity")
+            js("""
+              reset();composeNewDraft({text:'late',harness:'dsh',model:'late-model'})
+              window.lateBlocked=$('send').disabled && !$('draftReview').hidden
+              selectedProvider().models.push('late-model')
+              controls()
+              window.lateMatched=selected.model==='late-model' && !$('send').disabled && $('draftReview').hidden
+              selectedProvider().models.pop()
+              controls()
+              window.lateRetired=$('send').disabled && !$('draftReview').hidden
+              reset()
+            """)
+            expect("window.lateBlocked && window.lateMatched && window.lateRetired", "late model discovery and retirement never silently send a fallback")
             js("""
               window.wtFolder=directories.find(dir=>dir.endsWith('/other project'))
               collapsed.delete(wtFolder)

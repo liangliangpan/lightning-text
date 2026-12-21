@@ -37,6 +37,13 @@ const EXPIRED: &str = "AI_PERMISSION_EXPIRED";
 fn s(v: &V) -> &str {
     v.as_str().unwrap_or("")
 }
+// Share the same rule at connection setup and on worktree-related turns.
+pub(crate) const WORKTREE_POLICY: &str = "\nFor Git worktree tasks, check `aihub workspace status`. Only bind the repository containing the chat's original `projectDir`. \
+When creating or switching to its task worktree, immediately run `aihub workspace bind <absolute-worktree-path>` and verify with `aihub workspace status`. \
+In multi-repository tasks, manage auxiliary worktrees yourself using explicit paths or `git -C`. Never bind or reset for an auxiliary repository, regardless of creation order. \
+Binding changes the file view only. Run commands in each intended directory yourself. Use `aihub workspace reset` when returning to the original project. \
+No extra confirmation is needed. Respect requests to keep the binding unchanged. Do not bind for inspection or discussion.\n";
+
 // A prompt hint only. Check once when opening a provider, without spawning
 // Git or probing every chat in the sidebar. Binding still verifies with Git.
 pub(crate) fn git_project(project: &str) -> bool {
@@ -799,11 +806,11 @@ impl Providers {
                 h.name()
             ));
         }
-        // Explain the CLI once at connection setup, never inject checkout
-        // reminders, absolute paths or credentials into individual messages.
+        // Explain the CLI at setup. Worktree requests also carry the same
+        // policy on warm connections without embedding paths or credentials.
         let mut prompt = prompt;
         if git_project(s(&session["projectDir"])) {
-            prompt.instructions.push_str("\nWhen creating or switching Git worktrees for this task, run `aihub workspace bind <absolute-path>` to update this chat's file view. Use `aihub workspace status` to inspect the binding and `aihub workspace reset` when returning to the project. Binding does not change your shell directory.");
+            prompt.instructions.push_str(WORKTREE_POLICY);
         }
         let rc = Client::open(self, h, &session, model, Some(&prompt.instructions), false)?;
         self.0

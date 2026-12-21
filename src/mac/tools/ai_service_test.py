@@ -57,6 +57,8 @@ def workspace_command(prompt, policy):
     # Exercise the shipped CLI over the real, scoped Unix socket. Never pass a
     # caller-selected session ID or credentials back to the runner.
     args = json.loads(prompt[len('test-workspace '):])
+    if 'aihub workspace bind' in policy:
+        assert 'projectDir' in policy and 'auxiliary worktrees' in policy and 'git -C' in policy
     result = subprocess.run(['aihub', 'workspace', *args, '--json'], capture_output=True,
                             text=True, timeout=8)
     return json.dumps(dict(ok=result.returncode == 0, cwd=os.getcwd(), pid=os.getpid(),
@@ -133,6 +135,43 @@ def fake_codex():
                 complete('completed')
                 continue
             prompt = check_prompt(blocks,'codex')
+            if prompt.startswith('worktree-pair '):
+                case = prompt.split()[1]
+                assert case in ('front-first','back-first','combined','aux-only','ambiguous','keep','manual')
+                assert 'auxiliary worktrees' in blocks[0]['text']
+                # Fixed fixture commands. Never execute text from the message.
+                parent = Path.cwd().parent
+                def create(repo, tag):
+                    dst = parent / (tag + ' ' + case)
+                    return ['git','-C',str(repo),'worktree','add','--detach',str(dst),'HEAD']
+                front = create(Path.cwd(),'front')
+                back = create(parent / 'api repo','api')
+                commands = [front, back]
+                if case == 'back-first':
+                    commands.reverse()
+                if case == 'aux-only':
+                    commands = [back]
+                if case == 'ambiguous':
+                    commands.append(create(Path.cwd(),'second'))
+                for index, args in enumerate(commands):
+                    cmd = shlex.join(args)
+                    multi = case == 'combined'
+                    if multi and index == 0:
+                        cmd += ' && ' + shlex.join(back)
+                    item = dict(type='commandExecution',id='add-'+str(index),cwd=os.getcwd(),command=cmd)
+                    if not multi or index == 0:
+                        notify('item/started',turnId=turn,item={**item,'status':'inProgress'})
+                    subprocess.run(args,check=True,capture_output=True,env=dict(PATH='/usr/bin:/bin',
+                        GIT_CONFIG_GLOBAL='/dev/null',GIT_CONFIG_NOSYSTEM='1'))
+                    if multi and index == 0:
+                        combined = item
+                    else:
+                        notify('item/completed',turnId=turn,item={**(combined if multi else item),'status':'completed','exitCode':0})
+                if case == 'manual':
+                    subprocess.run(['aihub','workspace','bind',str(parent / '任务 worktree')],check=True,capture_output=True)
+                notify('item/agentMessage/delta',turnId=turn,itemId='a',delta='worktrees ready')
+                complete('completed')
+                continue
             if prompt == '开个新的worktree，在里面创建下test3.txt文档，写点测试文本':
                 assert 'aihub workspace bind' in blocks[0]['text']
                 command="set -e\ngit worktree add -b worktree/test3 ../de_vtest-test3 HEAD\nprintf hello >../de_vtest-test3/test3.txt"

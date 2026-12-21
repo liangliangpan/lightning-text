@@ -1398,6 +1398,36 @@ try {
                     await trusted.deleteAgent(shared.id);
                     assert((await runTree(trusted,solo.id,'reset')).ok);
                     assert.equal((await trusted.fetchWorkspace(solo.workspaceId,{timeout})).workspaceDirectory,repo);
+                    const apiRepo=join(cwd,'api repo');
+                    mkdirSync(apiRepo);
+                    git('-C',apiRepo,'init','-q','-b','main');
+                    writeFileSync(join(apiRepo,'marker.md'),'backend');
+                    git('-C',apiRepo,'add','marker.md');
+                    git('-C',apiRepo,'commit','-qm','initial');
+                    for(const scenario of ['front-first','back-first','combined','aux-only','ambiguous','keep','manual']){
+                        const expectBind=['front-first','back-first','combined'].includes(scenario);
+                        const target=expectBind ? join(cwd,'front '+scenario) : scenario==='manual' ? linked : repo;
+                        await trusted.sendAgentMessage(solo.id,'worktree-pair '+scenario+(scenario==='keep'?' 不要绑定':''),{timeout});
+                        await until(async()=> (await trusted.fetchAgent(solo.id,{timeout})).agent.status!=='running');
+                        const paired=(await trusted.fetchAgent(solo.id,{timeout})).agent;
+                        assert.equal(paired.cwd,target,scenario);
+                        assert.equal(paired.workspaceId,solo.workspaceId,scenario);
+                        const view=await trusted.fetchWorkspace(paired.workspaceId,{timeout});
+                        assert.equal(view.projectRootPath,repo);
+                        assert.equal(view.workspaceDirectory,target);
+                        assert.equal(view.name,origin.name);
+                        const aux=join(cwd,'api '+scenario);
+                        assert.equal(readFileSync(join(aux,'marker.md'),'utf8'),'backend');
+                        assert.equal((await runTree(trusted,solo.id,'bind',aux)).ok,false);
+                        assert.deepEqual((await runTree(trusted,solo.id,'status')).reply,
+                            {projectDir:repo,workingDir:target,harnessCwd:repo,bound:target!==repo});
+                        if(expectBind){
+                            writeFileSync(join(target,'marker.md'),scenario);
+                            assert.equal(Buffer.from((await trusted.readFile(target,'marker.md')).bytes).toString(),scenario);
+                        }
+                        if(target!==repo) assert((await runTree(trusted,solo.id,'reset')).ok);
+                    }
+                    console.log('Multi-repository worktrees: both orders, combined command, auxiliary only, ambiguity, opt-out and explicit bind passed');
                     await trusted.deleteAgent(solo.id);
                     console.log('Implicit workspace retains ID and name through automatic binding, folder sharing and reset');
                     const plain=join(cwd,'Plain folder');
