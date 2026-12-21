@@ -1071,6 +1071,7 @@ const tokenStats = (() => {
   }
 
   function open() {
+    scratchpad.leave()
     if (state.open || !tokenSupport || !hostOnline) return
     if (typeof schedules !== 'undefined' && schedules.isOpen()) schedules.close()
     if (narrow()) toggleSidebar(false)

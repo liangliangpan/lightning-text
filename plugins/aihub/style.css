@@ -329,13 +329,25 @@ svg[data-harness=antigravity] {color:#8654d5}
 #panelTabs button {font-size:var(--small);font-weight:500;white-space:nowrap;padding:6px 8px}
 #panelTabs button[aria-pressed=true] {background:var(--tint)}
 #closePreview {margin-left:auto}
-/* The note shares the existing inspector; keep the editor tall on small panes. */
+/* Compact the inspector tabs when the sidebar is narrow. */
 @container (max-width:31em) {
   #panelTabs button[data-label] svg {display:none}
   #panelTabs button {padding-inline:5px}
 }
-#padView {display:flex;flex-direction:column;flex:1;min-height:0}
-#padView .bar {gap:2px;min-height:38px;padding:4px 10px;flex:none}
+.showPad>main,.showPad>#preview {display:none}
+#padView {display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;container-type:inline-size}
+#padView .bar {gap:3px;flex:none;border-bottom:1px solid var(--line)}
+#padView .bar strong {flex:0 1 auto}
+#padView #padHost {max-width:32%;padding-inline:8px;background:var(--side);border-radius:8px}
+#padView :is(#padRich,#padText) {padding:20px clamp(16px,5%,64px)}
+@container (max-width:520px) {
+  #padView .bar {flex-wrap:wrap;gap:1px;padding:5px 9px}
+  #padView .bar strong {flex:auto}
+  #padView #padHost {margin-right:0;max-width:44%}
+  #padView .bar::after {content:"";order:1;width:100%}
+  #padView .bar #padHost~button {order:2}
+  #padView #padSave {margin-left:auto}
+}
 #padView .bar button {padding:6px}
 #padHost {margin-right:auto;min-width:0;color:var(--ink);font-size:var(--small);font-weight:500}
 #padHost span,.padTargets span,#padVersions small {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -408,6 +420,8 @@ dialog.padDocument {width:min(720px,87vw);padding:12px;overflow:hidden}
 #memoryList .folder[aria-expanded=true]:after {transform:rotate(45deg)}
 #fileTools {padding:4px 11px;min-height:38px;border-bottom:1px solid var(--line)}
 #fileTools strong {font-size:var(--small)}
+#fileRoot,#filename {min-width:0}
+#fileTools button,#fileTree .bar button {padding:5px;flex:none}
 #previewBody {padding:14px 18px}
 #previewBody .note {display:grid;place-items:center;height:100%;text-align:center;font-size:var(--ui)}
 #previewBody>pre {padding:0}
@@ -440,11 +454,11 @@ dialog button {padding:5px 16px;border:1px solid var(--line)}
   #permission {max-height:20vh}
 }
 
-#hubToolbar {display:flex;flex:none;align-items:center;gap:3px;border-top:1px solid var(--line);padding:6px 9px;position:relative}
+#hubToolbar {display:flex;flex:none;align-items:center;gap:2px;border-top:1px solid var(--line);padding:6px;position:relative}
 #hubToolbar button {font-size:var(--small);color:var(--sub);padding:7px}
-#hubToolbar button:not(#activeHost) {flex:none}
+#hubToolbar>button:not(#activeHost) {flex:none;padding:6px}
 #hubToolbar svg {width:16px;height:16px}
-#hubToolbar #activeHost {font-size:var(--caption);flex:1;justify-content:flex-end;gap:6px;padding-inline:4px}
+#hubToolbar #activeHost {min-width:0;font-size:var(--caption);flex:1;justify-content:flex-end;gap:6px;padding-inline:4px}
 #activeHost span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #hubToolbar #activeHost svg {width:13px;height:13px}
 #activeHost[aria-expanded=true] {background:var(--hot)}

@@ -222,7 +222,10 @@ function padAttachments(current,target,sync) {
       check()
       const reply=await local(op,spec)
       check()
-      if (op==='context' && !isRemoteHost()) addPickedFiles(reply.files,token)
+      if (op==='context' && !isRemoteHost() && generation===token && reply.files?.length) {
+        scratchpad.leave()
+        addPickedFiles(reply.files,token)
+      }
       if (op==='copy') notify(t('File copied','文件已复制'))
     })
   }

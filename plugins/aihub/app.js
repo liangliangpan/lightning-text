@@ -24,6 +24,8 @@ async function api(action, options = {}) {
 const t = (en, cn) => LT.locale === 'zh-Hans' ? cn : en
 const words = {
   pad:['Notes','便笺'], sharedPad:['Shared scratchpad','共享便笺'], appendPad:['Append to shared scratchpad','追加到共享便笺'],
+  fileActions:['File actions','文件操作'], folderActions:['Folder actions','文件夹操作'],
+  reveal:['Reveal in Finder','在 Finder 中显示'], copyPath:['Copy File Path','复制文件路径'],
   workspaceFiles:['Files','文件'], refreshFiles:['Refresh files','刷新文件'], saveCopy:['Save a copy…','另存到本机…'],
   addToDraft:['Add to message','添加到当前消息'], searchFiles:['Find files in project','在项目中查找文件'],
   AI_FILE_ACCESS:['Check the project path and Full Access on the Host.','请检查项目路径及 Host 的完全访问权限。'],
@@ -116,6 +118,7 @@ const paths = {
   book:'M3 5q5-2 9 1 4-3 9-1v14q-5-2-9 1-4-3-9-1ZM12 6v14',
   add:'M5 12h14M12 5v14',close:'M6 6l12 12M6 18 18 6',left:'M3 4h18v16H3zM9 4v16',right:'M3 4h18v16H3zM15 4v16',
   star:'M10 3c1 6 2 8 8 9-6 1-7 3-8 9-1-6-2-8-8-9 6-1 7-3 8-9ZM19 2v6m-3-3h6',
+  reveal:'M3 18V5h7l2 3h9v4M3 18h7m9-2a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Zm-1 2.5 3.5 3.5',
   folder:'M3 5h7l2 3h9v11H3z',folderPlus:'M3 5h7l2 3h9v11H3zM12 11v5m-2.5-2.5h5',
   file:'M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h6',tabs:'M3 4h18v16H3zM3 9h18M10 4v5',
   chip:'M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3',
@@ -1608,6 +1611,7 @@ function editedDraft() {
   draftTimer = setTimeout(save,500)
 }
 function reset(cwd = defaultDirectory,groupId = '') {
+  scratchpad.leave()
   schedules.close()
   tokenStats.close()
   picker.close()
@@ -1653,7 +1657,7 @@ function newSession(cwd,groupId) {
 // Only acknowledge the exact completion that has been rendered. History
 // queries for export, pagination and hidden tabs never consume an unread reply.
 function viewed(explicit = false) {
-  if (!visible || schedules.isOpen() || !current?.unread || !messages.has(current.unread)) return
+  if (!visible || !$('padView').hidden || schedules.isOpen() || tokenStats.isOpen() || !current?.unread || !messages.has(current.unread)) return
   if (!explicit && (!document.hasFocus() || document.hidden || !bottom())) return
   const {id,unread} = current
   current.unread = 0
@@ -1666,6 +1670,7 @@ function viewed(explicit = false) {
 }
 async function openSession(id, restore = null) {
   if (submitting || loading || !hostOnline) return
+  scratchpad.leave()
   schedules.close()
   tokenStats.close()
   const epoch = hostEpoch
@@ -1916,6 +1921,8 @@ async function compose() {
   const pending = deferred?.text ? deferred : await api('pending')
   if (!pending.text) return
   if (pending.appendScratchpad) return scratchpad.append(pending.text)
+  scratchpad.leave()
+  tokenStats.close()
   schedules.close()
   if (loading || submitting) {
     queuedCompose = pending
@@ -2040,7 +2047,6 @@ function toggleSidebar(show) {
 let memoryMode = false, expanded = true, tree, memoryFile, memoryRaw = false, memoryRequest = 0
 const indexKey = 'Agents.md'
 function panelMode(memory) {
-  scratchpad.leave()
   crew.leavePanel()
   explorer.leave()
   memoryMode = memory
@@ -2137,7 +2143,7 @@ function renderFile() {
   const md = file && (/^(md|markdown)$/i.test(file.language) || /\.(md|markdown|mdown)$/i.test(file.path))
   $('source').hidden = !md
   $('source').setAttribute('aria-pressed',String(raw))
-  if (file?.workspace && explorer.renderSpecial(body)) return
+  if ((file?.workspace || file?.image) && explorer.renderSpecial(body)) return
   if (!file) {
     body.replaceChildren(el('div','note',t('Click a local file link in a reply to preview it here.','点击回复中的本地文件链接，即可在这里预览。')))
   } else {
@@ -2146,14 +2152,26 @@ function renderFile() {
   }
   body.scrollTop = 0
 }
-async function openFile(path,back = false,preferPanel = false) {
-  if (isRemoteHost() || (file?.workspace && (preferPanel || back))) return explorer.open(path,back)
-  if (!current) return
-  const token = ++previewCounter, id = current.id
-  const result = await api(back ? 'preview' : 'openDocument',{id,path,preferPanel})
-  if (result.opened || token !== previewCounter || current?.id !== id) return
+// Retain paths, never image payloads. History can cross the workspace boundary.
+function rememberFile(next,back) {
   if (back) files.pop()
-  else if (file && result.path !== file.path) files.push(file.path)
+  else if (file && file.path!==next.path) {
+    files.push({path:file.path,workspace:!!file.workspace})
+    if (files.length>64) files.shift()
+  }
+}
+function openFile(path,back=false,preferPanel=false) {
+  if (isRemoteHost() || (back ? files.at(-1)?.workspace : explorer.projectImage(path)))
+    return explorer.open(path,back)
+  return openDocument(path,back,preferPanel)
+}
+async function openDocument(path,back,preferPanel) {
+  const token = ++previewCounter, id = current?.id, cwd = workingDir(current) || selected.cwd
+  if (!cwd) return
+  const result = await api('openDocument',{id,cwd,path,preferPanel:back || preferPanel})
+  if (result.opened || token !== previewCounter || current?.id !== id || cwd!==(workingDir(current) || selected.cwd)) return
+  scratchpad.leave(false)
+  rememberFile(result,back)
   file = result
   raw = false
   togglePreview(true,false)
@@ -2374,7 +2392,7 @@ function bind() {
       if (memoryFile) { memoryRaw = !memoryRaw; renderMemory() }
     } else { raw = !raw; renderFile() }
   }
-  $('back').onclick = attempt(() => openFile(files[files.length-1],true))
+  $('back').onclick = attempt(() => files.length && openFile(files.at(-1).path,true))
   $('more').onclick = attempt(older)
   refreshMessageDay()
   window.addEventListener('focus',() => { refreshMessageDay(); viewed() })
@@ -2469,7 +2487,7 @@ function bind() {
   document.addEventListener('pointerdown',e => {
     if (!e.target.closest('#menu')) closeMenu()
     if (!e.target.closest('#picker,.option')) picker.close()
-    if (narrow() && e.target.closest('main') && !e.target.closest('#toggleSidebar')) toggleSidebar(false)
+    if (narrow() && e.target.closest('main,#padView') && !e.target.closest('#toggleSidebar')) toggleSidebar(false)
   })
   document.addEventListener('keydown',e => {
     if (inComposition(e) || document.querySelector('dialog[open]')) return
@@ -2502,6 +2520,7 @@ function bind() {
         e.preventDefault()
         toggleSearch(false)
       } else if (!$('metricInfo').hidden) hideMetricInfo()
+      else if (!$('padView').hidden) $('padClose').click()
       else if (!$('preview').hidden) togglePreview(false)
       else if (narrow()) toggleSidebar(false)
     } else if (e.target === $('prompt') && e.key === 'Enter' && !e.shiftKey && !e.altKey) {

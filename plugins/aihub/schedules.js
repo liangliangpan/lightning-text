@@ -154,6 +154,7 @@ const schedules = (() => {
     epoch=-1
   }
   function open() {
+    scratchpad.leave()
     if (typeof tokenStats !== 'undefined' && tokenStats.isOpen()) tokenStats.close()
     if (isOpen() && !live()) close()
     if (!isOpen()) {

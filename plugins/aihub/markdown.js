@@ -85,7 +85,7 @@ function markdown(text, {open, openWeb, actions, base, memoryAction}) {
     return box
   }
   function inline(parent, line) {
-    const parts = /(<svg(?=[\s>])|!?\[([^\]\n]{1,256})\]\(([^)\n]{1,2048})\)|`([^`\n]+)`|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|\*([^*\n]+)\*|(?:^|\s)(?:\/|\.{1,2}\/|~\/)[^\s<>()\[\]`，。]*[\w-]\.[a-z0-9]{1,12}(?::\d+){0,2})/gi
+    const parts = /(<svg(?=[\s>])|!?\[([^\]\n]{0,256})\]\(([^)\n]{1,2048})\)|`([^`\n]+)`|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|\*([^*\n]+)\*|(?:^|[\s：]|:(?!\/\/))(?:\/|\.{1,2}\/|~\/|file:\/\/\/)[^\s<>()\[\]`，。]*[\w\u0080-\uffff-]\.[a-z0-9]{1,12}(?::\d+){0,2})/gi
     let at = 0
     let m
     while ((m = parts.exec(line))) {
@@ -122,8 +122,12 @@ function markdown(text, {open, openWeb, actions, base, memoryAction}) {
         else formatted.textContent = value
         parent.append(formatted)
       } else {
-        if (/^\s/.test(m[0])) parent.append(m[0][0])
-        const body = m[4] || m[2] || m[0].trim()
+        if (/^[\s：:]/.test(m[0])) {
+          parent.append(m[0][0])
+          m[0] = m[0].slice(1)
+        }
+        if (m[3]) m[3] = m[3].replace(/\s+"[^"]*"\s*$/, '')
+        const body = m[4] || m[2] || m[3]?.split('/').pop() || m[0].trim()
         const url = openWeb && m[3] && !m[0].startsWith('!') && webAddress(m[3])
         if (url) {
           parent.append(webAnchor(node('a',body,'link'),url,openWeb))

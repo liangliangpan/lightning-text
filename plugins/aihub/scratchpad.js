@@ -97,27 +97,32 @@ const scratchpad = (() => {
     return opening
   }
   function show() {
-    ++memoryRequest
-    panelMode(false)
-    $('preview').hidden = $('padView').hidden = false
-    $('previewBody').hidden = $('fileTools').hidden = true
-    $('togglePreview').setAttribute('aria-pressed','true')
-    $('padTab').setAttribute('aria-pressed','true')
-    $('filesTab').setAttribute('aria-pressed','false')
+    schedules.close()
+    tokenStats.close()
+    picker.close()
+    explorer.stop()
     if (narrow()) toggleSidebar(false)
-    layoutPanes()
+    $('padView').hidden = false
+    document.body.classList.add('showPad')
+    $('hubPad').setAttribute('aria-pressed','true')
+    $('padClose').focus({preventScroll:true})
     return open()
   }
-  function leave() {
+  function leave(resume=true) {
     if ($('padView').hidden) return
-    $('padTab').setAttribute('aria-pressed','false')
+    $('hubPad').setAttribute('aria-pressed','false')
+    document.body.classList.remove('showPad')
     $('padView').hidden = true
     versions(false)
     if (pad?.state().dirty) pad.flush()
+    if (resume && !$('preview').hidden) explorer.visibility()
+  }
+  function back() {
+    leave()
+    $('prompt').focus({preventScroll:true})
+    viewed()
   }
   async function append(text) {
-    schedules.close()
-    tokenStats.close()
     const epoch = generation
     if ($('padView').hidden) await show()
     else if (!pad) await open()
@@ -133,7 +138,7 @@ const scratchpad = (() => {
     attachments.push({name:word('sharedPad')+'.md',text})
     renderContexts()
     editedDraft()
-    $('prompt').focus()
+    back()
   }
   async function versions(show) {
     const epoch = ++history
@@ -213,7 +218,8 @@ const scratchpad = (() => {
   }
   function bind() {
     files.bind()
-    $('padTab').onclick = attempt(show)
+    $('hubPad').onclick = ()=>$('padView').hidden ? show().catch(report) : back()
+    $('padClose').onclick = back
     $('padText').oninput = e=>pad?.edit(e.target.value)
     $('padText').onblur = ()=>{ if (pad?.state().dirty) pad.flush() }
     $('padContext').onclick = attempt(context)

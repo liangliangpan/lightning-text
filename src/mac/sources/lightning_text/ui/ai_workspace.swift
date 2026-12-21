@@ -21,6 +21,7 @@ final class AIWorkspace {
     }
     var pidForTest: pid_t { service?.pid ?? 0 }
     var chooseForTest: ((String, PanelTestConfiguration) -> URL?)?
+    var revealForTest: ((URL) -> Void)?
     #endif
     var openInBrowser: (URL, @escaping (Bool) -> Void) -> Void = { url, completion in
         // Resolve the browser for HTTPS, regardless of the user's .html file association.
@@ -331,6 +332,27 @@ final class AIWorkspace {
             if options["preview"] as? Bool == true { tab.previewMode = .full }
             reply("{}", nil)
             host.insertTab(tab, at: host.tabs.count, replacePlaceholder: false)
+        case "revealFile":
+            guard host.activeWebEditor === editor, let path = options["path"] as? String,
+                  path.hasPrefix("/"), !path.hasPrefix("//"), path.utf8.count <= 8192,
+                  !path.unicodeScalars.contains(where: { $0.value < 32 }) else {
+                result(nil, "PERMISSION_DENIED"); return
+            }
+            // Finder takes a local file URL. Never interpret a link as a scheme or run a shell.
+            DispatchQueue.global(qos: .userInitiated).async { [weak host, weak editor] in
+                let target = URL(fileURLWithPath: path, isDirectory: false).standardizedFileURL
+                let exists = FileManager.default.fileExists(atPath: target.path)
+                DispatchQueue.main.async {
+                    guard let host, let editor, host.activeWebEditor === editor, editor.window != nil
+                    else { result(nil, "CANCELLED"); return }
+                    guard exists else { result(nil, "READ_FAILED"); return }
+                    #if DEBUG || LIGHTNINGTEXT_TESTS
+                    if let reveal = self.revealForTest { reveal(target); result([:], nil); return }
+                    #endif
+                    NSWorkspace.shared.activateFileViewerSelecting([target])
+                    result([:], nil)
+                }
+            }
         case "fileSave":
             guard host.activeWebEditor === editor, let path = options["path"] as? String else {
                 result(nil, "PERMISSION_DENIED"); return
@@ -417,6 +439,9 @@ final class AIWorkspace {
             let regular = (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
             let root = base.resolvingSymlinksInPath().path
             let inside = url.path.hasPrefix(root == "/" ? root : root + "/")
+            let image = regular && ["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "ico", "heic", "heif", "tif", "tiff"]
+                .contains(url.pathExtension.lowercased())
+            let rendition = image ? AIContext.imagePreview(url) : nil
             DispatchQueue.main.async {
                 guard let host, let editor, host.activeWebEditor === editor, editor.window != nil,
                       regular else { result(nil, "READ_FAILED"); return }
@@ -424,7 +449,9 @@ final class AIWorkspace {
                 let opened: (Bool) -> Void = { ok in
                     if ok { result(["opened": true], nil) } else { result(nil, "OPEN_FAILED") }
                 }
-                if type == .html {
+                if image {
+                    if let rendition { result(rendition, nil) } else { result(nil, "READ_FAILED") }
+                } else if type == .html {
                     self.openInBrowser(url, opened)
                 } else if inside && (type != .markdown || preferPanel) {
                     AIContext.read(path: path, in: base, result: result)

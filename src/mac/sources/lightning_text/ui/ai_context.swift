@@ -52,6 +52,15 @@ enum AIContext {
         }
     }
 
+    // A clicked local image outside the file browser's scope (or above its
+    // transfer limit) gets a bounded, metadata-free rendition. Do not return
+    // attachment text, original bytes or a file URL for arbitrary documents.
+    static func imagePreview(_ url: URL) -> [String: String]? {
+        guard let item = try? attachment(url), item["kind"] == "image",
+              let data = item["data"], let type = item["mimeType"] else { return nil }
+        return ["path": url.path, "image": "data:" + type + ";base64," + data]
+    }
+
     // Only URLs returned by the native multi-file panel enter this path.
     // Keep image data out of SQLite and bound decoding work before opening it.
     static func attachments(_ urls: [URL], result: @escaping Result) {
