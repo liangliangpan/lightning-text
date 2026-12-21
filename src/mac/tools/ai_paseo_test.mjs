@@ -1136,6 +1136,8 @@ try {
         assert.equal((await read()).messages.length,4);
         // Host-scoped schedule management using the official mobile client,
         // a second desktop and the local helper. Only fake providers can run.
+        await assert.rejects(onServer('externalSchedules',{op:'list'}),/HOST_UNSUPPORTED/);
+        await assert.rejects(hub('externalSchedules',{_host:'local',op:'list'}),/HOST_CHANGED/);
         const plan=(op,opts={})=>onServer('schedule',{op,...opts});
         const cadence={type:'every',everyMs:3600000};
         const job=await plan('create',{name:'Hourly',target:{type:'agent',agentId:chat.id},prompt:probe,cadence});

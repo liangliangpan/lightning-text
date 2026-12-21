@@ -167,6 +167,8 @@ enum AIWorkspaceTest {
                 try fm.createSymbolicLink(at: desktopCLI, withDestinationURL: fake)
             }
             setenv("CFFIXED_USER_HOME", home.path, 1)
+            setenv("CODEX_HOME", home.path + "/.codex", 1)
+            setenv("PASEO_HOME", home.path + "/.paseo", 1)
             try #"""
             #!/usr/bin/python3
             import sys, json
@@ -941,7 +943,7 @@ enum AIWorkspaceTest {
             js("void api('recall').then(r=>window.emptySelection=r.lastChats.office==='' && r.lastChats.studio==='')")
             expect("window.emptySelection","persist empty and deleted chat selections independently")
             js("elById('hubSchedules').click()")
-            expect("schedules.isOpen() && document.querySelector('.scheduleRow[data-id=remote-task]')?.innerText.includes('Remote daily')","schedules are loaded from the selected host")
+            expect("schedules.isOpen() && elById('scheduleSources').hidden && document.querySelector('.scheduleRow[data-id=remote-task]')?.innerText.includes('Remote daily')","schedules are loaded from the selected host")
             js("elById('hubHosts').click()")
             expect("document.querySelector('[data-id=office][aria-current=true]') && !document.querySelector('[data-id=local] .hostDefault').hidden","checkmark follows selected host")
             js("document.querySelector('[data-id=local] .hostDefault').click()")
@@ -992,6 +994,46 @@ enum AIWorkspaceTest {
             expect("elById('scheduleDialog').open && elById('scheduleConfirm').hidden","cancel delete without closing details")
             js("elById('scheduleDelete').click();elById('scheduleConfirm').click()")
             expect("!elById('scheduleDialog').open && !document.querySelector('.scheduleRow')","delete schedule")
+            // Both external schedulers can use Codex, and IDs can collide.
+            let codexJob = home.appendingPathComponent(".codex/automations/same/automation.toml")
+            let paseoJob = home.appendingPathComponent(".paseo/schedules/same.json")
+            for file in [codexJob, paseoJob] {
+                try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            }
+            try """
+            id = "same"
+            name = "Daily review"
+            status = "ACTIVE"
+            rrule = "FREQ=DAILY;BYHOUR=9"
+            """.write(to: codexJob, atomically: true, encoding: .utf8)
+            try #"""
+            {"id":"same","name":"Daily review","prompt":"External test","status":"active",
+            "cadence":{"type":"cron","expression":"0 9 * * *","timezone":"Asia/Shanghai"},
+            "target":{"type":"new-agent","config":{"provider":"codex","cwd":"/tmp"}},
+            "updatedAt":"2026-01-01T10:00:00Z","nextRunAt":"2027-03-02T01:00:00Z"}
+            """#.write(to: paseoJob, atomically: true, encoding: .utf8)
+            js("elById('scheduleRefresh').click()")
+            expect("document.querySelectorAll('.scheduleRow[data-id=same]').length===2 && !elById('scheduleSources').hidden","independent schedules with matching names and IDs")
+            js("document.querySelector('[data-origin=paseo]').click();document.querySelector('.scheduleRow').click()")
+            expect("elById('scheduleDialog').open && elById('schedulePrompt').value==='External test' && elById('scheduleMode').disabled && elById('scheduleExpires').disabled","Paseo schedule uses external details and locks the execution target")
+            js("elById('scheduleCancel').click();elById('scheduleAccount').click()")
+            expect("elById('scheduleImport').open","account snapshot controls")
+            screenshot("-schedule-account")
+            js("elById('scheduleJSON').value='[{}]';elById('scheduleImportSave').click()")
+            expect("!elById('scheduleImportError').hidden","reject incomplete snapshots")
+            js("elById('scheduleJSON').value=JSON.stringify([{name:'Weekly digest',rule:'Monday 09:00 Asia/Shanghai',status:'active'}]);elById('scheduleImportSave').click()")
+            expect("!elById('scheduleImport').open && document.querySelectorAll('.scheduleRow').length===2 && document.querySelector('.scheduleRow[data-source=account]')","Codex filter includes account and native tasks only")
+            js("document.querySelector('.scheduleRow[data-source=account]').click()")
+            expect("elById('scheduleDialog').open && elById('scheduleFields').hidden && elById('scheduleToggle').hidden && !elById('scheduleOfficial').hidden && elById('scheduleDelete').hidden","account task is read-only")
+            js("elById('scheduleCancel').click();document.querySelector('.scheduleRow[data-source=codex]').click()")
+            expect("elById('scheduleDialog').open && elById('scheduleOfficial').hidden && elById('scheduleSave').hidden","file-only automation is read-only")
+            js("elById('scheduleCancel').click();elById('scheduleOrigins').firstChild.click()")
+            expect("document.querySelectorAll('.scheduleRow').length===3","all scheduler sources")
+            screenshot("-schedule-sources")
+            js("elById('scheduleAccount').click();elById('scheduleJSON').value='[]';elById('scheduleImportSave').click()")
+            expect("!elById('scheduleImport').open && document.querySelectorAll('.scheduleRow').length===1 && document.querySelector('.scheduleRow[data-source=codex]')","clearing the snapshot keeps Codex tasks")
+            try fm.removeItem(at: codexJob)
+            try fm.removeItem(at: paseoJob)
             js("elById('scheduleClose').click()")
             expect("!schedules.isOpen() && document.querySelector('main').offsetWidth && elById('prompt').value.includes('selected text')","back to original draft without an automatic run")
             js("elById('modelChoice').click()")

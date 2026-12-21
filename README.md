@@ -281,11 +281,17 @@ When the agent reports compaction, AI Hub highlights the context ring and shows 
 
 ### Schedules
 
-Choose **Schedules** at the lower left to browse the selected host’s Paseo schedules. Filter by harness, status or keyword. Select a schedule to inspect recent runs, edit, pause, resume or confirm deletion. The back arrow returns to the chat. Automations kept privately by individual CLIs stay separate.
+Choose **Schedules** at the lower left. On **Local**, filter by source, harness, status or keyword. The source identifies the scheduler. For example, a Paseo task that runs Codex appears under **Paseo** and matches the **Codex** harness filter.
+
+- **AI Hub** manages schedules created here. Select a task to review runs, edit it, pause, resume or confirm deletion.
+- **Codex** shows local Codex automations and any imported account snapshot, both read-only. Choose **Codex account → Copy request**, run the request in ChatGPT and paste the returned JSON array into AI Hub. **Replace snapshot** saves the task names, rules, states and run times on this Mac. Import again to update, or paste [] to clear. Refresh rereads local data only. Use **Manage in ChatGPT** for live account settings.
+- **Paseo** shows schedules from this Mac’s standalone Paseo installation. With the CLI and daemon available, edit the name, prompt, cadence and run limit or pause, resume and delete a task. Use Paseo for execution settings.
+
+External schedules stay with the original scheduler. Switching to a remote host shows only that host’s Paseo schedule list. The back arrow returns to the chat.
 
 Choose **New schedule** to send prompts into an existing chat or start a new chat on each run. Set an interval of at least one minute or a five-field cron expression and time zone. For example, `0 9 * * 1-5` in `Asia/Shanghai` runs on weekdays at 9 a.m. You can limit runs or specify an end date. Saving does not immediately start a run. An existing chat keeps its permissions. Check the prompt and folder before enabling Full Access.
 
-Local schedules run while this Mac is awake and the AI Hub service is running. Enable persistence under **Settings → Background service** to keep running after the editor quits. On restart the service skips missed times. A busy target chat causes a failed run and keeps its draft. Pausing leaves a running turn intact. Deleting removes the schedule and its run log and keeps existing chats. Other hosts must support Paseo schedules. Managing this Mac’s schedules from another device requires sharing with Full Access.
+Local AI Hub schedules run while this Mac is awake and the AI Hub service is running. Enable persistence under **Settings → Background service** to keep running after the editor quits. On restart the service skips missed times. A busy target chat causes a failed run and keeps its draft. Pausing leaves a running turn intact. Deleting removes the schedule and its run log and keeps existing chats. Other hosts must support Paseo schedules. Managing this Mac’s schedules from another device requires sharing with Full Access.
 
 ### Chat with an agent
 

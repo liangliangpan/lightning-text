@@ -1,6 +1,7 @@
 //! Host-owned schedules. Persist the next deadline and claim each run before
 //! sending it to a harness. A process restart never replays a prompt.
 mod cadence;
+pub(crate) mod external;
 
 use super::*;
 use std::{rc::Rc, time::Duration};

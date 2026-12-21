@@ -86,7 +86,7 @@ fn uuid() -> String {
 fn prefix(text: &str, n: usize) -> String {
     text.chars().take(n).collect()
 }
-fn home() -> &'static Path {
+pub(crate) fn home() -> &'static Path {
     static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     HOME.get_or_init(|| {
         std::env::var_os("CFFIXED_USER_HOME")

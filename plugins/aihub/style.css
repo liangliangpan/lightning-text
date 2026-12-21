@@ -544,6 +544,22 @@ dialog button {padding:5px 16px;border:1px solid var(--line)}
 #scheduleView {flex:1;min-width:0;display:flex;flex-direction:column}
 #scheduleBody {width:min(100%,990px);margin-inline:auto;overflow:auto;padding:16px clamp(12px,2.5vw,36px)}
 #scheduleFilters,#scheduleHarnesses,#scheduleFilters label,.scheduleActions,.scheduleRun {display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+#scheduleSources,#scheduleOrigins,.snapshotTools {display:flex;align-items:center;flex-wrap:wrap;gap:5px}
+#scheduleSources {justify-content:space-between;margin-bottom:14px}
+#scheduleOrigins {background:var(--field);padding:3px;border-radius:9px;gap:2px}
+#scheduleOrigins button,#scheduleAccount,.snapshotTools button {padding:6px 10px;gap:6px;font-size:var(--small);color:var(--sub)}
+#scheduleOrigins button[aria-pressed=true] {color:var(--ink);background:var(--bg);box-shadow:0 1px 3px #0002}
+#scheduleOrigins small {font-variant-numeric:tabular-nums;opacity:.76}
+#scheduleAccount,.snapshotTools button,#scheduleOfficial {color:var(--accent)}
+#scheduleAccount svg {width:12px;order:1}
+#scheduleIssues,#scheduleImportError {color:var(--amber);font-size:var(--small)}
+#scheduleImport {width:min(530px,94vw);padding:20px}
+#scheduleImport p,#scheduleOrigin {font-size:var(--small);line-height:1.6}
+#scheduleImport p:not([role]),#scheduleOrigin {color:var(--sub)}
+#scheduleJSON {display:block;width:100%;margin:12px 0;resize:vertical;padding:10px;border-radius:8px;border:1px solid var(--edge);background:var(--field);color:var(--ink);font:var(--small)/1.5 var(--mono);-webkit-user-select:text}
+#scheduleOrigin {overflow-wrap:anywhere;white-space:pre-line;-webkit-user-select:text;margin:0 0 12px}
+#scheduleOrigin strong {display:block;color:var(--ink);font-size:var(--ui);margin-bottom:6px}
+.scheduleSummary .origin {background:var(--field);color:var(--sub);font-size:var(--caption);padding:2px 6px;border-radius:5px;flex:none}
 #scheduleFilters {margin:1px 0 15px;gap:8px}
 #scheduleHarnesses {flex:1 1 auto;min-width:0;gap:3px}
 #scheduleHarnesses button {padding:7px 9px;font-size:var(--small);color:var(--sub);gap:7px}

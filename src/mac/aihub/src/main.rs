@@ -91,6 +91,15 @@ async fn request(action: &str, opts: V) -> Res<V> {
         return Ok(serde_json::json!({"sessions":hosts::activity(&id).await?}));
     }
     let remote = hosts::destination(&opts)?;
+    // Third-party schedules stay on the Mac. Neither phone RPCs nor remote
+    // host requests may reach local automation data or the Paseo CLI.
+    if action == "externalSchedules" {
+        if remote.is_some() || opts["_host"] != "local" {
+            return Err("AI_HOST_UNSUPPORTED".into());
+        }
+        let profile = with_hub(|ws| Ok(ws.profile_dir.clone()))?;
+        return workspace::schedules::external::request(profile, opts).await;
+    }
     if remote.is_none() && action == "stats" && opts.get("diagnose").is_some() {
         let id = workspace::string(&opts, "diagnose", None, 256)?;
         return with_hub(|ws| Ok(ws.providers.clone()))?

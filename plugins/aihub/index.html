@@ -187,6 +187,10 @@
       <button id="scheduleAdd" class="schedulePrimary" data-icon="add" disabled><span data-schedule="add"></span></button>
     </header>
     <section id="scheduleBody">
+      <section id="scheduleSources" hidden>
+        <nav id="scheduleOrigins"></nav>
+        <button id="scheduleAccount" data-icon="next"><span data-schedule="account"></span></button>
+      </section>
       <section id="scheduleFilters">
         <nav id="scheduleHarnesses"></nav>
         <label data-icon="search"><input type="search" id="scheduleFilter"></label>
@@ -197,6 +201,7 @@
           <option value="completed" data-schedule="completed"></option>
         </select>
       </section>
+      <p id="scheduleIssues" role="status" hidden></p>
       <p id="scheduleInfo" role="status"></p>
       <section id="scheduleList"></section>
       <p id="scheduleHint" data-schedule="hint"></p>
@@ -316,6 +321,21 @@
       </div>
     </section>
   </section>
+  <dialog id="scheduleImport" aria-labelledby="scheduleImportTitle">
+    <strong id="scheduleImportTitle" data-schedule="account"></strong>
+    <p id="scheduleSnapshotAt"></p>
+    <p data-schedule="how"></p>
+    <div class="snapshotTools">
+      <button id="scheduleManage" data-schedule="manage"></button>
+      <button id="scheduleCopy" data-icon="copy"><span data-schedule="copyInstructions"></span></button>
+    </div>
+    <textarea id="scheduleJSON" rows="5" spellcheck="false" aria-label="JSON"></textarea>
+    <p id="scheduleImportError" role="alert" hidden></p>
+    <div class="scheduleActions">
+      <button id="scheduleImportCancel" data-label="cancel"></button>
+      <button id="scheduleImportSave" class="schedulePrimary" data-schedule="import"></button>
+    </div>
+  </dialog>
   <dialog id="scheduleDialog" aria-labelledby="scheduleHeading">
     <form id="scheduleForm" autocomplete="off" novalidate>
       <header class="bar">
@@ -324,6 +344,7 @@
         <button type="button" id="scheduleDismiss" data-icon="close" data-tip="close"></button>
       </header>
       <section id="scheduleDetails">
+        <section id="scheduleOrigin" hidden></section>
         <fieldset id="scheduleFields">
           <label><span data-schedule="name"></span><input id="scheduleName"></label>
           <label><span data-schedule="prompt"></span><textarea id="schedulePrompt" rows="3" required></textarea></label>
@@ -366,6 +387,7 @@
       <p id="scheduleError" role="alert" hidden></p>
       <section class="scheduleActions">
         <button id="scheduleDelete" type="button" data-icon="del" data-tip="del"></button>
+        <button id="scheduleOfficial" type="button" data-schedule="manage" hidden></button>
         <button id="scheduleToggle" type="button"></button>
         <button id="scheduleCancel" type="button" data-label="cancel"></button>
         <button id="scheduleConfirm" type="button" data-label="del" hidden></button>

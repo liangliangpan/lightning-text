@@ -1241,6 +1241,41 @@ class Service:
                 return frame.get('result')
 
 
+def check_external_schedules(binary):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        tasks = root / '.paseo/schedules'
+        tasks.mkdir(parents=True)
+        (tasks / 'weekly.json').write_text(json.dumps(dict(
+            id='weekly', name='Weekly', status='active', prompt='Local task', updatedAt='revision',
+            cadence=dict(type='every', everyMs=3600000), target=dict(type='agent', agentId='other'))))
+        # Never contact an installed daemon, even when the test Mac has Paseo.
+        cli = root / '.local/bin/paseo'
+        cli.parent.mkdir(parents=True)
+        cli.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/args"\n')
+        cli.chmod(0o700)
+        with Service(binary, root) as client:
+            client.call('hostList')
+            client.call('externalSchedules', error='AI_HOST_UNSUPPORTED', op='list')
+            def external(op, **kw):
+                return client.call('externalSchedules', _host='local', op=op, **kw)
+            ref = dict(source='paseo', scheduleId='weekly')
+            assert external('inspect', **ref)['schedule']['prompt'] == 'Local task'
+            external('pause', **ref, expectedUpdatedAt='stale', error='AI_SCHEDULE_CONFLICT')
+            assert not (root / 'args').exists()
+            external('update', **ref, expectedUpdatedAt='revision', name='--host=other', prompt='$(echo literal)')
+            assert (root / 'args').read_text().splitlines() == [
+                '--home', str(root / '.paseo'), 'schedule', 'update', 'weekly', '--json',
+                '--name=--host=other', '--prompt=$(echo literal)']
+            external('snapshot', text=json.dumps([dict(name='Example', status='active', rule='Weekly')]))
+        with Service(binary, root) as client:
+            client.call('hostList')
+            result = client.call('externalSchedules', _host='local', op='list')
+            assert not result['issues'] and {s['source'] for s in result['schedules']} == {'account', 'paseo'}
+            assert all('prompt' not in s for s in result['schedules'])
+            assert not client.call('schedule', op='list', _host='local')['schedules']
+
+
 def check_branches(binary, root, path):
     with Service(binary, root, 'forks') as client:
         call = client.call
@@ -1904,6 +1939,7 @@ def check(binary, root):
     check_qoder_efforts(binary, root, path)
     check_steering(binary, root, path)
     check_branches(binary, root, path)
+    check_external_schedules(binary)
     (root/'empty').touch()
     with Service(binary, root) as client:
         client.call('stats', refresh=True)

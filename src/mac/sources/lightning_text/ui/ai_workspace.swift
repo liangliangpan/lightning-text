@@ -291,7 +291,7 @@ final class AIWorkspace {
             }
         }
         switch action {
-        case "movePin", "harnessSettings", "schedule", "hostList", "hostTasks", "hostAdd", "hostEdit", "hostRename", "hostReconnect", "hostDelete", "hostSwitch", "addDirectory",
+        case "externalSchedules", "movePin", "harnessSettings", "schedule", "hostList", "hostTasks", "hostAdd", "hostEdit", "hostRename", "hostReconnect", "hostDelete", "hostSwitch", "addDirectory",
              "agentList", "agentSave", "agentDelete", "agentLimits", "team", "agentRun", "taskList", "promoteTask",
              "workspaceArchives", "restoreWorkspace", "deleteWorkspace",
              "serviceSettings", "remoteStart", "remoteStatus", "remoteStop", "remoteForget",
