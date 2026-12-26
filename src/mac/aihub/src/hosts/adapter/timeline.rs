@@ -272,7 +272,7 @@ impl Adapter {
     pub(super) async fn history(&self, id: &str, o: &V) -> Res<V> {
         self.subscribe(id).await?;
         let mut req = json!({"type":"fetch_agent_timeline_request","agentId":id,"projection":"projected",
-            "limit":o["limit"].as_u64().unwrap_or(60).clamp(1,100),"direction":"tail"});
+            "limit":crate::workspace::history_limit(o),"direction":"tail"});
         let before = o["before"].as_u64();
         if let Some(seq) = before {
             let c = self.cache.borrow();

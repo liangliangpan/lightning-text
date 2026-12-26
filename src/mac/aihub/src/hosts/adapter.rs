@@ -693,14 +693,14 @@ mod tests {
                 .request("update", json!({"id":"s","draft":"draft","pinned":true}))
                 .await
                 .unwrap();
-            let opts = json!({"id":"s","limit":1});
+            let opts = json!({"id":"s"});
             let page = adapter.request("history", opts).await.unwrap();
             assert_eq!(page["messages"][0]["seq"], 2);
             assert_eq!(page["session"]["unread"], 2);
             assert_eq!(page["session"]["draft"], "draft");
             assert_eq!(page["session"]["pinned"], true);
             let older = adapter
-                .request("history", json!({"id":"s","before":2,"limit":1}))
+                .request("history", json!({"id":"s","before":2,"limit":200}))
                 .await
                 .unwrap();
             assert_eq!(older["session"]["unread"], 2);
@@ -720,6 +720,7 @@ mod tests {
             for (seq, role) in [(2, "assistant_message"), (1, "user_message")] {
                 let q = wire.recv().await.unwrap();
                 assert_eq!(q["type"], "fetch_agent_timeline_request");
+                assert_eq!(q["limit"], if seq == 1 { 200 } else { 60 });
                 if seq == 1 {
                     assert_eq!(q["cursor"], json!({"epoch":"e","seq":2}));
                 }

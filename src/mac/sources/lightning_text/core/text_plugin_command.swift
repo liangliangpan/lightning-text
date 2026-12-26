@@ -48,7 +48,11 @@ struct TextCommandRun {
     let selections: SelectionSet
 
     enum Failure: Error { case limit, invalid, script, timeout }
-    typealias Response = Result<[Document.EditRequest], Error>
+    struct Output: Decodable {
+        let edits: [Edit]
+        let webLink: String?
+    }
+    typealias Response = Result<(edits: [Document.EditRequest], webLink: URL?), Error>
 
     // Store only the requested text in the outgoing message. The buffer is
     // a COW snapshot, released before waiting for JavaScript to finish.
@@ -129,11 +133,16 @@ struct TextCommandRun {
     }
 
     // Recheck every range and the granted scope outside the JS process.
-    func changes(_ data: Data, size: Int) throws -> [Document.EditRequest] {
-        let edits = try JSONDecoder().decode([Edit].self, from: data)
+    func changes(_ data: Data, size: Int) throws -> (edits: [Document.EditRequest], webLink: URL?) {
+        let output = try JSONDecoder().decode(Output.self, from: data)
+        let link = try output.webLink.map { raw in
+            guard let url = PluginWebLink.parse(raw) else { throw Failure.invalid }
+            return url
+        }
+        let edits = output.edits
         guard edits.count <= 1024 else { throw Failure.limit }
         var previous = -1, end = 0, units = 0
-        return try edits.sorted { $0.start < $1.start }.map { edit in
+        let requests = try edits.sorted { $0.start < $1.start }.map { edit in
             guard edit.start >= end, edit.start > previous, edit.start <= edit.end, edit.end <= size,
                   command.whole || selections.items.contains(where: { $0.start <= edit.start && edit.end <= $0.end })
             else { throw Failure.invalid }
@@ -143,5 +152,6 @@ struct TextCommandRun {
             guard units <= TextPluginCommand.unitLimit else { throw Failure.limit }
             return Document.EditRequest(range: edit.start..<end, units: Array(Document.normalizeNewlines(edit.text).utf16))
         }
+        return (requests, link)
     }
 }

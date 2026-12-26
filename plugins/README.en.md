@@ -195,6 +195,26 @@ Repackage and install the ZIP. Select **Create drafts in AI Hub** during permiss
 - The title appears immediately. The tab restores the draft and title after WebView eviction. The user's first send creates a conversation on the selected host. A blank or omitted title uses the first 60 characters of the message. Composing alone does not transmit the draft to a remote host or model or approve any action.
 - Errors include `PERMISSION_DENIED` for missing declaration, grant or active page, `INVALID_REQUEST` for invalid fields, `REQUEST_TOO_LARGE` for size limits, `AI_HUB_UNAVAILABLE` for a disabled or unavailable AI Hub and `AI_BUSY` for another pending draft in this window.
 
+### 3.2 Open a link in the default browser
+
+Starting with Build 70, every web tool and editor (API v1 and v2) can call `LT.openWebLink(url)` from a ready, active tab. No new manifest fields or `network` grant are required. Add `<button id="help">Help</button>` to the tool in section 1 and put this handler in the external script.
+
+```js
+document.querySelector('#help').onclick = async () => {
+  if (typeof LT.openWebLink !== 'function') return
+  try {
+    await LT.openWebLink('https://example.org/guide?q=1#intro')
+  } catch (error) {
+    if (!error.message.includes('CANCELLED')) console.warn(error.message)
+  }
+}
+```
+
+- Older hosts lack this method. Use an HTTP or HTTPS URL with a host, up to 8192 UTF-8 bytes. Credentials, whitespace, control characters and backslashes are rejected. Encode query parameters.
+- For each third-party request, LightningText shows the plug-in name, ID and full URL for confirmation. Built-in plug-ins open links directly. The plug-in stays on its page and receives no site content. Keep sensitive information out of URLs.
+- The promise resolves to `{opened:true}`. Invalid addresses and disabled, inactive or unready pages yield `PERMISSION_DENIED`. A busy confirmation sheet yields `BUSY`, cancellation or a stale page during review yields `CANCELLED`, and browser failure yields `OPEN_FAILED`.
+- Text commands use a synchronous variant in section 10.2. This method grants no access to AI Hub conversations.
+
 ## 4. HTTP requests
 
 Declare `"permissions": ["network"]`. The single HTTP/HTTPS grant starts unchecked. Granting it allows any HTTP or HTTPS URL, including localhost and intranet addresses. Plug-ins can transmit data they receive. Prefer HTTPS to avoid exposing data in transit.
@@ -691,6 +711,8 @@ LT.register({
 
 ### 10.2 Current text API
 
+From Build 70, v3 and v4 commands can call `LT.openWebLink('https://example.org/guide')` once per invocation. It returns `undefined` synchronously. Keep the existing `text.edit` manifest and follow the URL rules in section 3.2. Check `typeof LT.openWebLink === 'function'` on older hosts. The host processes the request only after a successful command with a current editor context. An invalid address or an uncaught duplicate request error fails the command. Cancelling the browser handoff or failing to open the link leaves completed edits in place.
+
 `view` snapshots the start of the command. Offsets are zero-based UTF-16 code units matching JavaScript `String.length`. Ranges include the start and exclude the end. The buffer uses LF. All edits use original coordinates. Reads exclude pending writes.
 
 | Member | Behavior |
@@ -744,7 +766,7 @@ Only the main page of the enabled, bundled workspace receives `LT.ai`. Other plu
 - Markdown preview and AI Hub share the signed offline Mermaid 13 renderer. Place `graph LR; A-->B` in a `mermaid` fence or `<svg width="20" height="20"><circle cx="10" cy="10" r="8"/></svg>` in an `svg` fence. Raw embedded SVG and standalone SVG in XML, HTML or unlabelled fences also work. Completed message blocks render as images. Mermaid input is limited to 50,000 UTF-16 units and SVG to 1,048,576. Invalid or oversized input stays as source. The private renderer adds no public API or third-party permissions.
 - In the built-in AI Hub, the action below a complete reply uses `LT.ai.request("insert", {text: "# Hello", preview: true})` to open an unsaved Markdown tab in preview mode. Esc returns to the source. Code blocks omit `preview` and keep opening for editing. Text over 2 MiB returns `REQUEST_TOO_LARGE`. No extra permissions are required.
 - Preview and directory checks apply to the workspace UI. External CLIs can use the network and files according to their own settings. Use trusted projects and review each approval. Codex uses app-server. DeepSeek Harness, DSH Desktop, Qoder and Antigravity use ACP. Each CLI manages its own authentication and quota.
-- The unencrypted local database at `~/.lightning-text/aihub/workspace.sqlite3` stores history, session IDs, folders, groups, drafts for existing conversations and model choices. Deleting a local copy leaves native CLI history untouched. Messages and drafts are limited to 512 KiB each. History defaults to 60 messages per page. Up to eight turns can run at once.
+- The unencrypted local database at `~/.lightning-text/aihub/workspace.sqlite3` stores history, session IDs, folders, groups, drafts for existing conversations and model choices. Deleting a local copy leaves native CLI history untouched. Messages and drafts are limited to 512 KiB each. Opening a chat requests the latest 60 entries by default. From Build 70, each click on **Load earlier messages** requests up to 200 entries from the local or remote host, excluding the oldest visible entry via `before`. The local 768 KiB text budget or remote server limits may yield fewer entries. Up to eight turns can run at once.
 - Requests reject with errors such as `AI_DIRECTORY_REQUIRED`, `AI_PROVIDER_UNAVAILABLE`, `AI_BUSY`, `AI_PERMISSION_EXPIRED`, `AI_LIMIT` or `AI_STORAGE_ERROR`. Disabling the tool disconnects the current client. Pending requests may receive `SERVICE_CLOSED`.
 
 ### 11.1 Private AI Hub 1.2 actions
@@ -851,11 +873,9 @@ This extension is private to the bundled AI Hub. The API 2 manifest, public SDK 
 - On a `state` event, read `providers` again. The default model is `preferredModel`. Look up its ID in `modelEfforts`. An empty array means the model reported no levels. Discovery may leave an empty session in Qoder. It sends no chat content.
 - Compatible Qoder CLIs use `--model` for the current session only. AI Hub resumes the same session when switching models and sets the chosen effort via ACP before sending. If Qoder reports a different level, AI Hub stops the send and suggests refreshing models.
 
-### 11.11 AI Hub 1.10.1 web links
+### 11.11 AI Hub web links
 
-- Click the title of `[Example](https://example.org/guide?q=1#intro)` in a reply or focus the link and press Return. The bundled AI Hub calls `LT.ai.request('openWebLink',{url:'https://example.org/guide?q=1#intro'})` to open it in the default browser. The conversation stays in place. AI Hub reads no content from the site.
-- Only the active, enabled AI Hub can use this operation. It accepts HTTP or HTTPS URLs up to 8192 UTF-8 bytes with a host and no username or password. Success returns `{opened:true}`. Invalid URLs and unauthorized requests return `PERMISSION_DENIED`. Failure to launch the browser returns `OPEN_FAILED`.
-- The API 2 manifest, public SDK and third-party permissions are unchanged. Both `preview` and `openDocument` still accept only local files. Code, remote images and raw HTML stay inert.
+Click `[Example](https://example.org/guide?q=1#intro)` in a reply or focus it and press Return. AI Hub uses the public API in section 3.2. The legacy `LT.ai.request('openWebLink',{url})` remains private to the bundled AI Hub for compatibility. Both `preview` and `openDocument` still accept only local files. Code, remote images and raw HTML stay inert.
 
 ### 11.12 AI Hub background service and idle sleep
 

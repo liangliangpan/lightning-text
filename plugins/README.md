@@ -223,6 +223,26 @@ await LT.aiHub.compose({
 
 Build 49–67 仅支持 `title` 和 `text`，遇到新字段返回 `INVALID_REQUEST`。如需支持旧版本，请在用户知情时改用基础字段。未知字段（包括 `host`、`mode`、`send`）仍会被拒绝。
 
+### 3.2 在默认浏览器中打开网页
+
+从 Build 70 起，所有网页工具和编辑器（API v1、v2）都可在当前标签页加载完成后调用 `LT.openWebLink(url)`。无需新增清单字段或申请 `network`。在第 1 节的工具页面添加 `<button id="help">帮助</button>`，在外部脚本中绑定点击事件。
+
+```js
+document.querySelector('#help').onclick = async () => {
+  if (typeof LT.openWebLink !== 'function') return
+  try {
+    await LT.openWebLink('https://example.org/guide?q=1#intro')
+  } catch (error) {
+    if (!error.message.includes('CANCELLED')) console.warn(error.message)
+  }
+}
+```
+
+- 旧版宿主没有此方法。仅接受带主机名的 HTTP 或 HTTPS 网址，最多 8192 个 UTF-8 字节。禁止用户名、密码、空白、控制字符和反斜杠。请对查询参数编码。
+- 第三方插件每次请求都会显示插件名称、ID 和完整网址，用户确认后才会交给默认浏览器。内置插件直接打开。插件页面保持原位，无法读取网页内容。不要把私密信息放入网址。
+- 成功时 Promise 返回 `{opened:true}`。地址无效、插件未启用或页面未就绪、非活动时返回 `PERMISSION_DENIED`。确认窗口忙碌返回 `BUSY`，取消或确认时页面已失效返回 `CANCELLED`，浏览器打开失败返回 `OPEN_FAILED`。
+- 文本命令使用同名同步方法，见第 10.2 节。此接口不授予 AI Hub 会话访问权限。
+
 ## 4. HTTP 请求
 
 在清单中设置 `"permissions": ["network"]`。安装时只显示一个 HTTP/HTTPS 授权项，默认不勾选。授权后可访问任意 HTTP 或 HTTPS URL，包括本机和内网。插件可以发送它获得的数据，明文 HTTP 有泄露风险，建议优先使用 HTTPS。
@@ -719,6 +739,8 @@ LT.register({
 
 ### 10.2 当前文本 API
 
+从 Build 70 起，v3、v4 命令可调用一次 `LT.openWebLink('https://example.org/guide')`。方法同步返回 `undefined`，沿用 `text.edit` 清单和第 3.2 节的地址限制。旧版宿主可用 `typeof LT.openWebLink === 'function'` 检测。仅在命令成功且编辑环境仍有效时，宿主才处理打开请求。无效地址或未捕获的重复调用错误会使整条命令失败。用户取消打开或浏览器打开失败不会撤销已完成的文本编辑。
+
 `view` 是命令开始时的快照。偏移量是从 0 开始的 UTF-16 码元索引，与 JavaScript `String.length` 一致，范围左闭右开。换行在文档中以 LF 表示。所有编辑使用同一份原始坐标，读取不包含本次尚未提交的写入。
 
 | 成员 | 行为 |
@@ -772,7 +794,7 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 - 内置 AI Hub 在完整回复下方调用 `LT.ai.request("insert", {text: "# Hello", preview: true})`，新建未保存的 Markdown 标签页并进入预览。按 Esc 可编辑原文。代码块沿用省略 `preview` 的调用方式，直接进入编辑模式。文本超过 2 MiB 时返回 `REQUEST_TOO_LARGE`。该选项无需新增权限。
 - AI Hub 与 Markdown 预览共用随应用签名的离线 Mermaid 13。用 `mermaid` 围栏包裹 `graph LR; A-->B`，或在 `svg` 围栏中放入 `<svg width="20" height="20"><circle cx="10" cy="10" r="8"/></svg>`。也支持直接嵌入 SVG 和仅包含 SVG 的 XML、HTML 或无语言代码块。流式回复在段落完成后渲染。图形以图片显示，Mermaid 限 50,000 个 UTF-16 单元，输入 SVG 限 1,048,576 个单元。超限或语法错误时保留源码。渲染接口仅供内置页面使用，不增加公共 API 或第三方权限。
 - 工作目录约束用于 AI Hub 的预览和会话选择。外部 CLI 按自身配置执行，可能联网和访问文件。只在可信目录使用，逐项检查代理提出的授权。Codex 使用 app-server，DeepSeek Harness、DSH Desktop、Qoder 和 Antigravity 使用 ACP。登录与额度由各 CLI 管理。
-- 历史、会话标识、工作目录、分组、已建会话草稿和模型选项存入 `~/.lightning-text/aihub/workspace.sqlite3`。本地数据库未加密。删除会话仅清理本地副本。单条发送与草稿上限 512 KiB，默认每页 60 条，最多同时处理 8 个请求回合。
+- 历史、会话标识、工作目录、分组、已建会话草稿和模型选项存入 `~/.lightning-text/aihub/workspace.sqlite3`。本地数据库未加密。删除会话仅清理本地副本。单条发送与草稿上限 512 KiB，最多同时处理 8 个请求回合。首次打开会话默认读取最近 60 条记录。Build 70 起，每次点击「加载更早的消息」向本机或远程主机请求最多 200 条，`before` 不含当前最早记录。本机每页文本上限 768 KiB，长消息和远端限制可能使实际条数更少。
 - 失败时请求会拒绝并返回错误，例如 `AI_DIRECTORY_REQUIRED`（目录无效）、`AI_PROVIDER_UNAVAILABLE`（CLI 不可用）、`AI_BUSY`（忙）、`AI_PERMISSION_EXPIRED`（审批失效）、`AI_LIMIT`（超限）或 `AI_STORAGE_ERROR`（本地存储错误）。停用插件会断开当前客户端，未完成的请求可收到 `SERVICE_CLOSED`。
 
 ### 11.1 AI Hub 1.2 的私有接口
@@ -880,11 +902,9 @@ AI Hub 是随应用签名分发的 API v2 工具，默认启用并显示图标�
 - 收到 `state` 事件后重新读取 `providers`。默认模型为 `preferredModel`。按模型 ID 从 `modelEfforts` 读取思考强度，空数组表示该模型未提供档位。查询可能在 Qoder 留下空会话，过程中不发送聊天内容。
 - 支持 `--model` 的 Qoder CLI 仅为当前会话指定模型。更换模型时恢复原会话，发送前通过 ACP 设置所选强度。若 CLI 报告的档位不符，停止发送并提示刷新模型。
 
-### 11.11 AI Hub 1.10.1 网页链接
+### 11.11 AI Hub 网页链接
 
-- 在回复中点击 `[示例](https://example.org/guide?q=1#intro)` 的标题，或聚焦链接后按回车。内置 AI Hub 调用 `LT.ai.request('openWebLink',{url:'https://example.org/guide?q=1#intro'})`，交给系统默认浏览器打开。会话页面保持原位，不从网页读取内容。
-- 此操作仅限当前启用且处于活动状态的内置 AI Hub。仅接受带主机名、无账号和密码的 HTTP 或 HTTPS 地址，上限为 8192 个 UTF-8 字节。成功返回 `{opened:true}`。地址或权限无效返回 `PERMISSION_DENIED`，浏览器无法打开时返回 `OPEN_FAILED`。
-- API 2 清单、公共 SDK 和第三方插件权限保持不变。`preview` 和 `openDocument` 仍只处理本地文件。代码、远程图片和原始 HTML 保持为文本。
+点击回复中的 `[示例](https://example.org/guide?q=1#intro)` 或聚焦后按回车，AI Hub 通过第 3.2 节的公共接口打开链接。旧的 `LT.ai.request('openWebLink',{url})` 仍仅供内置 AI Hub 兼容使用。`preview` 和 `openDocument` 仍只处理本地文件。代码、远程图片和原始 HTML 保持为文本。
 
 ### 11.12 AI Hub 后台服务与自动睡眠
 

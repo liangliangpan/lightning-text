@@ -201,6 +201,34 @@ enum TextPluginTest {
             func writeScript(_ body: String) throws {
                 try body.write(to: entry, atomically: true, encoding: .utf8)
             }
+            let browser = PluginWebLink.openInBrowser
+            var opened = [URL]()
+            PluginWebLink.openInBrowser = { url, done in opened.append(url); done(true) }
+            defer { PluginWebLink.openInBrowser = browser }
+            try json.write(to: manifestURL, atomically: true, encoding: .utf8)
+            try writeScript("""
+            LT.register({
+              quote() { LT.openWebLink('https://example.org/guide#start') },
+              unquote(v) { v.insert(v.primary.start,'bad'); LT.openWebLink('file:///tmp/a') },
+              code() { LT.openWebLink('https://example.org/'); LT.openWebLink('https://example.org/b') }
+            })
+            """)
+            try lib.install(pack(copy), grants: ["text.edit"])
+            set("unchanged")
+            for index in [1, 2] {
+                try start(index); wait()
+                check(window.attachedSheet == nil && text() == "unchanged" && opened.isEmpty, "reject invalid link command")
+            }
+            try start(0); wait()
+            guard let sheet = window.attachedSheet else { print("TEXT FAIL missing URL review"); return 1 }
+            window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+            let deadline = Date().addingTimeInterval(3)
+            while (window.attachedSheet != nil || opened.isEmpty) && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            check(opened.map(\.absoluteString) == ["https://example.org/guide#start"] && text() == "unchanged",
+                  "synchronous link-only command hands off after review")
+            try lib.uninstall(id)
             let legacy = json.replacingOccurrences(of: #""apiVersion": 4"#, with: #""apiVersion": 3"#)
                 .replacingOccurrences(of: #", "contextMenu": true"#, with: "")
             try legacy.write(to: manifestURL, atomically: true, encoding: .utf8)

@@ -44,6 +44,10 @@ pub const ELEVATED_MODES: &[&str] = &[
     "yolo",
 ];
 
+pub(crate) fn history_limit(options: &V) -> i64 {
+    options["limit"].as_i64().unwrap_or(60).clamp(1, 200)
+}
+
 pub fn now() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -791,7 +795,7 @@ impl Workspace {
                 let mut reply = self.store.history(
                     &id,
                     o["before"].as_i64().unwrap_or(i64::MAX),
-                    o["limit"].as_i64().unwrap_or(60).clamp(1, 100),
+                    history_limit(o),
                 )?;
                 reply["session"]["temporary"] = V::Array(self.temporary(&reply["session"])?);
                 if let Some(p) = self

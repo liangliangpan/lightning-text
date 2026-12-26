@@ -23,15 +23,6 @@ final class AIWorkspace {
     var chooseForTest: ((String, PanelTestConfiguration) -> URL?)?
     var revealForTest: ((URL) -> Void)?
     #endif
-    var openInBrowser: (URL, @escaping (Bool) -> Void) -> Void = { url, completion in
-        // Resolve the browser for HTTPS, regardless of the user's .html file association.
-        let workspace = NSWorkspace.shared
-        guard let scheme = URL(string: "https://example.com/"),
-              let browser = workspace.urlForApplication(toOpen: scheme) else { completion(false); return }
-        workspace.open([url], withApplicationAt: browser, configuration: .init()) { _, error in
-            DispatchQueue.main.async { completion(error == nil) }
-        }
-    }
     private static let scratchpadDevice = ProcessInfo.processInfo.hostName
     private lazy var padFiles = AIPadFiles(directory: hubDirectory)
     private var service: AIConnection?
@@ -285,7 +276,7 @@ final class AIWorkspace {
             switch action {
             case "movePin", "harnessSettings", "schedule", "state", "stats", "create", "history", "markRead", "send", "cancel", "approve", "answer",
                  "update", "delete", "addDirectory", "workspaceArchives", "restoreWorkspace", "agentList", "agentSave", "agentDelete",
-                 "copy", "insert", "export", "openWebLink", "tokenUsage",
+                 "copy", "insert", "export", "tokenUsage",
                  "fileList", "fileSearch", "fileRead", "fileWatch", "fileUnwatch", "fileSave": break
             default: reply(nil, "AI_HOST_UNSUPPORTED"); return
             }
@@ -381,18 +372,6 @@ final class AIWorkspace {
             }
         case "pickDirectory", "pickAttachments", "export":
             panel(action, text, options["filename"] as? String ?? "", host, editor, result)
-        case "openWebLink":
-            // This is a browser handoff only. Never read a URL as a local
-            // document or allow the plug-in WebView to navigate to it.
-            guard host.activeWebEditor === editor, let raw = options["url"] as? String,
-                  raw.utf8.count <= 8192, !raw.contains("\\"),
-                  raw.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil,
-                  let url = URL(string: raw), let scheme = url.scheme?.lowercased(),
-                  scheme == "https" || scheme == "http", url.host?.isEmpty == false,
-                  url.user == nil, url.password == nil else { reply(nil, "PERMISSION_DENIED"); return }
-            openInBrowser(url) { ok in
-                if ok { result(["opened": true], nil) } else { result(nil, "OPEN_FAILED") }
-            }
         case "preview", "openDocument", "context", "diff":
             let source = options["source"] as? String
             if action == "context" && source == "pick" {
@@ -452,7 +431,7 @@ final class AIWorkspace {
                 if image {
                     if let rendition { result(rendition, nil) } else { result(nil, "READ_FAILED") }
                 } else if type == .html {
-                    self.openInBrowser(url, opened)
+                    PluginWebLink.openInBrowser(url, opened)
                 } else if inside && (type != .markdown || preferPanel) {
                     AIContext.read(path: path, in: base, result: result)
                 } else {

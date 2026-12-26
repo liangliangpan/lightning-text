@@ -1194,7 +1194,7 @@ function memoryAction(text,kind) {
   save.className = 'remember'
   return save
 }
-const openWeb = attempt(url => api('openWebLink',{url}))
+const openWeb = attempt(url => LT.openWebLink(url))
 function rich(text, base = '', memoryAction, workspace = false) {
   return markdown(text,{actions,base,memoryAction:isRemoteHost()?undefined:memoryAction,openWeb,
     open:attempt((path,alt) => workspace ? explorer.open(path) : openFile(path,false,alt || !!base))})
@@ -1586,7 +1586,7 @@ async function older() {
   const token = generation, feed = $('feed')
   $('more').disabled = true
   try {
-    const page = await api('history',{id:current.id,before:messages.keys().next().value})
+    const page = await api('history',{id:current.id,before:messages.keys().next().value,limit:200})
     if (token !== generation) return
     const height = feed.scrollHeight
     merge(page)

@@ -56,16 +56,23 @@ let run = context.evaluateScript(#"""
             if (value !== text) replace(0, size, value);
         };
     }
-    let command;
-    const LT = Object.freeze({register(commands) {
-        if (command || !Object.prototype.hasOwnProperty.call(commands, id) ||
-            typeof commands[id] !== "function") throw Error("Invalid command");
-        command = commands[id];
-    }});
+    let command, webLink;
+    const LT = Object.freeze({
+        register(commands) {
+            if (command || !Object.prototype.hasOwnProperty.call(commands, id) ||
+                typeof commands[id] !== "function") throw Error("Invalid command");
+            command = commands[id];
+        },
+        openWebLink(url) {
+            if (webLink !== undefined || typeof url !== "string" || !url || url.length > 8192)
+                throw Error("Invalid web link");
+            webLink = url;
+        }
+    });
     new Function("LT", '"use strict";\n' + source)(LT);
     const result = command(view);
     if (result !== undefined) throw Error("Commands must be synchronous and return nothing");
-    return stringify(edits);
+    return stringify({edits, webLink});
 })
 """#)
 guard let result = run?.call(withArguments: [json]), context.exception == nil,

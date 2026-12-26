@@ -198,6 +198,7 @@
       debug: logger('debug'), info: logger('info'), warn: logger('warn'), error: logger('error')
     }),
     get ai() { return ai },
+    openWebLink: url => request({op: 'openWebLink', url}),
     aiHub: Object.freeze({
       compose: options => request({op: 'aiHubCompose', options})
     }),

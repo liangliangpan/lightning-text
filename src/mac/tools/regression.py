@@ -94,8 +94,16 @@ def main():
         folder = subprocess.check_output(build + ['--show-bin-path'], text=True).strip()
         binary = test_app / 'Contents/MacOS/LightningText'
         shutil.copy2(Path(folder) / 'LightningText', binary)
+        # cfprefsd can resolve UserDefaults by bundle ID even with CFFIXED_USER_HOME.
+        # Keep the AI Hub layout and last-chat fixtures out of the user's preferences.
+        domain = 'com.local.lightningtext.' + Path(work).name.replace('_', '-')
+        subprocess.run(['plutil', '-replace', 'CFBundleIdentifier', '-string', domain,
+                        str(test_app / 'Contents/Info.plist')], check=True)
         subprocess.run(['codesign', '-f', '-s', '-', str(test_app)], check=True)
-        return run_suite(mac, binary)
+        try:
+            return run_suite(mac, binary)
+        finally:
+            subprocess.run(['defaults', 'delete', domain], stderr=subprocess.DEVNULL)
 
 
 if __name__ == '__main__':

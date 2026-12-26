@@ -119,10 +119,23 @@ extension MainWindowController {
                     return
                 }
                 do {
-                    let edits = try result.get()
+                    let (edits, link) = try result.get()
                     guard edits.allSatisfy({ TextCommandRun.boundary($0.range.lowerBound, doc.buffer) &&
                                              TextCommandRun.boundary($0.range.upperBound, doc.buffer) })
                     else { throw TextCommandRun.Failure.invalid }
+                    defer {
+                        if let link, let window = self.window {
+                            PluginWebLink.request(link, from: plugin, in: window, isCurrent: { [weak self, weak item] in
+                                self?.activeDocument === doc && self?.isTextEditor == true &&
+                                    item?.menu?.supermenu?.supermenu === NSApp.mainMenu &&
+                                    library.enabled(binding.pluginID)?.canOpen == true
+                            }) { [weak self] error in
+                                if let error, error != "CANCELLED" {
+                                    self?.toolStatus(T("Could not open link.", "无法打开链接。"))
+                                }
+                            }
+                        }
+                    }
                     if edits.isEmpty { self.updateStatusBar(); return }
                     // Keep selections attached to the edited content. Carets follow insertions.
                     func moved(_ point: Int, left: Bool) -> Int {

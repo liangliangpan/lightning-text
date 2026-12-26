@@ -356,6 +356,38 @@ fn insert_session(ws: &Workspace, root: &Profile) {
 }
 
 #[test]
+fn history_defaults_to_sixty_and_pages_back_two_hundred() {
+    let profile = Profile::new();
+    let root = Profile::new();
+    let mut ws = Workspace::new(profile.path()).unwrap();
+    insert_session(&ws, &root);
+    ws.store
+        .run(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<261)
+        INSERT INTO messages(sessionId,role,text) SELECT 'a','user',i FROM n",
+            [],
+        )
+        .unwrap();
+    let tail = ws.request("history", json!({"id":"a"})).unwrap();
+    assert_eq!(tail["messages"].as_array().unwrap().len(), 60);
+    let before = &tail["messages"][0]["seq"];
+    for limit in [200, 999] {
+        let page = ws
+            .request("history", json!({"id":"a","before":before,"limit":limit}))
+            .unwrap();
+        assert_eq!(page["messages"].as_array().unwrap().len(), 200);
+        assert_eq!(page["messages"][0]["text"], "2");
+        assert_eq!(page["messages"][199]["text"], "201");
+        assert_eq!(page["more"], true);
+    }
+    let head = ws
+        .request("history", json!({"id":"a","before":2,"limit":200}))
+        .unwrap();
+    assert_eq!(head["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(head["more"], false);
+}
+
+#[test]
 fn worktree_hint_tracks_live_project_and_turn_input() {
     let root = Profile::new();
     let memory = Memory::new(root.path(), Store::open(root.path()).unwrap());

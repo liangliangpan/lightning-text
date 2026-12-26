@@ -462,7 +462,9 @@ final class WebEditorView: NSView {
                     (action == "scratchpad" && ["cache", "sync"].contains(options["op"] as? String ?? "")) ||
                     (action == "update" && Set(options.keys).subtracting(["_host"]) == ["id", "draft"])
             else { reply(nil, "PERMISSION_DENIED"); return }
-            if action == "remember" {
+            if action == "openWebLink" {
+                openWebLink(options["url"], plugin: plugin, reply: reply)
+            } else if action == "remember" {
                 let server = options["_host"] as? String ?? "local"
                 if let id = options["id"] as? String,
                    server != aiDraft?["_host"] as? String || id != aiDraft?["id"] as? String {
@@ -513,9 +515,14 @@ final class WebEditorView: NSView {
             }
             return
         }
-        guard view === webView, window != nil, environment != nil, let plugin = registered, plugin.canOpen,
-              plugin.manifest.apiVersion == 2 else { reply(nil, "PERMISSION_DENIED"); return }
+        guard view === webView, window != nil, environment != nil, let plugin = registered, plugin.canOpen
+        else { reply(nil, "PERMISSION_DENIED"); return }
         let op = request["op"] as? String
+        if op == "openWebLink" {
+            openWebLink(request["url"], plugin: plugin, reply: reply)
+            return
+        }
+        guard plugin.manifest.apiVersion == 2 else { reply(nil, "PERMISSION_DENIED"); return }
         if op == "aiHubCompose" {
             guard ready, plugin.aiComposeAllowed, let host, host.activeWebEditor === self,
                   window?.attachedSheet == nil else { reply(nil, "PERMISSION_DENIED"); return }
@@ -563,6 +570,18 @@ final class WebEditorView: NSView {
                         send: { [weak self] in self?.send($0) }) { [weak self, weak view] response, error in
             if choosing, let self, let view, view === self.webView, !self.ready { self.armLoadTimeout() }
             reply(response, error)
+        }
+    }
+
+    private func openWebLink(_ value: Any?, plugin: InstalledPlugin, reply: @escaping PluginRequests.Reply) {
+        guard let window, ready, host?.activeWebEditor === self, let raw = value as? String,
+              let url = PluginWebLink.parse(raw) else { reply(nil, "PERMISSION_DENIED"); return }
+        PluginWebLink.request(url, from: plugin, in: window, isCurrent: { [weak self, weak webView] in
+            guard let self, let webView else { return false }
+            return self.webView === webView && self.window != nil && self.host?.activeWebEditor === self &&
+                self.registered?.canOpen == true
+        }) { error in
+            reply(error == nil ? #"{"opened":true}"# : nil, error)
         }
     }
 

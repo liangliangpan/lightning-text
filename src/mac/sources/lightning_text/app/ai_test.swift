@@ -756,7 +756,11 @@ enum AIWorkspaceTest {
                   if(action==='state') return {tokenUsage:!!window.hasTokenUsage,sessions:window.deleted ? [] : [remoteChat()],providers:remoteProviders(),
                     groups:[{id:'remote',name:pageHost==='office'?'Remote workspace':'Studio workspace',cwd:'/remote'}],directories:['/remote'],defaultDirectory:'/remote',agentProfiles:true}
                   if(action==='history') {
-                    const result={session:remoteChat(),messages:[{seq:1,role:'assistant',text:pageHost+' answer'}]}
+                    if(o.before) {
+                      window.olderRequest=o
+                      return {messages:[{seq:1,role:'user',text:'Earlier'}],more:false}
+                    }
+                    const result={session:remoteChat(),messages:[{seq:2,role:'assistant',text:pageHost+' answer'}],more:true}
                     if(window.delayHistory) await new Promise(resolve=>window.releaseHistory=resolve)
                     return result
                   }
@@ -849,6 +853,9 @@ enum AIWorkspaceTest {
                 document.querySelector('#sessions .row>button').click()
                 """)
             expect("current?.id==='same' && $('messages').innerText.includes('office answer') && !loading","select office conversation")
+            js("$('more').click()")
+            expect("window.olderRequest?.limit===200 && olderRequest.before===2 && $('more').hidden && [...messages.keys()].join(',')==='1,2'",
+                   "load earlier messages requests 200 before the oldest message and prepends the last page")
             expect("document.querySelector('#sessions .active .sessionBadge svg[data-harness=codex] use')?.getBBox().width>0","remote chat draws the Codex logo")
             js("$('prompt').value='office only';$('activeHost').click()")
             expect("""
@@ -1430,10 +1437,10 @@ enum AIWorkspaceTest {
             let externalText = home.appendingPathComponent("other.txt")
             try "<h1>Fixture</h1>".write(to:html,atomically:true,encoding:.utf8)
             try "external".write(to:externalText,atomically:true,encoding:.utf8)
-            let openInBrowser = AIWorkspace.shared.openInBrowser
+            let openInBrowser = PluginWebLink.openInBrowser
             var browserDocuments = [URL]()
-            AIWorkspace.shared.openInBrowser = { url,done in browserDocuments.append(url); done(true) }
-            defer { AIWorkspace.shared.openInBrowser = openInBrowser }
+            PluginWebLink.openInBrowser = { url,done in browserDocuments.append(url); done(true) }
+            defer { PluginWebLink.openInBrowser = openInBrowser }
             let beforeLinks = controller.tabs.count
             let destination = "https://example.org/notes?a=one%20two&b=2#results"
             js("window.webNote=document.querySelector('#messages .answer a.link')")

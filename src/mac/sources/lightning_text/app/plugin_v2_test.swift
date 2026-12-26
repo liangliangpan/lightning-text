@@ -276,6 +276,29 @@ enum PluginV2Test {
             check(eval("typeof LT.ai") == "undefined" &&
                   promise("window.webkit.messageHandlers.pluginAPI.postMessage({op:'ai',action:'state',options:{}})").contains("PERMISSION_DENIED"),
                   "ZIP cannot access AI conversations or harnesses")
+            let browser = PluginWebLink.openInBrowser
+            var opened = [URL]()
+            PluginWebLink.openInBrowser = { url, done in opened.append(url); done(url.scheme == "https") }
+            defer { PluginWebLink.openInBrowser = browser }
+            for value in ["'file:///tmp/a'", "'javascript:alert(1)'", "'https://name:pass@example.org'",
+                          "'https://example.org/'+'界'.repeat(3000)", "'https://bad host/'", "null", "42"] {
+                check(promise("LT.openWebLink(\(value))").contains("PERMISSION_DENIED"), "reject unsafe web link \(value)")
+            }
+            func review(_ url: String, _ allow: Bool, _ expected: String) {
+                _ = eval("window.linkResult=''; LT.openWebLink('\(url)').then(r=>window.linkResult=String(r.opened),e=>window.linkResult=e.message);'started'")
+                guard wait({ controller.window?.attachedSheet != nil }), let sheet = controller.window?.attachedSheet
+                else { check(false, "missing external link review"); return }
+                controller.window?.endSheet(sheet, returnCode: allow ? .alertFirstButtonReturn : .alertSecondButtonReturn)
+                check(wait { eval("window.linkResult") == expected && controller.window?.attachedSheet == nil },
+                      "external link result \(expected)")
+            }
+            let destination = "https://example.org/path?x=a%20b#start"
+            review(destination, false, "CANCELLED")
+            check(opened.isEmpty, "cancelled links stay local")
+            review(destination, true, "true")
+            check(opened.map(\.absoluteString) == [destination] && eval("location.protocol") == "slplugin:",
+                  "ZIP opens only the confirmed destination without HTTP permission or navigation")
+            review("http://example.org/", true, "OPEN_FAILED")
             let compose = "LT.aiHub.compose({title:'Report',text:'draft'})"
             check(eval("String(Object.isFrozen(LT.aiHub))") == "true" &&
                   promise(compose).contains("PERMISSION_DENIED"), "AI draft requires explicit consent")
@@ -397,6 +420,8 @@ enum PluginV2Test {
 
             controller.newDocument()
             check(wait { eval("LT.environment.activeTab.title") == controller.activeDocument.tabTitle }, "active tab changed")
+            check(promise("LT.openWebLink('https://example.org/hidden')").contains("PERMISSION_DENIED") &&
+                  controller.window?.attachedSheet == nil, "inactive plug-in cannot prompt to open a link")
             controller.activeDocument.insertPastedText("复杂标题")
             controller.documentDidChangeText(controller.activeDocument)
             check(wait { eval("events.join(',')").contains("activeTabTitleChanged:复杂标题") }, "live untitled title")
