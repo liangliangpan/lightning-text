@@ -1177,7 +1177,10 @@ function actions(text,source='code') {
   const items = ops.filter(op=>op !== 'diff' || !isRemoteHost()).map(op => button(op === 'insert'?'tabs':op,word(op),async () => {
     const options={text}
     if (op==='diff') options.id=current?.id
-    if (op==='insert' && source==='reply') options.preview=true
+    if (op==='insert' && (source==='reply' || source==='mermaid')) {
+      options.preview=true
+      if (source==='mermaid') options.syntax='Mermaid'
+    }
     await api(op,options)
     if (op === 'copy') notify(t('Copied','已复制'))
   }))

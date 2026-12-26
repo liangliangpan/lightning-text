@@ -1113,8 +1113,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     func refreshChrome() {
         guard !tabs.isEmpty else { return }
         synchronizeWatches()
-        if let preview, preview.url != activeDocument.url { endPreview() }
-        if let live = split?.live, live.url != activeDocument.url { mergePanes(); return }
+        if let preview, !preview.matches(activeDocument) { endPreview() }
+        if let live = split?.live, !live.matches(activeDocument) { mergePanes(); return }
         tabBar.splitActive = split != nil
         split?.divider.setAccessibilityLabel(L("Resize Panes"))
         split?.divider.needsDisplay = true
@@ -1153,6 +1153,7 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         guard !tabs.isEmpty, isTextEditor, let name = sender.representedObject as? String,
               name != activeDocument.syntax.name else { return }
         activeDocument.selectSyntax(named: name)
+        if let live = split?.live, !live.matches(activeDocument) { mergePanes() }
         activeEditor.syntaxDidChange()
         updateStatusBar()
         updatePreviewButton()
@@ -1286,13 +1287,13 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
     }
 
     private func showPreview(_ mode: EditorTab.PreviewMode, reusing live: DocumentPreview? = nil) {
-        guard DocumentPreview.available(for: activeDocument) else { activeTab.previewMode = nil; return }
+        guard let type = PreviewType(document: activeDocument) else { activeTab.previewMode = nil; return }
         if mode == .full && findPanel?.isHidden == false { hideFindPanel() }
         // Finish any marked input before snapshotting. Resigning the editor
         // can itself commit text and send a document change notification.
         guard window?.makeFirstResponder(nil) == true else { return }
         do {
-            let session = try live ?? createPreview()
+            let session = try live ?? createPreview(type)
             activeTab.previewMode = mode
             switch mode {
             case .full:
@@ -3851,8 +3852,8 @@ extension MainWindowController {
         return tab === other ? !split.activeOnRight : nil
     }
 
-    private func createPreview() throws -> DocumentPreview {
-        try DocumentPreview(document: activeDocument, target: self) { [weak self] in
+    private func createPreview(_ type: PreviewType) throws -> DocumentPreview {
+        try DocumentPreview(document: activeDocument, type: type, target: self) { [weak self] in
             guard let self else { return }
             if split?.live != nil { mergePanes() }
             else { endPreview() }

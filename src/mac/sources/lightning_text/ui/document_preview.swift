@@ -34,13 +34,14 @@ enum HelpPage: String, CaseIterable {
 }
 
 enum PreviewType: String, CaseIterable {
-    case markdown, html, svg
+    case markdown, html, svg, mermaid
 
     var title: String {
         switch self {
         case .markdown: return "Markdown"
         case .html: return "HTML"
         case .svg: return "SVG"
+        case .mermaid: return "Mermaid"
         }
     }
 
@@ -49,8 +50,19 @@ enum PreviewType: String, CaseIterable {
         switch url.pathExtension.lowercased() {
         case "html", "htm", "xhtml", "shtml": self = .html
         case "svg": self = .svg
+        case let ext where MermaidSyntax.extensions.contains(ext): self = .mermaid
         default: return nil
         }
+    }
+
+    init?(document: Document) {
+        guard document.binary == nil, document.webDocument == nil else { return nil }
+        if document.richText != nil { self = .markdown }
+        else if document.syntax.name == "Mermaid" { self = .mermaid }
+        else if let url = document.url { self.init(url: url) }
+        else if document.syntax.name == "Markdown" { self = .markdown }
+        else if document.syntax.name == "HTML" { self = .html }
+        else { return nil }
     }
 }
 
@@ -58,7 +70,8 @@ enum PreviewType: String, CaseIterable {
 /// plug-in class, snapshots the buffer and creates a web view.
 final class DocumentPreview {
     let view: NSView
-    let url: URL?
+    private let url: URL?
+    private let type: PreviewType
     private(set) weak var document: Document?
     private var escapeMonitor: Any?
     private var pendingUpdate: DispatchWorkItem?
@@ -68,11 +81,12 @@ final class DocumentPreview {
     }
 
     static func available(for document: Document) -> Bool {
-        guard document.binary == nil, document.webDocument == nil else { return false }
-        guard let url = document.url else {
-            return document.richText != nil || ["Markdown", "HTML"].contains(document.syntax.name)
-        }
-        return PreviewType(url: url) != nil
+        PreviewType(document: document) != nil
+    }
+
+    // The base URL, libraries and content policy are fixed when WebKit starts.
+    func matches(_ document: Document) -> Bool {
+        url == document.url && type == PreviewType(document: document)
     }
 
     private static func options(for document: Document) throws -> [String: Any] {
@@ -96,8 +110,7 @@ final class DocumentPreview {
             source = document.string(in: 0..<document.length)
         }
         var options: [String: Any] = [
-            "source": source, "images": images, "error": L("Could not display the preview."),
-            "markdown": document.richText != nil || (url.map(MarkdownAssets.isMarkdown) ?? (document.syntax.name == "Markdown"))
+            "source": source, "images": images, "error": L("Could not display the preview.")
         ]
         options["documentURL"] = HelpPage.matching(url)?.previewURL ?? url
         return options
@@ -113,12 +126,14 @@ final class DocumentPreview {
         _ = view.perform(NSSelectorFromString("updateControlLabels:"), with: Self.controlLabels)
     }
 
-    init(document: Document, target: MainWindowController, onEscape: @escaping () -> Void) throws {
+    init(document: Document, type: PreviewType, target: MainWindowController, onEscape: @escaping () -> Void) throws {
         self.document = document
+        self.type = type
         url = document.url
         var options = try Self.options(for: document)
         options["previewTarget"] = target
-        if options["markdown"] as? Bool == true { options["controlLabels"] = Self.controlLabels }
+        options["format"] = type.rawValue
+        if type == .markdown { options["controlLabels"] = Self.controlLabels }
         let selector = NSSelectorFromString("previewWithOptions:")
         guard let path = Bundle.main.builtInPlugInsURL?.appendingPathComponent("DocumentPreview.bundle"),
               let factory = Bundle(url: path)?.principalClass as? NSObject.Type,

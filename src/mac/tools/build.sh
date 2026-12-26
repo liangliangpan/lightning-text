@@ -96,7 +96,7 @@ cat > "${OUT}/Contents/Info.plist" <<PLIST
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>1.0</string>
-    <key>CFBundleVersion</key><string>70</string>
+    <key>CFBundleVersion</key><string>71</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSAppTransportSecurity</key>
@@ -156,6 +156,13 @@ cat > "${OUT}/Contents/Info.plist" <<PLIST
             <key>UTTypeTagSpecification</key>
             <dict><key>public.filename-extension</key><array><string>md</string><string>markdown</string></array></dict>
         </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.local.lightningtext.mermaid</string>
+            <key>UTTypeDescription</key><string>Mermaid Diagram</string>
+            <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>mmd</string><string>mermaid</string></array></dict>
+        </dict>
     </array>
     <key>CFBundleDocumentTypes</key>
     <array>
@@ -196,6 +203,7 @@ cat > "${OUT}/Contents/Info.plist" <<PLIST
                 <string>public.text</string><string>public.source-code</string>
                 <string>public.plain-text</string><string>com.apple.log</string>
                 <string>net.daringfireball.markdown</string><string>public.json</string>
+                <string>com.local.lightningtext.mermaid</string>
                 <string>com.local.lightningtext.jsonl</string><string>public.ndjson</string>
                 <string>public.yaml</string><string>public.xml</string>
                 <string>public.shell-script</string><string>com.local.lightningtext.gitignore</string>

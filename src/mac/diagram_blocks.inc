@@ -1,5 +1,5 @@
-// Shared by the two optional WebKit bundles. Only the signed AI Hub and
-// Markdown previews get this handler. Documents never supply executable JS.
+// Shared by the signed AI Hub and Markdown and Mermaid document previews.
+// Documents never supply executable JS.
 static void LTInstallGraphics(WKWebViewConfiguration *config, WKContentWorld *world,
                               id<WKScriptMessageHandlerWithReply> handler) {
     NSURL *url = [NSBundle.mainBundle URLForResource:@"diagram_blocks" withExtension:@"js"];

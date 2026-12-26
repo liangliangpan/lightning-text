@@ -91,7 +91,7 @@ also removes it from the saved session.
 macOS file and directory events monitor every open file, including atomic
 replacements, deletions and recreations. The app also checks when it regains
 focus or wakes from sleep. Clean files in either visible pane reload in place,
-preserving selections, scrolling and Markdown, HTML or SVG preview. An orange dot
+preserving selections, scrolling and Markdown, HTML, SVG or Mermaid preview. An orange dot
 marks pending changes on a background tab. Select it to review the change.
 The editor waits for input composition to finish before reloading.
 
@@ -538,7 +538,7 @@ Use the **split icon** at the right edge of the tab bar, **View ▸ Split
 Editor** or **⌘\\**. The same action merges the panes without closing any
 tabs. Drag the divider to adjust the widths. Double-click it to reset them.
 
-- **Markdown, HTML and SVG** open with the source on the left and a live preview
+- **Markdown, HTML, SVG and Mermaid** open with the source on the left and a live preview
   on the right. The preview waits for a 220 ms pause in editing, or 600 ms
   for buffers longer than one million UTF-16 units. It reuses the same web
   view and renders the most recent revision. The eye expands it to a full
@@ -776,18 +776,24 @@ retained rows. **Clear** empties the list without changing the file. Scroll up
 to pause automatic scrolling while collection continues. Jump to the latest
 line to resume. When following an editor tab, double-clicking a new line may reload that clean source tab.
 
-## Markdown, HTML and SVG preview
+## Markdown, HTML, SVG and Mermaid preview
 
 In Markdown, **Goto ▸ Markdown Outline…** (⌘R) lists ATX and Setext headings
 in document order. Type to narrow the list and use the arrow keys and Return
 to jump. Esc dismisses it. The outline uses the current buffer, skips fenced
 code and loads only when opened. Full preview stays open during navigation.
 
-Switch built-in and custom palettes from **LightningText → Theme**. Choose **LightningText → Open in Preview** to toggle Markdown, HTML or SVG independently. The settings key `preview_file_types` holds an array of `markdown`, `html` and `svg`. The default is empty. The legacy `open_in_preview` setting enables all three when true. Existing tabs and restored sessions keep their own mode.
+Switch built-in and custom palettes from **LightningText → Theme**. Choose **LightningText → Open in Preview** to toggle Markdown, HTML, SVG or Mermaid independently. The settings key `preview_file_types` holds an array of `markdown`, `html`, `svg` and `mermaid`. The default is empty. The legacy `open_in_preview` setting enables all formats when true. Existing tabs and restored sessions keep their own mode.
 SVG files render as images, including when you edit their source in a split.
 
+Mermaid files (`.mmd` and `.mermaid`) have syntax highlighting. In an untitled tab,
+choose **View → Syntax Highlighting → Mermaid**. Write the diagram directly,
+without Markdown fences. The preview uses the same offline renderer as AI Hub.
+Invalid diagrams and input over 50,000 UTF-16 units stay visible as source.
+In AI Hub, **Open in a new tab** on a Mermaid block opens the diagram in preview.
+
 Click the **eye** at the right end of the tab bar to preview the current
-Markdown, HTML or SVG buffer, including edits and pasted images that have not been
+Markdown, HTML, SVG or Mermaid buffer, including edits and pasted images that have not been
 saved. Click again or press **Esc** to return to the editor. **⌘S** saves the
 source. Find returns to source editing. Each previewable tab remembers
 its editor, full preview or live preview mode across tab switches and app
@@ -815,7 +821,7 @@ Press **Esc** or click the
 top-right button to restore the page and the table's scroll position.
 
 Links to headings scroll within the page. Web links open in your default
-browser. Local files open in LightningText, with linked Markdown, HTML and SVG
+browser. Local files open in LightningText, with linked Markdown, HTML, SVG and Mermaid
 documents shown in preview. **Help → LightningText README** opens the bundled guide.
 Click **简体中文** at the top to read it in Chinese, even offline.
 
@@ -1330,7 +1336,7 @@ preferences, flush system caches or stop an existing editor session.
 - **Tab tooltips** — resting the pointer on a tab shows the document's full
   path on disk, which matters when a long name is truncated. Untitled buffers
   have no path yet, so they show no tooltip.
-- **Syntax** — 28 syntaxes (Swift, JS/TS, Python, JSON, shell, Markdown, HTML,
+- **Syntax** — 29 syntaxes (Swift, JS/TS, Python, JSON, shell, Markdown, Mermaid, HTML,
   XML, CSS/SCSS, PHP, C/C++/ObjC, Java, Kotlin, Go, Rust, Ruby, SQL, YAML,
   TOML, INI, Diff, Lua, Makefile, Dockerfile) driven by a regex engine with
   cross-line state for block comments, strings and heredocs.
@@ -1377,7 +1383,7 @@ src/
       resources/             editor and chrome palette
     diagram/                 WebKit bridge and LightningText SDK
     git_history/             native Git History panel and repository operations
-    preview/                 on-demand Markdown, HTML and SVG rendering
+    preview/                 on-demand Markdown, HTML, SVG and Mermaid rendering
     plugin_services/         HTTP and fixed-command XPC services
     tools/                   app assembly, lt, packaging and benchmarks
 plugins/                     draw.io, Mind Map, Postman, Time & Encoding and SDK guide

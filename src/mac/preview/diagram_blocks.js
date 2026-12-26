@@ -1,4 +1,4 @@
-// Installed in AI Hub and the private Markdown preview world only. No work
+// Installed in AI Hub and private Markdown and Mermaid previews only. No work
 // for ordinary text until the first graphic, no diagram markup in the page.
 (() => {
   const blocks = new WeakMap()
@@ -67,6 +67,9 @@
       .lt-graphic>img {display:block;box-sizing:border-box;max-width:100%;height:auto;margin:auto;padding:16px;
         background:transparent;cursor:zoom-in}
       .lt-graphic>img.lt-natural {max-width:none;cursor:zoom-out}
+      body.lt-diagram-preview {margin:0;display:flex;flex-direction:column;min-height:100vh}
+      .lt-diagram-preview>.lt-graphic {margin:auto 0;max-height:100vh;border-radius:0;box-shadow:none}
+      .lt-diagram-preview>.lt-graphic>img:not(.lt-natural) {max-height:100vh;object-fit:contain}
       .lt-graphic.lt-svg {background:#fff}
       .lt-graphic.lt-source {background:transparent}
       .lt-graphic>pre {margin:0!important;padding:14px 46px 14px 14px;white-space:pre;overflow:auto}

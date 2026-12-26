@@ -1,5 +1,14 @@
 // Called in WebKit's isolated client world. The source and CSS arrive as
 // function arguments, never interpolated into JavaScript or the shell.
+if (diagram) {
+    // Keep the raw buffer as text, including incomplete or oversized diagrams.
+    const pre = document.createElement("pre");
+    pre.textContent = source;
+    document.body.className = "lt-diagram-preview";
+    document.body.replaceChildren(pre);
+    globalThis.LTGraphics?.attach(pre, "mermaid", source);
+    return;
+}
 if (svg) {
     // Keep the source in an image context, outside the page's DOM. Live
     // preview also uses the current buffer, including unsaved changes.

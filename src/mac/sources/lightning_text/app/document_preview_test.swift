@@ -567,6 +567,43 @@ enum DocumentPreviewTest {
             check(rendered("Array.from(document.querySelectorAll('.lt-svg img')).some(img=>img.naturalWidth===42)"), "SVG in XML fences")
             controller.escapePressed()
 
+            let chart = folder.appendingPathComponent("flow.mmd")
+            let flow = "flowchart LR\n  A[提交代码] --> B{测试通过}\n  B -->|是| C[发布]\n  B -->|否| A"
+            try flow.write(to: chart, atomically: true, encoding: .utf8)
+            controller.open(urls: [chart])
+            check(controller.activeDocument.syntax.name == "Mermaid" && controller.preview == nil &&
+                  bar.previewButton != nil, "mmd defaults to highlighted source with preview available")
+            click()
+            let chartReady = "document.querySelector('body > .lt-mermaid > img')?.naturalWidth > 0 && !document.querySelector('svg, .lt-width') && !globalThis.mermaid"
+            check(rendered(chartReady), "standalone Mermaid renders an isolated image without Markdown controls")
+            snapshot("-mermaid")
+            controller.toggleSplit(nil)
+            let graph = controller.activeDocument
+            graph.selections.setPrimary(Selection(0, graph.length))
+            graph.insertPastedText("not-a-chart\n<script>document.body.remove()</script>")
+            controller.activeEditorForPreview.afterEdit()
+            check(controller.split?.live != nil && rendered("document.querySelector('.lt-source pre')?.textContent.includes('<script>') && !document.querySelector('script')"),
+                  "invalid Mermaid in a live split falls back to inert source")
+            graph.selections.setPrimary(Selection(0, graph.length))
+            graph.insertPastedText("sequenceDiagram\n  A->>B: Hello")
+            controller.activeEditorForPreview.afterEdit()
+            check(rendered(chartReady + " && document.querySelector('pre').textContent.startsWith('sequenceDiagram')") &&
+                  (try? String(contentsOf: chart, encoding: .utf8)) == flow, "live Mermaid recovers from unsaved edits")
+            controller.toggleSplit(nil)
+
+            let draft = Document(string: String(repeating: "x", count: 50_001))
+            controller.addTab(document: draft)
+            let syntax = NSMenuItem()
+            syntax.representedObject = "Mermaid"
+            controller.chooseSyntax(syntax)
+            check(bar.previewButton != nil, "selecting Mermaid enables preview on an untitled document")
+            controller.toggleSplit(nil)
+            check(rendered("document.querySelector('body > pre')?.textContent.length === 50001 && !document.querySelector('.lt-graphic')"),
+                  "oversized Mermaid keeps the full source without invoking the renderer")
+            syntax.representedObject = "Plain Text"
+            controller.chooseSyntax(syntax)
+            check(controller.split == nil && bar.previewButton == nil, "switching back to text closes the Mermaid preview")
+
             let external = root.appendingPathComponent("outside.png")
             try png.write(to: external)
             try manager.createSymbolicLink(at: folder.appendingPathComponent("link.png"), withDestinationURL: external)
@@ -1084,6 +1121,11 @@ enum DocumentPreviewTest {
             fresh.activeEditorForPreview.afterEdit()
             check(rendered("document.images[0]?.naturalWidth === 80", in: fresh) &&
                   (try? String(contentsOf: svg, encoding: .utf8)) == drawing, "live SVG renders unsaved edits")
+            let longExtension = folder.appendingPathComponent("flow.MERMAID")
+            try flow.write(to: longExtension, atomically: true, encoding: .utf8)
+            fresh.open(urls: [longExtension])
+            check(fresh.activeDocument.syntax.name == "Mermaid" && fresh.preview != nil &&
+                  rendered(chartReady, in: fresh), "Mermaid open-in-preview preference and extension ignore case")
         } catch { print("preview FAIL \(error)"); return 1 }
         print("preview \(checks) checks, \(failures) failures")
         return failures == 0 ? 0 : 1

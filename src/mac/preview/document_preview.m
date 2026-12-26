@@ -9,6 +9,7 @@
 // retains its handlers for the lifetime of the configuration.
 @interface LTPreviewFiles : NSObject <WKURLSchemeHandler, WKScriptMessageHandler, WKScriptMessageHandlerWithReply>
 @property(nonatomic) BOOL tableOpen;
+@property(nonatomic, copy) NSString *format;
 @property(nonatomic, copy) NSURL *documentURL;
 @property(atomic, copy) NSDictionary<NSString *, NSData *> *images;
 @property(nonatomic, strong) NSMutableSet<id<WKURLSchemeTask>> *pending;
@@ -53,13 +54,15 @@
 - (void)webView:(WKWebView *)view startURLSchemeTask:(id<WKURLSchemeTask>)task {
     NSURL *url = task.request.URL;
     if ([url isEqual:self.documentURL]) {
-        NSString *shell = @"<!doctype html><html><head><meta charset=utf-8>"
+        NSString *resources = [self.format isEqualToString:@"mermaid"]
+            ? @"style-src 'unsafe-inline'; img-src data: blob:; "
+            : @"style-src 'unsafe-inline' lightning-preview: https: http:; "
+               "img-src lightning-preview: data: blob: https: http:; font-src lightning-preview: data: https: http:; ";
+        NSString *shell = [NSString stringWithFormat:@"<!doctype html><html><head><meta charset=utf-8>"
             "<meta name=referrer content=no-referrer>"
-            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
-            "style-src 'unsafe-inline' lightning-preview: https: http:; "
-            "img-src lightning-preview: data: blob: https: http:; font-src lightning-preview: data: https: http:; "
+            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; %@"
             "base-uri 'none'; form-action 'none'\">"
-            "<meta name=color-scheme content=\"light dark\"></head><body></body></html>";
+            "<meta name=color-scheme content=\"light dark\"></head><body></body></html>", resources];
         [self respond:task data:[shell dataUsingEncoding:NSUTF8StringEncoding] type:@"text/html"];
         return;
     }
@@ -122,15 +125,19 @@
     base.host = @"local";
     base.path = [options[@"documentURL"] path] ?: @"/";
     files.documentURL = base.URL;
+    files.format = options[@"format"];
     files.images = options[@"images"];
     files.pending = [NSMutableSet set];
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
     config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
     config.defaultWebpagePreferences.allowsContentJavaScript = NO;
     config.preferences.javaScriptCanOpenWindowsAutomatically = NO;
-    if ([options[@"markdown"] boolValue]) {
-        config.preferences.elementFullscreenEnabled = YES;
+    BOOL markdown = [files.format isEqualToString:@"markdown"];
+    if (markdown || [files.format isEqualToString:@"mermaid"]) {
         LTInstallGraphics(config, WKContentWorld.defaultClientWorld, files);
+    }
+    if (markdown) {
+        config.preferences.elementFullscreenEnabled = YES;
         [config.userContentController addScriptMessageHandler:files contentWorld:WKContentWorld.defaultClientWorld
                                                        name:@"previewTable"];
     }
@@ -139,7 +146,7 @@
     view.navigationDelegate = view;
     view.files = files;
     view.source = options[@"source"];
-    view.markdown = [options[@"markdown"] boolValue];
+    view.markdown = markdown;
     view.controlLabels = options[@"controlLabels"];
     view.previewTarget = options[@"previewTarget"];
     view.errorMessage = options[@"error"];
@@ -238,8 +245,9 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
     NSMutableDictionary *arguments = [@{@"source": self.source} mutableCopy];
     if (!self.installed) {
         NSString *marked = self.markdown ? [self resource:@"markdown.js"] : @"";
-        BOOL svg = [self.files.documentURL.pathExtension.lowercaseString isEqualToString:@"svg"];
-        NSString *purify = svg ? @"" : [self resource:@"purify.js"];
+        BOOL svg = [self.files.format isEqualToString:@"svg"];
+        BOOL diagram = [self.files.format isEqualToString:@"mermaid"];
+        NSString *purify = svg || diagram ? @"" : [self resource:@"purify.js"];
         NSString *render = [self resource:@"render.js"];
         NSString *css = self.markdown ? [self resource:@"markdown.css"] : @"";
         NSString *controls = self.markdown ? [self resource:@"markdown_controls.js"] : @"";
@@ -247,6 +255,7 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
         arguments[@"stylesheet"] = self.markdown ? css : NSNull.null;
         if (self.markdown) arguments[@"controlLabels"] = self.controlLabels;
         arguments[@"svg"] = @(svg);
+        arguments[@"diagram"] = @(diagram);
         if (svg) arguments[@"imageError"] = self.errorMessage;
         script = [@[marked, purify, controls, @"globalThis.renderPreview = (source) => {\n", render,
                     @"}", script] componentsJoinedByString:@"\n;\n"];

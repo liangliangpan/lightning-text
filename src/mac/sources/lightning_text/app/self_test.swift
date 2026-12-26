@@ -157,6 +157,26 @@ enum SelfTest {
         check(!t1.tokens.isEmpty, "multiline comment continuation tokenized")
         check(t0.endState != 0, "block comment state carried")
 
+        let mermaid = SyntaxRegistry.syntax(forURL: URL(fileURLWithPath: "/flow.MMD"))
+        check(mermaid.name == "Mermaid" && mermaid.lineComment == "%%", "Mermaid syntax and line comments")
+        func highlighted(_ line: String, _ text: String, _ role: TokenRole) -> Bool {
+            let range = (line as NSString).range(of: text)
+            return mermaid.tokenize(line: line, startState: 0).tokens.contains {
+                $0.role == role && $0.range == range.location..<NSMaxRange(range)
+            }
+        }
+        check(highlighted("flowchart LR", "flowchart", .keyword) &&
+              highlighted("flowchart LR", "LR", .constant) &&
+              highlighted("stateDiagram-v2", "stateDiagram-v2", .keyword), "Mermaid headers and directions")
+        let edge = "A[开始🚀] -->|是| B{继续} %% comment"
+        check(highlighted(edge, "[开始🚀]", .string) && highlighted(edge, "-->", .operatorTok) &&
+              highlighted(edge, "|是|", .string) && highlighted(edge, "%% comment", .comment),
+              "Mermaid labels, edges and comments use UTF-16 offsets")
+        check(highlighted("Alice->>Bob: Hello", "->>", .operatorTok) &&
+              highlighted(#""50%%" : 5"#, #""50%%""#, .string), "sequence arrows and quoted percent signs")
+        check(highlighted("CUSTOMER ||--o{ ORDER : places", "||--o{", .operatorTok) &&
+              highlighted("Animal <|-- Dog", "<|--", .operatorTok), "entity and class relationships")
+
         if failures == 0 {
             print("selftest: all checks passed")
         } else {

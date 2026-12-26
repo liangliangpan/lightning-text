@@ -1868,6 +1868,20 @@ enum AIWorkspaceTest {
                   controller.activeDocument.string(in: 0..<controller.activeDocument.length) == "Save this preference" },
                   "a code block still opens directly in the editor")
             controller.newPlugin(ai)
+            js(#"""
+                Array.from(rich("~~~Mermaid\nflowchart LR\n  A --> B\n~~~").querySelectorAll('.code .tools button'))
+                  .find(b=>b.title===word('insert'))?.click()
+                """#)
+            check(wait {
+                guard let view = controller.preview?.view, controller.activeDocument.syntax.name == "Mermaid" else { return false }
+                return js("String(document.querySelector('body > .lt-mermaid img')?.naturalWidth > 0)", in: view) == "true"
+            }, "open a Mermaid block in a new standalone preview")
+            controller.escapePressed()
+            let chart = controller.activeDocument
+            check(controller.isTextEditor && chart.url == nil && chart.isDirty &&
+                  chart.string(in: 0..<chart.length) == "flowchart LR\n  A --> B",
+                  "Escape edits the original diagram without Markdown fences")
+            controller.newPlugin(ai)
             js("LT.ai.request('insert',{text:'# New note'});void 0")
             check(wait { controller.isTextEditor && controller.activeDocument.length == 10 }, "insert in new tab")
             check(source.string(in: 0..<source.length).hasSuffix("suffix"), "no mutation of source")

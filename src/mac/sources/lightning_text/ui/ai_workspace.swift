@@ -318,7 +318,7 @@ final class AIWorkspace {
         case "insert":
             let document = Document(string: "")
             document.insertPastedText(text)
-            document.selectSyntax(named: "Markdown")
+            document.selectSyntax(named: options["syntax"] as? String == "Mermaid" ? "Mermaid" : "Markdown")
             let tab = EditorTab(document: document, host: host)
             if options["preview"] as? Bool == true { tab.previewMode = .full }
             reply("{}", nil)

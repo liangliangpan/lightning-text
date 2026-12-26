@@ -82,7 +82,7 @@ enum SettingsTest {
             check(legacyStore.settings.previewTypes == Set(PreviewType.allCases), "legacy preview switch enables all formats")
             legacyStore.mutate { $0.previewTypes.remove(.html) }
             let updated = try String(contentsOf: legacy, encoding: .utf8)
-            check(SettingsStore(url: legacy).settings.previewTypes == [.markdown, .svg] &&
+            check(SettingsStore(url: legacy).settings.previewTypes == [.markdown, .svg, .mermaid] &&
                   !updated.contains("open_in_preview"), "migrate legacy preview switch")
             check(migrated.settings.diagramKeepAliveSeconds == 60, "existing preferences inherit one minute for diagrams")
             check(migrated.settings.uiFontSize == 13, "older preferences get the 13 pt interface default")
@@ -487,12 +487,14 @@ enum SettingsTest {
             dialog.changeForTesting(step)
             check(dialog.controlsForTesting["open_in_preview"] == nil, "no legacy preview checkbox")
             if let menu = quickMenu("Open in Preview") {
-                check(menu.items.map(\.title) == ["Markdown", "HTML", "SVG"] &&
+                check(menu.items.map(\.title) == ["Markdown", "HTML", "SVG", "Mermaid"] &&
                       menu.items.allSatisfy { $0.state == .off }, "preview menu opts in by format")
                 menu.performActionForItem(at: 2)
                 menu.performActionForItem(at: 0)
-                check(SettingsStore.shared.settings.previewTypes == [.svg, .markdown] &&
-                      quickMenu("Open in Preview")?.items.map(\.state) == [.on, .off, .on], "independent preview checkmarks")
+                menu.performActionForItem(at: 3)
+                check(SettingsStore.shared.settings.previewTypes == [.svg, .markdown, .mermaid] &&
+                      quickMenu("Open in Preview")?.items.map(\.state) == [.on, .off, .on, .on], "independent preview checkmarks")
+                menu.performActionForItem(at: 3)
                 menu.performActionForItem(at: 2)
                 menu.performActionForItem(at: 0)
             } else { check(false, "preview menu") }

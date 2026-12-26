@@ -77,10 +77,10 @@ function markdown(text, {open, openWeb, actions, base, memoryAction}) {
     if (memoryAction && /^aihub-(memory|note|forget)$/.test(language) && closed && value.trim())
       bar.append(memoryAction(value.trim(),language.slice(6)))
     else bar.append(node('span', language.slice(0, 32)))
-    bar.append(...actions(value))
+    const kind=language.toLowerCase()
+    bar.append(...actions(value,closed && kind==='mermaid' ? 'mermaid' : 'code'))
     const pre=node('pre',value)
     box.append(bar,pre)
-    const kind=language.toLowerCase()
     if (closed) globalThis.LTGraphics?.attach(pre,kind,value)
     return box
   }
