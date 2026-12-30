@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import TerminalSpawn
 
 /// Keep the socket in the OS-provided private per-user directory. Device and
 /// inode identify the profile regardless of path length or /var aliases.
@@ -25,10 +26,10 @@ struct HubSocket {
         var uid: uid_t = 0, group: gid_t = 0
         var name = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
         guard getpeereid(fd, &uid, &group) == 0, uid == getuid(), peer > 0,
-              proc_pidpath(peer, &name, UInt32(name.count)) > 0 else { return false }
+              lt_proc_pidpath(peer, &name, UInt32(name.count)) > 0 else { return false }
         let process = URL(fileURLWithPath: String(cString: name))
         guard process.lastPathComponent == "LightningTextAI",
-              proc_pidpath(getpid(), &name, UInt32(name.count)) > 0 else { return false }
+              lt_proc_pidpath(getpid(), &name, UInt32(name.count)) > 0 else { return false }
         let expected = URL(fileURLWithPath: String(cString: name)).deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Helpers/LightningTextAI")
         // Also allow identical installed copies, never a process matched only by name.

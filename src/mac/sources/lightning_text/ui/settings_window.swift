@@ -38,7 +38,7 @@ final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSComboBoxD
         }
         observers.append(NotificationCenter.default.addObserver(forName: .lightningTextSidebarLayoutChanged,
             object: store, queue: .main) { [weak self] _ in
-            guard let self, let button = controls["lightningtext_show_sidebar"] as? NSButton else { return }
+            guard let self, let button = self.controls["lightningtext_show_sidebar"] as? NSButton else { return }
             button.state = self.store.settings.showSidebar ? .on : .off
         })
     }

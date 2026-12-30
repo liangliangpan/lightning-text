@@ -6,6 +6,37 @@ set -euo pipefail
 tool="$1"
 shift
 usr=/Library/Developer/CommandLineTools/usr
+probe="$tool"
+if [[ "$tool" == build ]]; then probe=swift; fi
+
+# Prefer an explicitly selected standalone toolchain. Also fall back to a
+# user-installed toolchain when the Command Line Tools installation has no
+# SwiftPM manifest module, which makes `swift build` impossible with CLT alone.
+toolchain="${LT_SWIFT_TOOLCHAIN:-}"
+if [[ -z "$toolchain" && "$(xcrun --find swiftc)" == "$usr/bin/swiftc" && ! -d "$usr/lib/swift/pm/ManifestAPI/PackageDescription.swiftmodule" ]]; then
+    for candidate in "$HOME"/Library/Developer/Toolchains/swift-*.xctoolchain; do
+        if [[ -x "$candidate/usr/bin/$probe" ]]; then
+            toolchain="$candidate"
+        fi
+    done
+fi
+if [[ -n "$toolchain" ]]; then
+    if [[ ! -x "$toolchain/usr/bin/$probe" ]]; then
+        echo "LT_SWIFT_TOOLCHAIN has no $probe: $toolchain" >&2
+        exit 1
+    fi
+    if [[ -z "${SDKROOT:-}" ]]; then
+        sdk="$(xcrun --show-sdk-path 2>/dev/null || true)"
+        if [[ -n "$sdk" && -d "$sdk" ]]; then
+            export SDKROOT="$sdk"
+        fi
+    fi
+    if [[ "$tool" == build ]]; then
+        exec "$toolchain/usr/bin/swift" build "$@"
+    fi
+    exec "$toolchain/usr/bin/$probe" "$@"
+fi
+
 if [[ "$(xcrun --find swiftc)" == "$usr/bin/swiftc" ]]; then
     cache="$(cd "$(dirname "$0")/../../.." && pwd)/.build/mac/toolchain"
     api="$usr/lib/swift/pm/ManifestAPI"

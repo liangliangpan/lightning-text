@@ -110,7 +110,7 @@ final class DiffPane {
     private var contentWidth: CGFloat = 0
     init(source: Bool) {
         ruler = DiffRuler(scrollView: scroll, orientation: .verticalRuler)
-        ruler.clipsToBounds = true
+        ruler.applyBoundsClipping()
         ruler.text = text
         ruler.ruleThickness = 58
         scroll.verticalRulerView = ruler
@@ -387,7 +387,7 @@ final class DiffWindow: NSWindowController, NSWindowDelegate {
         updateStatus()
     }
 
-    private static func readFiles(_ a: URL, _ b: URL) throws -> (DiffSnapshot, DiffSnapshot) {
+    private nonisolated static func readFiles(_ a: URL, _ b: URL) throws -> (DiffSnapshot, DiffSnapshot) {
         func read(_ url: URL) throws -> Document {
             let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
             guard info.isRegularFile == true, info.isSymbolicLink != true, let size = info.fileSize, size <= 16 * 1024 * 1024 else {

@@ -2,12 +2,22 @@ import AppKit
 
 let arguments = CommandLine.arguments
 #if DEBUG || LIGHTNINGTEXT_TESTS
+// Top-level code is not main-actor isolated on Swift 5.9. `assumeIsolated` is
+// also unavailable before macOS 14, so older systems enter synchronously on
+// the main thread without a runtime check.
+@MainActor(unsafe) func runMainActorTest(_ body: @MainActor () -> Int32) -> Int32 {
+    precondition(Thread.isMainThread)
+    if #available(macOS 14.0, *) {
+        return MainActor.assumeIsolated(body)
+    }
+    return body()
+}
 if arguments.contains("--aitest") { exit(AIWorkspaceTest.run()) }
-if arguments.contains("--updatetest") { exit(MainActor.assumeIsolated { UpdateTest.run() }) }
+if arguments.contains("--updatetest") { exit(runMainActorTest { UpdateTest.run() }) }
 if arguments.contains("--newwindowtest") { exit(NewWindowTest.run()) }
 if arguments.contains("--fileactiontest") { exit(FileActionTest.run()) }
-if arguments.contains("--consoletest") { exit(MainActor.assumeIsolated { ConsoleTest.run() }) }
-if arguments.contains("--sshtest") { exit(MainActor.assumeIsolated { SSHTest.run() }) }
+if arguments.contains("--consoletest") { exit(runMainActorTest { ConsoleTest.run() }) }
+if arguments.contains("--sshtest") { exit(runMainActorTest { SSHTest.run() }) }
 if arguments.contains("--tailtest") { exit(LogTailTest.run()) }
 if arguments.contains("--tooltest") { exit(ToolTest.run()) }
 if arguments.contains("--stresstest") { exit(StressTest.run()) }

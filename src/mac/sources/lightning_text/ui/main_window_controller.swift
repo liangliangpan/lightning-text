@@ -352,8 +352,8 @@ final class MainWindowController: NSWindowController, EditorHost, TabBarDelegate
         bindRecentMenu()
         // On macOS 14+ a full redraw can extend beyond a view's bounds.
         // Keep editor and sidebar backgrounds from painting over the tab bar.
-        editorArea.clipsToBounds = true
-        sidebar.clipsToBounds = true
+        editorArea.applyBoundsClipping()
+        sidebar.applyBoundsClipping()
         tabBar.delegate = self
         rootView.addSubview(tabBar)
         rootView.addSubview(editorArea)

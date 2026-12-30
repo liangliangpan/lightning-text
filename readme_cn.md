@@ -37,7 +37,11 @@ LightningText 是一款用 Swift、AppKit 和 Core Text 开发的原生 macOS �
 2. 比对发布页的 SHA-256，打开磁盘映像，将 LightningText 拖到「应用程序」。该版本采用本地临时签名，未经 Apple 公证，macOS 可能拦截首次启动。也可以从源码构建。
 3. 启动后用 ⌘, 打开设置。在「外观」中选择语言和主题，在「文件关联」中设置由 Finder 使用的默认程序。磁盘映像中的 `markdown_polish.zip` 是选装插件，可按下文安装。
 
-从源码构建需要 Xcode 或 Command Line Tools、Swift 5.9 或以上版本、Python 3 和含 Cargo 的新版稳定 Rust 工具链。首次构建会下载锁定版本的 Rust 依赖。运行应用无需安装 Rust。在仓库根目录运行以下命令。
+本分支（`macos_12.7`）将源码构建的最低系统降为 **macOS 12.0**，生成架构随构建机器（Intel Mac 为 x86_64）。
+
+本分支的 WebKit 功能按 macOS 12.7 固定依赖版本：Markdown 和 AI Hub 使用 Mermaid 10.9.0，Super Q 使用带兼容补丁的 Three.js r187。部分较新的 Mermaid 语法不可用。
+
+从源码构建需要 Xcode 或 Command Line Tools、Swift 5.9 或以上版本、Python 3 和含 Cargo 的新版稳定 Rust 工具链。若命令行工具缺少 SwiftPM 清单模块，构建脚本会回退到 `~/Library/Developer/Toolchains/` 下的独立 Swift 工具链。首次构建会下载锁定版本的 Rust 依赖。运行应用无需安装 Rust。在仓库根目录运行以下命令。
 
 ```sh
 ./src/build.sh release               # 构建完整应用

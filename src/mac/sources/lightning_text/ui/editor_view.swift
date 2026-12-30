@@ -229,7 +229,7 @@ final class EditorView: NSView, NSTextInputClient, EditorLayout {
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         document.layout = self
         // A full redraw can include the other pane and the split divider.
-        clipsToBounds = true
+        applyBoundsClipping()
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
         addSubview(minimapCloseButton)

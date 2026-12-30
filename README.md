@@ -35,7 +35,11 @@ Open a project with **⌘O**, press **⌃⌘S** to show the sidebar and switch b
 
 The [1.0 DMG](https://github.com/liangliangpan/lightning-text/releases/tag/v1.0) targets **Apple silicon running macOS 13 or later**. Check its SHA-256 against the release page, open the image and drag LightningText to Applications. The app is ad hoc signed and has not been notarized by Apple. macOS may block the first launch.
 
-For a local build, install Xcode or the Command Line Tools with Swift 5.9 or later, Python 3 and a current stable Rust toolchain with Cargo. The first build downloads the locked Rust dependencies. The app runs without Rust installed. From the repository root run
+On the `macos_12.7` branch, source builds target **macOS 12.0 or later** and follow the build machine's architecture (x86_64 on Intel Macs).
+
+The WebKit features are pinned for macOS 12.7: Markdown and AI Hub render Mermaid with 10.9.0, and Super Q uses a compatibility-patched Three.js r187. Some newer Mermaid syntax is unavailable.
+
+For a local build, install Xcode or the Command Line Tools with Swift 5.9 or later, Python 3 and a current stable Rust toolchain with Cargo. If the Command Line Tools lack SwiftPM's manifest module, the build wrapper falls back to a standalone Swift toolchain under `~/Library/Developer/Toolchains/`. The first build downloads the locked Rust dependencies. The app runs without Rust installed. From the repository root run
 
 ```sh
 ./src/build.sh release

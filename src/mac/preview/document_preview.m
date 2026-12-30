@@ -137,7 +137,9 @@
         LTInstallGraphics(config, WKContentWorld.defaultClientWorld, files);
     }
     if (markdown) {
-        config.preferences.elementFullscreenEnabled = YES;
+        if (@available(macOS 12.3, *)) {
+            config.preferences.elementFullscreenEnabled = YES;
+        }
         [config.userContentController addScriptMessageHandler:files contentWorld:WKContentWorld.defaultClientWorld
                                                        name:@"previewTable"];
     }

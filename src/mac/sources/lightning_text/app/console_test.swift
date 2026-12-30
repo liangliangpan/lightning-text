@@ -103,8 +103,7 @@ enum ConsoleTest {
                 window.contentView?.layoutSubtreeIfNeeded()
             }
             guard let grip = window.contentView?.hitTest(gripPoint(before)) else { return 1 }
-            let resize: NSCursor
-            if #available(macOS 15, *) { resize = .rowResize } else { resize = .resizeUpDown }
+            let resize: NSCursor = .resizeUpDown
             func exitGrip(_ y: CGFloat) {
                 let p = grip.convert(NSPoint(x: 40, y: y), to: nil)
                 grip.mouseExited(with: NSEvent.enterExitEvent(with: .mouseExited, location: p, modifierFlags: [],

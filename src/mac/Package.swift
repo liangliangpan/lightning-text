@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "LightningText",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v12)],
     products: [
         .executable(name: "LightningText", targets: ["LightningText"])
     ],

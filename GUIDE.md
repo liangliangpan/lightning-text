@@ -11,9 +11,11 @@ has not been notarized by Apple. macOS may block the first launch.
 Verify the SHA-256 published on the release page before opening a download.
 The optional `markdown_polish.zip` on the disk image installs separately.
 
-The deployment target is macOS 13. Build on macOS with Xcode or the Command
-Line Tools, a Swift 5.9 or newer toolchain, Python 3 and current stable Rust
-with Cargo. A first build needs network access to fetch crates pinned in
+The deployment target on the `macos_12.7` branch is macOS 12.0. Build on macOS
+with Xcode or the Command Line Tools, a Swift 5.9 or newer toolchain, Python 3
+and current stable Rust with Cargo. If the Command Line Tools lack SwiftPM's
+manifest module, the build wrapper falls back to a standalone toolchain under
+`~/Library/Developer/Toolchains/`. A first build needs network access to fetch crates pinned in
 `src/mac/aihub/Cargo.lock`. Cargo outputs default to `.build/aihub`.
 Run `cargo test --locked --manifest-path src/mac/aihub/Cargo.toml` to check
 the native AI Hub service. See the [AI Hub test instructions](src/mac/aihub/README.md)
@@ -32,6 +34,10 @@ Build outputs are grouped by platform at the repository root. On macOS,
 SwiftPM and toolchain caches live in `.build/mac/`. Both configurations write
 the ad-hoc signed app to `build/mac/LightningText.app`. To install the
 release, run `./src/build.sh` and copy the resulting app to Applications.
+
+The WebKit features are pinned for macOS 12.7: Markdown and AI Hub render
+Mermaid with 10.9.0, and Super Q uses a compatibility-patched Three.js r187.
+Some newer Mermaid syntax is unavailable.
 
 ### Manual updates
 

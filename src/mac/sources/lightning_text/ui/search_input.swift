@@ -85,8 +85,9 @@ final class SearchInput: NSScrollView, NSTextViewDelegate {
         textView.font = .monospacedSystemFont(ofSize: Theme.shared.uiFont.pointSize, weight: .regular)
         backgroundColor = Theme.shared.chromeColor("panelFieldBackground")
         textView.backgroundColor = backgroundColor
-        textView.textColor = Theme.shared.chromeColor("panelForeground")
-        textView.insertionPointColor = textView.textColor
+        let foreground = Theme.shared.chromeColor("panelForeground")
+        textView.textColor = foreground
+        textView.insertionPointColor = foreground
         textView.selectedTextAttributes = [.backgroundColor: Theme.shared.color("selection"),
                                           .foregroundColor: Theme.shared.color("selectionForeground")]
     }

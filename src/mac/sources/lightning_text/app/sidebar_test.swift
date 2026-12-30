@@ -16,8 +16,7 @@ enum DividerHoverTest {
     static func verify(_ view: NSView, check: (Bool, String) -> Void) {
         let width = view.frame.width
         let focus = view.window?.firstResponder
-        let resize: NSCursor
-        if #available(macOS 15, *) { resize = .columnResize } else { resize = .resizeLeftRight }
+        let resize: NSCursor = .resizeLeftRight
         check(view.trackingAreas.filter { $0.owner === view &&
             $0.options.contains([.activeInKeyWindow, .cursorUpdate, .mouseEnteredAndExited, .inVisibleRect]) }.count == 1,
               "divider tracks hover and cursor changes over its visible bounds")
@@ -131,8 +130,7 @@ enum SidebarTest {
             let down = mouse(.leftMouseDown, start)
             check(divider.acceptsFirstMouse(for: down), "first drag works in an inactive window")
             func resizing() -> Bool {
-                if #available(macOS 15, *), NSCursor.current == .columnResize { return true }
-                return NSCursor.current == .resizeLeftRight
+                NSCursor.current == .resizeLeftRight
             }
             // An inactive window may receive a press without any preceding hover.
             (width == nil ? NSCursor.resizeLeftRight : NSCursor.arrow).set()

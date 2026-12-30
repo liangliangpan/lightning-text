@@ -16,7 +16,7 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/.build/aihub}"
 echo "==> building the native AI Hub helper"
 AI_PROFILE=dev
 if [[ "$CONFIG" == release ]]; then AI_PROFILE=release; fi
-MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --locked --manifest-path aihub/Cargo.toml --profile "$AI_PROFILE"
+MACOSX_DEPLOYMENT_TARGET=12.0 cargo build --locked --manifest-path aihub/Cargo.toml --profile "$AI_PROFILE"
 APP_NAME="LightningText"
 BUNDLE_ID="com.local.lightningtext"
 OUT="$BUILD_DIR/${APP_NAME}.app"
@@ -49,7 +49,7 @@ echo "==> building on-demand Git history plug-in"
 GIT_PANEL="$OUT/Contents/PlugIns/GitHistory.bundle"
 mkdir -p "$GIT_PANEL/Contents/MacOS"
 cp git_history/info.plist "$GIT_PANEL/Contents/Info.plist"
-tools/swift_tool.sh swiftc -swift-version 5 -target "$(uname -m)-apple-macosx13.0" -O -emit-library \
+tools/swift_tool.sh swiftc -swift-version 5 -target "$(uname -m)-apple-macosx12.0" -O -emit-library \
     -module-name GitHistory git_history/*.swift -o "$GIT_PANEL/Contents/MacOS/GitHistory"
 codesign -f -s - "$GIT_PANEL"
 
@@ -57,7 +57,7 @@ echo "==> building on-demand document preview"
 PREVIEW="$OUT/Contents/PlugIns/DocumentPreview.bundle"
 mkdir -p "$PREVIEW/Contents/MacOS" "$PREVIEW/Contents/Resources"
 cp preview/info.plist "$PREVIEW/Contents/Info.plist"
-xcrun clang -fobjc-arc -Wall -Os -bundle -mmacosx-version-min=13.0 \
+xcrun clang -fobjc-arc -Wall -Os -bundle -mmacosx-version-min=12.0 \
     -framework AppKit -framework WebKit -lz -Wl,-dead_strip -Wl,-x \
     preview/document_preview.m -o "$PREVIEW/Contents/MacOS/DocumentPreview"
 python3 preview/resources.py "$PREVIEW/Contents/Resources"
@@ -75,11 +75,11 @@ cp "$CARGO_TARGET_DIR/$CONFIG/lightning-text-ai" "$AI"
 strip -x "$AI"
 codesign -f -s - "$AI"
 ln -s LightningTextAI "$OUT/Contents/Helpers/aihub"
-tools/swift_tool.sh swiftc -swift-version 5 -Osize -target "$(uname -m)-apple-macosx13.0" \
+tools/swift_tool.sh swiftc -swift-version 5 -Osize -target "$(uname -m)-apple-macosx12.0" \
     updater/main.swift -o "$OUT/Contents/Helpers/LightningTextUpdate"
 codesign -f -s - "$OUT/Contents/Helpers/LightningTextUpdate"
 cp diagram/plugin_sdk.js "$DIAGRAM/Contents/Resources/"
-xcrun clang -fobjc-arc -Wall -Os -bundle -mmacosx-version-min=13.0 \
+xcrun clang -fobjc-arc -Wall -Os -bundle -mmacosx-version-min=12.0 \
     -framework AppKit -framework WebKit -Wl,-dead_strip -Wl,-x \
     diagram/diagram_editor.m -o "$DIAGRAM/Contents/MacOS/DiagramEditor"
 codesign -f -s - "$DIAGRAM"
@@ -97,7 +97,7 @@ cat > "${OUT}/Contents/Info.plist" <<PLIST
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>1.0</string>
     <key>CFBundleVersion</key><string>71</string>
-    <key>LSMinimumSystemVersion</key><string>13.0</string>
+    <key>LSMinimumSystemVersion</key><string>12.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSAppTransportSecurity</key>
     <dict>

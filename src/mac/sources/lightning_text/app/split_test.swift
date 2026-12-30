@@ -101,8 +101,7 @@ enum SplitTest {
                 area.convert(NSPoint(x: x + 2, y: divider.frame.midY), to: nil)
             }
             func resizing() -> Bool {
-                if #available(macOS 15, *), NSCursor.current == .columnResize { return true }
-                return NSCursor.current == .resizeLeftRight
+                NSCursor.current == .resizeLeftRight
             }
             func press(clicks: Int = 1) {
                 let down = event(.leftMouseDown, point(divider.frame.minX), clicks: clicks)

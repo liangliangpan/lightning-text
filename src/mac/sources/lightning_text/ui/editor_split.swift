@@ -59,12 +59,7 @@ class ResizeDivider: NSView {
     private weak var trackingWindow: NSWindow?
     var resizesHeight: Bool { false }
     private var resizeCursor: NSCursor {
-        if resizesHeight {
-            if #available(macOS 15, *) { return .rowResize }
-            return .resizeUpDown
-        }
-        if #available(macOS 15, *) { return .columnResize }
-        return .resizeLeftRight
+        resizesHeight ? .resizeUpDown : .resizeLeftRight
     }
 
     override init(frame: NSRect) {

@@ -98,7 +98,7 @@ final class ConsolePTY {
         guard pid > 1 else { return nil }
         var info = proc_vnodepathinfo()
         let size = Int32(MemoryLayout.size(ofValue: info))
-        guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
+        guard lt_proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
         let path = withUnsafeBytes(of: &info.pvi_cdir.vip_path) {
             String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self)
         }
@@ -111,7 +111,7 @@ final class ConsolePTY {
         let foreground = tcgetpgrp(master)
         if foreground > 1 && foreground != pid { return true }
         var child: pid_t = 0
-        return proc_listchildpids(pid, &child, Int32(MemoryLayout<pid_t>.size)) > 0
+        return lt_proc_listchildpids(pid, &child, Int32(MemoryLayout<pid_t>.size)) > 0
     }
     func stop() {
         guard master >= 0 else { return }
@@ -129,10 +129,10 @@ final class ConsolePTY {
         var members = [session]
         if tty != -1 {
             let dev = UInt32(bitPattern: tty)
-            let bytes = proc_listpids(UInt32(PROC_TTY_ONLY), dev, nil, 0)
+            let bytes = lt_proc_listpids(UInt32(PROC_TTY_ONLY), dev, nil, 0)
             let stride = MemoryLayout<pid_t>.stride
             var ids = [pid_t](repeating: 0, count: max(32,Int(bytes)/stride+8))
-            let n = ids.withUnsafeMutableBytes { proc_listpids(UInt32(PROC_TTY_ONLY), dev, $0.baseAddress, Int32($0.count)) }
+            let n = ids.withUnsafeMutableBytes { lt_proc_listpids(UInt32(PROC_TTY_ONLY), dev, $0.baseAddress, Int32($0.count)) }
             for p in ids.prefix(max(0,Int(n)/stride)) where p > 1 && p != session && getsid(p) == session {
                 members.append(p)
                 Darwin.kill(p, SIGTERM)
